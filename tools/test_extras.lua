@@ -167,16 +167,43 @@ do
     local panel = { Visible = false }
     local eH, ecmds, edocs, ealias = {}, {}, {}, {}
     local played = 0
+    local engine = { mode = "hang" }
+    local webAnswers = {}
+    local httpCalls = {}
+    local TASK
+    TASK = { spawn = function(fn, ...) local co = coroutine.create(fn); local ok, e = coroutine.resume(co, ...); if not ok then error(e) end end,
+        wait = function(t) return t or 0.03 end, delay = function() end, defer = function(fn, ...) fn(...) end }
+    local function pages(list, finished)
+        return { IsFinished = finished, GetCurrentPage = function() return list end,
+            AdvanceToNextPageAsync = function(self) self.GetCurrentPage = function() return { { Id = 9, Name = "Page2", ItemType = "Asset", AssetType = "EmoteAnimation" } } end; self.IsFinished = true end }
+    end
+    local GAME
+    GAME = { GetService = function(_, n)
+        return { SearchCatalog = function(_, params)
+            if engine.mode == "hang" then coroutine.yield() end          -- never answers
+            if engine.mode == "error" then error("not allowed from here") end
+            engine.params = params
+            return pages({ { Id = 7, Name = "Wave", ItemType = "Asset", AssetType = "EmoteAnimation", CreatorName = "Roblox" },
+                { Id = 8, Name = "Pack", ItemType = "Bundle" } }, false)
+        end }
+    end, HttpGet = function(_, url) httpCalls[#httpCalls + 1] = url; return webAnswers[url:match("//([^/]+/v%d)")] end }
     local eenv = setmetatable({
         UIAPI = { panels = { emotes = panel }, sync = function() end }, H = eH, cmds = ecmds, cmdDocs = edocs, ALIASES = ealias,
         cleanups = {}, conns = {}, plr = plr, Enum = Enum, RunService = env.RunService,
         UserInputService = { InputBegan = signal() },
         HttpService = { JSONDecode = function(_, t) return load("return " .. t)() end,
             JSONEncode = function(_, v)
-                local parts = {}
-                for _, f in ipairs(v) do parts[#parts + 1] = string.format("{id=%q,name=%q,key=%q}", f.id, f.name, f.key) end
-                return "{" .. table.concat(parts, ",") .. "}"
-            end },
+                local function ser(x)
+                    if type(x) ~= "table" then return string.format("%q", x) end
+                    local parts = {}
+                    for k, y in pairs(x) do
+                        parts[#parts + 1] = (type(k) == "number" and ("[" .. k .. "]") or k) .. "=" .. ser(y)
+                    end
+                    return "{" .. table.concat(parts, ",") .. "}"
+                end
+                return ser(v)
+            end, UrlEncode = function(_, t) return (t:gsub(" ", "%%20")) end },
+        task = TASK, game = GAME, CatalogSearchParams = { new = function() return {} end }, Instance = Instance,
         isfile = function(n) return FS[n] ~= nil end, readfile = function(n) return FS[n] end,
         writefile = function(n, d) FS[n] = d end, isfolder = function() return true end,
     }, { __index = _G })
@@ -190,6 +217,57 @@ do
         "favourites file: duplicates and bad ids dropped, bad keys cleared")
     local r = E.parseSearch({ data = { { id = 111, name = "A", itemType = "Asset", creatorName = "c" }, { id = 222, itemType = "Bundle" }, { name = "no id" } } })
     check(#r == 1 and r[1].id == "111" and r[1].name == "A", "catalog response parsed, bundles skipped")
+    check(E.cleanFile({ favs = { { id = "1234" } }, wheel = { { id = "1111" }, { id = "2222" }, { id = "x" } }, recent = { { id = "3333", name = "R" } } }).wheel[2].id == "2222"
+        and #E.cleanFile({ wheel = { { id = "1111" }, { id = "1112" }, { id = "1113" }, { id = "1114" }, { id = "1115" }, { id = "1116" }, { id = "1117" }, { id = "1118" }, { id = "1119" } } }).wheel == 8,
+        "new file: favourites, wheel (8 slots), recent")
+    local items = E.parseItems({ { Id = 1, Name = "Eng", ItemType = "Asset", AssetType = "EmoteAnimation", CreatorName = "c" },
+        { id = 2, name = "Web", itemType = "Asset", assetType = 61 }, { id = 3, itemType = "Asset", assetType = 8 }, { Id = 4, ItemType = "Bundle", Name = "B",
+        BundledItems = { { Id = 40, Name = "B Idle", Type = "Asset" } } } }, "emote")
+    check(#items == 2 and items[1].name == "Eng" and items[1].creator == "c" and items[2].id == "2", "engine and web items, only emotes")
+    local bs = E.parseItems({ { Id = 4, ItemType = "Bundle", Name = "B", BundledItems = { { Id = 40, Name = "B Idle", Type = "Asset" } } } }, "bundle")
+    check(#bs == 1 and bs[1].parts[1].id == "40" and bs[1].parts[1].name == "B Idle", "bundles keep their parts")
+    check(E.webUrl("https://catalog.roblox.com", "v2", "emote", "big wave", 2, "abc"):find("v2/search/items/details?Category=12&Subcategory=39&Limit=30&SortType=1&Keyword=big%20wave&Cursor=abc", 1, true) ~= nil,
+        "web search link")
+    local names = E.wheelNames({ { id = "1", name = "Wave" }, { id = "2", name = "Wave" }, { id = "3", name = "Own" } }, { Own = {} })
+    check(names[1] == "Wave" and names[2] == "Wave 2" and names[3] == "Own 3", "emote menu names are unique")
+
+    -- search: Roblox's engine search hangs -> time limit, then web v2 fails, v1 answers
+    E.TIMEOUT = 0.3
+    webAnswers["catalog.roblox.com/v1"] = '{data={{id=55,name="WebWave",itemType="Asset",assetType=61}},nextPageCursor="c2"}'
+    local done = false
+    TASK.spawn(function() E.search("wave"); done = true end)
+    check(done and E.current.source == "catalog.roblox.com" and E.current.items[1].name == "WebWave" and not E.current.finished,
+        "engine search hanging: time limit, then the web API (" .. tostring(E.current.source) .. ")")
+    check(#httpCalls == 2 and httpCalls[1]:find("/v2/", 1, true) and httpCalls[2]:find("/v1/", 1, true), "web tries v2 then v1")
+    check(E.status:find("1 emotes", 1, true) ~= nil, "status says how many")
+    -- nothing answers: an error and a Retry, never stuck loading
+    webAnswers = {}
+    engine.mode = "error"
+    TASK.spawn(function() E.search("") end)
+    check(E.current.failed and not E.current.busy and E.status:find("Could not load", 1, true) ~= nil and E.status:find("Roblox: ", 1, true) ~= nil,
+        "every source failed: says why, not stuck loading")
+    -- the engine answers: pages, then load more
+    engine.mode = "ok"
+    E.sort = 2
+    TASK.spawn(function() E.search("hi") end)
+    check(E.current.source == "Roblox" and #E.current.items == 1 and E.current.items[1].name == "Wave" and engine.params.SearchKeyword == "hi",
+        "Roblox's own catalog search, bundles left out")
+    TASK.spawn(function() E.more() end)
+    check(#E.current.items == 2 and E.current.items[2].name == "Page2" and E.current.finished, "load more: the next page")
+    -- emote wheel through the HumanoidDescription
+    local desc = { ClassName = "HumanoidDescription",
+        GetEmotes = function() return { Own = { 1 } } end, GetEquippedEmotes = function() return { { Slot = 1, Name = "Own" }, { Slot = 3, Name = "Own" } } end,
+        SetEmotes = function(self, t) self.emotes = t end, SetEquippedEmotes = function(self, t) self.equipped = t end }
+    local hum = { FindFirstChildOfClass = function(_, c) if c == "HumanoidDescription" then return desc end end }
+    plr.Character = { FindFirstChildOfClass = function(_, c) if c == "Humanoid" then return hum end end }
+    E.wheel = {}
+    check(E.toggleWheel("7777", "Spin") == true and desc.emotes.Spin[1] == 7777 and desc.emotes.Own ~= nil, "+ puts an emote in the wheel, your own stay")
+    local slots = {}
+    for _, e in ipairs(desc.equipped) do slots[e.Slot] = e.Name end
+    check(slots[1] == "Spin" and slots[3] == "Own" and slots[2] == nil, "slot 1 is the new emote, your slot 3 is kept")
+    check(E.toggleWheel("7777") == false and #E.wheel == 0 and desc.emotes.Spin == nil, "again takes it out")
+    E.addRecent("1", "a"); E.addRecent("2", "b"); E.addRecent("1", "a")
+    check(E.recent[1].id == "1" and E.recent[2].id == "2" and #E.recent == 2, "recent: newest first, no doubles")
     check(E.toggleFav("555", "New") == true and E.isFav("555") and FS["PuppyAdmin/emotes.json"]:find("555") ~= nil, "star adds and saves")
     check(E.toggleFav("555") == false and not E.isFav("555"), "star again removes")
     check(ecmds[1] == "emotes" and #ecmds == 1 and ealias.ugcemotes == "emotes" and ealias.emote == "emotes", "one command, emotes (aliases emote, ugcemotes)")

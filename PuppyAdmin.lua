@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.30-91" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-92" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -392,7 +392,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {},    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -14949,69 +14949,140 @@ end)()
     end)
 end)()
 
--- Emotes window (`UIAPI.Emotes`, command `emotes`, which only opens the window). Original:
--- search the marketplace's emotes or paste an emote id, play it on your character
--- (while reanimated: on the reanim clone, which the engine copies onto your body),
--- favourites with their own hotkeys, speed, loop and stop-when-you-move.
--- Favourites live in PuppyAdmin/emotes.json. The catalog search URL and whether an emote
--- you do not own plays for other players are unverified until tested in game.
+-- Emotes window (`UIAPI.Emotes`, command `emotes`, which only opens the window). Original, laid
+-- out like a UGC emotes browser (owner: "like AK's ugcemotes"; AK's own is a download that is
+-- not in the dump, nothing of it is used): a card grid with pictures, search + sort, endless
+-- scrolling ("Load more"), tabs Catalog / Favourites / Recent / Emote wheel. Click a card to play
+-- it on your character (while reanimated: on the reanim clone, which the engine copies onto your
+-- body); favourites get hotkeys; the emote wheel puts up to 8 emotes into Roblox's own emote
+-- menu (your HumanoidDescription, on your side only). Search goes through Roblox's engine
+-- (AvatarEditorService:SearchCatalog, no web request) and falls back to the catalog web API
+-- (catalog.roblox.com, then the catalog.roproxy.com mirror), each with a time limit, so the list
+-- never sits on "loading". The file PuppyAdmin/emotes.json keeps favourites, wheel and recent.
+-- Unverified in game: the engine search from an executor, the web fallbacks' answers, whether
+-- an emote you do not own is seen by other players, and the emote menu showing the wheel.
 ;(function() -- own function scope: the main chunk is at the 200-local limit
-    local E = { speed = 1, loop = false, stopOnMove = true, favs = {}, results = {}, tab = "results" }
+    local E = { speed = 1, loop = false, stopOnMove = true, favs = {}, wheel = {}, recent = {}, results = {}, tab = "results", sort = 1 }
     UIAPI.Emotes = E
     E.FILE = "PuppyAdmin/emotes.json"
-    -- Category 12 = avatar animations, Subcategory 39 = emotes (from memory, unverified)
-    E.SEARCH_URL = "https://catalog.roblox.com/v1/search/items/details?Category=12&Subcategory=39&Limit=30&Keyword="
+    E.TIMEOUT = 12
+    E.WHEEL_SLOTS = 8
+    E.RECENT_CAP = 30
+    -- label, Enum.CatalogSortType name, the web API's SortType number
+    E.SORTS = { { "Relevance", "Relevance", 0 }, { "Most favourited", "MostFavorited", 1 }, { "Best selling", "Bestselling", 2 },
+        { "Newest", "RecentlyCreated", 3 }, { "Price: low to high", "PriceLowToHigh", 4 } }
+    -- web fallback: Category 12 = avatar animations, Subcategory 39 = emotes (from memory, unverified;
+    -- results are filtered by item type anyway)
+    E.WEB = { "https://catalog.roblox.com", "https://catalog.roproxy.com" }
+    E.WEB_QUERY = { emote = "Category=12&Subcategory=39", bundle = "Category=12" }
 
     ------------------------------------------------------------ pure helpers (tested)
     -- an emote id from "123", "rbxassetid://123", a catalog link ".../catalog/123/Name"
     function E.parseId(text)
         local s = tostring(text or "")
-        local id = s:match("catalog/(%d+)") or s:match("library/(%d+)") or s:match("[?&]id=(%d+)")
+        local id = s:match("catalog/(%d+)") or s:match("library/(%d+)") or s:match("bundles/(%d+)") or s:match("[?&]id=(%d+)")
             or s:match("rbxassetid://(%d+)") or s:match("^%s*(%d+)%s*$")
         if id and #id >= 3 and #id <= 20 then return id end
         return nil
     end
-    function E.cleanFavs(list)
+    local function cleanList(list, cap, withKey)
         local out, seen = {}, {}
         if type(list) ~= "table" then return out end
         for _, f in ipairs(list) do
             local id = type(f) == "table" and E.parseId(f.id)
-            if id and not seen[id] and #out < 200 then
+            if id and not seen[id] and #out < cap then
                 seen[id] = true
-                out[#out + 1] = { id = id, name = tostring(f.name or ("Emote " .. id)):sub(1, 60),
-                    key = type(f.key) == "string" and f.key:match("^[%w]+$") and f.key or "" }
+                local item = { id = id, name = tostring(f.name or ("Emote " .. id)):sub(1, 60) }
+                if withKey then item.key = type(f.key) == "string" and f.key:match("^[%w]+$") and f.key or "" end
+                out[#out + 1] = item
             end
         end
         return out
     end
-    -- catalog response -> { { id, name, creator } }
-    function E.parseSearch(data)
+    function E.cleanFavs(list) return cleanList(list, 200, true) end
+    -- the file: { favs, wheel, recent }; an old file is just the favourites list
+    function E.cleanFile(data)
+        if type(data) ~= "table" then return { favs = {}, wheel = {}, recent = {} } end
+        if data[1] ~= nil or (data.favs == nil and data.wheel == nil and data.recent == nil) then
+            return { favs = E.cleanFavs(data), wheel = {}, recent = {} }
+        end
+        return { favs = E.cleanFavs(data.favs), wheel = cleanList(data.wheel, E.WHEEL_SLOTS, false),
+            recent = cleanList(data.recent, E.RECENT_CAP, false) }
+    end
+    -- one catalog item from the engine (Id, Name, CreatorName, ItemType, AssetType, BundledItems)
+    -- or the web API (id, name, creatorName, itemType, assetType, bundledItems) -> our shape
+    function E.normItem(it)
+        if type(it) ~= "table" then return nil end
+        local id = tonumber(it.Id or it.id)
+        if not id then return nil end
+        id = tostring(math.floor(id))
+        local kind = tostring(it.ItemType or it.itemType or "Asset")
+        local parts = {}
+        for _, b in ipairs(type(it.BundledItems or it.bundledItems) == "table" and (it.BundledItems or it.bundledItems) or {}) do
+            if type(b) == "table" then
+                local bid = tonumber(b.Id or b.id)
+                if bid then parts[#parts + 1] = { id = tostring(math.floor(bid)), name = tostring(b.Name or b.name or ""), type = tostring(b.Type or b.type or "") } end
+            end
+        end
+        local price = tonumber(it.Price or it.price or it.LowestPrice or it.lowestPrice)
+        return { id = id, name = tostring(it.Name or it.name or ("Item " .. id)), creator = tostring(it.CreatorName or it.creatorName or ""),
+            kind = kind, assetType = it.AssetType or it.assetType, parts = parts, price = price }
+    end
+    -- a list of catalog items -> only the wanted kind ("emote": assets that are emotes, "bundle": bundles)
+    function E.parseItems(list, want)
         local out = {}
-        for _, it in ipairs(type(data) == "table" and type(data.data) == "table" and data.data or {}) do
-            local id = type(it) == "table" and tonumber(it.id)
-            if id and (it.itemType == nil or it.itemType == "Asset") then
-                out[#out + 1] = { id = tostring(math.floor(id)), name = tostring(it.name or ("Emote " .. id)),
-                    creator = tostring(it.creatorName or "") }
+        for _, raw in ipairs(type(list) == "table" and list or {}) do
+            local it = E.normItem(raw)
+            if it then
+                local at = it.assetType
+                local isEmote = it.kind == "Asset" and (at == nil or at == 61 or at == "EmoteAnimation" or tostring(at):find("Emote") ~= nil)
+                if (want == "bundle" and it.kind == "Bundle") or (want ~= "bundle" and isEmote) then out[#out + 1] = it end
             end
         end
         return out
+    end
+    -- the old web helper, kept for callers and tests
+    function E.parseSearch(data) return E.parseItems(type(data) == "table" and data.data or nil, "emote") end
+    function E.webUrl(base, ver, kind, keyword, sortIdx, cursor)
+        local sort = E.SORTS[sortIdx] or E.SORTS[1]
+        local q = base .. "/" .. ver .. "/search/items/details?" .. E.WEB_QUERY[kind] .. "&Limit=30&SortType=" .. sort[3]
+            .. "&Keyword=" .. HttpService:UrlEncode(keyword or "")
+        if cursor and cursor ~= "" then q = q .. "&Cursor=" .. HttpService:UrlEncode(cursor) end
+        return q
     end
     function E.isFav(id)
         for i, f in ipairs(E.favs) do if f.id == id then return i end end
         return nil
     end
+    function E.inWheel(id)
+        for i, w in ipairs(E.wheel) do if w.id == id then return i end end
+        return nil
+    end
+    -- unique names for the emote menu (two emotes may share a name)
+    function E.wheelNames(wheel, taken)
+        local used, out = {}, {}
+        for n in pairs(taken or {}) do used[n] = true end
+        for i, w in ipairs(wheel) do
+            local n = (w.name ~= "" and w.name or ("Emote " .. w.id)):sub(1, 40)
+            if used[n] then n = n .. " " .. w.id end
+            used[n] = true
+            out[i] = n
+        end
+        return out
+    end
 
-    ------------------------------------------------------------ favourites file
+    ------------------------------------------------------------ file
     function E.load()
         local ok, data = pcall(function()
             if isfile and isfile(E.FILE) then return HttpService:JSONDecode(readfile(E.FILE)) end
         end)
-        E.favs = E.cleanFavs(ok and data or nil)
+        local d = E.cleanFile(ok and data or nil)
+        E.favs, E.wheel, E.recent = d.favs, d.wheel, d.recent
     end
     function E.save()
         pcall(function()
             if makefolder and isfolder and not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
-            writefile(E.FILE, HttpService:JSONEncode(E.favs))
+            writefile(E.FILE, HttpService:JSONEncode({ favs = E.favs, wheel = E.wheel, recent = E.recent }))
         end)
     end
     function E.toggleFav(id, name)
@@ -15021,12 +15092,19 @@ end)()
         if E.render then E.render() end
         return not i
     end
+    function E.addRecent(id, name)
+        for i = #E.recent, 1, -1 do if E.recent[i].id == id then table.remove(E.recent, i) end end
+        table.insert(E.recent, 1, { id = id, name = name or ("Emote " .. id) })
+        while #E.recent > E.RECENT_CAP do table.remove(E.recent) end
+        E.save()
+    end
 
     ------------------------------------------------------------ playing
     local function say(text, bad)
         E.status = text
         if E.statusLabel then E.statusLabel.Text = text; E.statusLabel.TextColor3 = bad and PAL.DANGER or PAL.DIM end
     end
+    E.say = say
     local resolved = {}
     function E.stop(quiet)
         if E.moveConn then E.moveConn:Disconnect(); E.moveConn = nil end
@@ -15060,10 +15138,11 @@ end)()
         track.Looped = E.loop
         track:Play(0.15, 1, E.speed)
         E.track = track
-        local label = name or ("Emote " .. id)
+        local label_ = name or ("Emote " .. id)
+        E.addRecent(id, label_)
         task.delay(2.5, function()
             if E.track == track and track.Length == 0 then
-                say(label .. ": no keyframes loaded. This game may not allow that emote's animation", true)
+                say(label_ .. ": no keyframes loaded. This game may not allow that emote's animation", true)
             end
         end)
         track.Stopped:Connect(function() if E.track == track then E.track = nil; if E.moveConn then E.moveConn:Disconnect(); E.moveConn = nil end end end)
@@ -15080,13 +15159,69 @@ end)()
         end)
         local reanim = false
         pcall(function() local api = pupApi(); reanim = api and api.is_reanimated and api.is_reanimated() end)
-        say("Playing " .. label .. (reanim and " on your reanim" or ""))
+        say("Playing " .. label_ .. (reanim and " on your reanim" or ""))
         return true
     end
     function E.setSpeed(v)
         E.speed = v
         if E.track then pcall(function() E.track:AdjustSpeed(v) end) end
     end
+
+    ------------------------------------------------------------ emote wheel (Roblox's emote menu)
+    -- Puts E.wheel into your HumanoidDescription's emotes and equipped slots; slots you do not
+    -- fill keep your own equipped emotes. Local to you; the menu showing them is unverified.
+    function E.applyWheel(char)
+        char = char or plr.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local desc = hum and hum:FindFirstChildOfClass("HumanoidDescription")
+        if not desc then return false, "Your character has no HumanoidDescription (this game builds its own)" end
+        if not E.ownEmotes or E.ownEmotes.desc ~= desc then
+            local own, eq = {}, {}
+            pcall(function() own = desc:GetEmotes() or {} end)
+            pcall(function() eq = desc:GetEquippedEmotes() or {} end)
+            E.ownEmotes = { desc = desc, emotes = own, equipped = eq }
+        end
+        local emotes, equipped, used = {}, {}, {}
+        for k, v in pairs(E.ownEmotes.emotes) do emotes[k] = v end
+        local names = E.wheelNames(E.wheel, emotes)
+        for i, w in ipairs(E.wheel) do
+            emotes[names[i]] = { tonumber(w.id) }
+            equipped[#equipped + 1] = { Slot = i, Name = names[i] }
+            used[i] = true
+        end
+        for _, e in ipairs(E.ownEmotes.equipped) do
+            local slot = tonumber(e.Slot)
+            if slot and not used[slot] and slot <= E.WHEEL_SLOTS then equipped[#equipped + 1] = { Slot = slot, Name = e.Name }; used[slot] = true end
+        end
+        local ok, err = pcall(function()
+            desc:SetEmotes(emotes)
+            desc:SetEquippedEmotes(equipped)
+        end)
+        if not ok then return false, "Roblox refused: " .. tostring(err):sub(1, 80) end
+        return true
+    end
+    function E.toggleWheel(id, name)
+        local i = E.inWheel(id)
+        if i then
+            table.remove(E.wheel, i)
+        else
+            if #E.wheel >= E.WHEEL_SLOTS then say("The emote wheel has " .. E.WHEEL_SLOTS .. " slots: take one out first", true); return nil end
+            E.wheel[#E.wheel + 1] = { id = id, name = name or ("Emote " .. id) }
+        end
+        E.save()
+        local ok, err = E.applyWheel()
+        if ok then say(i and "Taken out of the emote wheel" or ("In the emote wheel (slot " .. #E.wheel .. "). Open Roblox's emote menu (B) to use it"))
+        else say(tostring(err), true) end
+        if E.render then E.render() end
+        return not i
+    end
+    table.insert(conns, plr.CharacterAdded:Connect(function(char)
+        if #E.wheel == 0 then return end
+        task.spawn(function()
+            local hum = char:WaitForChild("Humanoid", 10)
+            if hum then hum:WaitForChild("HumanoidDescription", 10); task.wait(0.5); pcall(E.applyWheel, char) end
+        end)
+    end))
 
     ------------------------------------------------------------ catalog search (yields)
     local function getJson(url)
@@ -15107,16 +15242,125 @@ end)()
         if type(body) ~= "string" then return nil, "no answer" end
         local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
         if not ok or type(data) ~= "table" then return nil, "unexpected answer" end
+        if type(data.data) ~= "table" then return nil, tostring(data.errors and data.errors[1] and data.errors[1].message or "no results field") end
         return data
     end
+    E.getJson = getJson
+    -- runs fn in its own thread and waits at most `seconds`: a request that never answers cannot
+    -- leave the window on "loading"
+    function E.within(seconds, fn)
+        local done, a, b = false, nil, nil
+        task.spawn(function()
+            local ok, r1, r2 = pcall(fn)
+            if ok then a, b = r1, r2 else a, b = nil, tostring(r1) end
+            done = true
+        end)
+        local waited = 0
+        while not done and waited < seconds do waited = waited + (task.wait(0.1) or 0.1) end
+        if not done then return nil, "no answer in " .. seconds .. " s" end
+        return a, b
+    end
+    function E.engineSearch(kind, keyword, sortIdx)
+        local AES = game:GetService("AvatarEditorService")
+        local p = CatalogSearchParams.new()
+        p.SearchKeyword = keyword or ""
+        if kind == "bundle" then p.BundleTypes = { Enum.BundleType.Animations }
+        else p.AssetTypes = { Enum.AvatarAssetType.EmoteAnimation } end
+        pcall(function() p.SortType = Enum.CatalogSortType[(E.SORTS[sortIdx] or E.SORTS[1])[2]] end)
+        pcall(function() p.IncludeOffSaleItems = true end)
+        return AES:SearchCatalog(p)
+    end
+    -- a search: { kind, keyword, sort, items, finished, source, busy }
+    function E.newSearch(kind, keyword, sortIdx)
+        return { kind = kind or "emote", keyword = tostring(keyword or ""):gsub("^%s+", ""):gsub("%s+$", ""), sort = sortIdx or 1,
+            items = {}, finished = false }
+    end
+    local function addItems(s, list)
+        local seen = {}
+        for _, it in ipairs(s.items) do seen[it.id] = true end
+        local n = 0
+        for _, it in ipairs(E.parseItems(list, s.kind)) do
+            if not seen[it.id] then seen[it.id] = true; s.items[#s.items + 1] = it; n = n + 1 end
+        end
+        return n
+    end
+    -- the next page of a search (the first page tries every source in turn); returns new items, error
+    function E.nextPage(s)
+        if s.finished or s.busy then return 0 end
+        s.busy = true
+        local n, err = 0, nil
+        if s.pages then
+            local ok, e = E.within(E.TIMEOUT, function() s.pages:AdvanceToNextPageAsync(); return true end)
+            if ok then
+                n = addItems(s, s.pages:GetCurrentPage())
+                s.finished = s.pages.IsFinished
+            else err = e end
+        elseif s.web then
+            local data, e = E.within(E.TIMEOUT, function() return getJson(E.webUrl(s.web[1], s.web[2], s.kind, s.keyword, s.sort, s.cursor)) end)
+            if data then
+                n = addItems(s, data.data)
+                s.cursor = data.nextPageCursor
+                s.finished = type(s.cursor) ~= "string" or s.cursor == ""
+            else err = e end
+        else
+            local why = {}
+            local pages, e = E.within(E.TIMEOUT, function() return E.engineSearch(s.kind, s.keyword, s.sort) end)
+            if pages then
+                local ok, page = pcall(function() return pages:GetCurrentPage() end)
+                if ok then
+                    s.pages, s.source = pages, "Roblox"
+                    n = addItems(s, page)
+                    s.finished = pages.IsFinished
+                else why[#why + 1] = "Roblox: " .. tostring(page):sub(1, 50) end
+            else
+                why[#why + 1] = "Roblox: " .. tostring(e):sub(1, 50)
+            end
+            if not s.source then
+                for _, base in ipairs(E.WEB) do
+                    for _, ver in ipairs({ "v2", "v1" }) do
+                        if not s.source then
+                            local data, e2 = E.within(E.TIMEOUT, function() return getJson(E.webUrl(base, ver, s.kind, s.keyword, s.sort)) end)
+                            if data then
+                                s.web, s.source = { base, ver }, base:match("//([^/]+)")
+                                n = addItems(s, data.data)
+                                s.cursor = data.nextPageCursor
+                                s.finished = type(s.cursor) ~= "string" or s.cursor == ""
+                            else
+                                why[#why + 1] = base:match("//catalog%.([^/]+)") .. " " .. ver .. ": " .. tostring(e2):sub(1, 40)
+                            end
+                        end
+                    end
+                end
+            end
+            if not s.source then err = table.concat(why, "; "); s.failed = true end
+        end
+        s.busy = false
+        return n, err
+    end
     function E.search(keyword)
-        keyword = tostring(keyword or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        say("Searching emotes" .. (keyword ~= "" and (" for \"" .. keyword .. "\"") or "") .. "...")
-        local data, err = getJson(E.SEARCH_URL .. HttpService:UrlEncode(keyword))
-        if not data then say("Search failed (" .. tostring(err) .. "). Pasting an emote id still works", true); return end
-        E.results = E.parseSearch(data)
+        E.gen = (E.gen or 0) + 1
+        local gen = E.gen
+        local s = E.newSearch("emote", keyword, E.sort)
+        E.current = s
+        E.results = s.items
         E.tab = "results"
-        say(#E.results == 0 and "No emotes found" or (#E.results .. " emotes. Click one to play it, the star keeps it"))
+        say("Loading emotes" .. (s.keyword ~= "" and (" for \"" .. s.keyword .. "\"") or "") .. "...")
+        if E.render then E.render() end
+        local n, err = E.nextPage(s)
+        if gen ~= E.gen then return end
+        if err then say("Could not load emotes (" .. err .. "). Pasting an emote id still works; press Retry", true)
+        else say(#s.items == 0 and "No emotes found" or (#s.items .. " emotes from " .. tostring(s.source) .. ". Click to play, star to keep, + to put in the emote wheel")) end
+        if E.render then E.render() end
+        return n, err
+    end
+    function E.more()
+        local s = E.current
+        if not s or s.finished or s.busy or s.failed then return end
+        local gen = E.gen
+        if E.render then E.render() end
+        local _, err = E.nextPage(s)
+        if gen ~= E.gen then return end
+        if err then say("Could not load more (" .. err .. ")", true) else say(#s.items .. " emotes" .. (s.finished and " (that is all)" or "")) end
         if E.render then E.render() end
     end
 
@@ -15132,93 +15376,175 @@ end)()
         end
     end))
 
+    ------------------------------------------------------------ the card grid (shared with Anim bundles)
+    -- E.cardGrid(parent, pos, size) -> g: g.clear(), g.card(i, item, opts), g.note(text), g.loader(text, onClick)
+    -- opts: image, onClick, star (bool or nil), onStar, badge (text), onBadge, keyButton (fav item), selected
+    function E.cardGrid(parent, pos, size)
+        local g = {}
+        local grid = make("ScrollingFrame", { Position = pos, Size = size, BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.3,
+            BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, parent)
+        corner(grid, 8)
+        g.frame = grid
+        make("UIGridLayout", { CellSize = UDim2.fromOffset(100, 150), CellPadding = UDim2.fromOffset(8, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, grid)
+        function g.clear() for _, ch in ipairs(grid:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end end
+        function g.card(i, item, o)
+            local c = make("Frame", { BackgroundColor3 = o.selected and PAL.ACCENT or PAL.ELEVATED, BackgroundTransparency = o.selected and 0.55 or 0.3,
+                BorderSizePixel = 0, LayoutOrder = i }, grid)
+            corner(c, 8)
+            local pic = make("ImageButton", { Size = UDim2.fromOffset(84, 84), Position = UDim2.fromOffset(8, 6), BackgroundColor3 = PAL.CARD,
+                BackgroundTransparency = o.image and 1 or 0.2, Image = o.image or "", AutoButtonColor = true }, c)
+            corner(pic, 8)
+            if not o.image then
+                label(pic, { Size = UDim2.fromScale(1, 1), Text = (item.name or "?"):gsub("[^%w ]", ""):gsub("(%w)%w*%s*", "%1"):sub(1, 3):upper(),
+                    TextSize = 26, TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = PAL.DIM })
+            end
+            pic.MouseButton1Click:Connect(o.onClick)
+            label(c, { Position = UDim2.fromOffset(4, 92), Size = UDim2.new(1, -8, 0, 26), Text = item.name or "", TextSize = 10, TextWrapped = true,
+                TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top, RichText = false })
+            if item.creator and item.creator ~= "" and not o.keyButton then
+                label(c, { Position = UDim2.fromOffset(4, 118), Size = UDim2.new(1, -8, 0, 12), Text = "by " .. item.creator, TextSize = 9,
+                    TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Center, RichText = false, TextTruncate = Enum.TextTruncate.AtEnd })
+            end
+            if o.star ~= nil then
+                local star = make("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -24, 0, 2), BackgroundTransparency = 1,
+                    Text = o.star and "★" or "☆", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
+                star.MouseButton1Click:Connect(o.onStar)
+            end
+            if o.badge then
+                local bb = make("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = PAL.PANEL,
+                    BackgroundTransparency = 0.2, Text = o.badge, TextColor3 = PAL.TEXT, TextSize = 13, Font = Enum.Font.GothamBold }, c)
+                corner(bb, 11)
+                bb.MouseButton1Click:Connect(o.onBadge or function() end)
+            end
+            if o.keyButton then
+                local item_ = o.keyButton
+                local kb = uiButton(c, "", UDim2.new(1, -8, 0, 20), UDim2.fromOffset(4, 124), function() end)
+                kb.TextSize = 10
+                UIAPI.keyCapture(kb, function() return item_.key end, function(name)
+                    for _, other in ipairs(E.favs) do if other ~= item_ and other.key == name and name ~= "" then other.key = "" end end
+                    item_.key = name
+                    E.save()
+                    task.defer(E.render)
+                end, function(k) return k == "" and "Set key" or ("Key: " .. k) end, true)
+            end
+            return c
+        end
+        function g.note(text)
+            label(grid, { Size = UDim2.fromOffset(300, 40), TextWrapped = true, TextColor3 = PAL.DIM, TextSize = 12, Text = text, LayoutOrder = 100000 })
+        end
+        function g.loader(text, onClick)
+            local b = uiButton(grid, text, UDim2.fromOffset(100, 150), UDim2.new(), onClick or function() end)
+            b.LayoutOrder = 100001
+            b.TextWrapped = true
+            b.TextSize = 12
+            return b
+        end
+        -- endless scrolling: fn is called when the list is scrolled near its end
+        function g.onBottom(fn)
+            grid:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+                local room = grid.AbsoluteCanvasSize.Y - grid.AbsoluteWindowSize.Y
+                if room > 0 and grid.CanvasPosition.Y >= room - 60 then fn() end
+            end)
+        end
+        return g
+    end
+
     ------------------------------------------------------------ window
     function UIAPI.buildEmotesPanel(screenGui)
-        local W, HGT = 470, 520
+        local W, HGT = 500, 580
         local f = uiWindow(screenGui, "emotes", "Emotes", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         local IW = W - 32
         local box = uiBox(f, UDim2.fromOffset(16, 46), UDim2.fromOffset(IW - 156, 30), "Search emotes, or paste an emote id / link", "")
-        uiButton(f, "Play id", UDim2.fromOffset(72, 30), UDim2.fromOffset(16 + IW - 148, 46), function()
-            local id = E.parseId(box.Text)
-            if not id then say("That is not an emote id or catalog link", true); return end
-            E.lastId = id
-            task.spawn(E.play, id, nil)
-        end)
-        uiButton(f, "Search", UDim2.fromOffset(72, 30), UDim2.fromOffset(16 + IW - 72, 46), function()
+        local function go()
             if E.parseId(box.Text) then
                 E.lastId = E.parseId(box.Text)
                 task.spawn(E.play, box.Text, nil)
             else
                 task.spawn(E.search, box.Text)
             end
+        end
+        uiButton(f, "Play id", UDim2.fromOffset(72, 30), UDim2.fromOffset(16 + IW - 148, 46), function()
+            local id = E.parseId(box.Text)
+            if not id then say("That is not an emote id or catalog link", true); return end
+            E.lastId = id
+            task.spawn(E.play, id, nil)
         end)
-        box.FocusLost:Connect(function(enter) if enter and box.Text ~= "" then
-            if E.parseId(box.Text) then task.spawn(E.play, box.Text, nil) else task.spawn(E.search, box.Text) end
-        end end)
-        uiSlider(f, "Speed", UDim2.fromOffset(16, 84), IW, { min = 0.1, max = 3, step = 0.05, value = E.speed,
-            format = function(v) return string.format("%.2fx", v) end, onChange = E.setSpeed })
+        uiButton(f, "Search", UDim2.fromOffset(72, 30), UDim2.fromOffset(16 + IW - 72, 46), go)
+        box.FocusLost:Connect(function(enter) if enter then go() end end)
+        local sortNames = {}
+        for i, s in ipairs(E.SORTS) do sortNames[i] = s[1] end
         local half = (IW - 12) / 2
-        uiSwitch(f, "Loop", UDim2.fromOffset(16, 130), half, E.loop, function(v)
+        uiDropdown(f, "Sort: ", UDim2.fromOffset(half, 28), UDim2.fromOffset(16, 84), sortNames, E.sort, function(i)
+            E.sort = i
+            task.spawn(E.search, E.current and E.current.keyword or box.Text)
+        end)
+        uiSlider(f, "Speed", UDim2.fromOffset(16 + half + 12, 78), half, { min = 0.1, max = 3, step = 0.05, value = E.speed,
+            format = function(v) return string.format("%.2fx", v) end, onChange = E.setSpeed })
+        uiSwitch(f, "Loop", UDim2.fromOffset(16, 122), half, E.loop, function(v)
             E.loop = v
             if E.track then pcall(function() E.track.Looped = v end) end
         end)
-        uiSwitch(f, "Stop when I move", UDim2.fromOffset(16 + half + 12, 130), half, E.stopOnMove, function(v) E.stopOnMove = v end)
+        uiSwitch(f, "Stop when I move", UDim2.fromOffset(16 + half + 12, 122), half, E.stopOnMove, function(v) E.stopOnMove = v end)
 
         local tabs = {}
-        local tw = (IW - 8) / 2
-        tabs.results = uiButton(f, "Results", UDim2.fromOffset(tw, 26), UDim2.fromOffset(16, 164), function() E.tab = "results"; E.render() end)
-        tabs.favs = uiButton(f, "Favourites", UDim2.fromOffset(tw, 26), UDim2.fromOffset(16 + tw + 8, 164), function() E.tab = "favs"; E.render() end)
+        local TABS = { { "results", "Catalog" }, { "favs", "Favourites" }, { "recent", "Recent" }, { "wheel", "Emote wheel" } }
+        local tw = (IW - 8 * (#TABS - 1)) / #TABS
+        for i, t in ipairs(TABS) do
+            tabs[t[1]] = uiButton(f, t[2], UDim2.fromOffset(tw, 26), UDim2.fromOffset(16 + (i - 1) * (tw + 8), 158), function()
+                E.tab = t[1]
+                E.render()
+                if t[1] == "results" and not E.current then task.spawn(E.search, "") end
+            end)
+        end
 
-        local grid = make("ScrollingFrame", { Position = UDim2.fromOffset(16, 196), Size = UDim2.new(1, -32, 1, -276),
-            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 4,
-            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
-        corner(grid, 8)
-        make("UIGridLayout", { CellSize = UDim2.fromOffset(96, 136), CellPadding = UDim2.fromOffset(8, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder }, grid)
-        make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, grid)
+        local g = E.cardGrid(f, UDim2.fromOffset(16, 190), UDim2.new(1, -32, 1, -270))
+        g.onBottom(function() if E.tab == "results" then task.spawn(E.more) end end)
 
         E.statusLabel = label(f, { Position = UDim2.new(0, 16, 1, -74), Size = UDim2.fromOffset(IW, 30), TextSize = 11, TextWrapped = true,
             TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = PAL.DIM, RichText = false,
             Text = E.status or "Search the marketplace's emotes or paste an id. Favourites can have a hotkey." })
-        uiButton(f, "Stop emote", UDim2.fromOffset(IW, 32), UDim2.new(0, 16, 1, -42), function() E.stop() end)
+        local bw = (IW - 8) / 2
+        uiButton(f, "Stop emote", UDim2.fromOffset(bw, 32), UDim2.new(0, 16, 1, -42), function() E.stop() end)
+        uiButton(f, "Retry / refresh", UDim2.fromOffset(bw, 32), UDim2.new(0, 16 + bw + 8, 1, -42), function()
+            task.spawn(E.search, E.current and E.current.keyword or box.Text)
+        end)
 
-        local function cell(i, item, fav)
-            local c = make("Frame", { BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3, BorderSizePixel = 0, LayoutOrder = i }, grid)
-            corner(c, 8)
-            local img = make("ImageButton", { Size = UDim2.fromOffset(80, 80), Position = UDim2.fromOffset(8, 6), BackgroundTransparency = 1,
-                Image = "rbxthumb://type=Asset&id=" .. item.id .. "&w=150&h=150", AutoButtonColor = true }, c)
-            img.MouseButton1Click:Connect(function() E.lastId = item.id; task.spawn(E.play, item.id, item.name) end)
-            label(c, { Position = UDim2.fromOffset(4, 88), Size = UDim2.new(1, -8, 0, 22), Text = item.name, TextSize = 10, TextWrapped = true,
-                TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top, RichText = false })
-            local star = make("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -24, 0, 2), BackgroundTransparency = 1,
-                Text = E.isFav(item.id) and "★" or "☆", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
-            star.MouseButton1Click:Connect(function() E.toggleFav(item.id, item.name) end)
-            if fav then
-                local kb = uiButton(c, "", UDim2.new(1, -8, 0, 20), UDim2.fromOffset(4, 112), function() end)
-                kb.TextSize = 10
-                UIAPI.keyCapture(kb, function() return item.key end, function(name)
-                    for _, other in ipairs(E.favs) do if other ~= item and other.key == name and name ~= "" then other.key = "" end end
-                    item.key = name
-                    E.save()
-                    task.defer(E.render)
-                end, function(k) return k == "" and "Set key" or ("Key: " .. k) end, true)
-            end
-        end
         function E.render()
-            for _, ch in ipairs(grid:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
+            g.clear()
             for k, b in pairs(tabs) do b.BackgroundTransparency = k == E.tab and 0 or 0.5 end
-            local fav = E.tab == "favs"
-            local list = fav and E.favs or E.results
-            for i, item in ipairs(list) do cell(i, item, fav) end
-            if #list == 0 then
-                label(grid, { Size = UDim2.fromOffset(300, 40), TextWrapped = true, TextColor3 = PAL.DIM, TextSize = 12,
-                    Text = fav and "No favourites yet: press the star on an emote." or "Search to see emotes here." })
+            local list
+            if E.tab == "favs" then list = E.favs
+            elseif E.tab == "recent" then list = E.recent
+            elseif E.tab == "wheel" then list = E.wheel
+            else list = E.current and E.current.items or {} end
+            for i, item in ipairs(list) do
+                local slot = E.inWheel(item.id)
+                g.card(i, item, {
+                    image = "rbxthumb://type=Asset&id=" .. item.id .. "&w=150&h=150",
+                    onClick = function() E.lastId = item.id; task.spawn(E.play, item.id, item.name) end,
+                    star = E.isFav(item.id) ~= nil, onStar = function() E.toggleFav(item.id, item.name) end,
+                    badge = slot and tostring(slot) or "+", onBadge = function() E.toggleWheel(item.id, item.name) end,
+                    keyButton = E.tab == "favs" and item or nil,
+                    selected = E.track ~= nil and E.lastId == item.id,
+                })
+            end
+            if E.tab == "results" then
+                local s = E.current
+                if s and s.busy then g.loader("Loading...")
+                elseif s and s.failed then g.loader("Retry", function() task.spawn(E.search, s.keyword) end)
+                elseif s and not s.finished and #list > 0 then g.loader("Load more", function() task.spawn(E.more) end) end
+                if #list == 0 and not (s and (s.busy or s.failed)) then g.note(s and "No emotes found." or "Search to see emotes here.") end
+            elseif #list == 0 then
+                g.note(E.tab == "favs" and "No favourites yet: press the star on an emote."
+                    or E.tab == "recent" and "Emotes you play show up here."
+                    or "Press + on an emote to put it in Roblox's emote menu (up to " .. E.WHEEL_SLOTS .. ").")
             end
         end
         E.render()
         f:GetPropertyChangedSignal("Visible"):Connect(function()
-            if f.Visible and E.tab == "results" and #E.results == 0 and not E.searched then
-                E.searched = true
+            if f.Visible and E.tab == "results" and (not E.current or (E.current.failed and not E.current.busy)) then
                 task.spawn(E.search, "")
             end
         end)
@@ -15229,11 +15555,12 @@ end)()
         if p then p.Visible = not p.Visible; UIAPI.sync() end
     end
     table.insert(cmds, "emotes")
-    cmdDocs.emotes = "emotes - Emotes window: search marketplace emotes or paste an id, play, favourites with hotkeys (also: emote, ugcemotes)"
+    cmdDocs.emotes = "emotes - Emotes window: browse / search marketplace emotes, play, favourites with hotkeys, recent, Roblox emote wheel (also: emote, ugcemotes)"
     ALIASES.emote = "emotes"
     ALIASES.ugcemotes = "emotes"
 
     E.load()
+    task.defer(function() if #E.wheel > 0 then pcall(E.applyWheel) end end)
     table.insert(cleanups, function() E.stop(true) end)
 end)()
 
@@ -15241,7 +15568,7 @@ end)()
 -- booster, rewind ("reverse": hold a key to go back in time), animation bundles, the shift lock
 -- button for phones, and freecam speed / fcgoto / up-down buttons on touch. Written for Puppy
 -- Admin after Novoline's versions (its shader values, its bundle list of Roblox animation packs).
-(function()
+;(function()
     local F = {}
     UIAPI.Fx = F
     local Lighting = game:GetService("Lighting")
@@ -15712,7 +16039,8 @@ end)()
                         local id = nil
                         if bundle == "custom" then id = tonumber(Cfg.animCustom[state])
                         elseif type(bundle) == "table" then id = bundle[state] end
-                        if id then an.AnimationId = "rbxassetid://" .. tostring(id)
+                        if type(id) == "string" and id:find("://", 1, true) then an.AnimationId = id
+                        elseif id then an.AnimationId = "rbxassetid://" .. tostring(id)
                         elseif saved[state] and saved[state][an.Name] then an.AnimationId = saved[state][an.Name] end
                     end
                 end
@@ -15723,13 +16051,63 @@ end)()
         task.delay(0.05, function() if animate.Parent then animate.Disabled = false end end)
         return true
     end
+    -- which bundle Cfg.animBundle means: "custom", a catalog bundle saved in Cfg.animBundleIds, or a pack
+    function F.currentBundle()
+        local n = Cfg.animBundle
+        if n == "" then return nil end
+        if n == "custom" then return "custom" end
+        local c = Cfg.animBundleIds
+        if type(c) == "table" and c[1] == n then return c end
+        return F.findBundle(n)
+    end
     function F.wearNamed(name)
         if name == "" or name == nil then Cfg.animBundle = ""; cfgSave(); return F.wearBundle(nil) end
         local b = (name == "custom") and "custom" or F.findBundle(name)
+        if not b and type(Cfg.animBundleIds) == "table" and tostring(Cfg.animBundleIds[1]):lower() == tostring(name):lower() then b = Cfg.animBundleIds end
         if not b then return false, "No bundle called " .. tostring(name) end
         Cfg.animBundle = (b == "custom") and "custom" or b[1]
         cfgSave()
         return F.wearBundle(b)
+    end
+    -- "Robot Idle" -> "idle"; nil for anything that is not one of the seven states
+    function F.stateOf(name)
+        local l = tostring(name or ""):lower()
+        for _, st in ipairs(F.STATES) do
+            if l:match("%f[%a]" .. st .. "%f[%A]") then return st end
+        end
+        if l:match("%f[%a]falling%f[%A]") then return "fall" end
+        if l:match("%f[%a]jumping%f[%A]") then return "jump" end
+        return nil
+    end
+    -- the parts of a catalog bundle ({ id, name, type }) -> { name, idle = "rbxassetid://..", ... };
+    -- resolve(assetId) gives the animation inside each catalog asset (yields)
+    function F.bundleFromParts(name, parts, resolve)
+        local out, n = { name }, 0
+        for _, p in ipairs(parts or {}) do
+            local st = (p.type == "" or p.type == "Asset") and F.stateOf(p.name)
+            if st and not out[st] then
+                local anim = resolve(p.id)
+                if anim and anim ~= "" then out[st] = anim; n = n + 1 end
+            end
+        end
+        return n > 0 and out or nil, n
+    end
+    -- a catalog bundle item (from the search) -> wear it; yields
+    function F.wearCatalog(item)
+        local parts = item.parts or {}
+        if #parts == 0 then
+            local ok, d = pcall(function() return game:GetService("AssetService"):GetBundleDetailsAsync(tonumber(item.id)) end)
+            if ok and type(d) == "table" then
+                for _, it in ipairs(d.Items or {}) do parts[#parts + 1] = { id = tostring(it.Id), name = tostring(it.Name or ""), type = tostring(it.Type or "") } end
+            end
+        end
+        local b, n = F.bundleFromParts(item.name, parts, function(id) return resolveAnimationId("rbxassetid://" .. id) end)
+        if not b then return false, "Could not read the animations of " .. tostring(item.name) end
+        Cfg.animBundleIds = b
+        Cfg.animBundle = b[1]
+        cfgSave()
+        local ok, err = F.wearBundle(b)
+        return ok, ok and n or err
     end
     -- the bundle stays on after a respawn
     table.insert(conns, plr.CharacterAdded:Connect(function(char)
@@ -15738,47 +16116,141 @@ end)()
             local animate = char:WaitForChild("Animate", 10)
             if not animate then return end
             task.wait(0.3)
-            local b = Cfg.animBundle == "custom" and "custom" or F.findBundle(Cfg.animBundle)
+            local b = F.currentBundle()
             if b then pcall(F.wearBundle, b, char) end
         end)
     end))
+    -- laid out like the Emotes window: Packs (Roblox's animation packs), Catalog (search every
+    -- animation bundle, with pictures), Custom (your own ids)
     function UIAPI.buildAnimBundlePanel(screenGui)
-        local W, HGT = 360, 560
+        local E = UIAPI.Emotes
+        local W, HGT = 500, 580
         local f = uiWindow(screenGui, "animbundle", "Animation bundles", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
-        local body, add = scrollBody(f, 42)
-        local IW = W - 40
-        local now = label(body, { Position = UDim2.fromOffset(12, add(24)), Size = UDim2.fromOffset(IW, 20), TextColor3 = PAL.DIM, Text = "" })
+        local IW = W - 32
+        local st = { tab = "packs", search = nil, gen = 0 }
+        local now = label(f, { Position = UDim2.fromOffset(16, 44), Size = UDim2.fromOffset(IW - 170, 30), TextColor3 = PAL.DIM, Text = "",
+            TextTruncate = Enum.TextTruncate.AtEnd })
+        local status = label(f, { Position = UDim2.new(0, 16, 1, -74), Size = UDim2.fromOffset(IW, 30), TextSize = 11, TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = PAL.DIM, RichText = false,
+            Text = "Changes the animations your character idles, walks, runs and jumps with. It stays on after you respawn." })
+        local function say(t, bad) status.Text = t; status.TextColor3 = bad and PAL.DANGER or PAL.DIM end
         local function show() now.Text = "Wearing: " .. (Cfg.animBundle == "" and "your own animations" or Cfg.animBundle) end
+        local render
         local function wear(name)
             local ok, err = F.wearNamed(name)
-            if not ok then note("Animation bundles", tostring(err), RED) end
-            show()
+            if not ok then say(tostring(err), true) else say("Wearing " .. (Cfg.animBundle == "" and "your own animations" or Cfg.animBundle)) end
+            show(); render()
         end
-        uiButton(body, "My own animations", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), function() wear("") end)
-        sectionTitle(body, add, "Bundles")
-        local colW = (IW - 8) / 2
-        for i, b in ipairs(F.BUNDLES) do
-            local col = (i - 1) % 2
-            local y = col == 0 and add(34) or nil
-            y = y or (add(0) - 34)
-            uiButton(body, b[1], UDim2.fromOffset(colW, 28), UDim2.fromOffset(12 + col * (colW + 8), y), function() wear(b[1]) end).TextSize = 12
+        uiButton(f, "My own animations", UDim2.fromOffset(160, 30), UDim2.fromOffset(16 + IW - 160, 44), function() wear("") end)
+        local box = uiBox(f, UDim2.fromOffset(16, 82), UDim2.fromOffset(IW - 80, 30), "Search packs and the catalog's animation bundles", "")
+        local sortNames = {}
+        for i, s in ipairs(E.SORTS) do sortNames[i] = s[1] end
+        local sortIdx = 1
+
+        local function search(keyword)
+            st.gen = st.gen + 1
+            local gen = st.gen
+            st.search = E.newSearch("bundle", keyword, sortIdx)
+            st.tab = "catalog"
+            say("Loading animation bundles...")
+            render()
+            local _, err = E.nextPage(st.search)
+            if gen ~= st.gen then return end
+            if err then say("Could not load the catalog (" .. err .. "). The packs still work", true)
+            else say(#st.search.items .. " bundles from " .. tostring(st.search.source) .. ". Click one to wear it") end
+            render()
         end
-        sectionTitle(body, add, "Custom (animation ids)")
+        local function more()
+            local s = st.search
+            if not s or s.finished or s.busy or s.failed then return end
+            local gen = st.gen
+            render()
+            local _, err = E.nextPage(s)
+            if gen ~= st.gen then return end
+            if err then say("Could not load more (" .. err .. ")", true) end
+            render()
+        end
+        local function go()
+            st.filter = box.Text:lower():match("^%s*(.-)%s*$")
+            if st.tab == "packs" then render() else task.spawn(search, box.Text) end
+        end
+        uiButton(f, "Search", UDim2.fromOffset(72, 30), UDim2.fromOffset(16 + IW - 72, 82), go)
+        box.FocusLost:Connect(function(enter) if enter then go() end end)
+
+        local tabs = {}
+        local TABS = { { "packs", "Packs" }, { "catalog", "Catalog" }, { "custom", "Custom ids" } }
+        local tw = (IW - 16 - 150) / #TABS
+        for i, t in ipairs(TABS) do
+            tabs[t[1]] = uiButton(f, t[2], UDim2.fromOffset(tw, 28), UDim2.fromOffset(16 + (i - 1) * (tw + 8), 120), function()
+                st.tab = t[1]
+                render()
+                if t[1] == "catalog" and not st.search then task.spawn(search, box.Text) end
+            end)
+        end
+        uiDropdown(f, "Sort: ", UDim2.fromOffset(150, 28), UDim2.fromOffset(16 + IW - 150, 120), sortNames, 1, function(i)
+            sortIdx = i
+            task.spawn(search, st.search and st.search.keyword or box.Text)
+        end)
+
+        local g = E.cardGrid(f, UDim2.fromOffset(16, 156), UDim2.new(1, -32, 1, -236))
+        g.onBottom(function() if st.tab == "catalog" then task.spawn(more) end end)
+        -- the custom id page sits over the grid
+        local custom = make("Frame", { Position = UDim2.fromOffset(16, 156), Size = UDim2.new(1, -32, 1, -236), BackgroundTransparency = 1, Visible = false }, f)
         local boxes = {}
-        for _, state in ipairs(F.STATES) do
-            local y = add(32)
-            label(body, { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(70, 28), Text = state:sub(1, 1):upper() .. state:sub(2) })
-            boxes[state] = uiBox(body, UDim2.fromOffset(86, y), UDim2.fromOffset(IW - 74, 28), "animation id", tostring(Cfg.animCustom[state] or ""))
+        for i, state in ipairs(F.STATES) do
+            local y = (i - 1) * 34
+            label(custom, { Position = UDim2.fromOffset(4, y), Size = UDim2.fromOffset(70, 28), Text = state:sub(1, 1):upper() .. state:sub(2) })
+            boxes[state] = uiBox(custom, UDim2.fromOffset(80, y), UDim2.fromOffset(IW - 84, 28), "animation id (empty = your own)", tostring(Cfg.animCustom[state] or ""))
         end
-        uiButton(body, "Save and wear custom", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
-            for state, box in pairs(boxes) do
-                local id = tostring(box.Text):match("(%d+)")
+        uiButton(custom, "Save and wear custom", UDim2.fromOffset(IW, 30), UDim2.fromOffset(0, #F.STATES * 34 + 4), function()
+            for state, b in pairs(boxes) do
+                local id = tostring(b.Text):match("(%d+)")
                 Cfg.animCustom[state] = id and tonumber(id) or nil
             end
             wear("custom")
         end)
-        label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
-            Text = "Changes the animations your character walks, runs and jumps with. It stays on after you respawn." })
+        uiButton(f, "Retry / refresh", UDim2.fromOffset(IW, 32), UDim2.new(0, 16, 1, -42), function()
+            if st.tab == "catalog" or st.search then task.spawn(search, st.search and st.search.keyword or box.Text) else render() end
+        end)
+
+        render = function()
+            for k, b in pairs(tabs) do b.BackgroundTransparency = k == st.tab and 0 or 0.5 end
+            custom.Visible = st.tab == "custom"
+            g.frame.Visible = st.tab ~= "custom"
+            g.clear()
+            if st.tab == "packs" then
+                local i = 0
+                for _, b in ipairs(F.BUNDLES) do
+                    if not st.filter or st.filter == "" or b[1]:lower():find(st.filter, 1, true) then
+                        i = i + 1
+                        g.card(i, { name = b[1], creator = "Roblox pack" }, { onClick = function() wear(b[1]) end, selected = Cfg.animBundle == b[1] })
+                    end
+                end
+                if i == 0 then g.note("No pack has that name: try the Catalog tab.") end
+            elseif st.tab == "catalog" then
+                local s = st.search
+                local list = s and s.items or {}
+                for i, item in ipairs(list) do
+                    g.card(i, item, {
+                        image = "rbxthumb://type=BundleThumbnail&id=" .. item.id .. "&w=150&h=150",
+                        selected = Cfg.animBundle == item.name,
+                        onClick = function()
+                            say("Reading " .. item.name .. "...")
+                            task.spawn(function()
+                                local ok, n = F.wearCatalog(item)
+                                if ok then say("Wearing " .. item.name .. " (" .. tostring(n) .. " of 7 animations)") else say(tostring(n), true) end
+                                show(); render()
+                            end)
+                        end,
+                    })
+                end
+                if s and s.busy then g.loader("Loading...")
+                elseif s and s.failed then g.loader("Retry", function() task.spawn(search, s.keyword) end)
+                elseif s and not s.finished and #list > 0 then g.loader("Load more", function() task.spawn(more) end) end
+                if #list == 0 and not (s and (s.busy or s.failed)) then g.note(s and "No bundles found." or "Search to see animation bundles.") end
+            end
+        end
+        show(); render()
         f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then show() end end)
     end
     function H.animbundle(a)

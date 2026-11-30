@@ -10,6 +10,19 @@ local block = src:sub(a, b - 1)
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
 
+-- Luau refuses a line that starts with "(" right after a statement (ambiguous call): every
+-- top-level "(function()" block must start with ";"
+do
+    local prev, bad = "", {}
+    local n = 0
+    for line in (src .. "\n"):gmatch("(.-)\n") do
+        n = n + 1
+        if line:sub(1, 1) == "(" and prev:match("%)%s*$") then bad[#bad + 1] = n end
+        if line:match("%S") and not line:match("^%s*%-%-") then prev = line end
+    end
+    check(#bad == 0, "no ambiguous \"(\" at the start of a line (Luau parse error)" .. (#bad > 0 and (": line " .. table.concat(bad, ", ")) or ""))
+end
+
 local function signal()
     local s = { fns = {} }
     function s:Connect(fn) local c = { fn = fn }; table.insert(s.fns, c); function c:Disconnect() c.dead = true end; return c end
@@ -163,6 +176,24 @@ check(animScript:FindFirstChild("idle").children[1].AnimationId == "rbxassetid:/
     and animScript:FindFirstChild("walk").children[1].AnimationId == "rbxassetid://own-walk", "custom: your ids, the rest your own")
 H.animbundle({ "reset" })
 check(animScript:FindFirstChild("run").children[1].AnimationId == "rbxassetid://own-run" and Cfg.animBundle == "", "reset: your own animations back")
+
+-- catalog bundles
+check(F.stateOf("Robot Idle") == "idle" and F.stateOf("Ninja Walk") == "walk" and F.stateOf("Levitation Climb") == "climb"
+    and F.stateOf("Toy Falling") == "fall" and F.stateOf("Runner Shirt") == nil and F.stateOf("Swimsuit") == nil, "bundle part names -> states")
+local resolvedIds = {}
+local cb, n = F.bundleFromParts("Robo", { { id = "11", name = "Robo Idle", type = "Asset" }, { id = "12", name = "Robo Run", type = "Asset" },
+    { id = "13", name = "Robo Body", type = "UserOutfit" }, { id = "14", name = "Robo Walk", type = "" } },
+    function(id) resolvedIds[#resolvedIds + 1] = id; return "rbxassetid://9" .. id end)
+check(cb and n == 3 and cb[1] == "Robo" and cb.idle == "rbxassetid://911" and cb.walk == "rbxassetid://914" and cb.jump == nil, "a catalog bundle's animations")
+check(#resolvedIds == 3, "the outfit part is skipped")
+F.wearBundle(cb)
+check(animScript:FindFirstChild("run").children[1].AnimationId == "rbxassetid://912"
+    and animScript:FindFirstChild("jump").children[1].AnimationId == "rbxassetid://own-jump", "catalog ids worn as they are, the rest your own")
+Cfg.animBundleIds = cb; Cfg.animBundle = "Robo"
+check(F.currentBundle() == cb, "a catalog bundle comes back after a respawn")
+Cfg.animBundle = "Ninja"
+check(F.currentBundle()[1] == "Ninja", "a pack too")
+Cfg.animBundle = ""
 
 -- shift lock button
 UIAPI.touch = false
