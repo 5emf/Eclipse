@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.25-86" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-87" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -7595,7 +7595,7 @@ end
 ------------------------------------------------------------------------
 
 local function buildReanimPanel(screenGui)
-    local W, HGT = 380, 580
+    local W, HGT = 440, 600
     local f = uiWindow(screenGui, "reanim", "Reanimation", UDim2.fromOffset(W, HGT), UDim2.new(0.5, 30, 0.5, -HGT / 2))
     local IW = W - 40
     local function RS() return _G._pup_reanimState end
@@ -7618,7 +7618,7 @@ local function buildReanimPanel(screenGui)
     end)
 
     -- tabs ------------------------------------------------------------------
-    local TABS = { "Main", "Library", "States", "Tricks", "Copy" }
+    local TABS = { "Main", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
     local tabW = math.floor((W - 32 - 4 * (#TABS - 1)) / #TABS)
     local function showTab(name)
@@ -7657,6 +7657,38 @@ local function buildReanimPanel(screenGui)
         })
         table.insert(syncers, function() local rs = RS(); if rs and not speed.isDragging() then speed.set(tonumber(rs.reanimSpeed) or 1) end end)
         switch(body, add, "Smooth transitions", function() return RS().blendOn end, function(on) call("setBlend", on, nil) end)
+        do -- how one animation turns into the next (the engine's BLEND_STYLES)
+            local STYLES = { { "smooth", "Smooth: both moves crossfade" }, { "snappy", "Snappy: quick catch into the next" },
+                { "floaty", "Floaty: limbs drift into place" } }
+            local names = {}
+            for i, st in ipairs(STYLES) do names[i] = st[2] end
+            local dd = uiDropdown(body, "", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(34)), names, 1, function(i)
+                call("setBlend", nil, STYLES[i][1])
+            end)
+            table.insert(syncers, function()
+                local rs = RS()
+                for i, st in ipairs(STYLES) do if rs and rs.blendStyle == st[1] and dd.get() ~= i then dd.set(i) end end
+            end)
+        end
+        sectionTitle(body, add, "Timeline")
+        do -- where the playing animation is; drag to jump
+            local len = 0
+            local seek = uiSlider(body, "Position", UDim2.fromOffset(12, add(48)), IW, {
+                min = 0, max = 1, step = 0.001, value = 0,
+                format = function(v) return len > 0 and string.format("%.1f / %.1fs", v * len, len) or "-" end,
+                onChange = function(v) if len > 0 then call("animSeek", v * len) end end,
+            })
+            table.insert(syncers, function()
+                local rs = RS()
+                if not rs or type(rs.animTime) ~= "function" or seek.isDragging() then return end
+                local ok, pos, total = pcall(rs.animTime)
+                if ok and pos and total and total > 0 then len = total; seek.set(math.clamp(pos / total, 0, 1))
+                else len = 0; seek.set(0) end
+            end)
+            switch(body, add, "Hold the last frame", function() return RS().reanimHold end, function(on) call("animHold", on) end)
+            label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM,
+                Text = "Works on animations you play yourself (not states or live mode)." })
+        end
         sectionTitle(body, add, "Body")
         switch(body, add, "Noclip while reanimated", function() return RS().noclipOn end, function(on) call("setNoclip", on) end)
         switch(body, add, "Live mode (move limbs with the mouse)", function() return RS().liveActive end, function(on)
@@ -8051,20 +8083,131 @@ local function buildReanimPanel(screenGui)
             TextColor3 = PAL.DIM, Text = "Pick them in Library: right-click an animation (or ...) > Use for idle / walk / jump. Anything you play yourself takes over until you stop it." })
     end
 
-    -- Tricks ------------------------------------------------------------------
+    -- Tricks (everything the engine's trick cards had) ----------------------------
     do
         local body, add = scrollBody(pages.Tricks, 0)
-        local held = {}
-        local function trick(text, field, setter)
-            switch(body, add, text, function() local v = RS()[field]; if v == nil then return held[setter] end return v end,
-                function(on) held[setter] = on; call(setter, on) end)
+        local half = (IW - 8) / 2
+        local function on(field) return function() return RS()[field] == true end end
+        local function slider(text, o, field, setter, scale)
+            scale = scale or 1
+            o.onChange = function(v) if ready() then call(setter, v) end end
+            local s = uiSlider(body, text, UDim2.fromOffset(12, add(48)), IW, o)
+            table.insert(syncers, function()
+                local rs = RS()
+                if rs and not s.isDragging() and tonumber(rs[field]) then s.set(tonumber(rs[field]) * scale) end
+            end)
         end
-        sectionTitle(body, add, "Body tricks (reanimated)")
-        trick("Lean torso with the camera", "torsoOn", "setTorso")
-        trick("Free head (looks where you look)", "headFree", "setHeadFree")
-        trick("Flying limbs", "flyOn", "setFly")
-        trick("Long legs", "legsOn", "setLegs")
-        trick("Spider", "spiderOn", "setSpider")
+        local function chips(items, current, pick)   -- a row of choice buttons; the chosen one is lit
+            local y = add(34)
+            local w = (IW - 6 * (#items - 1)) / #items
+            local bs = {}
+            for i, it in ipairs(items) do
+                bs[i] = uiButton(body, it[2], UDim2.fromOffset(w, 28), UDim2.fromOffset(12 + (i - 1) * (w + 6), y), function() if ready() then pick(it[1]) end end)
+                bs[i].TextSize = 11
+            end
+            table.insert(syncers, function()
+                for i, it in ipairs(items) do
+                    local lit = current(it[1])
+                    bs[i].BackgroundColor3 = lit and PAL.ACCENT or PAL.CARD
+                end
+            end)
+        end
+        local function hint(text)
+            label(body, { Position = UDim2.fromOffset(12, add(34)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
+                TextColor3 = PAL.DIM, Text = text })
+        end
+
+        sectionTitle(body, add, "Head tracking")
+        switch(body, add, "Look around during animations", on("headTrack"), function(v) call("setHeadTrack", v) end)
+        chips({ { "camera", "Follows the camera" }, { "mouse", "Follows the mouse" } },
+            function(id) return (RS().headMode or "camera") == id end, function(id) call("setHeadMode", id) end)
+        switch(body, add, "Unlock head rotation (look anywhere)", on("headFree"), function(v) call("setHeadFree", v) end)
+
+        sectionTitle(body, add, "Torso control")
+        switch(body, add, "Lean and turn with the camera", on("torsoOn"), function(v) call("setTorso", v) end)
+        chips({ { 0.5, "Subtle" }, { 1, "Normal" }, { 1.5, "Strong" } },
+            function(k) return math.abs((tonumber(RS().torsoStrength) or 1) - k) < 0.01 end, function(k) call("setTorsoStrength", k) end)
+        switch(body, add, "Unlock torso rotation (face anywhere)", on("torsoFree"), function(v) call("setTorsoFree", v) end)
+
+        sectionTitle(body, add, "Body part fly")
+        switch(body, add, "Fly only the parts you pick", on("flyOn"), function(v) call("setFly", v) end)
+        chips({ { "head", "Head" }, { "torso", "Torso" }, { "rightArm", "R arm" } },
+            function(id) local fp = RS().flyParts; return type(fp) == "table" and fp[id] == true end, function(id) call("toggleFlyPart", id) end)
+        chips({ { "leftArm", "L arm" }, { "rightLeg", "R leg" }, { "leftLeg", "L leg" } },
+            function(id) local fp = RS().flyParts; return type(fp) == "table" and fp[id] == true end, function(id) call("toggleFlyPart", id) end)
+        slider("Speed (studs per second)", { min = 10, max = 200, step = 5, value = 40, format = function(v) return tostring(math.floor(v)) end },
+            "flySpeed", "setFlySpeed")
+
+        sectionTitle(body, add, "Long legs")
+        switch(body, add, "Stand tall on stretched legs", on("legsOn"), function(v) call("setLegs", v) end)
+        slider("Length", { min = 1.5, max = 6, step = 0.1, value = 2.5, format = function(v) return string.format("%.1f", v) end },
+            "legsLength", "setLegsLength")
+        switch(body, add, "Wobbly legs (noodle walk)", on("legsWobble"), function(v) call("setLegsWobble", v) end)
+
+        sectionTitle(body, add, "Spider mode")
+        switch(body, add, "Crawl on arched legs", on("spiderOn"), function(v) call("setSpider", v) end)
+        slider("Height (how high your body hangs)", { min = 0.2, max = 2, step = 0.1, value = 0.4, format = function(v) return string.format("%.1f", v) end },
+            "spiderHeight", "setSpiderHeight")
+        slider("Reach (how far your legs crawl out)", { min = 1, max = 25, step = 0.5, value = 1, format = function(v) return string.format("%.1f", v) end },
+            "spiderSpan", "setSpiderSpan")
+
+        sectionTitle(body, add, "Stretchy arms")
+        switch(body, add, "Hold a click on a surface to grab it", on("stretchOn"), function(v) call("setStretch", v) end)
+        slider("Reach", { min = 20, max = 150, step = 1, value = 60, format = function(v) return tostring(math.floor(v)) end },
+            "stretchReach", "setStretchReach")
+        switch(body, add, "Free reach (aim with the mouse, scroll to stretch)", on("stretchFree"), function(v) call("setStretchFree", v) end)
+        hint("Left click = left arm, right click = right arm.")
+
+        sectionTitle(body, add, "Point")
+        switch(body, add, "Hold a click to point at things", on("pointOn"), function(v) call("setPoint", v) end)
+
+        sectionTitle(body, add, "Pole")
+        local y = add(38)
+        local poleBtn = uiButton(body, "Pole on", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() call("togglePole") end)
+        uiButton(body, "Pole here", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() call("poleHere") end)
+        table.insert(syncers, function()
+            local rs = RS()
+            poleBtn.Text = (rs and (rs.poleActive or rs.polePicking)) and "Poles off" or "Pole on"
+        end)
+        chips({ { "rightArm", "R arm" }, { "leftArm", "L arm" }, { "rightLeg", "R leg" }, { "leftLeg", "L leg" } },
+            function(id) local pl = RS().poleLimbs; return type(pl) == "table" and pl[id] == true end, function(id) call("setPoleLimbs", id) end)
+        slider("Height", { min = 4, max = 80, step = 1, value = 16, format = function(v) return tostring(math.floor(v)) end },
+            "poleHeight", "setPoleHeight")
+        uiButton(body, "Place the picked limbs with a click", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() call("movePole") end)
+
+        sectionTitle(body, add, "Limb attachment")
+        do -- hold on to another player with one limb
+            local who = uiBox(body, UDim2.fromOffset(12, add(34)), UDim2.fromOffset(IW, 28), "Player to hold on to (name or display name)")
+            local LIMBS = { { "rightArm", "R arm" }, { "leftArm", "L arm" }, { "rightLeg", "R leg" }, { "leftLeg", "L leg" } }
+            local yy = add(34)
+            local w = (IW - 18) / 4
+            for i, l in ipairs(LIMBS) do
+                uiButton(body, l[2], UDim2.fromOffset(w, 28), UDim2.fromOffset(12 + (i - 1) * (w + 6), yy), function()
+                    if not ready() then return end
+                    local rs = RS()
+                    if rs.attach and rs.attach[l[1]] then call("setAttach", l[1], nil); return end
+                    local target
+                    for _, p in ipairs(resolveTargets(who.Text)) do if p ~= plr then target = p; break end end
+                    if not target then note("Reanim", "Type who to hold on to first", RED); return end
+                    call("setAttach", l[1], target)
+                end).TextSize = 11
+            end
+            local attachLbl = label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
+            uiButton(body, "Let go all", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(34)), function() call("clearAttach") end)
+            table.insert(syncers, function()
+                local rs, parts = RS(), {}
+                for _, l in ipairs(LIMBS) do
+                    local p = rs and rs.attach and rs.attach[l[1]]
+                    if p and p.Parent then parts[#parts + 1] = l[2] .. " -> " .. p.DisplayName end
+                end
+                attachLbl.Text = #parts > 0 and table.concat(parts, ", ") or "Click a limb to grab the player; click it again to let go."
+            end)
+        end
+
+        sectionTitle(body, add, "Extra")
+        switch(body, add, "Unlimited range (poles go max height)", on("trickUnlimited"), function(v) call("setTrickUnlimited", v) end)
+        switch(body, add, "Block the game's click menus", on("blockClicks"), function(v) call("setBlockClicks", v) end)
+        hint("Stretch, point and pole use your clicks: block the game's click menus if they open while you use them.")
     end
 
     -- Copy --------------------------------------------------------------------
@@ -8097,6 +8240,14 @@ local function buildReanimPanel(screenGui)
             if api and api.mimic_stop then pcall(api.mimic_stop, "Mimic off") end
         end)
         local copyLbl = label(body, { Position = UDim2.fromOffset(12, add(24)), Size = UDim2.fromOffset(IW, 20), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
+        do
+            local delay = uiSlider(body, "Sync delay (seconds behind them)", UDim2.fromOffset(12, add(48)), IW, {
+                min = 0, max = 5, step = 0.1, value = 0, format = function(v) return v <= 0 and "none" or string.format("%.1fs", v) end,
+                onChange = function(v) if ready() then call("setSyncDelay", v) end end,
+            })
+            table.insert(syncers, function() local rs = RS(); if rs and not delay.isDragging() then delay.set(tonumber(rs.syncDelay) or 0) end end)
+            switch(body, add, "Pair mode (let Puppy Admin users sync to you)", function() return RS().pairHost end, function(on) call("setPairHost", on) end)
+        end
         sectionTitle(body, add, "Record their animation")
         y = add(38)
         uiButton(body, "Record them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
@@ -8122,6 +8273,195 @@ local function buildReanimPanel(screenGui)
             local mimic = api and api.mimic_active and api.mimic_active()
             copyLbl.Text = "Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
                 .. "    Mimic: " .. (mimic and "on" or "off")
+        end)
+    end
+
+    -- Live (move each limb yourself) -------------------------------------------
+    do
+        local body, add = scrollBody(pages.Live, 0)
+        local GROUPS = { { "head", "Head" }, { "torso", "Torso" }, { "larm", "Left arm" }, { "rarm", "Right arm" }, { "lleg", "Left leg" }, { "rleg", "Right leg" } }
+        -- the engine's PARTS_R15 / PARTS_R6: each group's segments, top to bottom
+        local SEGS = {
+            R15 = { head = { "Head" }, torso = { "UpperTorso", "LowerTorso" }, larm = { "LeftUpperArm", "LeftLowerArm", "LeftHand" },
+                rarm = { "RightUpperArm", "RightLowerArm", "RightHand" }, lleg = { "LeftUpperLeg", "LeftLowerLeg", "LeftFoot" },
+                rleg = { "RightUpperLeg", "RightLowerLeg", "RightFoot" } },
+            R6 = { head = { "Head" }, torso = { "Torso" }, larm = { "Left Arm" }, rarm = { "Right Arm" }, lleg = { "Left Leg" }, rleg = { "Right Leg" } },
+        }
+        local SEG_NAMES = { "Upper", "Lower", "Hand / foot" }
+        local function segsOf(rs) return (rs and rs.liveIsR6 and SEGS.R6 or SEGS.R15)[(rs and rs.liveGroup) or "rarm"] or SEGS.R15.rarm end
+        sectionTitle(body, add, "Live control")
+        switch(body, add, "Live mode (move limbs with the mouse)", function() return RS().liveActive end, function(on)
+            local rs = RS()
+            if (rs.liveActive == true) ~= on then call("toggleLive") end
+        end)
+        local groupNames = {}
+        for i, g in ipairs(GROUPS) do groupNames[i] = g[2] end
+        local gy = add(34)
+        local groupDd = uiDropdown(body, "Limb: ", UDim2.fromOffset((IW - 8) / 2, 28), UDim2.fromOffset(12, gy), groupNames, 4, function(i)
+            call("setLiveGroup", GROUPS[i][1])
+        end)
+        local segDd = uiDropdown(body, "Part: ", UDim2.fromOffset((IW - 8) / 2, 28), UDim2.fromOffset(12 + (IW + 8) / 2, gy), function()
+            local n = #segsOf(RS())
+            local out = {}
+            for i = 1, n do out[i] = n == 1 and "Whole" or (i == n and SEG_NAMES[3] or SEG_NAMES[i]) end
+            return out
+        end, 1, function(i) call("setLiveSeg", i) end)
+        table.insert(syncers, function()
+            local rs = RS()
+            if not rs then return end
+            for i, g in ipairs(GROUPS) do if g[1] == rs.liveGroup and groupDd.get() ~= i then groupDd.set(i) end end
+            local seg = tonumber(rs.liveSeg) or 1
+            if segDd.get() ~= seg then segDd.set(seg) else segDd.refresh() end
+        end)
+        switch(body, add, "Mirror (the other side copies you)", function() return RS().liveMirror end, function(on) call("setLiveMirror", on) end)
+        local sens = uiSlider(body, "Follow speed", UDim2.fromOffset(12, add(48)), IW, {
+            min = 0.2, max = 3, step = 0.2, value = 1, format = function(v) return string.format("%.1fx", v) end,
+            onChange = function(v) local rs = RS(); if rs then rs.liveSens = v end end,
+        })
+        table.insert(syncers, function() local rs = RS(); if rs and not sens.isDragging() then sens.set(tonumber(rs.liveSens) or 1) end end)
+        switch(body, add, "Full rotation (head and body turn all the way)", function() return RS().liveFull end, function(on) call("setLiveFull", on) end)
+        switch(body, add, "Keep animations (walk and emotes keep playing)", function() return RS().liveKeepAnim end, function(on) call("setLiveKeepAnim", on) end)
+        local y = add(38)
+        local function partName(rs)
+            local segs = segsOf(rs)
+            return segs[math.clamp(tonumber(rs.liveSeg) or 1, 1, #segs)]
+        end
+        uiButton(body, "Reset this limb", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
+            local rs = RS()
+            if not (rs and rs.liveActive and type(rs.livePose) == "table") then note("Reanim", "Turn live mode on first", RED); return end
+            local part = partName(rs)
+            rs.livePose[part] = Vector3.zero
+            if rs.liveMirror then
+                local opp = (part:sub(1, 4) == "Left" and "Right" .. part:sub(5)) or (part:sub(1, 5) == "Right" and "Left" .. part:sub(6)) or nil
+                if opp then rs.livePose[opp] = Vector3.zero end
+            end
+        end)
+        uiButton(body, "Reset every limb", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
+            local rs = RS()
+            if not (rs and rs.liveActive and type(rs.livePose) == "table") then note("Reanim", "Turn live mode on first", RED); return end
+            for k in pairs(rs.livePose) do rs.livePose[k] = Vector3.zero end
+            note("Reanim", "All limbs reset", LIGHT)
+        end)
+        local liveHint = label(body, { Position = UDim2.fromOffset(12, add(48)), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, Text = "" })
+        table.insert(syncers, function()
+            local rs = RS()
+            local key = rs and rs.playBinds and rs.playBinds.drive or "None"
+            liveHint.Text = not (rs and rs.reanimActive) and "Reanimate first, then turn live mode on."
+                or not rs.liveActive and "Turn live mode on, pick a limb, then hold the hold key and move your mouse."
+                or (key == "None" or key == "") and "Set a hold key in Keys > Hold to move, then hold it and move your mouse."
+                or ("Hold " .. key .. " and move your mouse to move the " .. groupNames[groupDd.get()]:lower() .. ".")
+        end)
+    end
+
+    -- Keys (every key the engine listens for, and speed keys) -----------------------
+    do
+        local body, add = scrollBody(pages.Keys, 0)
+        local SECTIONS = {
+            { "Playback", { { "pause", "Pause (tap: toggle, hold: pause)" }, { "rewind", "Rewind (hold to play backwards)" },
+                { "speedUp", "Faster (hold)" }, { "speedDown", "Slower (hold)" } } },
+            { "Studio", { { "record", "Record" }, { "live", "Live mode" }, { "drive", "Hold to move (live mode)" } } },
+            { "Tricks", { { "sync", "Sync" }, { "mimic", "Mimic" }, { "headTrack", "Head tracking" }, { "torso", "Torso control" },
+                { "fly", "Body part fly" }, { "legs", "Long legs" }, { "wobble", "Wobbly legs" }, { "spider", "Spider mode" },
+                { "pole", "Poles on / off" }, { "poleHere", "Pole here" }, { "stretch", "Stretchy arms" }, { "point", "Point" } } },
+        }
+        local function keyText(v) return (v == nil or v == "" or v == "None") and "none" or tostring(v) end
+        -- the engine's own key listener stays quiet while you pick a key
+        local function quiet(button)
+            button.MouseButton1Click:Connect(function()
+                local L = Pup.pupL
+                if not L then return end
+                L.keybindListening = true
+                task.spawn(function()
+                    task.wait(0.1)
+                    while UIAPI.capturingKey do task.wait(0.1) end
+                    L.keybindListening = false
+                end)
+            end)
+        end
+        local function capture(button, get, set)
+            quiet(button)
+            return UIAPI.keyCapture(button, get, function(name)
+                if name ~= "" and name:sub(1, 5) == "Mouse" then note("Reanim", "Reanim keys are keyboard keys", RED); return end
+                set(name == "" and "None" or name)
+            end, function(v) return keyText(v) end, true)
+        end
+        local repaints = {}
+        for _, sec in ipairs(SECTIONS) do
+            sectionTitle(body, add, sec[1])
+            for _, row in ipairs(sec[2]) do
+                local id = row[1]
+                local y = add(34)
+                label(body, { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(IW - 150, 28), Text = row[2], TextSize = 12 })
+                local b = uiButton(body, "none", UDim2.fromOffset(140, 28), UDim2.fromOffset(12 + IW - 140, y), function() end)
+                b.TextSize = 11
+                local paint = capture(b, function() local rs = RS(); return rs and rs.playBinds and rs.playBinds[id] end, function(name)
+                    local rs = RS()
+                    if not (rs and rs.playBinds) then note("Reanim", "Not ready yet - open again in a moment", RED); return end
+                    rs.playBinds[id] = name
+                    call("savePlayBinds")
+                end)
+                repaints[#repaints + 1] = paint
+            end
+        end
+
+        sectionTitle(body, add, "Speed keys")
+        label(body, { Position = UDim2.fromOffset(12, add(36)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "A key that jumps to a set speed; press it again to go back to the speed you had." })
+        local listY = add(0)
+        local holder = make("Frame", { Position = UDim2.fromOffset(0, listY), Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1 }, body)
+        local rowsFor = {}
+        local function rebuild()
+            for _, c in ipairs(holder:GetChildren()) do c:Destroy() end
+            rowsFor = {}
+            local rs = RS()
+            local list = rs and rs.speedBinds or {}
+            for i, sb in ipairs(list) do
+                local y = (i - 1) * 50
+                local kb = uiButton(holder, keyText(sb.key), UDim2.fromOffset(120, 28), UDim2.fromOffset(12, y + 12), function() end)
+                kb.TextSize = 11
+                capture(kb, function() return sb.key end, function(name)
+                    sb.key = name ~= "None" and name or nil
+                    sb.fresh = nil
+                    call("saveSpeedBinds")
+                end)
+                local sp = uiSlider(holder, "", UDim2.fromOffset(140, y), IW - 220, {
+                    min = 1, max = 30, step = 1, value = tonumber(sb.speed) or 20, format = function(v) return string.format("%.1fx", v / 10) end,
+                    onChange = function(v) sb.speed = math.floor(v); sb.fresh = nil; call("saveSpeedBinds") end,
+                })
+                uiButton(holder, "Remove", UDim2.fromOffset(70, 28), UDim2.fromOffset(12 + IW - 70, y + 12), function()
+                    table.remove(list, table.find(list, sb) or i)
+                    call("saveSpeedBinds")
+                    rebuild()
+                end, true).TextSize = 11
+                rowsFor[i] = sp
+            end
+            holder.Size = UDim2.new(1, 0, 0, #list * 50)
+            body.CanvasSize = UDim2.fromOffset(0, listY + #list * 50 + 60)
+        end
+        local addBtn
+        addBtn = make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, holder.Parent)
+        local addB = uiButton(addBtn, "+ Add a speed key", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, 4), function()
+            local rs = RS()
+            if not (rs and rs.speedBinds) then note("Reanim", "Not ready yet - open again in a moment", RED); return end
+            rs.speedBinds[#rs.speedBinds + 1] = { speed = 20 }
+            call("saveSpeedBinds")
+            rebuild()
+        end)
+        addB.TextSize = 12
+        local function place()
+            local rs = RS()
+            local n = rs and rs.speedBinds and #rs.speedBinds or 0
+            addBtn.Position = UDim2.fromOffset(0, listY + n * 50)
+            body.CanvasSize = UDim2.fromOffset(0, listY + n * 50 + 52)
+        end
+        local lastCount = -1
+        table.insert(syncers, function()
+            for _, paint in ipairs(repaints) do if not UIAPI.capturingKey then pcall(paint) end end
+            local rs = RS()
+            local n = rs and rs.speedBinds and #rs.speedBinds or 0
+            if n ~= lastCount then lastCount = n; rebuild() end
+            place()
         end)
     end
 
