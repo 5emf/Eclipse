@@ -1,16 +1,12 @@
 name: Discord announcements
 
-# Posts to your Discord channel when a push changes Puppy Admin's SCRIPT_BUILD or the
-# companion's PAYLOAD_VERSION, or when you press "Run workflow" with your own message.
+# Posts to your Discord channel only when you press "Run workflow" with your own message.
+# (It used to post by itself on every push that changed SCRIPT_BUILD / PAYLOAD_VERSION; the
+# owner turned that off. To bring it back, add a `push:` trigger for those two files again.)
 # Needs the repository secret DISCORD_WEBHOOK_URL (Discord: channel settings > Integrations >
 # Webhooks > New Webhook > Copy Webhook URL). Without it the workflow posts nothing.
 
 on:
-  push:
-    branches: [ccr-3b4dfcff-nyfy0w]
-    paths:
-      - PuppyAdmin.lua
-      - companion/puppy_companion/_payload.py
   workflow_dispatch:
     inputs:
       title:
