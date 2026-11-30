@@ -162,7 +162,7 @@ check(#X.chat == X.LOG_CAP and X.chat[#X.chat].text == "hello " .. (X.LOG_CAP + 
 -- emotes block: pure helpers, favourites file, registration, the command only opens the window
 do
     local ea = assert(src:find("-- Emotes window (`UIAPI.Emotes`", 1, true))
-    local eb = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", ea, true))
+    local eb = assert(src:find("-- AK Admin / Novoline extras (`UIAPI.Fx`", ea, true))
     local FS = {}
     local panel = { Visible = false }
     local eH, ecmds, edocs, ealias = {}, {}, {}, {}

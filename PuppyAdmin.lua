@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.30-90" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-91" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -387,6 +387,15 @@ local Cfg = {
     altLiteFps = 30,   -- the FPS cap alts use in low-power mode
     altVcAuto = true,  -- alts run the VC-ban bypass by themselves when voice looks unavailable
     altWhitelist = {}, -- players (name -> true) allowed to drive your alts by chat
+    shaders = {},       -- shaders window: on + the slider values (UIAPI.Fx)
+    vcGain = 3,         -- VC booster volume (0.1 - 3)
+    rewindKey = "R",    -- rewind: hold this key to go back in time
+    rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
+    animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
+    animCustom = {},    -- custom bundle: state -> animation id
+    shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
+    shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
+    allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
 }
 
 local function cfgSave()
@@ -2678,7 +2687,7 @@ do
         for i = 1, math.min(#list, 5000) do
             local e = list[i]
             local uid = type(e) == "table" and tostring(e.userId or "") or ""
-            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick") then
+            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick" or e.type == "bring") then
                 out[#out + 1] = {
                     type = e.type, userId = uid,
                     reason = type(e.reason) == "string" and e.reason:sub(1, 120) or "",
@@ -2686,6 +2695,7 @@ do
                     at = tonumber(e.at),
                     name = type(e.name) == "string" and e.name:sub(1, 40) or nil,
                     jobId = type(e.jobId) == "string" and e.jobId:sub(1, 64) or nil,
+                    to = tostring(e.to or ""):match("^%d+$") and tostring(e.to):sub(1, 20) or nil,
                 }
             end
         end
@@ -2698,6 +2708,20 @@ do
         pcall(function() plr:Kick(message) end)
     end
 
+    -- an owner asked to bring this player: stand in front of them, facing them (same server only)
+    local BRING_WINDOW = 120
+    function Moderation.bringSelf(e)
+        if Cfg.allowBring == false then return false end
+        local to = Players:GetPlayerByUserId(tonumber(e.to) or 0)
+        local troot = to and to.Character and to.Character:FindFirstChild("HumanoidRootPart")
+        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        if not (troot and root) then return false end
+        root.CFrame = troot.CFrame * CFrame.new(0, 0, -4) * CFrame.Angles(0, math.pi, 0)
+        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+        note("Puppy Admin", "A Puppy Admin owner (" .. to.DisplayName .. ") brought you to them. Settings > General can turn this off.", LIGHT)
+        return true
+    end
+
     -- Acts on the entries that concern this player.
     local function enforce()
         if canEditTags() then return end
@@ -2707,6 +2731,11 @@ do
                 if e.type == "ban" then
                     kickSelf("You are banned from using Puppy Admin." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
                     return
+                elseif e.type == "bring" and e.id and not Moderation.handled[e.id] then
+                    Moderation.handled[e.id] = true
+                    if e.at and os.time() - e.at <= BRING_WINDOW and e.jobId and e.jobId == game.JobId then
+                        pcall(Moderation.bringSelf, e)
+                    end
                 elseif e.type == "kick" and e.id and not Moderation.handled[e.id] then
                     Moderation.handled[e.id] = true
                     -- only in the server the kick was sent from (older kicks without a server are ignored)
@@ -2811,6 +2840,24 @@ do
                 end
             end
             return "Unbanned " .. n
+        end)
+    end
+
+    -- owner: bring players who run Puppy Admin in this server to you (they move themselves)
+    function Moderation.bring(uids)
+        return write(function(list)
+            local n = 0
+            for _, uid in ipairs(uids) do
+                if not isOwnerId(uid) and tonumber(uid) ~= plr.UserId then
+                    list[#list + 1] = {
+                        type = "bring", userId = tostring(uid), to = tostring(plr.UserId), reason = "",
+                        id = "b" .. tostring(uid) .. "-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)), at = os.time(),
+                        jobId = game.JobId,
+                    }
+                    n = n + 1
+                end
+            end
+            return "Bring sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Puppy Admin and allow it)"
         end)
     end
 
@@ -4564,7 +4611,7 @@ local cmds = {
     "tp",
     "aura", "unaura", "auras",
     "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
-    "reanim", "alts", "form", "unform",
+    "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
@@ -4590,6 +4637,7 @@ local cmdDocs = {
     tagui = "tagui - Nametag editor: text, colors, backdrop, profile picture (allowlisted users only)",
     owner = "owner - Owner panel: kick, ban, auras, tag tools (owners only)",
     kick = "kick <players> [reason] - Kick players who run the script from this server only; they can join others (owners only)",
+    bring = "bring <players> - Bring players who run Puppy Admin in this server to you (owners only; they can turn it off in Settings)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
     bans = "bans - List players banned from the script (owners only)",
@@ -4888,6 +4936,7 @@ local function ownerAction(label, a, fn)
 end
 
 function H.kick(a) ownerAction("kick", a, Moderation.kick) end
+function H.bring(a) ownerAction("bring", a, function(uids) return Moderation.bring(uids) end) end
 function H.ban(a) ownerAction("ban", a, Moderation.ban) end
 function H.unban(a)
     if not ownerOnly() then return end
@@ -6497,6 +6546,7 @@ end
             if ui.Parent then pcall(function() ui.Scale = k end) end
         end
         M.updateButton()
+        for _, fn in ipairs(M.listeners or {}) do pcall(fn) end -- e.g. the shift lock button follows the mode
     end
 
     -- the floating button: tap = show / hide the UI, hold = show / hide the command bar, drag = move
@@ -8612,7 +8662,8 @@ local function buildOwnerPanel(screenGui)
         task.spawn(function() Moderation.pull(true) end)
     end)
     y = add(38)
-    uiButton(body, "Blacklist menu", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.blacklist() end)
+    uiButton(body, "Bring to me", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
+    uiButton(body, "Blacklist menu", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.blacklist() end)
     local status = label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
     local banList = make("ScrollingFrame", {
         Position = UDim2.fromOffset(12, add(128)), Size = UDim2.fromOffset(IW, 120), BackgroundColor3 = PAL.CARD,
@@ -13304,6 +13355,10 @@ local function buildPanels(screenGui)
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
     B.inspect = function() UIAPI.buildInspectPanel(screenGui) end
     B.emotes = function() UIAPI.buildEmotesPanel(screenGui) end
+    B.shaders = function() UIAPI.buildShadersPanel(screenGui) end
+    B.vcbooster = function() UIAPI.buildVcBoosterPanel(screenGui) end
+    B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
+    B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
 end
 
 -- Custom mouse cursor (Settings > Look). The image follows the mouse in its own
@@ -14003,6 +14058,23 @@ end)()
                 fc.yaw = fc.yaw - input.Delta.X * 0.006
                 fc.pitch = math.max(-1.55, math.min(1.55, fc.pitch - input.Delta.Y * 0.006))
             end))
+            -- up / down: the thumbstick only moves flat, so two hold buttons stand in for E and Q
+            local g = Instance.new("ScreenGui")
+            g.Name, g.ResetOnSpawn, g.DisplayOrder = "PuppyAdminFreecamPad", false, 60
+            for i, d in ipairs({ { "Up", "E" }, { "Down", "Q" } }) do
+                local b = make("TextButton", { Size = UDim2.fromOffset(64, 52), AnchorPoint = Vector2.new(1, 1),
+                    Position = UDim2.new(1, -24, 1, -190 + (i - 1) * 60), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2,
+                    Text = d[1], TextColor3 = PAL.TEXT, TextSize = 14, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+                corner(b, 12)
+                b.InputBegan:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then fc.keys[d[2]] = true end
+                end)
+                b.InputEnded:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then fc.keys[d[2]] = false end
+                end)
+            end
+            parentGui(g)
+            keep("freecam", { Disconnect = function() g:Destroy() end })
         end
         keep("freecam", RunService.RenderStepped:Connect(function(dt)
             local c = workspace.CurrentCamera
@@ -14061,7 +14133,10 @@ end)()
         if X.freecamStop() then note("Freecam", "Off", LIGHT) end
     end
 
-    -- shift lock that the game cannot turn off; hold Left Alt to free the mouse for a moment
+    -- shift lock that the game cannot turn off; hold Left Alt to free the mouse for a moment.
+    -- Touch screens have no mouse to lock: the camera moves over the shoulder like Roblox's own
+    -- shift lock (Humanoid.CameraOffset) and the character faces where the camera looks.
+    X.SHOULDER = nil -- Vector3.new(1.75, 0, 0), made on first use
     function X.shiftlockSet(on)
         if not on then
             if not isOn("shiftlock") then return false end
@@ -14069,18 +14144,31 @@ end)()
             UserInputService.MouseBehavior = Enum.MouseBehavior.Default
             local h = myHum()
             if h then h.AutoRotate = true end
+            if UIAPI.Fx then pcall(UIAPI.Fx.slButtonPaint) end
             return true
         end
         if isOn("shiftlock") then return true end
-        keep("shiftlock", { Disconnect = function() RunService:UnbindFromRenderStep("PuppyShiftLock") end })
+        local touch = UIAPI.Mobile and UIAPI.Mobile.on() or false
+        X.slOffset = {}
+        keep("shiftlock", { Disconnect = function()
+            RunService:UnbindFromRenderStep("PuppyShiftLock")
+            for hum, was in pairs(X.slOffset or {}) do if hum.Parent then pcall(function() hum.CameraOffset = was end) end end
+            X.slOffset = nil
+        end })
         RunService:BindToRenderStep("PuppyShiftLock", Enum.RenderPriority.Camera.Value + 1, function()
             if isOn("freecam") then return end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt) then
-                UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-                return
-            end
-            UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
             local h, ch = myHum()
+            if touch then
+                if h and X.slOffset and X.slOffset[h] == nil then X.slOffset[h] = h.CameraOffset end
+                X.SHOULDER = X.SHOULDER or Vector3.new(1.75, 0, 0)
+                if h then h.CameraOffset = X.SHOULDER end
+            else
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt) then
+                    UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+                    return
+                end
+                UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+            end
             local root = getRootPart(ch)
             local c = workspace.CurrentCamera
             if h and root and c and h.Health > 0 and not h.Sit then
@@ -14091,12 +14179,15 @@ end)()
                 end
             end
         end)
+        if UIAPI.Fx then pcall(UIAPI.Fx.slButtonPaint) end
         return true
     end
     function H.shiftlock(a)
         local on = parseToggle(a[1], isOn("shiftlock"))
         X.shiftlockSet(on)
-        note("Shift lock", on and "On: your character faces the camera. Hold Left Alt to use the mouse, unshiftlock ends it" or "Off", LIGHT)
+        local touch = UIAPI.Mobile and UIAPI.Mobile.on()
+        note("Shift lock", on and (touch and "On: the camera looks over your shoulder and you face where it looks. The Shift lock button or unshiftlock ends it"
+            or "On: your character faces the camera. Hold Left Alt to use the mouse, unshiftlock ends it") or "Off", LIGHT)
     end
     function H.unshiftlock() H.shiftlock({ "off" }) end
 
@@ -14797,7 +14888,7 @@ end)()
     cmdDocs.fov = "fov [1-120 | reset] - Camera field of view, kept even if the game changes it (also: fieldofview)"
     cmdDocs.freecam = "freecam [speed] - Fly the camera: WASD, Q/E down/up, hold right mouse to look, Shift faster (also: fc)"
     cmdDocs.unfreecam = "unfreecam - Camera back to your character"
-    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse (also: sl)"
+    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse. Phones: over-the-shoulder camera and an on-screen Shift lock button (shiftlockbutton) (also: sl)"
     cmdDocs.unshiftlock = "unshiftlock - Turn the forced shift lock off"
     cmdDocs.fixcam = "fixcam - Camera back to normal: follows you, normal zoom and field of view, ends freecam (also: fixcamera)"
     cmdDocs.time = "time [hour | 2:30pm | day | night | dawn | dusk] [once] - Time of day on your screen, held against the game's cycle"
@@ -15144,6 +15235,686 @@ end)()
 
     E.load()
     table.insert(cleanups, function() E.stop(true) end)
+end)()
+
+-- AK Admin / Novoline extras (`UIAPI.Fx`; owner's requests): the shaders window, the voice chat
+-- booster, rewind ("reverse": hold a key to go back in time), animation bundles, the shift lock
+-- button for phones, and freecam speed / fcgoto / up-down buttons on touch. Written for Puppy
+-- Admin after Novoline's versions (its shader values, its bundle list of Roblox animation packs).
+(function()
+    local F = {}
+    UIAPI.Fx = F
+    local Lighting = game:GetService("Lighting")
+    local function myHum()
+        local c = plr.Character
+        return c and c:FindFirstChildOfClass("Humanoid"), c
+    end
+    local function touchDevice() return UIAPI.Mobile and UIAPI.Mobile.on() or false end
+    local function onOffArg(a)
+        local l = a and a[1] and tostring(a[1]):lower()
+        if l == "off" or l == "0" or l == "false" or l == "stop" then return false end
+        if l == "on" or l == "1" or l == "true" then return true end
+        return nil
+    end
+
+    -------------------------------------------------------------------- shaders
+    F.SHADER_DEFAULTS = { brightness = 2.14, clockTime = 6.7, exposure = 0.24, fogEnd = 1000, density = 0.25, haze = 1.5,
+        glare = 0.3, offset = 0, bloom = 0.6, sat = 0.12, contrast = 0.08, blur = 3 }
+    -- label, key, min, max, step, format (Novoline's slider ranges)
+    F.SHADER_SLIDERS = {
+        { "Time of day", "clockTime", 0, 24, 0.1, "%.1f" }, { "Brightness", "brightness", 0, 8, 0.1, "%.1f" },
+        { "Exposure", "exposure", -3, 3, 0.1, "%.1f" }, { "Fog distance", "fogEnd", 100, 8000, 100, "%.0f" },
+        { "Atmosphere density", "density", 0, 1, 0.01, "%.2f" }, { "Haze", "haze", 0, 10, 0.1, "%.1f" },
+        { "Glare", "glare", 0, 10, 0.1, "%.1f" }, { "Atmosphere offset", "offset", 0, 1, 0.01, "%.2f" },
+        { "Bloom", "bloom", 0, 3, 0.1, "%.1f" }, { "Saturation", "sat", -0.5, 0.5, 0.01, "%.2f" },
+        { "Contrast", "contrast", -0.5, 0.5, 0.01, "%.2f" }, { "Blur", "blur", 0, 24, 1, "%.0f" },
+    }
+    F.LIT_KEYS = { "Brightness", "ClockTime", "ShadowSoftness", "ExposureCompensation", "FogColor", "FogEnd", "FogStart",
+        "Ambient", "OutdoorAmbient", "ColorShift_Bottom", "ColorShift_Top" }
+    F.FX_NAMES = { BloomEffect = "PuppyShaderBloom", ColorCorrectionEffect = "PuppyShaderColor", SunRaysEffect = "PuppyShaderSunRays", BlurEffect = "PuppyShaderBlur" }
+    function F.shaderValues()
+        local out = {}
+        for k, v in pairs(F.SHADER_DEFAULTS) do
+            local s = tonumber(Cfg.shaders[k])
+            out[k] = (s and s == s) and s or v
+        end
+        return out
+    end
+    function F.shaderApply()
+        local s = F.shaderValues()
+        local lit = { Brightness = s.brightness, ClockTime = s.clockTime, ShadowSoftness = 0, ExposureCompensation = s.exposure,
+            FogColor = Color3.fromRGB(94, 76, 106), FogEnd = s.fogEnd, FogStart = 0, Ambient = Color3.fromRGB(59, 33, 27),
+            OutdoorAmbient = Color3.fromRGB(34, 0, 49), ColorShift_Bottom = Color3.fromRGB(11, 0, 20), ColorShift_Top = Color3.fromRGB(240, 127, 14) }
+        for k, v in pairs(lit) do pcall(function() Lighting[k] = v end) end
+        local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+        if not atmo then
+            atmo = Instance.new("Atmosphere")
+            atmo.Name = "PuppyShaderAtmosphere"
+            atmo.Parent = Lighting
+        end
+        pcall(function()
+            atmo.Density, atmo.Haze, atmo.Glare, atmo.Offset = s.density, s.haze, s.glare, s.offset
+            atmo.Color, atmo.Decay = Color3.fromRGB(94, 76, 106), Color3.fromRGB(11, 0, 20)
+        end)
+        local props = {
+            BloomEffect = { Intensity = s.bloom, Threshold = 0.8, Size = 56 },
+            ColorCorrectionEffect = { Saturation = s.sat, Brightness = -0.04, Contrast = s.contrast, TintColor = Color3.fromRGB(255, 224, 210) },
+            SunRaysEffect = { Intensity = 0.06, Spread = 0.5 },
+            BlurEffect = { Size = s.blur },
+        }
+        for class, p in pairs(props) do
+            local inst = Lighting:FindFirstChild(F.FX_NAMES[class])
+            if not inst then
+                inst = Instance.new(class)
+                inst.Name = F.FX_NAMES[class]
+                inst.Parent = Lighting
+            end
+            for k, v in pairs(p) do pcall(function() inst[k] = v end) end
+        end
+    end
+    function F.shaderSet(on)
+        if on then
+            if not F.shaderBase then -- the game's own lighting, to put back later
+                F.shaderBase = { lit = {} }
+                for _, k in ipairs(F.LIT_KEYS) do pcall(function() F.shaderBase.lit[k] = Lighting[k] end) end
+                local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+                if atmo then
+                    F.shaderBase.atmo = { inst = atmo, Density = atmo.Density, Haze = atmo.Haze, Glare = atmo.Glare,
+                        Offset = atmo.Offset, Color = atmo.Color, Decay = atmo.Decay }
+                end
+            end
+            F.shaderApply()
+        elseif F.shaderBase then
+            for k, v in pairs(F.shaderBase.lit) do pcall(function() Lighting[k] = v end) end
+            local a = F.shaderBase.atmo
+            if a and a.inst.Parent then
+                pcall(function()
+                    a.inst.Density, a.inst.Haze, a.inst.Glare, a.inst.Offset = a.Density, a.Haze, a.Glare, a.Offset
+                    a.inst.Color, a.inst.Decay = a.Color, a.Decay
+                end)
+            end
+            local ours = Lighting:FindFirstChild("PuppyShaderAtmosphere")
+            if ours then ours:Destroy() end
+            for _, n in pairs(F.FX_NAMES) do local e = Lighting:FindFirstChild(n); if e then e:Destroy() end end
+            F.shaderBase = nil
+        end
+        Cfg.shaders.on = on and true or false
+        cfgSave()
+    end
+    function UIAPI.buildShadersPanel(screenGui)
+        local W, HGT = 340, 560
+        local f = uiWindow(screenGui, "shaders", "Shaders", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local body, add = scrollBody(f, 42)
+        local IW = W - 40
+        local sw = uiSwitch(body, "Shaders on (only you see them)", UDim2.fromOffset(12, add(32)), IW, Cfg.shaders.on == true, function(on) F.shaderSet(on) end)
+        local sliders = {}
+        for _, d in ipairs(F.SHADER_SLIDERS) do
+            local label_, key, mn, mx, step, fmt = d[1], d[2], d[3], d[4], d[5], d[6]
+            sliders[key] = uiSlider(body, label_, UDim2.fromOffset(12, add(48)), IW, {
+                min = mn, max = mx, step = step, value = F.shaderValues()[key], format = function(v) return string.format(fmt, v) end,
+                onChange = function(v) Cfg.shaders[key] = v; if Cfg.shaders.on then F.shaderApply() end; cfgSave() end,
+            })
+        end
+        uiButton(body, "Back to the default look", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
+            for k in pairs(F.SHADER_DEFAULTS) do Cfg.shaders[k] = nil end
+            local v = F.shaderValues()
+            for k, s in pairs(sliders) do s.set(v[k]) end
+            if Cfg.shaders.on then F.shaderApply() end
+            cfgSave()
+        end)
+        label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, Text = "Warm lighting, atmosphere, bloom, colour, sun rays and blur. Off puts the game's own lighting back." })
+        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then sw.set(Cfg.shaders.on == true) end end)
+    end
+    function H.shaders(a)
+        local want = onOffArg(a)
+        if want ~= nil then
+            F.shaderSet(want)
+            note("Shaders", want and "On" or "Off: the game's lighting is back", LIGHT)
+            return
+        end
+        UIAPI.togglePanel("shaders")
+    end
+    function H.unshaders() H.shaders({ "off" }) end
+
+    -------------------------------------------------------------------- voice chat booster
+    -- Each boosted player's voice (Roblox's Audio API: their AudioDeviceInput) goes through an
+    -- AudioFader up to 3x to your speakers; games on the old voice chat fall back to the player's
+    -- VoiceChatVolume where that can be set. Only you hear the difference.
+    F.vc = { sel = {}, boost = {}, conn = nil }
+    function F.vcGain() return math.clamp(tonumber(Cfg.vcGain) or 3, 0.1, 3) end
+    function F.vcFindInput(p)
+        local found
+        pcall(function() found = p:FindFirstChildWhichIsA("AudioDeviceInput", true) end)
+        if not found and p.Character then pcall(function() found = p.Character:FindFirstChildWhichIsA("AudioDeviceInput", true) end) end
+        return found
+    end
+    function F.vcClear(uid)
+        local e = F.vc.boost[uid]
+        if not e then return end
+        pcall(function() if e.input and e.origVol ~= nil then e.input.Volume = e.origVol end end)
+        pcall(function() if e.plr and e.origPlayback ~= nil then e.plr.VoiceChatVolume = e.origPlayback end end)
+        pcall(function() if e.folder then e.folder:Destroy() end end)
+        F.vc.boost[uid] = nil
+    end
+    function F.vcBoost(p)
+        if not p or p == plr then return false, "self" end
+        F.vcClear(p.UserId)
+        pcall(function() game:GetService("VoiceChatInternal"):SubscribePause(p.UserId, false) end)
+        local gain = F.vcGain()
+        local input = F.vcFindInput(p)
+        if not input then
+            local orig
+            local ok = pcall(function() orig = p.VoiceChatVolume; p.VoiceChatVolume = math.clamp(gain * 10, 1, 30) end)
+            if not ok then return false, "noapi" end
+            F.vc.boost[p.UserId] = { plr = p, origPlayback = orig, mode = "playback" }
+            return true
+        end
+        local origVol
+        pcall(function() origVol = input.Volume; input.Volume = gain end)
+        local folder = Instance.new("Folder")
+        folder.Name = "PuppyVcBoost_" .. p.UserId
+        local fader = Instance.new("AudioFader")
+        fader.Volume = gain
+        fader.Parent = folder
+        local out = Instance.new("AudioDeviceOutput")
+        pcall(function() out.Player = plr end)
+        out.Parent = folder
+        local w1 = Instance.new("Wire")
+        w1.SourceInstance, w1.TargetInstance = input, fader
+        w1.Parent = folder
+        local w2 = Instance.new("Wire")
+        w2.SourceInstance, w2.TargetInstance = fader, out
+        w2.Parent = folder
+        folder.Parent = plr:FindFirstChildOfClass("PlayerGui") or workspace
+        F.vc.boost[p.UserId] = { plr = p, input = input, origVol = origVol, folder = folder, fader = fader }
+        return true
+    end
+    function F.vcApplyGain()
+        local gain = F.vcGain()
+        for _, e in pairs(F.vc.boost) do
+            pcall(function()
+                if e.fader then e.fader.Volume = gain end
+                if e.input then e.input.Volume = gain end
+                if e.mode == "playback" then e.plr.VoiceChatVolume = math.clamp(gain * 10, 1, 30) end
+            end)
+        end
+    end
+    -- who: a player list; on: boost or stop. Returns how many changed and whether any had no voice API.
+    function F.vcSet(who, on)
+        local n, noApi = 0, false
+        for _, p in ipairs(who) do
+            if p ~= plr then
+                if on then
+                    F.vc.sel[p.UserId] = true
+                    local ok, why = F.vcBoost(p)
+                    if ok then n = n + 1 elseif why == "noapi" then noApi = true end
+                else
+                    F.vc.sel[p.UserId] = nil
+                    F.vcClear(p.UserId)
+                    n = n + 1
+                end
+            end
+        end
+        return n, noApi
+    end
+    table.insert(conns, Players.PlayerRemoving:Connect(function(p) F.vc.sel[p.UserId] = nil; F.vcClear(p.UserId) end))
+    function UIAPI.buildVcBoosterPanel(screenGui)
+        local W, HGT = 340, 480
+        local f = uiWindow(screenGui, "vcbooster", "VC booster", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local IW = W - 32
+        local gain = uiSlider(f, "Volume boost", UDim2.fromOffset(16, 46), IW, {
+            min = 0.1, max = 3, step = 0.1, value = F.vcGain(), format = function(v) return string.format("%.1fx", v) end,
+            onChange = function(v) Cfg.vcGain = v; F.vcApplyGain(); cfgSave() end,
+        })
+        local half = (IW - 8) / 2
+        local listFrame = make("ScrollingFrame", { Position = UDim2.fromOffset(16, 134), Size = UDim2.fromOffset(IW, HGT - 196),
+            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.35, BorderSizePixel = 0, ScrollBarThickness = 3,
+            ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.fromOffset(0, 0) }, f)
+        corner(listFrame, 8)
+        local function refresh()
+            for _, c in ipairs(listFrame:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+            local y = 6
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr then
+                    local s = uiSwitch(listFrame, p.DisplayName .. "  @" .. p.Name, UDim2.fromOffset(8, y), IW - 22, F.vc.sel[p.UserId] == true, function(on)
+                        local _, noApi = F.vcSet({ p }, on)
+                        if noApi then note("VC booster", "This game uses the old voice chat: its volume cannot be boosted", RED) end
+                    end)
+                    s.set(F.vc.sel[p.UserId] == true)
+                    y = y + 30
+                end
+            end
+            if y == 6 then label(listFrame, { Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(IW - 20, 20), Text = "Nobody else is here.", TextColor3 = PAL.DIM }) end
+            listFrame.CanvasSize = UDim2.fromOffset(0, y + 6)
+        end
+        uiButton(f, "Boost everyone", UDim2.fromOffset(half, 30), UDim2.fromOffset(16, 96), function()
+            local _, noApi = F.vcSet(Players:GetPlayers(), true)
+            if noApi then note("VC booster", "Some players use the old voice chat: their volume cannot be boosted", RED) end
+            refresh()
+        end)
+        uiButton(f, "Stop all", UDim2.fromOffset(half, 30), UDim2.fromOffset(16 + half + 8, 96), function()
+            F.vcSet(Players:GetPlayers(), false); refresh()
+        end)
+        label(f, { Position = UDim2.fromOffset(16, HGT - 56), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "Makes the players you pick louder for you (up to 3x). Needs voice chat; games on Roblox's old voice chat cannot be boosted." })
+        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then refresh(); gain.set(F.vcGain()) end end)
+    end
+    function H.vcbooster(a)
+        if a and a[1] and a[1] ~= "" then
+            local who = (a[1]:lower() == "all" or a[1]:lower() == "others") and Players:GetPlayers() or resolveTargets(a[1])
+            local n, noApi = F.vcSet(who, true)
+            note("VC booster", noApi and "This game uses the old voice chat: it cannot be boosted" or ("Boosting " .. n .. " player" .. (n == 1 and "" or "s")), noApi and RED or LIGHT)
+            return
+        end
+        UIAPI.togglePanel("vcbooster")
+    end
+    function H.unvcbooster(a)
+        local who = (a and a[1] and a[1] ~= "") and resolveTargets(a[1]) or Players:GetPlayers()
+        F.vcSet(who, false)
+        note("VC booster", "Stopped boosting", LIGHT)
+    end
+
+    -------------------------------------------------------------------- rewind ("reverse")
+    -- While on, your position and playing animations are recorded every frame; holding the rewind
+    -- key (or the on-screen button on phones) plays them backwards. Novoline's rewind, for Puppy Admin.
+    F.rw = { on = false, history = {}, rewinding = false, holding = false }
+    function F.rwMax() return math.clamp(math.floor(tonumber(Cfg.rewindSeconds) or 60), 5, 180) * 60 end
+    function F.rwHeld()
+        if F.rw.holding then return true end
+        local ok, kc = pcall(function() return Enum.KeyCode[Cfg.rewindKey] end)
+        return ok and kc and UserInputService:GetFocusedTextBox() == nil and UserInputService:IsKeyDown(kc) or false
+    end
+    -- one frame: record, or step back while held. Returns what it did (for the test).
+    function F.rwStep(char)
+        local rw = F.rw
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health <= 0 then rw.history = {}; return "none" end
+        local animate = char:FindFirstChild("Animate")
+        if F.rwHeld() then
+            rw.rewinding = true
+            local snap = table.remove(rw.history)
+            if not snap then return "empty" end
+            if animate then animate.Disabled = true end
+            root.CFrame = root.CFrame:Lerp(snap.cf, 0.5)
+            root.AssemblyLinearVelocity = Vector3.zero
+            for _, ad in ipairs(snap.anims) do
+                pcall(function()
+                    if not ad.track.IsPlaying then ad.track:Play(0) end
+                    ad.track.TimePosition = ad.pos
+                    ad.track:AdjustSpeed(0)
+                    ad.track:AdjustWeight(ad.weight)
+                end)
+            end
+            return "back"
+        end
+        if rw.rewinding then -- let go: animations run again from here
+            rw.rewinding = false
+            if animate then animate.Disabled = false end
+            for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do pcall(function() tr:AdjustSpeed(1) end) end
+        end
+        local anims = {}
+        for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do
+            if tr.WeightCurrent > 0 then anims[#anims + 1] = { track = tr, pos = tr.TimePosition, weight = tr.WeightCurrent } end
+        end
+        rw.history[#rw.history + 1] = { cf = root.CFrame, anims = anims }
+        local max = F.rwMax()
+        while #rw.history > max do table.remove(rw.history, 1) end
+        return "record"
+    end
+    function F.rwSet(on)
+        local rw = F.rw
+        if rw.conn then rw.conn:Disconnect(); rw.conn = nil end
+        rw.on, rw.history, rw.holding = on and true or false, {}, false
+        if rw.rewinding then
+            rw.rewinding = false
+            local _, char = myHum()
+            local animate = char and char:FindFirstChild("Animate")
+            if animate then animate.Disabled = false end
+        end
+        if on then rw.conn = RunService.Heartbeat:Connect(function() pcall(F.rwStep, plr.Character) end) end
+        F.rwButton(on and touchDevice())
+    end
+    -- phones: a "hold to rewind" button
+    function F.rwButton(show)
+        if not show then
+            if F.rw.gui then F.rw.gui:Destroy(); F.rw.gui = nil end
+            return
+        end
+        if F.rw.gui then return end
+        local g = Instance.new("ScreenGui")
+        g.Name, g.ResetOnSpawn, g.DisplayOrder = "PuppyAdminRewindButton", false, 60
+        local b = make("TextButton", { Size = UDim2.fromOffset(76, 76), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -110, 1, -150),
+            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = "◀◀\nHold", TextColor3 = PAL.TEXT, TextSize = 14,
+            Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+        corner(b, 38)
+        b.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then F.rw.holding = true end end)
+        b.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then F.rw.holding = false end end)
+        parentGui(g)
+        F.rw.gui = g
+    end
+    function UIAPI.buildRewindPanel(screenGui)
+        local W, HGT = 320, 300
+        local f = uiWindow(screenGui, "rewind", "Rewind", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local IW = W - 32
+        local sw = uiSwitch(f, "Record so I can rewind", UDim2.fromOffset(16, 48), IW, F.rw.on, function(on) F.rwSet(on) end)
+        label(f, { Position = UDim2.fromOffset(16, 86), Size = UDim2.fromOffset(IW - 130, 28), Text = "Hold to rewind" })
+        local kb = uiButton(f, "", UDim2.fromOffset(120, 28), UDim2.fromOffset(16 + IW - 120, 86), function() end)
+        kb.TextSize = 12
+        UIAPI.keyCapture(kb, function() return Cfg.rewindKey end, function(name)
+            if name == "" or name:sub(1, 5) == "Mouse" then note("Rewind", "Pick a keyboard key", RED); return end
+            Cfg.rewindKey = name
+            cfgSave()
+        end, function(v) return tostring(v or "R") end, false)
+        uiSlider(f, "How far back", UDim2.fromOffset(16, 124), IW, {
+            min = 5, max = 180, step = 5, value = math.clamp(tonumber(Cfg.rewindSeconds) or 60, 5, 180),
+            format = function(v) return string.format("%d s", v) end,
+            onChange = function(v) Cfg.rewindSeconds = v; cfgSave() end,
+        })
+        local stored = label(f, { Position = UDim2.fromOffset(16, 176), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
+        label(f, { Position = UDim2.fromOffset(16, 198), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "While it records, hold the key to walk back in time with your animations. On a phone a hold button appears instead. Others see you move back too (it is your own character)." })
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if not f.Visible then return end
+            sw.set(F.rw.on)
+            task.spawn(function()
+                while f.Visible and f.Parent do
+                    stored.Text = F.rw.on and string.format("%.1f s recorded", #F.rw.history / 60) or "Not recording"
+                    task.wait(0.5)
+                end
+            end)
+        end)
+    end
+    function H.rewind(a)
+        local want = onOffArg(a)
+        if want ~= nil then
+            F.rwSet(want)
+            note("Rewind", want and ("Recording: hold " .. tostring(Cfg.rewindKey) .. " to rewind") or "Off", LIGHT)
+            return
+        end
+        UIAPI.togglePanel("rewind")
+    end
+    function H.unrewind() H.rewind({ "off" }) end
+
+    -------------------------------------------------------------------- animation bundles
+    -- Roblox's animation packs (Novoline's list). Wearing one rewrites your Animate script's
+    -- animation ids; only you see it unless the game copies your Animate script's ids itself.
+    F.BUNDLES = {
+        { "Confident", idle = 1069987858, walk = 1070017263, run = 1070001516, jump = 1069984524, fall = 1069973677, swim = 1070009914, climb = 1069946257 },
+        { "Popstar", idle = 1212954651, walk = 1212980338, run = 1212980348, jump = 1212954642, fall = 1212900995, swim = 1212852603, climb = 1213044953 },
+        { "Patrol", idle = 1150842221, walk = 1151231493, run = 1150967949, jump = 1150944216, fall = 1148863382, swim = 1151204998, climb = 1148811837 },
+        { "Sneaky", idle = 1132477671, walk = 1132510133, run = 1132494274, jump = 1132489853, fall = 1132469004, swim = 1132500520, climb = 1132461372 },
+        { "Princess", idle = 941013098, walk = 941028902, run = 941015281, jump = 941008832, fall = 941000007, swim = 941018893, climb = 940996062 },
+        { "Cowboy", idle = 1014398616, walk = 1014421541, run = 1014401683, jump = 1014394726, fall = 1014384571, swim = 1014406523, climb = 1014380606 },
+        { "Stylized Female", idle = 4708192150, walk = 4708193840, run = 4708192705, jump = 4708188025, fall = 4708186162, swim = 4708189360, climb = 4708184253 },
+        { "Oldschool", idle = 10921230744, walk = 10921244891, run = 10921240218, jump = 10921242013, fall = 10921241244, swim = 10921243048, climb = 10921229866 },
+        { "Wicked Popular", idle = 118832222982049, walk = 92072849924640, run = 72301599441680, jump = 104325245285198, fall = 121152442762481, swim = 99384245425157, climb = 131326830509784 },
+        { "Rthro", idle = 10921259953, walk = 10921269718, run = 10921261968, jump = 10921263860, fall = 10921262864, swim = 10921264784, climb = 10921257536 },
+        { "Stylish", idle = 10921272275, walk = 10921283326, run = 10921276116, jump = 10921279832, fall = 10921278648, swim = 10921281000, climb = 10921271391 },
+        { "Robot", idle = 10921248039, walk = 10921255446, run = 10921250460, jump = 10921252123, fall = 10921251156, swim = 10921253142, climb = 10921247141 },
+        { "Toy", idle = 10921301576, walk = 10921312010, run = 10921306285, jump = 10921308158, fall = 10921307241, swim = 10921309319, climb = 10921300839 },
+        { "Bold by e.l.f.", idle = 16738333868, walk = 16738340646, run = 16738337225, jump = 16738336650, fall = 16738333171, swim = 16738339158, climb = 16738332169 },
+        { "adidas Sports", idle = 18537376492, walk = 18537392113, run = 18537384940, jump = 18537380791, fall = 18537367238, swim = 18537389531, climb = 18537363391 },
+        { "Zombie", idle = 10921344533, walk = 10921355261, run = 616163682, jump = 10921351278, fall = 10921350320, swim = 10921352344, climb = 10921343576 },
+        { "Mage", idle = 10921144709, walk = 10921152678, run = 10921148209, jump = 10921149743, fall = 10921148939, swim = 10921150788, climb = 10921143404 },
+        { "Catwalk Glam by e.l.f.", idle = 133806214992291, walk = 109168724482748, run = 81024476153754, jump = 116936326516985, fall = 92294537340807, swim = 134591743181628, climb = 119377220967554 },
+        { "Cartoony", idle = 10921071918, walk = 10921082452, run = 10921076136, jump = 10921078135, fall = 10921077030, swim = 10921079380, climb = 10921070953 },
+        { "Bubbly", idle = 10921054344, walk = 10980888364, run = 10921057244, jump = 10921062673, fall = 10921061530, swim = 10921063569, climb = 10921053544 },
+        { "Elder", idle = 10921101664, walk = 10921111375, run = 10921104374, jump = 10921107367, fall = 10921105765, swim = 10921108971, climb = 10921100400 },
+        { "No Boundaries by Walmart", idle = 18747067405, walk = 18747074203, run = 18747070484, jump = 18747069148, fall = 18747062535, swim = 18747073181, climb = 18747060903 },
+        { "Vampire", idle = 10921315373, walk = 10921326949, run = 10921320299, jump = 10921322186, fall = 10921321317, swim = 10921324408, climb = 10921314188 },
+        { "Ninja", idle = 10921155160, walk = 10921162768, run = 10921157929, jump = 10921160088, fall = 10921159222, swim = 10921161002, climb = 10921154678 },
+        { "Superhero", idle = 10921288909, walk = 10921298616, run = 10921291831, jump = 10921294559, fall = 10921293373, swim = 10921295495, climb = 10921286911 },
+        { "Levitation", idle = 10921132962, walk = 10921140719, run = 10921135644, jump = 10921137402, fall = 10921136539, swim = 10921138209, climb = 10921132092 },
+        { "NFL", idle = 92080889861410, walk = 110358958299415, run = 117333533048078, jump = 119846112151352, fall = 129773241321032, swim = 132697394189921, climb = 134630013742019 },
+        { "Werewolf", idle = 10921330408, walk = 10921342074, run = 10921336997, jump = 1083218792, fall = 10921337907, swim = 10921340419, climb = 10921329322 },
+        { "Knight", idle = 10921117521, walk = 10921127095, run = 10921121197, jump = 10921123517, fall = 10921122579, swim = 10921125160, climb = 10921116196 },
+        { "Astronaut", idle = 10921034824, walk = 10921046031, run = 10921039308, jump = 10921042494, fall = 10921040576, swim = 10921044000, climb = 10921032124 },
+        { "Pirate", idle = 750781874, walk = 750785693, run = 750783738, jump = 750782230, fall = 750780242, swim = 750784579, climb = 750779899 },
+    }
+    F.STATES = { "idle", "walk", "run", "jump", "fall", "swim", "climb" }
+    function F.findBundle(name)
+        name = tostring(name or ""):lower():match("^%s*(.-)%s*$")
+        if name == "" then return nil end
+        local partial
+        for _, b in ipairs(F.BUNDLES) do
+            local n = b[1]:lower()
+            if n == name then return b end
+            if not partial and n:find(name, 1, true) then partial = b end
+        end
+        return partial
+    end
+    -- bundle: a row of F.BUNDLES, "custom" (Cfg.animCustom) or nil (the avatar's own animations)
+    function F.wearBundle(bundle, char)
+        char = char or plr.Character
+        local animate = char and char:FindFirstChild("Animate")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not animate or not hum then return false, "No Animate script on your character (this game uses its own)" end
+        F.defaults = F.defaults or {}
+        local saved = F.defaults[char]
+        if not saved then
+            saved = {}
+            for _, state in ipairs(F.STATES) do
+                local st = animate:FindFirstChild(state)
+                if st then
+                    saved[state] = {}
+                    for _, an in ipairs(st:GetChildren()) do if an:IsA("Animation") then saved[state][an.Name] = an.AnimationId end end
+                end
+            end
+            F.defaults[char] = saved
+        end
+        for _, state in ipairs(F.STATES) do
+            local st = animate:FindFirstChild(state)
+            if st then
+                for _, an in ipairs(st:GetChildren()) do
+                    if an:IsA("Animation") then
+                        local id = nil
+                        if bundle == "custom" then id = tonumber(Cfg.animCustom[state])
+                        elseif type(bundle) == "table" then id = bundle[state] end
+                        if id then an.AnimationId = "rbxassetid://" .. tostring(id)
+                        elseif saved[state] and saved[state][an.Name] then an.AnimationId = saved[state][an.Name] end
+                    end
+                end
+            end
+        end
+        for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do pcall(function() tr:Stop() end) end
+        animate.Disabled = true
+        task.delay(0.05, function() if animate.Parent then animate.Disabled = false end end)
+        return true
+    end
+    function F.wearNamed(name)
+        if name == "" or name == nil then Cfg.animBundle = ""; cfgSave(); return F.wearBundle(nil) end
+        local b = (name == "custom") and "custom" or F.findBundle(name)
+        if not b then return false, "No bundle called " .. tostring(name) end
+        Cfg.animBundle = (b == "custom") and "custom" or b[1]
+        cfgSave()
+        return F.wearBundle(b)
+    end
+    -- the bundle stays on after a respawn
+    table.insert(conns, plr.CharacterAdded:Connect(function(char)
+        if Cfg.animBundle == "" then return end
+        task.spawn(function()
+            local animate = char:WaitForChild("Animate", 10)
+            if not animate then return end
+            task.wait(0.3)
+            local b = Cfg.animBundle == "custom" and "custom" or F.findBundle(Cfg.animBundle)
+            if b then pcall(F.wearBundle, b, char) end
+        end)
+    end))
+    function UIAPI.buildAnimBundlePanel(screenGui)
+        local W, HGT = 360, 560
+        local f = uiWindow(screenGui, "animbundle", "Animation bundles", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local body, add = scrollBody(f, 42)
+        local IW = W - 40
+        local now = label(body, { Position = UDim2.fromOffset(12, add(24)), Size = UDim2.fromOffset(IW, 20), TextColor3 = PAL.DIM, Text = "" })
+        local function show() now.Text = "Wearing: " .. (Cfg.animBundle == "" and "your own animations" or Cfg.animBundle) end
+        local function wear(name)
+            local ok, err = F.wearNamed(name)
+            if not ok then note("Animation bundles", tostring(err), RED) end
+            show()
+        end
+        uiButton(body, "My own animations", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), function() wear("") end)
+        sectionTitle(body, add, "Bundles")
+        local colW = (IW - 8) / 2
+        for i, b in ipairs(F.BUNDLES) do
+            local col = (i - 1) % 2
+            local y = col == 0 and add(34) or nil
+            y = y or (add(0) - 34)
+            uiButton(body, b[1], UDim2.fromOffset(colW, 28), UDim2.fromOffset(12 + col * (colW + 8), y), function() wear(b[1]) end).TextSize = 12
+        end
+        sectionTitle(body, add, "Custom (animation ids)")
+        local boxes = {}
+        for _, state in ipairs(F.STATES) do
+            local y = add(32)
+            label(body, { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(70, 28), Text = state:sub(1, 1):upper() .. state:sub(2) })
+            boxes[state] = uiBox(body, UDim2.fromOffset(86, y), UDim2.fromOffset(IW - 74, 28), "animation id", tostring(Cfg.animCustom[state] or ""))
+        end
+        uiButton(body, "Save and wear custom", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
+            for state, box in pairs(boxes) do
+                local id = tostring(box.Text):match("(%d+)")
+                Cfg.animCustom[state] = id and tonumber(id) or nil
+            end
+            wear("custom")
+        end)
+        label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "Changes the animations your character walks, runs and jumps with. It stays on after you respawn." })
+        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then show() end end)
+    end
+    function H.animbundle(a)
+        local name = a and table.concat(a, " ") or ""
+        if name ~= "" then
+            local l = name:lower()
+            local ok, err = F.wearNamed((l == "reset" or l == "off" or l == "default") and "" or l)
+            note("Animation bundles", ok and ("Wearing " .. (Cfg.animBundle == "" and "your own animations" or Cfg.animBundle)) or tostring(err), ok and LIGHT or RED)
+            return
+        end
+        UIAPI.togglePanel("animbundle")
+    end
+
+    -------------------------------------------------------------------- shift lock button (phones)
+    function F.slButtonWanted()
+        local m = Cfg.shiftlockButton
+        return m == "on" or (m == "auto" and touchDevice())
+    end
+    function F.slButtonRefresh()
+        local X = UIAPI.Extra
+        if not F.slButtonWanted() then
+            if F.slGui then F.slGui:Destroy(); F.slGui = nil end
+            return
+        end
+        if not F.slGui then
+            local g = Instance.new("ScreenGui")
+            g.Name, g.ResetOnSpawn, g.DisplayOrder = "PuppyAdminShiftLockButton", false, 60
+            local pos = Cfg.shiftlockButtonPos
+            local b = make("TextButton", { Name = "Toggle", Size = UDim2.fromOffset(56, 56), AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = (type(pos) == "table" and pos.xs) and UDim2.new(pos.xs, pos.x, pos.ys, pos.y) or UDim2.new(1, -150, 1, -90),
+                BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.15, Text = "Shift\nlock", TextSize = 11, TextColor3 = PAL.TEXT,
+                Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+            corner(b, 28)
+            local moved, start, startPos = false, nil, nil
+            b.InputBegan:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                    moved, start, startPos = false, i.Position, b.Position
+                end
+            end)
+            b.InputChanged:Connect(function(i)
+                if start and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+                    local d = i.Position - start
+                    if math.abs(d.X) + math.abs(d.Y) > 12 then moved = true end
+                    if moved then b.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end
+                end
+            end)
+            b.InputEnded:Connect(function(i)
+                if not start then return end
+                start = nil
+                if moved then
+                    Cfg.shiftlockButtonPos = { xs = b.Position.X.Scale, x = b.Position.X.Offset, ys = b.Position.Y.Scale, y = b.Position.Y.Offset }
+                    cfgSave()
+                    return
+                end
+                local on = not (X and X.isOn("shiftlock"))
+                if X then X.shiftlockSet(on) end
+                F.slButtonPaint()
+            end)
+            parentGui(g)
+            F.slGui = g
+        end
+        F.slButtonPaint()
+    end
+    function F.slButtonPaint()
+        local b = F.slGui and F.slGui:FindFirstChild("Toggle")
+        if not b then return end
+        local on = UIAPI.Extra and UIAPI.Extra.isOn("shiftlock")
+        b.BackgroundColor3 = on and PAL.ACCENT or PAL.CARD
+        b.TextColor3 = on and Color3.new(1, 1, 1) or PAL.TEXT
+    end
+    function H.shiftlockbutton(a)
+        local w = a and a[1] and a[1]:lower()
+        if w == "on" or w == "off" or w == "auto" then Cfg.shiftlockButton = w
+        else Cfg.shiftlockButton = F.slButtonWanted() and "off" or "on" end
+        cfgSave()
+        F.slButtonRefresh()
+        note("Shift lock button", "Button " .. Cfg.shiftlockButton .. (Cfg.shiftlockButton == "auto" and " (shown on phones and tablets)" or ""), LIGHT)
+    end
+    function H.allowshiftlock()
+        local ok = pcall(function() plr.DevEnableMouseLock = true end)
+        note("Shift lock", ok and "The game's own shift lock is allowed again (Shift, or Roblox's settings)" or "This game does not let it change", ok and LIGHT or RED)
+    end
+    task.defer(function() pcall(F.slButtonRefresh) end)
+    if UIAPI.Mobile then
+        UIAPI.Mobile.listeners = UIAPI.Mobile.listeners or {}
+        table.insert(UIAPI.Mobile.listeners, function() pcall(F.slButtonRefresh) end)
+    end
+
+    -------------------------------------------------------------------- freecam extras
+    function H.freecamspeed(a)
+        local v = tonumber(a and a[1])
+        if not v or v <= 0 or v ~= v then note("Freecam", "Usage: freecamspeed <number>", RED); return end
+        UIAPI.Extra.fc.speed = math.min(v, 2000)
+        note("Freecam", "Speed " .. UIAPI.Extra.fc.speed, LIGHT)
+    end
+    function H.fcgoto(a)
+        local target = a and a[1] and resolveTargets(a[1])[1]
+        local root = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+        if not root then note("Freecam", "No player matches", RED); return end
+        local X = UIAPI.Extra
+        if not X.isOn("freecam") then X.freecamStart() end
+        local cf = root.CFrame * CFrame.new(0, 4, 10)
+        local pitch, yaw = CFrame.lookAt(cf.Position, root.Position):ToOrientation()
+        X.fc.pos, X.fc.pitch, X.fc.yaw = cf.Position, pitch, yaw
+        note("Freecam", "Looking at " .. target.DisplayName, LIGHT)
+    end
+
+    -------------------------------------------------------------------- commands
+    for _, name in ipairs({ "shaders", "unshaders", "vcbooster", "unvcbooster", "rewind", "unrewind", "animbundle",
+        "shiftlockbutton", "allowshiftlock", "freecamspeed", "fcgoto" }) do
+        if not table.find(cmds, name) then table.insert(cmds, name) end
+    end
+    cmdDocs.shaders = "shaders [on|off] - Shaders window: warm lighting, atmosphere, bloom, colour, blur with sliders (only you see them; also: sh2)"
+    cmdDocs.unshaders = "unshaders - Shaders off, the game's lighting back"
+    cmdDocs.vcbooster = "vcbooster [player|all] - VC booster window, or boost a player's voice for you (up to 3x; also: vcboost, boostvc)"
+    cmdDocs.unvcbooster = "unvcbooster [player] - Stop boosting (everyone, or one player)"
+    cmdDocs.rewind = "rewind [on|off] - Rewind window: record, then hold R (or the on-screen button) to go back in time (also: reverse, rw)"
+    cmdDocs.unrewind = "unrewind - Stop recording for rewind"
+    cmdDocs.animbundle = "animbundle [name|reset] - Animation bundles window, or wear one (Robot, Ninja, Zombie, ...; also: ab)"
+    cmdDocs.shiftlockbutton = "shiftlockbutton [auto|on|off] - The on-screen shift lock button (auto: phones and tablets; also: slbutton)"
+    cmdDocs.allowshiftlock = "allowshiftlock - Let the game's own shift lock work again when the game turned it off (also: enableshiftlock)"
+    cmdDocs.freecamspeed = "freecamspeed <n> - Freecam speed (also: fcspeed, fcs)"
+    cmdDocs.fcgoto = "fcgoto <player> - Freecam looks at a player (starts freecam; also: fctp)"
+    ALIASES.sh2 = "shaders"; ALIASES.ush = "unshaders"; ALIASES.vcboost = "vcbooster"; ALIASES.boostvc = "vcbooster"
+    ALIASES.unvcboost = "unvcbooster"; ALIASES.reverse = "rewind"; ALIASES.rw = "rewind"; ALIASES.urw = "unrewind"
+    ALIASES.ab = "animbundle"; ALIASES.animbundles = "animbundle"; ALIASES.slbutton = "shiftlockbutton"
+    ALIASES.enableshiftlock = "allowshiftlock"; ALIASES.fcspeed = "freecamspeed"; ALIASES.fcs = "freecamspeed"; ALIASES.fctp = "fcgoto"
+
+    if Cfg.shaders.on then task.defer(function() pcall(F.shaderSet, true) end) end
+    table.insert(cleanups, function()
+        pcall(F.shaderSet, false)
+        Cfg.shaders.on = Cfg.shaders.on -- keep the saved choice
+        pcall(F.rwSet, false)
+        for uid in pairs(F.vc.boost) do pcall(F.vcClear, uid) end
+        if F.slGui then pcall(function() F.slGui:Destroy() end) end
+    end)
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
@@ -16131,6 +16902,8 @@ do
             { "Reanim", "reanim", "Reanimation: play and import animations, tricks." },
             { "Limbs", "limbs", "While reanimated: every body part on its own path." },
             { "Emotes", "emotes", "Search and play marketplace emotes, favourites with hotkeys." },
+            { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
+            { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
             { "Tools", "tools", "Orbit, tail and wings made of your tools." },
@@ -16141,6 +16914,7 @@ do
             { "Tags", "taglist", "Every tag and who wears it." },
             { "Inspect", "inspect", "A player's account age, UserId, team, rig and distance." },
             { "Logs", "logs", "Chat messages and the animations players play." },
+            { "Shaders", "shaders", "Warm lighting, bloom, blur and more, with sliders." },
             { "Floor", "infbaseplate", "An endless floor under you." },
         } },
         { "Alts", "Your alt accounts from Puppy Companion.", {
@@ -16157,6 +16931,7 @@ do
             { "Puppy Finder", "finder", "Browse this game's servers and join one." },
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
+            { "VC booster", "vcbooster", "Make the players you pick louder for you." },
         } },
         { "Owner", "Owner tools (owners only).", {
             { "Owner", "owner", "Kick, ban, auras and tag tools." },
@@ -16441,8 +17216,9 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "emotes" },
-        Camera = { "fov", "freecam", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp", "clickdelete", "undelete" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind" },
+        Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
+            "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "auras" },
@@ -16486,6 +17262,7 @@ do
         games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
+        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -17055,7 +17832,19 @@ local function createUI()
             note("Mobile", msg, ok and LIGHT or RED)
         end)
     end
-    gen.CanvasSize = UDim2.new(0, 0, 0, 420)
+    fieldLabel(gen, "Shift lock button on screen (tap to turn shift lock on / off, drag to move)", 416)
+    do
+        local MODES = { "auto", "on", "off" }
+        local LABELS = { "Shift lock button: auto (phones / tablets)", "Shift lock button: always", "Shift lock button: never" }
+        uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 436), LABELS, table.find(MODES, Cfg.shiftlockButton) or 1, function(i)
+            H.shiftlockbutton({ MODES[i] })
+        end)
+    end
+    uiSwitch(gen, "Puppy Admin owners may bring me to them (same server)", UDim2.new(0, 15, 0, 476), 330, Cfg.allowBring ~= false, function(on)
+        Cfg.allowBring = on
+        cfgSave()
+    end)
+    gen.CanvasSize = UDim2.new(0, 0, 0, 520)
 
     ---------------------------------------------------------------- Look
     local look = pages.Look
@@ -17243,6 +18032,7 @@ local function createUI()
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
+        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3
