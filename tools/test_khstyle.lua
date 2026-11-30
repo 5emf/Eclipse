@@ -118,6 +118,30 @@ check(box and rf:FindFirstChild("PuppyKHBoxRim") and box.ImageColor3 == "card" a
 check(btn.BackgroundColor3 ~= K.SELECT and btn:FindFirstChild("PuppyKHSelect") == nil, "leaving restores the button's own colours")
 local late = new("TextButton"); late.Parent = win; screen.DescendantAdded:fire(late)
 check(late:FindFirstChildOfClass("UIGradient") ~= nil, "buttons made later are styled too")
+-- dropdowns: the open list's click catcher and invisible hit areas never turn red; list rows keep their own hover
+local holder = new("Frame", { Name = "PuppyAdminDropdown", BackgroundTransparency = 1 }); holder.Parent = screen
+local catcher = new("TextButton", { Name = "PuppyAdminDropdownCatcher", BackgroundTransparency = 1, AbsoluteSize = vec(1920, 1200) }); catcher.Parent = holder
+local list = new("ScrollingFrame", { Name = "List", AbsoluteSize = vec(160, 120), BackgroundTransparency = 0.02 }); list.Parent = holder
+new("UICorner").Parent = list
+local row = new("TextButton", { BackgroundTransparency = 1, BackgroundColor3 = "card", Text = "Option" }); row.Parent = list
+new("UICorner").Parent = row
+for _, d in ipairs({ holder, catcher, list, row }) do screen.DescendantAdded:fire(d) end
+heard = {}
+catcher.MouseEnter:fire(); rs:fire()
+check(catcher.BackgroundTransparency == 1 and catcher:FindFirstChild("PuppyKHSelect") == nil and K.target ~= catcher, "dropdown: the full-screen catcher stays invisible (no red screen)")
+check(row:FindFirstChild("PuppyKHFace") == nil and row:FindFirstChild("PuppyKHSelect") == nil, "dropdown rows are not given KH faces")
+row.MouseEnter:fire(); rs:fire()
+check(K.target == row and K.glove.Visible and heard[#heard] == "move", "dropdown rows: the glove points at the hovered row, with the move sound")
+row.MouseLeave:fire(); rs:fire()
+check(K.target ~= row, "and leaves it")
+local hit = new("TextButton", { BackgroundTransparency = 1, AbsoluteSize = vec(200, 26) }); hit.Parent = win; screen.DescendantAdded:fire(hit)
+hit.MouseEnter:fire()
+check(hit.BackgroundTransparency == 1 and hit:FindFirstChild("PuppyKHSelect") == nil, "invisible hit areas (sliders) do not turn red on hover")
+hit.MouseLeave:fire()
+rb.BackgroundTransparency = 1; rb.Changed:fire("BackgroundTransparency")
+check(face.ImageTransparency == 1, "a faced widget set fully transparent hides its face")
+rb.BackgroundTransparency = 0.2; rb.Changed:fire("BackgroundTransparency")
+check(face.ImageTransparency == 0.2 and rb.BackgroundTransparency == 1, "and shows it again")
 applied = {}
 K.set("Standard")
 check(env.Cfg.uiStyle == "Standard" and applied.preset == "Midnight" and applied.font == "Default" and applied.cursor == "Default", "off restores the previous look")

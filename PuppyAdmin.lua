@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.30-87" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-88" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6778,6 +6778,7 @@ local function uiDropdown(parent, prefix, size, pos, options, index, onSelect)
         -- a click anywhere outside the list lands on this and closes it (mouse and touch)
         local holder = make("Frame", { Name = "PuppyAdminDropdown", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 199 }, sg)
         local catcher = make("TextButton", {
+            Name = "PuppyAdminDropdownCatcher",
             Size = UDim2.new(1, 0, 1, 120), Position = UDim2.fromOffset(0, -60), BackgroundTransparency = 1,
             Text = "", AutoButtonColor = false, ZIndex = 199,
         }, holder)
@@ -15364,6 +15365,8 @@ do
     function K.select(b, on)
         if on then
             if b:GetAttribute(TAG .. "Bg") ~= nil then return end
+            -- invisible buttons (a dropdown's click catcher, slider hit areas, unlit list rows) stay invisible
+            if (b:GetAttribute(TAG .. "FaceBgT") or b.BackgroundTransparency) >= 0.95 then return end
             b:SetAttribute(TAG .. "Bg", b.BackgroundColor3)
             b:SetAttribute(TAG .. "BgT", b:GetAttribute(TAG .. "FaceBgT") or b.BackgroundTransparency)
             b.BackgroundColor3 = K.SELECT
@@ -15424,11 +15427,9 @@ do
             if busy then return end
             if prop == "BackgroundTransparency" then
                 local t = inst.BackgroundTransparency
-                if t ~= 1 then
-                    face.ImageTransparency = t
-                    inst:SetAttribute(TAG .. "FaceBgT", t)
-                    busy = true; inst.BackgroundTransparency = 1; busy = false
-                end
+                face.ImageTransparency = t       -- 1 hides the face as well (a list row going unlit)
+                inst:SetAttribute(TAG .. "FaceBgT", t)
+                if t ~= 1 then busy = true; inst.BackgroundTransparency = 1; busy = false end
             elseif prop == "BackgroundColor3" then
                 face.ImageColor3 = inst.BackgroundColor3
             elseif extra then
@@ -15488,6 +15489,14 @@ do
 
     local function decorate(inst)
         if not K.on or skip(inst) then return end
+        if inst:FindFirstAncestor("PuppyAdminDropdown") then
+            if inst:IsA("TextButton") and inst.Name ~= "PuppyAdminDropdownCatcher" then
+                table.insert(K.conns, inst.MouseEnter:Connect(function() K.target = inst; K.sound("move") end))
+                table.insert(K.conns, inst.MouseLeave:Connect(function() if K.target == inst then K.target = nil end end))
+                table.insert(K.conns, inst.MouseButton1Click:Connect(function() K.sound("select") end))
+            end
+            return
+        end
         if inst:GetAttribute("PuppyAdminWindow") then pcall(frameWindow, inst) end
         if inst:GetAttribute("PuppyAdminTitle") then pcall(styleTitle, inst); return end
         if inst:IsA("TextButton") or inst:IsA("ImageButton") then
