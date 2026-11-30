@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.30-88" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-89" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3797,7 +3797,7 @@ local PUP_MOVE = {
     { name = "torandom", args = "", desc = "Teleport to a random player", aliases = { "tprandom" } },
     { name = "tpdown", args = "<n>", desc = "Teleport straight down", aliases = {} },
     { name = "tppos", args = "<x> <y> <z>", desc = "Teleport to x y z coordinates", aliases = { "tpcoords" } },
-    { name = "tptool", args = "", desc = "Equip click-to-teleport tool", aliases = { "tpt" } },
+    { name = "tptool", args = "", desc = "Teleport tool: equip it and tap (phone) or click where to go", aliases = { "tpt" } },
     { name = "tpup", args = "<n>", desc = "Teleport straight up", aliases = {} },
     { name = "tweengoto", args = "<p>", desc = "Glide to a player", aliases = { "tweento", "tgoto" } },
     { name = "tweenpos", args = "<x> <y> <z> <speed>", desc = "Glide smoothly to x y z coordinates", aliases = {} },
@@ -5546,6 +5546,92 @@ end
 function H.clicktp(a)
     local l = a[1] and a[1]:lower()
     if l == "off" or l == "0" or l == "false" then Pup.run("unclicktp", {}) else Pup.run("clicktp", {}) end
+end
+
+-- Teleport tool (`tptool` / tpt, `untptool` / utpt): a Tool in your backpack; equip it and tap
+-- (phone, tablet) or click (PC) where you want to go. The same idea as AK Admin's and the engine's
+-- tptool (Tool.Activated -> move there), written for touch: the tap's own screen point is used,
+-- your body and the sky are skipped, you land standing at the right height facing the same way,
+-- and the tool comes back after a respawn. Replaces the engine's version of the command.
+UIAPI.TpTool = { MAX = 1000, conns = {}, wanted = false, tool = nil, lastTouch = nil }
+do
+    local T = UIAPI.TpTool
+    -- the camera ray through the last tap (touch) or the mouse
+    function T.aimRay()
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local touch = T.lastTouch
+        if touch and os.clock() - touch.at < 0.75 then return cam:ScreenPointToRay(touch.x, touch.y) end
+        local m = UserInputService:GetMouseLocation()
+        return cam:ViewportPointToRay(m.X, m.Y)
+    end
+    -- how high the root stands above the floor: R6 legs are 2 studs, R15 uses HipHeight
+    function T.lift(hum, root)
+        if hum and hum.RigType == Enum.HumanoidRigType.R6 then return root.Size.Y / 2 + 2 + 0.1 end
+        return (hum and hum.HipHeight or 2) + root.Size.Y / 2 + 0.1
+    end
+    function T.go()
+        local char = plr.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then note("Teleport", "No character to move", RED); return false end
+        local ray = T.aimRay()
+        if not ray then return false end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { char, workspace.CurrentCamera }
+        local hit = workspace:Raycast(ray.Origin, ray.Direction.Unit * T.MAX, params)
+        if not hit then note("Teleport", "Tap the ground or a part (not the sky)", RED); return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local facing = root.CFrame - root.CFrame.Position
+        root.CFrame = facing + hit.Position + Vector3.new(0, T.lift(hum, root), 0)
+        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+        return true
+    end
+    function T.remove()
+        for _, c in ipairs(T.conns) do pcall(function() c:Disconnect() end) end
+        T.conns = {}
+        if T.tool then pcall(function() T.tool:Destroy() end) end
+        T.tool = nil
+    end
+    function T.give()
+        T.remove()
+        T.wanted = true
+        local bp = plr:FindFirstChildOfClass("Backpack") or plr:WaitForChild("Backpack", 5)
+        if not bp then note("Teleport tool", "No backpack here", RED); return false end
+        local tool = Instance.new("Tool")
+        tool.Name = "Teleport"
+        tool.RequiresHandle = false
+        tool.CanBeDropped = false
+        tool.ToolTip = "Tap or click where you want to go"
+        T.conns = {
+            tool.Activated:Connect(function() pcall(T.go) end),
+            UserInputService.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    T.lastTouch = { x = input.Position.X, y = input.Position.Y, at = os.clock() }
+                end
+            end),
+            plr.CharacterAdded:Connect(function() -- a respawn empties the backpack: hand it out again
+                task.delay(1, function() if T.wanted then pcall(T.give) end end)
+            end),
+        }
+        tool.Parent = bp
+        T.tool = tool
+        return true
+    end
+    table.insert(cleanups, function() T.wanted = false; T.remove() end)
+end
+
+function H.tptool()
+    if UIAPI.TpTool.give() then
+        local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+        note("Teleport tool", "In your backpack: equip it and " .. (touch and "tap" or "click") .. " where you want to go", LIGHT)
+    end
+end
+
+function H.untptool()
+    UIAPI.TpTool.wanted = false
+    UIAPI.TpTool.remove()
+    note("Teleport tool", "Removed", LIGHT)
 end
 
 -- rejoin kicks you first on a solo server; let antikick pass it.
