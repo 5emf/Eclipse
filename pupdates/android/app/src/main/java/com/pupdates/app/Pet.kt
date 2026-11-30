@@ -44,7 +44,18 @@ class Pet(var name: String = "Pup", var hunger: Double = 80.0, var joy: Double =
                     o.optBoolean("asleep"), o.optLong("born", now), o.optLong("last", now), o.optInt("care")).also { it.clamp() }
             } catch (e: Exception) { Pet(born = now, last = now) }
         }
+
+        /** a pet save file written by fileText (the kind mark, a birth time and a name) */
+        fun isSave(s: String?): Boolean = try {
+            val o = JSONObject(s ?: "")
+            o.optString("kind") == FILE_KIND && o.has("born") && o.optString("name").isNotEmpty()
+        } catch (e: Exception) { false }
+
+        const val FILE_KIND = "pupdates-pet"
     }
+
+    /** the save file you keep on the phone: the same fields plus a mark, so Restore knows it */
+    fun fileText(): String = JSONObject(toJson()).put("kind", FILE_KIND).put("saved", System.currentTimeMillis()).toString(2)
 
     fun toJson(): String = JSONObject().put("name", name).put("hunger", hunger).put("fun", joy).put("energy", energy)
         .put("asleep", asleep).put("born", born).put("last", last).put("care", care).toString()

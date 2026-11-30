@@ -50,4 +50,19 @@ class PetTest {
         assertEquals(3, back.care)
         assertEquals("Pup", Pet.fromJson("not json", 7).name)
     }
+
+    @Test fun saveFileRoundTrips() {
+        val now = 1_800_000_000_000L
+        val p = Pet.fromJson(null, now - 3 * 86_400_000L).apply { name = "Mochi"; feed(now) }
+        val text = p.fileText()
+        assertTrue(Pet.isSave(text))
+        val back = Pet.fromJson(text, now)
+        assertEquals("Mochi", back.name)
+        assertEquals(p.level, back.level)
+        assertEquals(p.ageDays(now), back.ageDays(now))
+        assertEquals(p.hunger, back.hunger, 1e-9)
+        assertFalse(Pet.isSave("""{"name":"x"}"""))           // no mark: not a pet save
+        assertFalse(Pet.isSave("not json"))
+        assertFalse(Pet.isSave(null))
+    }
 }

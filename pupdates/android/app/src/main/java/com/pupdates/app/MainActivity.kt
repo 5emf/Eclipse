@@ -659,6 +659,8 @@ class MainActivity : Activity() {
             REQ_WAD -> importGame(uri, "doom")
             REQ_AVATAR -> setWebhookAvatarFrom(uri)
             REQ_BOT_PICTURE -> setBotPictureFrom(uri)
+            REQ_PET_SAVE -> setPetFile(uri)
+            REQ_PET_LOAD -> restorePet(uri)
         }
     }
 
@@ -1650,6 +1652,8 @@ class MainActivity : Activity() {
     private lateinit var petMood: TextView
     private lateinit var petBars: List<Pair<String, View>>
     private lateinit var sleepBtn: TextView
+    private lateinit var petFileLbl: TextView
+    private var petFileWritten = ""
     private val petTick = object : Runnable {
         override fun run() { refreshPet(); main.postDelayed(this, 30_000) }
     }
@@ -1662,6 +1666,7 @@ class MainActivity : Activity() {
         pet.advance(now)
         petView = PetView(this) { petDo("pat") }.also { it.pet = pet }
         petName = label(pet.name, bold = true, size = 18f)
+        petFileLbl = label("", dim = true, size = 13f)
         petMood = label("", dim = true, size = 13f)
         petBars = listOf("Food", "Fun", "Energy").map { it to bar() }
         sleepBtn = button("Sleep") { petDo("sleep") }
@@ -1678,7 +1683,20 @@ class MainActivity : Activity() {
             petView.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)).also { lp -> lp.topMargin = dp(6) } },
             bars,
             row(button("Feed", accent = true) { petDo("feed") }, gap(button("Play", accent = true) { petDo("play") }), gap(sleepBtn), top = 12),
-            label("Tap the cat to pat it. Food, fun and energy go down over time, also while the app is closed; sleep refills energy.", dim = true, size = 13f))
+            label("Tap the cat to pat it. Food, fun and energy go down over time, also while the app is closed; sleep refills energy.", dim = true, size = 13f),
+            label("Save file", bold = true, size = 16f).apply { setPadding(0, dp(12), 0, 0) },
+            row(button("Choose save file") {
+                val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                    .putExtra(Intent.EXTRA_TITLE, "pupdates_pet.json")
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, REQ_PET_SAVE)
+            }, gap(button("Restore") {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, REQ_PET_LOAD)
+            })),
+            petFileLbl.also { it.text = petFileText() },
+            label("The pet is also kept inside the app, but uninstalling (or installing a build with another signature) wipes that. A save file on your phone (Documents, Download, ...) is updated after every change and survives that: Restore loads it back.", dim = true, size = 13f))
         refreshPet()
         return box
     }
@@ -1700,6 +1718,54 @@ class MainActivity : Activity() {
         }
         sleepBtn.text = if (pet.asleep) "Wake up" else "Sleep"
         store.set("pet", pet.toJson())
+        writePetFile(false)
+    }
+
+    private fun petFileText(): String {
+        val uri = store.get("pet_file")
+        if (uri.isEmpty()) return "No save file yet: progress only lives inside the app."
+        return "Saving to " + displayName(Uri.parse(uri)) + " after every change."
+    }
+
+    /** writes the pet to the chosen save file when it changed (force = right after choosing it) */
+    private fun writePetFile(force: Boolean) {
+        val uri = store.get("pet_file").ifEmpty { return }
+        val text = pet.fileText()
+        val core = pet.toJson()
+        if (!force && core == petFileWritten) return
+        petFileWritten = core
+        bg({
+            contentResolver.openOutputStream(Uri.parse(uri), "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                ?: throw Core.PupError("The save file cannot be opened")
+            true
+        }) { ok, err ->
+            if (ok == null) {
+                petFileWritten = ""
+                petFileLbl.text = "Could not save to the file (" + (err ?: "?") + "). Choose the save file again."
+                petFileLbl.setTextColor(BAD)
+            } else if (force) { petFileLbl.text = petFileText(); petFileLbl.setTextColor(DIM); say("Pet saved to the file.", GOOD) }
+        }
+    }
+
+    private fun setPetFile(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (e: Exception) { /* some pickers give no lasting permission: it still works until the app restarts */ }
+        store.set("pet_file", uri.toString())
+        writePetFile(true)
+    }
+
+    private fun restorePet(uri: Uri) {
+        bg({ contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: "" }) { text, err ->
+            if (text == null) { say(err ?: "Could not read the file", BAD); return@bg }
+            if (!Pet.isSave(text)) { say("That is not a Pupdates pet save file.", BAD); return@bg }
+            val now = System.currentTimeMillis()
+            pet = Pet.fromJson(text, now)
+            pet.advance(now)
+            petView.pet = pet
+            refreshPet()
+            say("${pet.name} is back (Lv ${pet.level}).", GOOD)
+        }
     }
 
     private fun petDo(what: String) {
@@ -2014,6 +2080,8 @@ class MainActivity : Activity() {
         private const val REQ_AVATAR = 12
         private const val REQ_BOT_PICTURE = 13
         private const val REQ_NOTIFY = 14
+        private const val REQ_PET_SAVE = 15
+        private const val REQ_PET_LOAD = 16
         // the look's colours (Looks.palette), set in onCreate before anything is built
         private var CARD = Looks.SAO.card
         private var FIELD = Looks.SAO.field
