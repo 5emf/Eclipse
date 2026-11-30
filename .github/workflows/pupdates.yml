@@ -58,7 +58,7 @@ jobs:
         run: Set-Content -Path pupdates_app/_build.py -Value "BUILD = $env:GITHUB_RUN_NUMBER"
 
       - name: Build
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name Pupdates --icon Pupdates.ico --paths . --add-data "tagfonts;tagfonts" run_pupdates.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name Pupdates --icon Pupdates.ico --paths . --add-data "tagfonts;tagfonts" --add-data "khfonts;khfonts" run_pupdates.py
 
       - name: Self-test the built program
         shell: pwsh

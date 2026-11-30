@@ -19,7 +19,7 @@ import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from pupdates_app import bot, core, tagpreview, tags, update  # noqa: E402
+from pupdates_app import bot, core, looks, tagpreview, tags, update  # noqa: E402
 import run_pupdates  # noqa: E402
 
 HOOK = "https://discord.com/api/webhooks/1575303315/abc-DEF_9"
@@ -413,6 +413,84 @@ class TagPreviewTest(unittest.TestCase):
         self.assertTrue(any("no image is set" in n for n in notes))
         self.assertTrue(any("backdrop is off" in n for n in notes))
         self.assertFalse(any("stand-in" in n for n in notes))
+
+
+class LookTest(unittest.TestCase):
+    def test_groups(self):
+        desk = ("compose", "bot", "status", "updates", "tags", "whitelist", "moderation", "settings")
+        self.assertEqual(looks.ordered(desk), ["compose", "updates", "bot", "status", "moderation", "whitelist", "tags", "settings"])
+        self.assertEqual([g for g, _ in looks.grouped(desk)], ["Post", "Discord", "Puppy Admin", "App"])
+        phone = desk + ("games", "pet")
+        self.assertEqual([g for g, _ in looks.grouped(phone)], ["Post", "Discord", "Puppy Admin", "Play", "App"])
+        self.assertEqual(looks.group_of("moderation"), "Discord")
+        self.assertEqual(looks.uptime_text(3725), "1:02")
+        self.assertEqual(looks.families(["KHMenu"], "X"), ("KHMenu", "X"))
+        self.assertEqual(looks.families([], "X"), ("X", "X"))
+        self.assertTrue(os.path.isfile(os.path.join(looks.font_dir(), "KHGummi.ttf")))
+        self.assertEqual(core.Settings(tempfile.mkdtemp()).get("ui_style"), "Sword Art Online")
+
+    def _app(self, look):
+        try:
+            root = tk.Tk()
+        except tk.TclError as e:
+            self.skipTest("no display: %s" % e)
+        root.withdraw()
+        st = core.Settings(tempfile.mkdtemp(), FakeProtector())
+        st.set("ui_style", look)
+        st.set("mode", "webhook")
+        return PupdatesApp(root, st, opener=FakeDiscord(), gh_opener=FakeGitHub(), floating=False), st
+
+    def test_kingdom_hearts_look(self):
+        if tk is None:
+            self.skipTest("no tkinter")
+        app, st = self._app("Kingdom Hearts")
+        try:
+            self.assertTrue(app.kh)
+            self.assertEqual(list(app.slabs), looks.ordered(list(app.slabs)), "menu in group order")
+            self.assertIn("selected", app.slabs["compose"].state())
+            app.show("moderation")
+            self.assertIn("selected", app.slabs["moderation"].state())
+            self.assertNotIn("selected", app.slabs["compose"].state())
+            self.assertEqual(app.section_lbl.cget("text"), "MODERATION")
+            app.root.update()
+            app._kh_draw_info()
+            texts = [app.kh_info.itemcget(i, "text") for i in app.kh_info.find_all()]
+            self.assertIn("MODE", texts)
+            self.assertIn("WEBHOOK", texts)
+            app._kh_hover("tags", True)
+            self.assertIn("Puppy Admin's shared tags", app.strip.cget("text"))
+            app._kh_hover("tags", False)
+            self.assertIn("moderation", app.strip.cget("text"))
+            self.assertEqual(CARD_OF(app), looks.KH["CARD"], "the KH palette is in use")
+            root = app.root
+            self.assertTrue(app.set_look("Sword Art Online"))
+            self.assertTrue(app.restart)
+            self.assertEqual(st.get("ui_style"), "Sword Art Online")
+            self.assertRaises(tk.TclError, root.winfo_exists)
+        finally:
+            try:
+                app.root.destroy()
+            except tk.TclError:
+                pass
+
+    def test_sword_art_online_look_is_grouped(self):
+        if tk is None:
+            self.skipTest("no tkinter")
+        app, st = self._app("Sword Art Online")
+        try:
+            self.assertFalse(app.kh)
+            self.assertEqual(CARD_OF(app), looks.SAO["CARD"])
+            order = [w for w in app.icons]
+            self.assertEqual(order, looks.ordered(order))
+            self.assertFalse(app.set_look("Sword Art Online"), "same look: nothing to do")
+            self.assertFalse(app.restart)
+        finally:
+            app.close()
+
+
+def CARD_OF(app):
+    import pupdates_app.app as A
+    return A.CARD
 
 
 class ModerationTest(unittest.TestCase):

@@ -178,6 +178,11 @@ def main():
         out = os.path.join(RES, "mipmap-" + folder)
         os.makedirs(out, exist_ok=True)
         app_icon(px).save(os.path.join(out, "ic_launcher.png"), optimize=True)
+    # the Kingdom Hearts look's pointing glove (the companion's, already mirrored to point right)
+    sys.path.insert(0, os.path.join(ROOT, "pupdates"))
+    from pupdates_app import kh_data
+    with open(os.path.join(draw, "kh_glove.png"), "wb") as f:
+        f.write(base64.b64decode("".join(kh_data.GLOVE[max(kh_data.GLOVE)])))
     app_icon(256).save(ICO, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print("wrote", DESK, RES, ICO)
 

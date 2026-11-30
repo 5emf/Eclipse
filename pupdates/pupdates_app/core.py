@@ -504,7 +504,7 @@ class Settings:
                 "bot_online": False, "bot_activity_type": "Listening", "bot_activity_text": "Jae but mainly Claude", "bot_status": "online",
                 "rp_on": False, "rp_app_id": "", "rp_type": "Listening", "rp_details": "May Your Heart Be", "rp_state": "Your Guiding Key",
                 "rp_start": "1795676718", "rp_button_label": "Join for more Pupdates", "rp_button_url": "https://discord.gg/eDC7V9bnAX",
-                "rp_image": ""}
+                "rp_image": "", "ui_style": "Sword Art Online"}
 
     def __init__(self, folder=None, protector=None):
         self.folder = folder or data_dir()

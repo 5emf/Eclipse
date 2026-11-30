@@ -1,8 +1,12 @@
-"""The Pupdates window, laid out like the Sword Art Online-style menu (original, shapes only): no
-window frame and no backdrop on Windows, just a column of round icons (Compose, Updates,
-Whitelist, Settings) beside a white card with a grey description strip under it. Drag the card's
-header to move it; the small - and x in the header minimise and close. On other systems it is an
-ordinary window with the same contents.
+"""The Pupdates window, in one of two looks (Settings > Look, looks.py):
+- Sword Art Online (original, shapes only): no window frame and no backdrop on Windows, a column
+  of round icons in groups beside a white card with a grey description strip under it. Drag the
+  card's header to move it; the small - and x minimise and close. Elsewhere an ordinary window.
+- Kingdom Hearts (original, shapes only, like Puppy Admin's and the companion's KH style): a dark
+  window with a MENU capsule, "Pupdates" in orange top right, the sections as a menu list of dark
+  slabs under group captions (the chosen one red, the glove pointing at it), the page in a framed
+  panel, a MODE / BOT / TIME panel and the description box at the bottom.
+Switching looks rebuilds the window (main() runs it again; nothing is lost).
 """
 import base64
 import os
@@ -13,13 +17,16 @@ import time
 import tkinter as tk
 import webbrowser
 from tkinter import colorchooser, filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
-from . import art_data, bot, core, gateway, richpresence, tagpreview, tags, update
+from . import art_data, bot, core, gateway, kh_data, khart, looks, richpresence, tagpreview, tags, update
 
 KEY = "#0d0e13"                       # see-through colour (only used for the backdrop)
 CARD, FIELD, LINE, STRIP = "#fbfbfb", "#ffffff", "#c8ccd4", "#e6e7ea"
 INK, DIM, ORANGE, GOOD, BAD = "#464646", "#8a8d96", "#f59b28", "#3f9b56", "#d0453a"
-SECTIONS = ("compose", "bot", "status", "updates", "tags", "whitelist", "moderation", "settings")
+BG = "#1b1c22"
+# colour names above are rewritten by PupdatesApp from looks.palette(style) before anything is built
+SECTIONS = tuple(looks.ordered(("compose", "bot", "status", "updates", "tags", "whitelist", "moderation", "settings")))
 TITLES = {"compose": "Compose", "bot": "Bot", "status": "Status", "updates": "Updates", "tags": "Tags", "whitelist": "Whitelist", "moderation": "Moderation", "settings": "Settings"}
 DESCRIPTIONS = {
     "compose": "Write any message, add a picture, and post it to your Discord channel.",
@@ -29,19 +36,25 @@ DESCRIPTIONS = {
     "bot": "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
     "moderation": "Your bot's slash-command moderation: install the commands, browse every case, clear warnings.",
     "status": "The bot's status (\"Listening to ...\") and rich presence on your own Discord profile.",
-    "settings": "Bot, webhook or relay, stay on top of other windows, and updates.",
+    "settings": "Bot, webhook or relay, the look (Sword Art Online or Kingdom Hearts), stay on top, and updates.",
     "minimise": "Minimise Pupdates.",
     "close": "Close Pupdates.",
 }
 
 
-def style(root):
+def style(root, kh=False):
+    """ttk styles from the current colour names; the Kingdom Hearts look adds its shaded buttons and
+    menu slabs (khart) and the KH fonts. Returns the body font family."""
     s = ttk.Style(root)
     try:
         s.theme_use("clam")
     except tk.TclError:
         pass
     family = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+    title = family
+    if kh:
+        looks.load_fonts()
+        family, title = looks.families(tkfont.families(root), family)
     s.configure(".", background=CARD, foreground=INK, fieldbackground=FIELD, bordercolor=LINE, font=(family, 10),
                 lightcolor=CARD, darkcolor=CARD, insertcolor=INK, selectbackground=ORANGE, selectforeground="#ffffff")
     s.configure("TFrame", background=CARD)
@@ -67,7 +80,60 @@ def style(root):
     root.option_add("*TCombobox*Listbox.background", FIELD)
     root.option_add("*TCombobox*Listbox.foreground", INK)
     root.option_add("*TCombobox*Listbox.selectBackground", ORANGE)
+    if kh:
+        kh_style(root, s, family, title)
     return family
+
+
+def kh_scale(root):
+    try:
+        return max(1.0, min(3.0, root.winfo_fpixels("1i") / 96.0))
+    except tk.TclError:
+        return 1.0
+
+
+def kh_style(root, s, family, title):
+    """The KH look's ttk parts: shaded buttons (red with a bright red outline when hovered), the accent
+    button, the menu slabs, darker fields and the title fonts. Images are kept on the root."""
+    k = kh_scale(root)
+    bg, card, field, line = (khart.hex_rgb(c) for c in (BG, CARD, FIELD, LINE))
+    accent = khart.hex_rgb(looks.KH_ACCENT)
+    base = khart.mix(card, (255, 255, 255), 0.08)
+    imgs = {
+        "btn": khart.button(base, line, card, k), "btn_h": khart.button(base, line, card, k, "hover"),
+        "btn_p": khart.button(base, line, card, k, "pressed"), "btn_d": khart.button(card, line, card, k, "disabled"),
+        "acc": khart.button(accent, khart.mix(accent, (0, 0, 0), 0.3), card, k),
+        "acc_h": khart.button(accent, line, card, k, "hover"), "acc_p": khart.button(accent, line, card, k, "pressed"),
+        "menu": khart.menu_item(bg, k), "menu_h": khart.menu_item(bg, k, "hover"), "menu_s": khart.menu_item(bg, k, "selected"),
+    }
+    imgs = {n: khart.photo(root, rows) for n, rows in imgs.items()}
+    root._kh_images = imgs                       # keep them alive
+    b = khart.button_border(k)
+    s.element_create("KHButton.bg", "image", imgs["btn"], ("disabled", imgs["btn_d"]), ("pressed", imgs["btn_p"]),
+                     ("active", imgs["btn_h"]), border=b, sticky="nsew")
+    s.element_create("KHAccent.bg", "image", imgs["acc"], ("disabled", imgs["btn_d"]), ("pressed", imgs["acc_p"]),
+                     ("active", imgs["acc_h"]), border=b, sticky="nsew")
+    s.element_create("KHMenuItem.bg", "image", imgs["menu"], ("selected", imgs["menu_s"]), ("active", imgs["menu_h"]),
+                     border=khart.menu_border(k), sticky="nsew")
+
+    def layout(el):
+        return [(el, {"sticky": "nsew", "children": [("Button.padding", {"sticky": "nsew", "children": [
+            ("Button.label", {"sticky": "nsew"})]})]})]
+    s.layout("TButton", layout("KHButton.bg"))
+    s.layout("Accent.TButton", layout("KHAccent.bg"))
+    s.layout("KHMenu.TButton", layout("KHMenuItem.bg"))
+    s.configure("TButton", foreground=INK, padding=(12, 5), anchor="center")
+    s.map("TButton", foreground=[("disabled", DIM), ("active", "#ffffff")], background=[])
+    s.configure("Accent.TButton", foreground="#ffffff")
+    s.configure("KHMenu.TButton", anchor="w", padding=(14, 0), font=(family, 11), foreground="#d8dcf0")
+    s.map("KHMenu.TButton", foreground=[("selected", "#ffffff"), ("active", "#ffffff")])
+    s.configure("TCombobox", background="#1b2a80", arrowcolor=INK)
+    s.configure("Head.TLabel", font=(title, 13), foreground=looks.KH_GOLD)
+    s.configure("Section.TLabel", font=(title, 15), foreground="#ffffff")
+    s.configure("Strip.TLabel", background=CARD, foreground=looks.KH_DESC, font=(family, 11), padding=(12, 8))
+    s.configure("Group.TLabel", background=BG, foreground=looks.KH_CYAN, font=(title, 9))
+    s.configure("Vertical.TScrollbar", background="#1b2a80", troughcolor=FIELD, bordercolor=LINE, arrowcolor=INK,
+                lightcolor="#1b2a80", darkcolor="#1b2a80")
 
 
 class PupdatesApp:
@@ -79,20 +145,65 @@ class PupdatesApp:
         self.template = None    # "script" / "companion" when the text came from a fill-in
         self.image = None       # {data, mime, name, path} of the picture to send
         self.confirm = lambda text: messagebox.askyesno("Pupdates", text, parent=self.root)
-        self.family = style(root)
+        self.look = settings.get("ui_style") if settings.get("ui_style") in looks.STYLES else looks.DEFAULT_STYLE
+        self.kh = self.look == "Kingdom Hearts"
+        self.restart = False         # main() opens the window again after a change of look
+        self.started = time.time()
+        globals().update(looks.palette(self.look))
+        self.family = style(root, self.kh)
         root.title("Pupdates")
-        self.floating = self._make_floating() if floating is None else floating
-        root.configure(bg=KEY if self.floating else "#1b1c22")
         self.img = {k: tk.PhotoImage(master=root, data=v) for k, v in art_data.ICONS.items()}
         self.section = None
+        if self.kh:
+            self.floating = False
+            self._build_kh_chrome()
+        else:
+            self.floating = self._make_floating() if floating is None else floating
+            root.configure(bg=KEY if self.floating else BG)
+            self._build_sao_chrome()
 
-        # the column of round icons
+        self.pages = {}
+        self._build_compose()
+        self._build_updates()
+        self._build_tags()
+        self._build_bot()
+        self._build_status()
+        self._build_whitelist()
+        self._build_moderation()
+        self._build_settings()
+        self.set_topmost(bool(self.settings.get("topmost")))
+        self.show("compose")
+        self.presence = None        # gateway.BotPresence while the bot is kept online
+        self.rich = None            # richpresence.RichPresence while your profile shows it
+        if self.settings.get("bot_online"):
+            self.start_bot_presence()
+        if self.settings.get("rp_on"):
+            self.start_rich_presence()
+        self.say(self._mode_text())
+        if self.floating:
+            root.update_idletasks()
+            w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+            root.geometry("+%d+%d" % (max(0, (root.winfo_screenwidth() - w) // 2), max(0, (root.winfo_screenheight() - h) // 3)))
+        else:
+            root.minsize(820 if self.kh else 600, 700 if self.kh else 640)
+        self._after = root.after(100, self._tick)
+        if self.kh:
+            self._kh_glove_job = root.after(60, self._kh_glove_tick)
+
+    def _build_sao_chrome(self):
+        """The Sword Art Online look: round icons (grouped, a gap between groups) and the white card."""
+        root = self.root
+
+        # the column of round icons, a little gap between the groups (looks.GROUPS)
         col = tk.Frame(root, bg=root.cget("bg"))
         col.grid(row=0, column=0, rowspan=2, sticky="n", padx=(8, 10), pady=(54, 8))
         self.icons = {}
+        last = None
         for name in SECTIONS:
             lbl = tk.Label(col, image=self.img[name + "_normal"], bd=0, highlightthickness=0, bg=root.cget("bg"), cursor="hand2")
-            lbl.pack(pady=5)
+            group = looks.group_of(name)
+            lbl.pack(pady=(14 if last is not None and group != last else 4, 4))
+            last = group
             lbl.bind("<Enter>", lambda e, n=name: self._hover(n, True))
             lbl.bind("<Leave>", lambda e, n=name: self._hover(n, False))
             lbl.bind("<Button-1>", lambda e, n=name: self.show(n))
@@ -128,31 +239,148 @@ class PupdatesApp:
         root.grid_columnconfigure(1, weight=1, minsize=560)   # the same size on every section
         root.grid_rowconfigure(0, weight=1, minsize=580)
 
-        self.pages = {}
-        self._build_compose()
-        self._build_updates()
-        self._build_tags()
-        self._build_bot()
-        self._build_status()
-        self._build_whitelist()
-        self._build_moderation()
-        self._build_settings()
-        self.set_topmost(bool(self.settings.get("topmost")))
-        self.show("compose")
-        self.presence = None        # gateway.BotPresence while the bot is kept online
-        self.rich = None            # richpresence.RichPresence while your profile shows it
-        if self.settings.get("bot_online"):
-            self.start_bot_presence()
-        if self.settings.get("rp_on"):
-            self.start_rich_presence()
-        self.say(self._mode_text())
-        if self.floating:
-            root.update_idletasks()
-            w, h = root.winfo_reqwidth(), root.winfo_reqheight()
-            root.geometry("+%d+%d" % (max(0, (root.winfo_screenwidth() - w) // 2), max(0, (root.winfo_screenheight() - h) // 3)))
-        else:
-            root.minsize(600, 640)
-        self._after = root.after(100, self._tick)
+    # ------------------------------------------------------------------ the Kingdom Hearts look
+    def _build_kh_chrome(self):
+        root = self.root
+        k = kh_scale(root)
+        self.k = k
+        root.configure(bg=BG)
+        menu_font, title_font = looks.families(tkfont.families(root), self.family)
+        self.title_font = title_font
+        accent = khart.hex_rgb(looks.KH_ACCENT)
+        bg = khart.hex_rgb(BG)
+
+        top = tk.Frame(root, bg=BG)
+        top.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 2))
+        cap_w = round(150 * k)
+        self._kh_cap = khart.photo(root, khart.capsule(cap_w, accent, bg, k))
+        cap = tk.Canvas(top, bg=BG, highlightthickness=0, width=cap_w + 4, height=self._kh_cap.height())
+        cap.create_image(2, 0, image=self._kh_cap, anchor="nw")
+        cap.create_text(cap_w // 2 + 2, self._kh_cap.height() // 2, text="MENU", fill="#ffffff", font=(title_font, 14))
+        cap.pack(side="left")
+        self.kh_place = tk.Canvas(top, bg=BG, highlightthickness=0, height=round(46 * k))
+        self.kh_place.pack(side="left", fill="x", expand=True)
+        self.kh_place.bind("<Configure>", lambda e: self._kh_draw_place())
+
+        # the menu list: group captions, dark slabs; room on the left for the glove
+        menu = tk.Frame(root, bg=BG)
+        menu.grid(row=1, column=0, sticky="n", padx=(round(44 * k), 10), pady=(6, 0))
+        self.slabs = {}
+        self.kh_hovered = None
+        for group, secs in looks.grouped(SECTIONS):
+            ttk.Label(menu, text=group.upper(), style="Group.TLabel").pack(anchor="w", pady=(6, 1), padx=(4, 0))
+            for name in secs:
+                b = ttk.Button(menu, text=TITLES[name], style="KHMenu.TButton", width=14, command=lambda n=name: self.show(n))
+                b.pack(fill="x", pady=(0, 2))
+                b.bind("<Enter>", lambda e, n=name: self._kh_hover(n, True), add="+")
+                b.bind("<Leave>", lambda e, n=name: self._kh_hover(n, False), add="+")
+                self.slabs[name] = b
+
+        # the page in a framed panel
+        card = tk.Frame(root, bg=CARD, highlightthickness=2, highlightbackground=looks.KH_ACCENT, highlightcolor=looks.KH_ACCENT)
+        card.grid(row=1, column=1, sticky="nsew", padx=(0, 12), pady=(6, 0))
+        head = tk.Frame(card, bg=CARD)
+        head.pack(fill="x", padx=14, pady=(10, 0))
+        self.section_lbl = ttk.Label(head, text="", style="Section.TLabel")
+        self.section_lbl.pack(side="left")
+        self._kh_line = khart.photo(root, khart.underline(round(300 * k), khart.hex_rgb(CARD), k))
+        tk.Label(card, image=self._kh_line, bg=CARD, bd=0).pack(anchor="w", padx=14, pady=(4, 0))
+        # the page scrolls, so the window fits small screens
+        holder = tk.Frame(card, bg=CARD)
+        holder.pack(fill="both", expand=True)
+        cv = tk.Canvas(holder, bg=CARD, highlightthickness=0, bd=0, height=round(470 * k))
+        bar = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y", padx=(0, 4))
+        cv.pack(side="left", fill="both", expand=True)
+        self.body_frame = ttk.Frame(cv, padding=(14, 8, 14, 6))
+        item = cv.create_window(0, 0, window=self.body_frame, anchor="nw")
+        self.body_frame.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(item, width=e.width))
+        self.kh_scroll = cv
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            root.bind_all(seq, self._kh_wheel, add="+")
+        self.status = ttk.Label(card, style="Dim.TLabel", text="", wraplength=520)
+        self.status.pack(fill="x", padx=14, pady=(0, 10))
+
+        # bottom: MODE / BOT / TIME, and the description box
+        self.kh_info = tk.Canvas(root, bg=CARD, highlightthickness=2, highlightbackground=looks.KH_ACCENT,
+                                 width=round(190 * k), height=round(92 * k))
+        self.kh_info.grid(row=2, column=0, sticky="nsew", padx=(12, 10), pady=(8, 12))
+        box = tk.Frame(root, bg=CARD, highlightthickness=2, highlightbackground=looks.KH_ACCENT)
+        box.grid(row=2, column=1, sticky="nsew", padx=(0, 12), pady=(8, 12))
+        self.strip = ttk.Label(box, style="Strip.TLabel", text="", wraplength=540, justify="left", anchor="nw")
+        self.strip.pack(fill="both", expand=True)
+
+        size = khart.glove_size(k)
+        self._kh_glove_img = tk.PhotoImage(master=root, data=kh_data.GLOVE[size])
+        self.kh_glove = tk.Label(root, image=self._kh_glove_img, bg=BG, bd=0, highlightthickness=0)
+        root.grid_columnconfigure(1, weight=1, minsize=560)
+        root.grid_rowconfigure(1, weight=1)
+        root.update_idletasks()
+        h = min(root.winfo_reqheight(), max(560, root.winfo_screenheight() - 90))
+        root.geometry("%dx%d" % (max(860, root.winfo_reqwidth()), h))
+
+    def _kh_wheel(self, e):
+        """The mouse wheel scrolls the page, except over lists and text boxes (they scroll themselves)."""
+        w = e.widget
+        if isinstance(w, str) or isinstance(w, (tk.Text, tk.Listbox, ttk.Combobox)):
+            return
+        try:
+            inside = str(w).startswith(str(self.kh_scroll))
+        except tk.TclError:
+            return
+        if not inside:
+            return
+        step = -1 if getattr(e, "num", 0) == 4 else 1 if getattr(e, "num", 0) == 5 else (-1 if e.delta > 0 else 1)
+        self.kh_scroll.yview_scroll(step * 3, "units")
+
+    def _kh_draw_place(self):
+        """"Pupdates" and its build in orange at the top right, an orange line fading to the left under it."""
+        cv = self.kh_place
+        cv.delete("all")
+        w, k = max(50, cv.winfo_width()), self.k
+        build = update.current()
+        cv.create_text(w - 6, round(18 * k), anchor="e", fill=looks.KH_TITLE, font=(self.title_font, 16),
+                       text="Pupdates" + ("  build %d" % build if build else ""))
+        lw = min(w - 10, round(320 * k))
+        self._kh_place_line = khart.photo(self.root, khart.underline(lw, khart.hex_rgb(BG), k, reverse=True))
+        cv.create_image(w - 4, round(36 * k), image=self._kh_place_line, anchor="e")
+
+    def _kh_draw_info(self):
+        cv = self.kh_info
+        cv.delete("all")
+        k = self.k
+        mode = self.settings.get("mode") or "bot"
+        where = ("#" + self.settings.get("bot_channel_name")) if mode == "bot" and self.settings.get("bot_channel_name") else ""
+        rows = (("MODE", (mode.upper() + ("  " + where if where else ""))[:22], "#ffffff"),
+                ("BOT", "ONLINE" if self.presence else "OFFLINE", looks.KH_GOLD if self.presence else looks.KH_DESC),
+                ("TIME", looks.uptime_text(time.time() - self.started), looks.KH_CYAN))
+        for i, (label, value, colour) in enumerate(rows):
+            y = round((20 + i * 26) * k)
+            cv.create_text(round(12 * k), y, anchor="w", text=label, fill=looks.KH_GOLD, font=(self.title_font, 10, "italic"))
+            cv.create_text(round(70 * k), y, anchor="w", text=value, fill=colour, font=(self.family, 11))
+
+    def _kh_hover(self, name, inside):
+        if inside:
+            self.kh_hovered = name
+        elif self.kh_hovered == name:
+            self.kh_hovered = None
+        self._describe(self.kh_hovered)
+
+    def _kh_glove_tick(self):
+        """The glove beside the hovered slab, else the chosen one, bobbing left and right."""
+        try:
+            target = self.slabs.get(self.kh_hovered or self.section)
+            if target is not None and target.winfo_ismapped():
+                gw, gh = self._kh_glove_img.width(), self._kh_glove_img.height()
+                x = target.winfo_rootx() - self.root.winfo_rootx() - gw - round(4 * self.k) + khart.bob(time.time(), self.k)
+                y = target.winfo_rooty() - self.root.winfo_rooty() + (target.winfo_height() - gh) // 2
+                self.kh_glove.place(x=x, y=y)
+                self.kh_glove.lift()
+            self._kh_glove_job = self.root.after(40, self._kh_glove_tick)
+        except tk.TclError:
+            self._kh_glove_job = None
 
     # ------------------------------------------------------------------ window
     def _make_floating(self):
@@ -205,6 +433,17 @@ class PupdatesApp:
         if getattr(self, "_drag", None):
             self.root.geometry("+%d+%d" % (e.x_root - self._drag[0], e.y_root - self._drag[1]))
 
+    def _mark(self, old, new):
+        """Shows which section is open: the round icon (SAO) or the red menu slab (KH)."""
+        if self.kh:
+            if old in self.slabs:
+                self.slabs[old].state(["!selected"])
+            self.slabs[new].state(["selected"])
+            return
+        if old:
+            self.icons[old].configure(image=self.img[old + "_normal"])
+        self.icons[new].configure(image=self.img[new + "_chosen"])
+
     def _hover(self, name, inside):
         if name != self.section:
             self.icons[name].configure(image=self.img[name + ("_hover" if inside else "_normal")])
@@ -214,13 +453,15 @@ class PupdatesApp:
         self.strip.configure(text=DESCRIPTIONS.get(key or self.section, ""))
 
     def show(self, name):
-        if self.section:
-            self.pages[self.section].pack_forget()
-            self.icons[self.section].configure(image=self.img[self.section + "_normal"])
+        old = self.section
+        if old:
+            self.pages[old].pack_forget()
         self.section = name
-        self.icons[name].configure(image=self.img[name + "_chosen"])
+        self._mark(old, name)
         self.pages[name].pack(fill="both", expand=True)
-        self.section_lbl.configure(text="/ " + TITLES[name])
+        if self.kh:
+            self.kh_scroll.yview_moveto(0)
+        self.section_lbl.configure(text=TITLES[name].upper() if self.kh else "/ " + TITLES[name])
         self._describe(None)
         if name == "tags":
             self._draw_tag_preview()
@@ -264,6 +505,10 @@ class PupdatesApp:
                 done(res, err)
         except queue.Empty:
             pass
+        if self.kh:
+            self._kh_ticks = getattr(self, "_kh_ticks", 0) + 1
+            if self._kh_ticks % 10 == 1:          # about once a second
+                self._kh_draw_info()
         self._after = self.root.after(100, self._tick)
 
     def _page(self, name):
@@ -1409,6 +1654,13 @@ class PupdatesApp:
     def _build_settings(self):
         p = self._page("settings")
         r = self._row(p)
+        ttk.Label(r, text="Look").pack(side="left")
+        self.look_var = tk.StringVar(value=self.look)
+        box = ttk.Combobox(r, textvariable=self.look_var, values=list(looks.STYLES), state="readonly", width=18)
+        box.pack(side="left", padx=(10, 0))
+        box.bind("<<ComboboxSelected>>", lambda e: self.set_look(self.look_var.get()))
+        ttk.Label(r, text="(the window reopens in the new look)", style="Dim.TLabel").pack(side="left", padx=8)
+        r = self._row(p)
         ttk.Label(r, text="Post through").pack(side="left")
         mode = self.settings.get("mode")
         self.mode_var = tk.StringVar(value=mode if mode in ("bot", "webhook", "relay") else "bot")
@@ -2009,8 +2261,17 @@ class PupdatesApp:
         self.run_bg(lambda: tags.save(snapshot, self.tag_sha, token, opener=self.opener), done)
         return True
 
+    def set_look(self, name):
+        """Saves the look and closes the window; main() opens it again in the new look."""
+        if name not in looks.STYLES or name == self.look:
+            return False
+        self.settings.set("ui_style", name)
+        self.restart = True
+        self.close()
+        return True
+
     def close(self):
-        for job in (getattr(self, "_after", None), getattr(self, "_preview_job", None)):   # the tick and a pending preview redraw
+        for job in (getattr(self, "_after", None), getattr(self, "_preview_job", None), getattr(self, "_kh_glove_job", None)):
             if job is None:
                 continue
             try:
@@ -2037,7 +2298,11 @@ def main():
         protector = core.Dpapi()
     except RuntimeError:
         protector = None
-    root = tk.Tk()
-    app = PupdatesApp(root, core.Settings(protector=protector))
-    root.protocol("WM_DELETE_WINDOW", app.close)
-    root.mainloop()
+    settings = core.Settings(protector=protector)
+    while True:                     # a change of look closes the window; open it again in the new look
+        root = tk.Tk()
+        app = PupdatesApp(root, settings)
+        root.protocol("WM_DELETE_WINDOW", app.close)
+        root.mainloop()
+        if not app.restart:
+            break

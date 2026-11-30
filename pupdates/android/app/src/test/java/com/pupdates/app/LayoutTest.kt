@@ -37,6 +37,30 @@ class LayoutTest {
         }
     }
 
+    @Test fun kingdomHeartsLookShowsEverySection() {
+        val ctx: android.content.Context = org.robolectric.RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("pupdates", android.content.Context.MODE_PRIVATE).edit().putString("ui_style", "Kingdom Hearts").commit()
+        try {
+            val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            val root = activity.window.decorView
+            val show = MainActivity::class.java.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }
+            val slabs: HashMap<String, android.widget.TextView> = field(activity, "slabs")
+            assertTrue("one slab per section", slabs.size == 10)
+            for (name in listOf("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings")) {
+                show.invoke(activity, name)
+                root.measure(View.MeasureSpec.makeMeasureSpec(1233, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2673, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 1233, 2673)
+                val scroll: ScrollView = field(activity, "scroll")
+                assertTrue("$name: the page area is only ${scroll.height} px tall", scroll.height > 900)
+                assertTrue("$name: the page is only ${scroll.getChildAt(0).height} px tall", scroll.getChildAt(0).height > 200)
+                assertTrue("$name: the chosen slab has the glove", slabs[name]!!.compoundDrawables[0] != null)
+            }
+            assertTrue("the other slabs have no glove", slabs["compose"]!!.compoundDrawables[0] == null)
+        } finally {
+            ctx.getSharedPreferences("pupdates", android.content.Context.MODE_PRIVATE).edit().remove("ui_style").commit()
+        }
+    }
+
     @Test fun tagEditorKeepsEverySetting() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val list: MutableList<org.json.JSONObject> = mutableListOf(Tags.newTag("Owner"))

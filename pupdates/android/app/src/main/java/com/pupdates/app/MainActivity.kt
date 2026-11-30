@@ -28,6 +28,7 @@ import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -49,7 +50,7 @@ class MainActivity : Activity() {
     private val pool = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private val sections = listOf("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings")
+    private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings"))
     private val titles = mapOf("compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
     private val descriptions = mapOf(
         "compose" to "Write any message, add a picture, and post it to your Discord channel.",
@@ -61,7 +62,7 @@ class MainActivity : Activity() {
         "bot" to "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
         "moderation" to "Your bot's slash-command moderation: install the commands, browse every case, clear warnings.",
         "status" to "Keep your bot online with a status, like \"Listening to Jae but mainly Claude\".",
-        "settings" to "Bot, webhook or relay, the bubble over other apps, and updates.")
+        "settings" to "The look (Sword Art Online or Kingdom Hearts), bot, webhook or relay, the bubble over other apps, and updates.")
     private val pages = HashMap<String, View>()
     private val icons = HashMap<String, ImageView>()
     private var section = ""
@@ -169,6 +170,13 @@ class MainActivity : Activity() {
     // games
     private lateinit var gamesBox: LinearLayout
 
+    // the look
+    private var kh = false
+    private var menuFace: Typeface? = null
+    private var titleFace: Typeface? = null
+    private val slabs = HashMap<String, TextView>()
+    private var slabScroll: HorizontalScrollView? = null
+
     // status
     private lateinit var onlineChk: CheckBox
     private lateinit var activitySpin: Spinner
@@ -179,7 +187,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        setContentView(buildUi())
+        kh = store.get("ui_style") == Looks.KH
+        applyPalette(Looks.palette(store.get("ui_style")))
+        if (kh) {
+            menuFace = try { Typeface.createFromAsset(assets, "khfonts/KHMenu.ttf") } catch (e: Exception) { null }
+            titleFace = try { Typeface.createFromAsset(assets, "khfonts/KHGummi.ttf") } catch (e: Exception) { null }
+        }
+        setContentView(if (kh) buildKhUi() else buildUi())
         show("compose")
         say(modeText())
         handleShare(intent)
@@ -209,7 +223,7 @@ class MainActivity : Activity() {
 
     private fun states(normal: Drawable, pressed: Drawable): StateListDrawable = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), pressed)
-        addState(intArrayOf(-android.R.attr.state_enabled), plate(0xFFEEEEEF.toInt(), LINE))
+        addState(intArrayOf(-android.R.attr.state_enabled), plate(DISABLED, LINE))
         addState(intArrayOf(), normal)
     }
 
@@ -217,16 +231,33 @@ class MainActivity : Activity() {
         this.text = text
         textSize = size
         setTextColor(if (dim) DIM else INK)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
+        face(this, bold)
     }
+
+    /** the KH Menu font in the Kingdom Hearts look (bold labels = KH Gummi headings) */
+    private fun face(v: TextView, bold: Boolean = false) {
+        if (!kh) { if (bold) v.setTypeface(v.typeface, Typeface.BOLD); return }
+        val f = if (bold) titleFace ?: menuFace else menuFace
+        if (f != null) v.typeface = f else if (bold) v.setTypeface(v.typeface, Typeface.BOLD)
+        if (bold) v.setTextColor(Looks.KH_GOLD)
+    }
+
+    /** a KH button face: the colour at the top, shaded at the bottom (Puppy Admin's 160,175,225) */
+    private fun khFace(top: Int, edge: Int, edgeW: Int = 1, radius: Int = 7): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, Looks.shade(top))).apply {
+            cornerRadius = dp(radius).toFloat(); setStroke(dp(edgeW), edge)
+        }
 
     private fun button(text: String, accent: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         textSize = 14f
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(9), dp(14), dp(9))
-        background = if (accent) states(plate(ORANGE, ORANGE_DARK), plate(ORANGE_DARK, ORANGE_DARK))
-                     else states(plate(0xFFF1F2F4.toInt(), LINE), plate(ORANGE, ORANGE_DARK))
+        background = if (kh) {
+            states(khFace(if (accent) Looks.KH_ACCENT else BUTTON, LINE), khFace(Looks.KH_SELECT, Looks.KH_SELECT_EDGE, 2))
+        } else if (accent) states(plate(ORANGE, ORANGE_DARK), plate(ORANGE_DARK, ORANGE_DARK))
+                     else states(plate(BUTTON, LINE), plate(ORANGE, ORANGE_DARK))
+        face(this)
         setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
             intArrayOf(Color.WHITE, DIM, if (accent) Color.WHITE else INK)))
         isClickable = true
@@ -237,12 +268,13 @@ class MainActivity : Activity() {
         this.hint = hint
         textSize = 14f
         setTextColor(INK)
-        setHintTextColor(0xFFB4B7BE.toInt())
+        setHintTextColor(HINT)
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), plate(Color.WHITE, ORANGE))
-            addState(intArrayOf(), plate(Color.WHITE, LINE))
+            addState(intArrayOf(android.R.attr.state_focused), plate(FIELD, ORANGE))
+            addState(intArrayOf(), plate(FIELD, LINE))
         }
         setPadding(dp(10), dp(8), dp(10), dp(8))
+        face(this)
         if (lines > 1) {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             minLines = lines
@@ -258,15 +290,24 @@ class MainActivity : Activity() {
         this.text = text
         isChecked = on
         setTextColor(INK)
+        face(this)
         buttonTintList = ColorStateList.valueOf(ORANGE)
     }
 
+    /** spinner items in the look's text colour and font (dark text on a dark field would vanish in the KH look) */
+    private fun inkAdapter(items: List<String>): ArrayAdapter<String> =
+        object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, ArrayList(items)) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).also { (it as? TextView)?.let { t -> t.setTextColor(INK); face(t) } }
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getDropDownView(position, convertView, parent).also { (it as? TextView)?.let { t -> t.setTextColor(INK); t.setBackgroundColor(FIELD); face(t) } }
+        }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+
     private fun spinner(items: List<String>, chosen: String) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, items).also {
-            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
+        adapter = inkAdapter(items)
         setSelection(items.indexOf(chosen).coerceAtLeast(0))
-        background = plate(Color.WHITE, LINE)
+        setPopupBackgroundDrawable(android.graphics.drawable.ColorDrawable(FIELD))
+        background = plate(FIELD, LINE)
         setPadding(dp(6), dp(4), dp(6), dp(4))
     }
 
@@ -340,9 +381,15 @@ class MainActivity : Activity() {
         root.addView(line, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(52), dp(8), 0) }
+        var lastGroup: String? = null
         for (name in sections) {
             val icon = roundIcon(name, 52) { show(name) }
-            (icon.layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(10)
+            val group = Looks.groupOf(name)
+            (icon.layoutParams as LinearLayout.LayoutParams).apply {
+                bottomMargin = dp(8)
+                if (lastGroup != null && group != lastGroup) topMargin = dp(10)    // a gap between the groups
+            }
+            lastGroup = group
             icons[name] = icon
             col.addView(icon)
         }
@@ -368,7 +415,129 @@ class MainActivity : Activity() {
         card.addView(status)
         strip = label("", size = 13f).apply { setBackgroundColor(STRIP); setPadding(dp(12), dp(8), dp(12), dp(8)) }
         right.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = dp(6) })
+        buildPages()
+        return root
+    }
 
+    // ------------------------------------------------------------------ the Kingdom Hearts look
+    private fun slabBg(chosen: Boolean): Drawable {
+        val radii = floatArrayOf(dp(12).toFloat(), dp(12).toFloat(), dp(3).toFloat(), dp(3).toFloat(), dp(3).toFloat(), dp(3).toFloat(), dp(3).toFloat(), dp(3).toFloat())
+        fun slab(top: Int, bottom: Int, edge: Int, w: Int) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
+            cornerRadii = radii; setStroke(dp(w), edge)
+        }
+        return if (chosen) slab(Looks.KH_SELECT, Looks.shade(Looks.KH_SELECT), Looks.KH_SELECT_EDGE, 2)
+        else states(slab(0xFF3A3C48.toInt(), 0xFF0C0C12.toInt(), 0xFF969BAF.toInt(), 1), slab(0xFF50525E.toInt(), 0xFF1A1A22.toInt(), 0xFFB4B9CD.toInt(), 1))
+    }
+
+    private fun buildKhUi(): View {
+        val m = resources.displayMetrics
+        val wide = m.widthPixels / m.density >= 600
+        val root = FrameLayout(this).apply { fitsSystemWindows = true; setBackgroundColor(BG) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(12), dp(10), dp(10)) }
+        root.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // MENU capsule, "Pupdates" in orange with an orange line fading to the left, x to close
+        val menuCap = TextView(this).apply {
+            text = "MENU"; textSize = 16f; setTextColor(Color.WHITE); titleFace?.let { typeface = it }
+            setPadding(dp(26), dp(5), dp(26), dp(5))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFFA8C8FF.toInt(), 0xFF2D62C0.toInt())).apply {
+                cornerRadius = dp(20).toFloat(); setStroke(dp(1), 0xFFC8DCFF.toInt())
+            }
+        }
+        val name = TextView(this).apply { text = "Pupdates"; textSize = 19f; setTextColor(Looks.KH_TITLE); titleFace?.let { typeface = it }; gravity = Gravity.END }
+        val nameLine = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x00FF8C28, Looks.KH_TITLE))
+            layoutParams = LinearLayout.LayoutParams(dp(150), dp(3)).also { it.gravity = Gravity.END }
+        }
+        val nameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; addView(name); addView(nameLine) }
+        val close = label("×", dim = true, size = 24f).apply { setPadding(dp(12), 0, dp(4), 0); setOnClickListener { finish() } }
+        col.addView(row(menuCap, spacer(), nameBox, close, top = 0))
+
+        // the menu: dark slabs under group captions (a column on wide screens, a scrolling row on phones)
+        fun caption(g: String) = TextView(this).apply {
+            text = g.uppercase(); textSize = 10f; setTextColor(Looks.KH_CYAN); titleFace?.let { typeface = it }; setPadding(dp(4), dp(6), 0, dp(2))
+        }
+        fun slab(sec: String) = TextView(this).apply {
+            text = titles[sec]; textSize = 14f; setTextColor(0xFFD8DCF0.toInt()); menuFace?.let { typeface = it }
+            setPadding(dp(14), dp(8), dp(16), dp(8)); background = slabBg(false); isClickable = true
+            gravity = Gravity.CENTER_VERTICAL; compoundDrawablePadding = dp(6)
+            setOnClickListener { show(sec) }
+            slabs[sec] = this
+        }
+        val list: View
+        if (wide) {
+            val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            for ((g, secs) in Looks.grouped(sections)) {
+                v.addView(caption(g))
+                for (sec in secs) v.addView(slab(sec), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.bottomMargin = dp(4) })
+            }
+            list = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(v) }
+        } else {
+            val h = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((g, secs) in Looks.grouped(sections)) {
+                val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, dp(10), 0) }
+                box.addView(caption(g))
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (sec in secs) r.addView(slab(sec), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.rightMargin = dp(4) })
+                box.addView(r)
+                h.addView(box)
+            }
+            list = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(h) }
+            slabScroll = list
+        }
+
+        // the page in a framed panel
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(CARD, Looks.KH_ACCENT, 2) }
+        sectionLbl = TextView(this).apply { textSize = 18f; setTextColor(Color.WHITE); titleFace?.let { typeface = it }; setPadding(dp(14), dp(10), dp(14), 0) }
+        card.addView(sectionLbl)
+        card.addView(View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Looks.KH_TITLE, 0x00FF8C28)) },
+            LinearLayout.LayoutParams(dp(200), dp(3)).also { it.setMargins(dp(14), dp(4), 0, 0) })
+        scroll = ScrollView(this).apply { isFillViewport = true }
+        card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        status = label("", dim = true, size = 13f).apply { setPadding(dp(14), dp(4), dp(14), dp(10)) }
+        card.addView(status)
+        strip = label("", size = 13f).apply {
+            setTextColor(Looks.KH_DESC); background = plate(CARD, Looks.KH_ACCENT, 2); setPadding(dp(14), dp(10), dp(14), dp(10)); minLines = 2
+        }
+
+        if (wide) {
+            val mid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            mid.addView(list, LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.MATCH_PARENT).also { it.rightMargin = dp(10) })
+            mid.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            col.addView(mid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).also { it.topMargin = dp(8) })
+        } else {
+            col.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = dp(6) })
+            col.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).also { it.topMargin = dp(8) })
+        }
+        col.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = dp(8) })
+        buildPages()
+        return root
+    }
+
+    /** the open section: its round icon (SAO) or its red slab with the glove pointing at it (KH) */
+    private fun mark(old: String, new: String) {
+        if (!kh) {
+            if (old.isNotEmpty()) icons[old]?.setImageDrawable(states(drawable("${old}_normal"), drawable("${old}_hover")))
+            icons[new]?.setImageDrawable(drawable("${new}_chosen"))
+            return
+        }
+        slabs[old]?.apply { background = slabBg(false); setTextColor(0xFFD8DCF0.toInt()); setCompoundDrawables(null, null, null, null) }
+        val chosen = slabs[new] ?: return
+        val glove = resources.getDrawable(R.drawable.kh_glove, theme).apply { setBounds(0, 0, dp(28), dp(20)) }
+        chosen.background = slabBg(true)
+        chosen.setTextColor(Color.WHITE)
+        chosen.setCompoundDrawables(glove, null, null, null)
+        slabScroll?.let { sv ->
+            sv.post {
+                val r = android.graphics.Rect()
+                chosen.getDrawingRect(r)
+                (sv.getChildAt(0) as? ViewGroup)?.offsetDescendantRectToMyCoords(chosen, r)
+                sv.smoothScrollTo(maxOf(0, r.left - dp(24)), 0)
+            }
+        }
+    }
+
+    private fun buildPages() {
         pages["compose"] = buildCompose()
         pages["updates"] = buildUpdates()
         pages["whitelist"] = buildWhitelist()
@@ -379,17 +548,16 @@ class MainActivity : Activity() {
         pages["games"] = buildGames()
         pages["pet"] = buildPet()
         pages["settings"] = buildSettings()
-        return root
     }
 
     private fun show(name: String) {
-        if (section.isNotEmpty()) icons[section]?.setImageDrawable(states(drawable("${section}_normal"), drawable("${section}_hover")))
+        val old = section
         section = name
-        icons[name]?.setImageDrawable(drawable("${name}_chosen"))
+        mark(old, name)
         scroll.removeAllViews()
         scroll.addView(pages[name])
         scroll.scrollTo(0, 0)
-        sectionLbl.text = "/ " + titles[name]
+        sectionLbl.text = if (kh) (titles[name] ?: name).uppercase() else "/ " + titles[name]
         strip.text = descriptions[name]
         if (name == "compose") whereLabel()
         if (name == "bot") botShown()
@@ -610,7 +778,7 @@ class MainActivity : Activity() {
         publishChk = check("In announcement channels, publish to the servers that follow it", store.getBool("bot_publish", true)).apply {
             setOnCheckedChangeListener { _, on -> store.setBool("bot_publish", on) }
         }
-        postsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(Color.WHITE, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        postsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
         botNameIn = field("Bot name").apply { inputType = InputType.TYPE_CLASS_TEXT }
         guildSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { if (!filling && pos < botGuilds.size) pickGuild(botGuilds[pos], false) }
@@ -737,7 +905,7 @@ class MainActivity : Activity() {
 
     private fun setSpinner(sp: Spinner, items: List<String>, select: Int) {
         filling = true
-        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, ArrayList(items)).also {
+        sp.adapter = inkAdapter(items).also {
             it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         if (select in items.indices) sp.setSelection(select)
@@ -982,7 +1150,7 @@ class MainActivity : Activity() {
         wlRelayIn = field("Relay address (https://...workers.dev)").apply { setText(store.get("relay_url")) }
         adminIn = field("Admin key", secret = true)
         adminLbl = label("", dim = true, size = 13f)
-        usersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(Color.WHITE, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        usersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
         newNameIn = field("Name").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS }
         newPingChk = check("may ping", false)
         newKeyLbl = label("", size = 13f).apply { setTextIsSelectable(true); typeface = Typeface.MONOSPACE }
@@ -1010,7 +1178,7 @@ class MainActivity : Activity() {
         }
         modInfo = label("", dim = true, size = 13f)
         modUserIn = field("Member id (empty = everyone)").apply { inputType = InputType.TYPE_CLASS_NUMBER }
-        casesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(Color.WHITE, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        casesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
         moreBtn = button("More") { loadCases(true) }.apply { isEnabled = false }
         return page(
             label("Uses the relay address and admin key from Whitelist.", dim = true, size = 13f),
@@ -1031,8 +1199,7 @@ class MainActivity : Activity() {
             if (list == null) { say(err ?: "", BAD); return@bg }
             modServers = list
             filling = true
-            modServerSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, list.map { it.name }.ifEmpty { listOf("(no server yet)") })
-                .also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            modServerSpin.adapter = inkAdapter(list.map { it.name }.ifEmpty { listOf("(no server yet)") })
             main.post { filling = false }
             if (list.isEmpty()) { modInfo.text = "No server has used the moderation commands yet."; say("No moderation data yet."); return@bg }
             say("${list.size} server" + (if (list.size == 1) "." else "s."), GOOD)
@@ -1198,8 +1365,20 @@ class MainActivity : Activity() {
         relayLbl = label("", dim = true, size = 13f)
         webhookLabel()
         relayLabel(null)
+        val look = store.get("ui_style").ifEmpty { Looks.STYLES[0] }
+        val lookSpin = spinner(Looks.STYLES, look)
+        lookSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val chosen = Looks.STYLES[pos]
+                if (chosen != look) { store.set("ui_style", chosen); recreate() }    // the screen opens again in the new look
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
         return page(
-            label("Post through", bold = true), modeGroup,
+            label("Look", bold = true),
+            lookSpin,
+            label("Sword Art Online: white card and round icons. Kingdom Hearts: dark menu slabs, the glove and the KH fonts.", dim = true, size = 13f),
+            label("Post through", bold = true).apply { setPadding(0, dp(10), 0, 0) }, modeGroup,
             label("Webhook (owner)", bold = true, size = 16f).apply { setPadding(0, dp(10), 0, 0) },
             row(grow(webhookIn), gap(button("Save") { saveWebhook() })),
             webhookLbl,
@@ -1488,7 +1667,7 @@ class MainActivity : Activity() {
         sleepBtn = button("Sleep") { petDo("sleep") }
         val bars = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for ((name, b) in petBars) {
-            val track = FrameLayout(this).apply { background = plate(0xFFE6E7EA.toInt(), LINE) }
+            val track = FrameLayout(this).apply { background = plate(STRIP, LINE) }
             track.addView(b, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
             bars.addView(row(label(name, size = 13f).apply { minWidth = dp(56) }, gap(grow(track), 6), top = 4))
             track.layoutParams = LinearLayout.LayoutParams(0, dp(12), 1f).also { it.leftMargin = dp(6) }
@@ -1549,7 +1728,7 @@ class MainActivity : Activity() {
     private fun buildTags(): View {
         tagTokenIn = field("GitHub token", secret = true)
         tagTokenLbl = label("", dim = true, size = 13f)
-        tagsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(Color.WHITE, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        tagsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
         tName = field("Name (only shown here)")
         tText = field("Text")
         tSub = field("Under it")
@@ -1585,7 +1764,7 @@ class MainActivity : Activity() {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = updateTagPreview()
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        membersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(Color.WHITE, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        membersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
         memberIn = field("Roblox username or user id").apply { inputType = InputType.TYPE_CLASS_TEXT }
         tagEditor = page(
             tagPreview.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { lp -> lp.topMargin = dp(6) } },
@@ -1835,15 +2014,26 @@ class MainActivity : Activity() {
         private const val REQ_AVATAR = 12
         private const val REQ_BOT_PICTURE = 13
         private const val REQ_NOTIFY = 14
-        private val CARD = 0xFFFBFBFB.toInt()
-        private val LINE = 0xFFC8CCD4.toInt()
-        private val STRIP = 0xFFE6E7EA.toInt()
-        private val INK = 0xFF464646.toInt()
-        private val DIM = 0xFF8A8D96.toInt()
-        private val ORANGE = 0xFFF59B28.toInt()
-        private val ORANGE_DARK = 0xFFD98618.toInt()
-        private val GOOD = 0xFF3F9B56.toInt()
-        private val BAD = 0xFFD0453A.toInt()
+        // the look's colours (Looks.palette), set in onCreate before anything is built
+        private var CARD = Looks.SAO.card
+        private var FIELD = Looks.SAO.field
+        private var LINE = Looks.SAO.line
+        private var STRIP = Looks.SAO.strip
+        private var INK = Looks.SAO.ink
+        private var DIM = Looks.SAO.dim
+        private var ORANGE = Looks.SAO.accent
+        private var ORANGE_DARK = Looks.SAO.accentDark
+        private var GOOD = Looks.SAO.good
+        private var BAD = Looks.SAO.bad
+        private var BUTTON = Looks.SAO.button
+        private var DISABLED = Looks.SAO.disabled
+        private var HINT = Looks.SAO.hint
+        private var BG = Looks.SAO.bg
+
+        private fun applyPalette(p: Looks.Palette) {
+            CARD = p.card; FIELD = p.field; LINE = p.line; STRIP = p.strip; INK = p.ink; DIM = p.dim; ORANGE = p.accent
+            ORANGE_DARK = p.accentDark; GOOD = p.good; BAD = p.bad; BUTTON = p.button; DISABLED = p.disabled; HINT = p.hint; BG = p.bg
+        }
     }
 }
 

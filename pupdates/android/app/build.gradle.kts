@@ -107,4 +107,9 @@ val copyTagFonts = tasks.register<Copy>("copyTagFonts") {
     from(rootProject.projectDir.parentFile.resolve("tagfonts")) { include("*.ttf", "fonts.json") }
     into(layout.buildDirectory.dir("generated/emuAssets/tagfonts"))
 }
-tasks.named("preBuild") { dependsOn(copyEmuAssets, copyGameAssets, copyTagFonts) }
+// the Kingdom Hearts look's fonts (owner-supplied, pupdates/khfonts)
+val copyKhFonts = tasks.register<Copy>("copyKhFonts") {
+    from(rootProject.projectDir.parentFile.resolve("khfonts")) { include("*.ttf") }
+    into(layout.buildDirectory.dir("generated/emuAssets/khfonts"))
+}
+tasks.named("preBuild") { dependsOn(copyEmuAssets, copyGameAssets, copyTagFonts, copyKhFonts) }

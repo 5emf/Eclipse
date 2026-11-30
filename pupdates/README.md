@@ -36,6 +36,14 @@ just a column of round icons beside a white card.
   Pupdates on top of what you are doing); **Check for updates** (like the companion: downloads
   the newest build from GitHub, checks it and installs it).
 
+## Look and layout
+Settings > **Look**: **Sword Art Online** (the white card and round icons) or **Kingdom Hearts** (the
+same menu look as Puppy Admin's and the companion's Kingdom Hearts style: dark slabs, the chosen one
+red with the glove, a MENU capsule, framed panels, KH fonts). The window (or the Android screen)
+reopens in the new look. Both looks group the sections the same way: **Post** (Compose, Updates),
+**Discord** (Bot, Status, Moderation, Whitelist), **Puppy Admin** (Tags), **Play** (Games, Pet, Android
+only) and **App** (Settings).
+
 ## Owner: your bot (recommended)
 1. https://discord.com/developers/applications > **New Application** > **Bot** > **Reset Token**, copy it.
 2. Pupdates > **Bot**: paste the token, **Save** (stored encrypted), then **Invite the bot to a server**
