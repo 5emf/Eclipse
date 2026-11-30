@@ -1,7 +1,7 @@
 // Pupdates relay tests: node --test pupdates/relay/test/
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { discordPayload, sameSecret, cleanName, sha256 } from "../worker.js";
+import worker, { discordPayload, sameSecret, cleanName, sha256, missingSettings } from "../worker.js";
 
 class KV {
   constructor() { this.m = new Map(); }
@@ -117,4 +117,16 @@ test("limits", async () => {
   assert.equal(last.status, 429, "rate limited after 10 a minute");
   const bad = await admin(env, "/admin/users", { method: "POST", body: JSON.stringify({ name: "" }) });
   assert.equal(bad.status, 400);
+});
+
+test("a relay that is not set up says which names are missing, never values", async () => {
+  assert.deepEqual(missingSettings({ DISCORD_BOT_TOKEN: "t", ADMIN_KEY: "a", PUPDATES: {} }), ["DISCORD_CHANNEL_ID (Text)"]);
+  assert.deepEqual(missingSettings({ DISCORD_WEBHOOK_URL: "w", ADMIN_KEY: "a", PUPDATES: {} }), []);
+  const env = { DISCORD_BOT_TOKEN: "secret-token-value", DISCORD_CHANNEL_ID: "1", ADMIN_KEY: "admin-pass", pupdates: {} };
+  const res = await worker.fetch(new Request("https://relay.example/"), env);
+  const body = await res.json();
+  assert.equal(res.status, 500);
+  assert.deepEqual(body.missing, ["PUPDATES (KV namespace binding)"]);
+  assert.deepEqual(body.found, ["ADMIN_KEY", "DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID", "pupdates"]);
+  assert.ok(!JSON.stringify(body).includes("secret-token-value") && !JSON.stringify(body).includes("admin-pass"));
 });

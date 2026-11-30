@@ -112,6 +112,18 @@ async function rateLimited(env, user) {
 
 const API = "https://discord.com/api/v10";
 
+/** the names the relay still needs (empty = ready). `found` in the answer lists names only, never values. */
+export function missingSettings(env) {
+  const out = [];
+  if (!env.DISCORD_WEBHOOK_URL) {
+    if (!env.DISCORD_BOT_TOKEN) out.push("DISCORD_BOT_TOKEN (Secret)");
+    if (!env.DISCORD_CHANNEL_ID) out.push("DISCORD_CHANNEL_ID (Text)");
+  }
+  if (!env.ADMIN_KEY) out.push("ADMIN_KEY (Secret)");
+  if (!env.PUPDATES) out.push("PUPDATES (KV namespace binding)");
+  return out;
+}
+
 export function usesBot(env) {
   return Boolean(env.DISCORD_BOT_TOKEN && env.DISCORD_CHANNEL_ID);
 }
@@ -222,8 +234,11 @@ export default {
         return new Response("Relay error: " + (e && e.message ? e.message : String(e)), { status: 500 });
       }
     }
-    if (!(env.DISCORD_WEBHOOK_URL || usesBot(env)) || !env.ADMIN_KEY || !env.PUPDATES) {
-      return json({ error: "The relay is not set up (DISCORD_BOT_TOKEN + DISCORD_CHANNEL_ID or DISCORD_WEBHOOK_URL, ADMIN_KEY and the PUPDATES KV binding)" }, 500);
+    const missing = missingSettings(env);
+    if (missing.length) {
+      return json({ error: "The relay is not set up. Missing or misspelled: " + missing.join(", ") +
+        " (worker > Settings > Variables and Secrets, and Bindings for the KV namespace; names are case-sensitive)",
+        missing, found: Object.keys(env).sort() }, 500);
     }
     try {
       if (path === "/me" && request.method === "GET") {
