@@ -303,6 +303,7 @@ local function instance(userId)
         Vector3 = Vector3, CFrame = CFrame, Random = Random, task = task, os = os2,
         math = math, string = string, pairs = pairs, ipairs = ipairs, type = type, tonumber = tonumber,
         tostring = tostring, pcall = pcall, setmetatable = setmetatable, next = next, error = error,
+        _G = {},
     }
     env.table = tbl
     env.UIAPI.togglePanel = function() end
@@ -815,6 +816,68 @@ do
     check(bad:find("^real body NOT following") and bad:find("14 Motor6D still holding"), "check: body not following, joints named")
     local part = A.limbCheckText({ total = 15, near = 7, owned = 0, ownKnown = false, joints = 0, constraints = 0, anchored = 2 })
     check(part:find("^real body partly following") and not part:find("owned") and part:find("2 real parts anchored"), "check: partial, no owner info")
+end
+
+-- reanim on the alts: the main sends, each alt reanimates itself and uses the engine's functions
+do
+    for _, inst in ipairs(alts) do
+        local made = {}
+        inst.calls = made
+        local rs = { customItems = { { name = "Victory Dance", url = "PuppyAdmin/custom/Victory Dance.json" } }, favsItems = {} }
+        for _, fn in ipairs({ "playAnim", "stopCurrent", "setLegs", "setLegsWobble", "setSpider", "setSyncTarget", "startSync",
+            "stopSync", "setReanimSpeedStep", "setFly", "setHeadTrack", "setTorso", "setStretch", "setPoint" }) do
+            rs[fn] = function(...) made[#made + 1] = { fn, ... } end
+        end
+        inst._G._pup_reanimState = rs
+        inst.UIAPI.Alts.stopFollowing()
+    end
+    local mainRs = { pairHost = false, setPairHost = function(on) main._G._pup_reanimState.pairHost = on end }
+    main._G._pup_reanimState = mainRs
+    local function lastCall(inst, fn) for i = #inst.calls, 1, -1 do if inst.calls[i][1] == fn then return inst.calls[i] end end end
+    local function send(...)
+        NOW = NOW + 1; CLOCK = CLOCK + 3
+        report(2); report(3); report(4); report(5)
+        main.H.alt({ ... })
+        for _ = 1, 12 do runTasks(); CLOCK = CLOCK + 1; runTasks() end
+    end
+    for _, id in ipairs({ 2, 3, 4 }) do ENGINE[id] = ENGINE[id] or { mode = "shared" }; ENGINE[id].on = false; ENGINE[id].calls = {} end
+
+    send("anim", "victory")
+    local c = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+    check(c.cmd == "anim" and c.params.text == "victory", "alt anim sends the animation name")
+    for k, inst in ipairs(alts) do
+        local pa = lastCall(inst, "playAnim")
+        check(ENGINE[k + 1].on == true, "alt " .. k .. " reanimated for anim")
+        check(pa and pa[2] == "Victory Dance" and pa[3]:find("Victory Dance", 1, true), "alt " .. k .. " plays the animation found by name")
+    end
+
+    send("legs")
+    check(lastCall(alts[1], "setLegs") and lastCall(alts[1], "setLegs")[2] == true, "alt legs: long legs on")
+    send("legs", "off")
+    check(lastCall(alts[2], "setLegs")[2] == false, "alt legs off: long legs off")
+    send("wobble")
+    check(lastCall(alts[3], "setLegsWobble")[2] == true and lastCall(alts[3], "setLegs")[2] == true, "alt wobble turns long legs on first")
+
+    send("animspeed", "2")
+    check(lastCall(alts[1], "setReanimSpeedStep")[2] == 20, "alt animspeed 2 -> step 20")
+
+    ENGINE[1] = ENGINE[1] or { mode = "shared" }
+    ENGINE[1].on = true
+    send("sync")
+    check(mainRs.pairHost == true, "sync: the reanimated main turns pair mode on")
+    local st = lastCall(alts[2], "setSyncTarget")
+    check(st and st[2] == PLAYERS[1] and lastCall(alts[2], "startSync") ~= nil, "sync: the alts copy the main")
+    send("unsync")
+    check(lastCall(alts[1], "stopSync") ~= nil, "unsync stops copying")
+    send("stopanim")
+    check(lastCall(alts[3], "stopCurrent") ~= nil, "stopanim stops the animation")
+    send("unreanim")
+    check(ENGINE[2].on == false and ENGINE[4].on == false, "unreanim ends reanim on the alts")
+
+    -- the board has the reanim buttons
+    local found = {}
+    for _, name in ipairs({ "reanim", "sync", "anim", "legs", "tricksoff" }) do found[name] = main.UIAPI.Alts.SPECS[name] ~= nil end
+    check(found.reanim and found.sync and found.anim and found.legs and found.tricksoff, "reanim commands exist")
 end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

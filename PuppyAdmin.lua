@@ -23,7 +23,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
 do
-local SCRIPT_BUILD = "2026.11.30-89" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.11.30-90" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -18938,6 +18938,117 @@ function UIAPI.altsSetup()
     SPECS.vcban = { mode = "once", label = "VC-ban bypass", doc = "vcban - your alts run the voice-chat-ban bypass if voice looks unavailable",
         action = function() Alts.autoVcBan(false) end }
 
+    -- Reanim on the alts (the same engine as the reanim window). Each alt switches reanim on
+    -- itself when needed (one alt at a time per PC through the load lock, asking again while the
+    -- engine loads), then runs the job with the engine's own functions (_G._pup_reanimState).
+    function Alts.withReanim(job, label)
+        task.spawn(function()
+            local started, lastTry = os.clock(), -math.huge
+            local wait = Alts.REANIM_WAIT + (Alts.lite and Alts.STAGGER_LITE or Alts.STAGGER) * 2
+            while genv.PuppyAdminActive == true do
+                local rs = _G._pup_reanimState
+                if reanimated() and type(rs) == "table" then
+                    Alts.dropLoadLock()
+                    local ok, err = pcall(job, rs)
+                    Alts.limbNote("reanim", ok and (label or "done") or ("failed: " .. tostring(err):sub(1, 100)))
+                    return
+                end
+                if os.clock() - started > wait then
+                    Alts.dropLoadLock()
+                    Alts.limbNote("reanim", "reanim did not start" .. (Pup.failed and (": " .. tostring(Pup.failed):sub(1, 80)) or ""))
+                    return
+                end
+                if Alts.takeLoadLock() and os.clock() - lastTry >= Alts.REANIM_RETRY then
+                    lastTry = os.clock()
+                    task.spawn(function() pcall(Pup.setActive, true) end)
+                end
+                task.wait(0.5)
+            end
+        end)
+    end
+    local function onOff(a) -- "off" / "0" / "false" turns a trick off, anything else (or nothing) on
+        local w = a and a[1] and tostring(a[1]):lower()
+        return not (w == "off" or w == "0" or w == "false")
+    end
+    -- an animation in this alt's library (PuppyAdmin/custom, shared by the accounts on one PC), by name
+    function Alts.findAnim(rs, name)
+        name = tostring(name or ""):lower():match("^%s*(.-)%s*$")
+        if name == "" then return nil end
+        local best
+        for _, list in ipairs({ rs.customItems or {}, rs.favsItems or {} }) do
+            for _, it in ipairs(list) do
+                local n = tostring(it.name or ""):lower()
+                if n == name then return it end
+                if not best and n:find(name, 1, true) then best = it end
+            end
+        end
+        return best
+    end
+
+    SPECS.reanim = { mode = "once", label = "Reanimate", doc = "reanim - your alts reanimate (one at a time on each PC)",
+        action = function() Alts.withReanim(function() end, "reanimated") end }
+    SPECS.unreanim = { mode = "once", label = "Stop reanim", doc = "unreanim - your alts stop reanimating",
+        action = function() if reanimated() then pcall(Pup.setActive, false) end; Alts.limbNote("reanim", "reanim off") end }
+    SPECS.anim = { mode = "once", label = "Play animation", text = true,
+        doc = "anim <name> - your alts reanimate and play an animation from their library (PuppyAdmin/custom)",
+        params = function(p, a) p.text = table.concat(a or {}, " ") end,
+        action = function(st)
+            local want = st.cmdParams.text
+            Alts.withReanim(function(rs)
+                if type(rs.customItems) ~= "table" or #rs.customItems == 0 then pcall(Pup.reloadCustom, true); task.wait(1) end
+                local it = Alts.findAnim(rs, want)
+                if not it then error("no animation called " .. tostring(want)) end
+                rs.playAnim(it.name, it.url or it.path)
+            end, "playing " .. tostring(want))
+        end }
+    SPECS.stopanim = { mode = "once", label = "Stop animation", doc = "stopanim - your alts stop their reanim animation",
+        action = function() local rs = _G._pup_reanimState; if type(rs) == "table" and rs.stopCurrent then pcall(rs.stopCurrent) end end }
+    SPECS.animspeed = { mode = "once", label = "Animation speed", doc = "animspeed <0.1-3> - your alts' reanim animation speed",
+        params = function(p, a) p.speed = tonumber(a and a[1]) end,
+        action = function(st)
+            local v = num(st.cmdParams.speed, 0.1, 3, 1)
+            local rs = _G._pup_reanimState
+            if type(rs) == "table" and rs.setReanimSpeedStep then pcall(rs.setReanimSpeedStep, math.floor(v * 10 + 0.5)) end
+        end }
+    -- reanim tricks on the alts: alt legs / alt legs off, ...
+    Alts.TRICKS = {
+        { "legs", "setLegs", "Long legs" }, { "wobble", "setLegsWobble", "Wobbly legs" }, { "spider", "setSpider", "Spider mode" },
+        { "limbfly", "setFly", "Body part fly" }, { "headtrack", "setHeadTrack", "Head tracking" }, { "torso", "setTorso", "Torso control" },
+        { "stretch", "setStretch", "Stretchy arms" }, { "pointing", "setPoint", "Pointing" },
+    }
+    for _, t in ipairs(Alts.TRICKS) do
+        local name, setter, label = t[1], t[2], t[3]
+        SPECS[name] = { mode = "once", label = label, doc = name .. " [off] - your alts' reanim trick: " .. label:lower(),
+            params = function(p, a) p.on = onOff(a) end,
+            action = function(st)
+                local on = st.cmdParams.on ~= false
+                if not on and not reanimated() then return end
+                Alts.withReanim(function(rs)
+                    if name == "wobble" and on and rs.setLegs then rs.setLegs(true) end -- wobbly legs need long legs
+                    rs[setter](on)
+                end, label:lower() .. (on and " on" or " off"))
+            end }
+    end
+    SPECS.tricksoff = { mode = "once", label = "Tricks off", doc = "tricksoff - every reanim trick off on your alts",
+        action = function()
+            local rs = _G._pup_reanimState
+            if type(rs) ~= "table" then return end
+            for _, t in ipairs(Alts.TRICKS) do if rs[t[2]] then pcall(rs[t[2]], false) end end
+        end }
+    -- the alts copy the main's moves (the engine's sync); the main turns pair mode on when it is reanimated
+    SPECS.sync = { mode = "once", label = "Sync to me", doc = "sync - your alts reanimate and copy your moves (pair mode keeps them in step)",
+        before = function()
+            local rs = _G._pup_reanimState
+            if type(rs) == "table" and rs.setPairHost and not rs.pairHost and reanimated() then pcall(rs.setPairHost, true) end
+        end,
+        action = function(st)
+            local mainP = Players:GetPlayerByUserId(st.main)
+            if not mainP then return end
+            Alts.withReanim(function(rs) rs.setSyncTarget(mainP); rs.startSync() end, "copying " .. tostring(mainP.DisplayName or mainP.Name))
+        end }
+    SPECS.unsync = { mode = "once", label = "Stop sync", doc = "unsync - your alts stop copying you",
+        action = function() local rs = _G._pup_reanimState; if type(rs) == "table" and rs.stopSync then pcall(rs.stopSync, "Sync off") end end }
+
     SPECS["goto"].frame = BEHAV.goto1
     SPECS.goto1 = nil
 
@@ -19062,6 +19173,7 @@ function UIAPI.altsSetup()
         if not spec then return end
         if spec.main then return spec.main(args) end
         if not leadCheck() then return end
+        if spec.before then pcall(spec.before, args) end
         local target, targetName = 0, nil
         if spec.needsTarget or spec.optionalTarget then
             -- trim the typed name: a trailing space (common from the box / phone keyboards)
@@ -19338,7 +19450,7 @@ function UIAPI.altsSetup()
     for _, name in ipairs({ "alt", "altlite", "formation" }) do
         if not table.find(cmds, name) then table.insert(cmds, name) end
     end
-    cmdDocs.alt = "alt <command> [args] - control your alts (goto, circle, orbit1-10, spiral1-5, shield1-5, dance1-3, emote1-8, say, spam, w, fling, spin, carpet, firework, nuke, swarm, noclip, antivoid, speed, equip1-10, rest, quit, vcban, stop, ...). Board: altcmds"
+    cmdDocs.alt = "alt <command> [args] - control your alts (goto, circle, orbit1-10, spiral1-5, shield1-5, dance1-3, emote1-8, say, spam, w, fling, spin, carpet, firework, nuke, swarm, noclip, antivoid, speed, equip1-10, rest, quit, vcban, reanim, unreanim, sync, unsync, anim <name>, stopanim, animspeed, legs, wobble, spider, limbfly, headtrack, torso, stretch, pointing, tricksoff, stop, ...). Board: altcmds"
     cmdDocs.altlite = "altlite [on|off] - low-power alt mode (caps each alt's FPS; for weak PCs like a 2014 Surface Book)"
     cmdDocs.formation = "formation [shape] - alias of form (your alts take a shape around you)"
     H.altlite = function(a) Alts.setLite(a and a[1]) end
@@ -19446,7 +19558,7 @@ function UIAPI.altsSetup()
         -- Commands ----------------------------------------------------------
         local cp = pages.Commands
         local targetBox = uiBox(cp, UDim2.fromOffset(0, 2), UDim2.fromOffset(IW, 26), "Target player (goto, circle, stalk, ...)")
-        local chatBox = uiBox(cp, UDim2.fromOffset(0, 32), UDim2.fromOffset(IW, 26), "Message (say, spam, whisper)")
+        local chatBox = uiBox(cp, UDim2.fromOffset(0, 32), UDim2.fromOffset(IW, 26), "Message (say, spam, whisper) or animation name (anim)")
         local cbodyH = (HGT - pageTop - 12) - 64 - 36
         local cbody = make("ScrollingFrame", { Position = UDim2.fromOffset(0, 64), Size = UDim2.fromOffset(IW, cbodyH),
             BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.35, BorderSizePixel = 0, ScrollBarThickness = 4,
@@ -19458,7 +19570,7 @@ function UIAPI.altsSetup()
             if not base then return end
             local spec = Alts.SPECS[base]
             local args
-            if base == "say" or base == "spam" then args = { chatBox.Text }
+            if base == "say" or base == "spam" or base == "anim" then args = { chatBox.Text }
             elseif base == "w" then args = { targetBox.Text, chatBox.Text }
             elseif spec and (spec.needsTarget or spec.optionalTarget) then args = { targetBox.Text }
             else args = {} end
@@ -19485,6 +19597,8 @@ function UIAPI.altsSetup()
         section("Actions", { "dance1", "dance2", "dance3", "wave", "point", "firework", "nuke", "swarm" })
         section("Shapes", { "arrow", "box", "star", "fling" })
         section("Chat", { "say", "spam", "w" })
+        section("Reanim (anim: name in the message box)", { "reanim", "unreanim", "sync", "unsync", "anim", "stopanim" })
+        section("Reanim tricks", { "legs", "spider", "limbfly", "headtrack", "torso", "tricksoff" })
         section("Utility", { "speed", "equip1", "antivoid", "rest", "quit", "vcban" })
         cbody.CanvasSize = UDim2.fromOffset(0, cy + 6)
         label(cp, { Position = UDim2.fromOffset(0, 64 + cbodyH + 4), Size = UDim2.fromOffset(IW, 30), TextWrapped = true,
