@@ -22,8 +22,22 @@ local HttpService = game:GetService("HttpService")
 local TextChatService = game:GetService("TextChatService")
 
 local genv = (getgenv and getgenv()) or _G
+-- no player = not in a game (e.g. executed on the Roblox home screen, or before the game loaded):
+-- wait a little for one, else stop with a message instead of an error
 do
-local SCRIPT_BUILD = "2026.11.30-92" -- changes with every update; a newer build replaces a running older one
+    local waited = 0
+    while not Players.LocalPlayer and waited < 20 do waited = waited + (task.wait(0.25) or 0.25) end
+    if not Players.LocalPlayer then
+        local msg = "Puppy Admin: you are not in a game (no player here). Join a game, then execute Puppy Admin again."
+        warn(msg)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Puppy Admin", Text = "Join a game first, then execute again.", Duration = 8 })
+        end)
+        return
+    end
+end
+do
+local SCRIPT_BUILD = "2026.12.01-93" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
