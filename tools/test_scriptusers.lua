@@ -29,6 +29,12 @@ local env = setmetatable({
     Color3 = { fromRGB = function() return {} end, new = function() return {} end },
     note = function() end, RED = 1, LIGHT = 2,
     task = { spawn = function() end, defer = function() end, wait = function() end },
+    Instance = { new = function(c) return { ClassName = c, Destroy = function(self) self.Parent = nil; self.destroyed = true end } end },
+    make = function(c, props, parent) local o = { ClassName = c }; for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end,
+    Vector3 = { new = function(x, y, z) return { X = x, Y = y, Z = z } end }, UDim2 = { fromOffset = function(x, y) return { x, y } end, fromScale = function() return {} end },
+    UDim = { new = function() return {} end },
+    Enum = setmetatable({}, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
+    CoreGui = { Name = "CoreGui" },
     table = setmetatable({ find = function(t, v) for i, x in ipairs(t) do if x == v then return i end end end }, { __index = table }),
 }, { __index = _G })
 assert(load(block, "scriptusers", "t", env))()
@@ -75,6 +81,19 @@ check(l[1].text == "AK USER", "AK user without a rank: AK USER")
 l = S.labels(both)
 check(#l == 2 and l[1].text == "AK USER" and l[2].text == "Cool", "both scripts: two tags (Novoline's own tag text when it has one)")
 check(#S.labels(nobody) == 0 and S.labels(nv)[1].text == "NOVOLINE", "plain player: none; Novoline: NOVOLINE")
+
+-- tags above heads
+local head = { Name = "Head" }
+ak2.Character = { FindFirstChild = function(_, n) if n == "Head" then return head end end }
+S.paintTag(ak2)
+local t = S.tags[11]
+check(t and t.gui.Adornee == head and t.gui.Parent and t.gui.Parent.Name == "CoreGui" and t.gui.Name == "PuppyScriptTag", "a tag on the head")
+S.paintTag(ak2)
+check(S.tags[11] == t, "painting again keeps the same tag")
+Cfg.scriptUsers.tags = false
+S.paintTag(ak2)
+check(S.tags[11] == nil and t.gui.destroyed, "tags off: removed")
+Cfg.scriptUsers.tags = nil
 
 -- switches
 check(S.opt("on") and S.opt("ak") and S.opt("tags") and not S.opt("novoLoad"), "defaults: on, loading Novoline's client off")

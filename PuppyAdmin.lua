@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.02-94" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.02-95" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -16608,6 +16608,11 @@ end)()
     end
 
     ------------------------------------------------------------ tags above heads
+    -- where the tags live: the executor's hidden GUI folder, else CoreGui
+    function S.tagRoot()
+        local ok, g = pcall(function() return gethui and gethui() end)
+        return (ok and g) or CoreGui
+    end
     function S.clearTag(uid)
         local t = S.tags[uid]
         if t then pcall(function() t.gui:Destroy() end); S.tags[uid] = nil end
@@ -16642,7 +16647,7 @@ end)()
             make("UICorner", { CornerRadius = UDim.new(0, 9) }, pill)
             make("UIStroke", { Color = look.accent, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, pill)
         end
-        gui.Parent = guiRoot()
+        gui.Parent = S.tagRoot()
         S.tags[p.UserId] = { gui = gui, key = key, head = head }
     end
     function S.paintAll()
