@@ -77,6 +77,21 @@ ok, why = T.send(20, "weed")
 check(not ok and why:find("cooldown", 1, true) and why:find("2.5", 1, true), "cooldown reported from Novoline")
 plus.cd.weed = nil
 
+-- force: skip Novoline's Plus check, call send_command_request directly
+plus.canUse = false
+plus.cd = {}
+local forced = {}
+genv.nametags_client = { send_command_request = function(uid, name, pl) forced[#forced + 1] = { uid, name } end, can_use_commands = function() return false end, cooldowns = { weed = 9 } }
+genv._nv_plus = plus
+Cfg.trollForce = true
+ok = T.send(20, "weed")
+check(ok and #forced == 1 and forced[1][2] == "weed", "force sends through send_command_request despite no Plus")
+ok, why = T.send(40, "weed")
+check(not ok and why:find("not showing", 1, true), "force still refuses non-Novoline players")
+ok, why = T.send(1, "weed")
+check(not ok and why:find("you", 1, true), "force still refuses yourself")
+Cfg.trollForce = false
+
 -- raw client fallback (no _nv_plus, only the client)
 genv._nv_plus = nil
 local raw = {}
@@ -86,7 +101,7 @@ check(ok and #raw == 1 and raw[1][2] == "spasm", "falls back to the client's sen
 
 -- command forms
 notes = {}
-genv._nv_plus = plus; sent = {}
+genv._nv_plus = plus; plus.canUse = true; plus.cd = {}; sent = {}
 env.H.troll({ "NovoGuy", "drunk" })
 check(#sent == 1 and sent[1].name == "drunk" and sent[1].uid == 20, "troll <player> <name>")
 env.H.troll({ "NovoGuy", "notathing" })

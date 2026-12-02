@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.02-96" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.02-97" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -406,7 +406,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {}, scriptUsers = {}, trollFreeze = 10,    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {}, trollFreeze = 10, trollForce = false,    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -16846,6 +16846,11 @@ end)()
         return 0
     end
     -- send troll `name` to a user id; returns ok, reason
+    -- Force mode (Cfg.trollForce): call the client's send_command_request directly, skipping
+    -- Novoline's own can_use_commands() / canFire() gate. This only removes the CLIENT-side Plus
+    -- check (the greyed buttons). If Novoline's backend also checks Plus for the sender -- which it
+    -- almost certainly does, since that is how a paid feature is enforced -- the request still gets
+    -- rejected on their server and the troll will not land. Puppy Admin cannot crack their server.
     function T.send(uid, name)
         uid = tonumber(uid)
         local cmd = T.byName(name)
@@ -16853,6 +16858,21 @@ end)()
         if uid == plr.UserId then return false, "That is you" end
         local S = UIAPI.ScriptUsers
         if not (S and S.novo and S.novo[uid]) then return false, "That player is not showing as a Novoline user here" end
+        local force = Cfg.trollForce == true
+        local c = T.client()
+        if force then
+            -- the client isn't needed through _nv_plus; go straight to its sender when present
+            local sender = c and type(c.send_command_request) == "function" and c.send_command_request
+            if not sender then
+                local p = T.plus()
+                local cl = p and type(p.client) == "function" and p.client()
+                sender = cl and type(cl.send_command_request) == "function" and cl.send_command_request
+            end
+            if not sender then return false, "Novoline's client isn't running (nothing to send through)" end
+            local ok = pcall(sender, uid, cmd.name, T.payload(cmd.name))
+            if not ok then return false, "Novoline's client errored" end
+            return true, "forced"
+        end
         local why = T.blocked()
         if why then return false, why end
         local left = T.cooldown(cmd.name)
@@ -16866,7 +16886,6 @@ end)()
             if not ok then return false, "Novoline's Plus module errored" end
             return true
         end
-        local c = T.client()
         if c and type(c.send_command_request) == "function" then
             local ok = pcall(c.send_command_request, uid, cmd.name, T.payload(cmd.name))
             if not ok then return false, "Novoline's client errored" end
@@ -16906,13 +16925,22 @@ end)()
         make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, list)
         local picked
         local function setPicked(p) picked = p; targetName.Text = "Target: " .. (p and (p.DisplayName .. " (@" .. p.Name .. ")") or "nobody picked") end
+        -- force: skip Novoline's client-side Plus check (their server can still refuse)
+        uiSwitch(f, "Force (skip Novoline's Plus check)", UDim2.new(0, 16, 1, -84), IW, Cfg.trollForce == true, function(v)
+            Cfg.trollForce = v and true or false; cfgSave(); if T.refreshPanel then T.refreshPanel() end
+        end)
         -- the troll buttons
-        local grid = make("Frame", { Position = UDim2.fromOffset(16, 262), Size = UDim2.fromOffset(IW, 190), BackgroundTransparency = 1 }, f)
+        local grid = make("Frame", { Position = UDim2.fromOffset(16, 262), Size = UDim2.fromOffset(IW, 160), BackgroundTransparency = 1 }, f)
         make("UIGridLayout", { CellSize = UDim2.fromOffset((IW - 8) / 2, 40), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
         local function refresh()
-            local why = T.blocked()
-            status.Text = why or ("Ready. Trolls land on Novoline users whose client accepts them." )
-            status.TextColor3 = why and PAL.DANGER or PAL.GOOD
+            if Cfg.trollForce == true then
+                status.Text = "Force is on: sending without Novoline's Plus check. If their server enforces Plus, it still will not land."
+                status.TextColor3 = PAL.DIM
+            else
+                local why = T.blocked()
+                status.Text = why or "Ready. Trolls land on Novoline users whose client accepts them."
+                status.TextColor3 = why and PAL.DANGER or PAL.GOOD
+            end
             local present = {}
             local novo = (S and S.novo) or {}
             for _, p in ipairs(Players:GetPlayers()) do
@@ -16947,7 +16975,7 @@ end)()
         end
         label(f, { Position = UDim2.new(0, 16, 1, -52), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 10, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "This uses Novoline's own system: the troll runs on the target's Novoline client. Sending needs Novoline Plus (Novoline's paywall) and obeys its cooldowns." })
+            Text = "Novoline's own system: the troll runs on the target's Novoline client. Normally needs Novoline Plus and obeys cooldowns (Novoline's, not ours). Force skips only the local check; their server can still refuse." })
         refresh()
         T.refreshPanel = refresh
         f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then refresh() end end)
