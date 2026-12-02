@@ -4,7 +4,7 @@
 -- the history cap), animation bundles (wear, custom, back to your own), the shift lock button.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- AK Admin / Novoline extras (`UIAPI.Fx`", 1, true))
-local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
+local b = assert(src:find("-- Script users (`UIAPI.ScriptUsers`", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0

@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.01-93" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.02-94" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -406,7 +406,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {},    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -13371,6 +13371,7 @@ local function buildPanels(screenGui)
     B.emotes = function() UIAPI.buildEmotesPanel(screenGui) end
     B.shaders = function() UIAPI.buildShadersPanel(screenGui) end
     B.vcbooster = function() UIAPI.buildVcBoosterPanel(screenGui) end
+    B.scriptusers = function() UIAPI.buildScriptUsersPanel(screenGui) end
     B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
     B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
 end
@@ -16403,6 +16404,366 @@ end)()
     end)
 end)()
 
+-- Script users (`UIAPI.ScriptUsers`; owner: "see people using AK / Novoline and their tags"):
+-- who in this server runs AK Admin or Novoline, a small tag above their head, a window.
+-- How each script knows its own users (read from the AK dump and the Novoline source; no code
+-- of theirs is copied):
+--   AK Admin: ib2.dev/absent/fetchGlobalUsers, an open GET that AK itself calls without a key:
+--   { servers = { [place] = { [jobId] = { userId, ... } } } } (AK caps it at 100 servers).
+--   Ranks: absent.wtf/Mains/Tags.json = { [rank] = { username, ... } } (lower-cased); a user
+--   with no rank is "AK USER", like AK's own tags. Rank order: `tagOrder` read as TEXT from
+--   absent.wtf/Mains/combineddata.lua (AK runs that file; Puppy Admin never runs it).
+--   AK's per-server list (`fetchCurrentUsers`) needs AK's signed login and is not used.
+--   Novoline: its users come from its tag client (getgenv().nametags_client, loaded by
+--   Novoline from ugh.rawth.net/client.lua): `get_active_users(true)` rows { user_id, job_id }.
+--   Read only when that client is already running (Novoline in the same executor), unless
+--   the owner turns on "Load Novoline's tag client" (off by default: it runs their code, which
+--   Puppy Admin cannot check, and puts you on their list, where Novoline Plus users can use
+--   their commands on you).
+-- Endpoints and formats are from the scripts' code and unverified live.
+;(function()
+    local S = { ak = {}, novo = {}, akRanks = {}, akOrder = {}, status = { ak = "not checked", novo = "not checked" }, tags = {} }
+    UIAPI.ScriptUsers = S
+    S.AK_USERS = "https://ib2.dev/absent/fetchGlobalUsers"
+    S.AK_TAGS = "https://absent.wtf/Mains/Tags.json"
+    S.AK_DATA = "https://absent.wtf/Mains/combineddata.lua"
+    S.NOVO_CLIENT = "https://ugh.rawth.net/client.lua"
+    S.AK_EVERY, S.NOVO_EVERY, S.RANKS_EVERY = 45, 3, 600
+    S.LOOK = {
+        ak = { label = "AK USER", bg = Color3.fromRGB(20, 20, 20), accent = Color3.fromRGB(114, 47, 55) },
+        novo = { label = "NOVOLINE", bg = Color3.fromRGB(14, 46, 40), accent = Color3.fromRGB(56, 224, 186) },
+    }
+    local function cfg()
+        if type(Cfg.scriptUsers) ~= "table" then Cfg.scriptUsers = {} end
+        return Cfg.scriptUsers
+    end
+    function S.opt(k)
+        local v = cfg()[k]
+        if v == nil then return k ~= "novoLoad" end
+        return v == true
+    end
+
+    ------------------------------------------------------------ pure helpers (tested)
+    local function uidOf(v)
+        if type(v) == "table" then v = v.userId or v.user_id or v.UserId or v.id end
+        local n = tonumber(v)
+        if n and n > 0 and n == math.floor(n) then return n end
+        return nil
+    end
+    -- AK's global list -> { [userId] = true } for this jobId, and how many servers it lists
+    function S.parseAk(data, jobId)
+        local out, servers = {}, 0
+        if type(data) ~= "table" or type(data.servers) ~= "table" then return nil end
+        for _, jobs in pairs(data.servers) do
+            if type(jobs) == "table" then
+                for job, list in pairs(jobs) do
+                    servers = servers + 1
+                    if tostring(job) == tostring(jobId) and type(list) == "table" then
+                        if #list > 0 then
+                            for _, u in ipairs(list) do local id = uidOf(u); if id then out[id] = true end end
+                        else
+                            for u, v in pairs(list) do local id = uidOf(u) or uidOf(v); if id then out[id] = true end end
+                        end
+                    end
+                end
+            end
+        end
+        return out, servers
+    end
+    -- Tags.json -> { [lower username] = rank } using the order (first rank in the order wins)
+    function S.parseRanks(tags, order)
+        local byName = {}
+        if type(tags) ~= "table" then return byName end
+        local ranks = {}
+        for _, r in ipairs(type(order) == "table" and order or {}) do if tags[r] then ranks[#ranks + 1] = r end end
+        local rest = {}
+        for r in pairs(tags) do if type(r) == "string" and not table.find(ranks, r) then rest[#rest + 1] = r end end
+        table.sort(rest)
+        for _, r in ipairs(rest) do ranks[#ranks + 1] = r end
+        for _, r in ipairs(ranks) do
+            if type(tags[r]) == "table" then
+                for _, n in ipairs(tags[r]) do
+                    local l = tostring(n):lower()
+                    if byName[l] == nil then byName[l] = r end
+                end
+            end
+        end
+        return byName
+    end
+    -- the text of combineddata.lua -> its tagOrder list, without running it
+    function S.parseOrder(text)
+        local out = {}
+        local body = type(text) == "string" and text:match("tagOrder%s*=%s*(%b{})")
+        if not body then return out end
+        for q, s in body:gmatch("([\"'])(.-)%1") do if #s > 0 and #s <= 40 then out[#out + 1] = s end end
+        return out
+    end
+    -- Novoline client rows -> { [userId] = row } for this jobId
+    function S.parseNovo(rows, jobId)
+        local out = {}
+        if type(rows) ~= "table" then return out end
+        for _, row in pairs(rows) do
+            if type(row) == "table" and tostring(row.job_id or row.jobId or "") == tostring(jobId) then
+                local id = uidOf(row.user_id or row.userid or row.userId)
+                if id then out[id] = row end
+            end
+        end
+        return out
+    end
+    -- the tag text for a player: AK rank (or AK USER), NOVOLINE (+ its tag text if the row has one)
+    function S.labels(p)
+        local out = {}
+        if S.ak[p.UserId] then
+            out[#out + 1] = { kind = "ak", text = S.akRanks[tostring(p.Name):lower()] or S.LOOK.ak.label }
+        end
+        local row = S.novo[p.UserId]
+        if row then
+            local t = type(row) == "table" and (row.tag or row.tag_text or row.tagText)
+            out[#out + 1] = { kind = "novo", text = (type(t) == "string" and t ~= "" and t:sub(1, 30)) or S.LOOK.novo.label }
+        end
+        return out
+    end
+
+    ------------------------------------------------------------ fetching (yields)
+    local function get(url)
+        local req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
+            or (type(syn) == "table" and syn.request)
+        if req then
+            local ok, res = pcall(req, { Url = url, Method = "GET" })
+            if ok and type(res) == "table" then
+                local code = tonumber(res.StatusCode) or 200
+                if code >= 400 then return nil, "HTTP " .. code end
+                if type(res.Body) == "string" then return res.Body end
+            end
+        end
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        if ok and type(body) == "string" then return body end
+        return nil, "no answer"
+    end
+    local function getJson(url)
+        local body, err = get(url)
+        if not body then return nil, err end
+        local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+        if not ok or type(data) ~= "table" then return nil, "not JSON" end
+        return data
+    end
+    S.get, S.getJson = get, getJson
+    function S.refreshRanks()
+        local tags = getJson(S.AK_TAGS)
+        local order = S.parseOrder((get(S.AK_DATA)))
+        if tags then S.akRanks = S.parseRanks(tags, order); S.akOrder = order end
+        S.ranksAt = os.clock()
+    end
+    function S.refreshAk()
+        if not S.opt("ak") then S.ak = {}; S.status.ak = "off"; return end
+        local data, err = getJson(S.AK_USERS)
+        local here, servers = S.parseAk(data, game.JobId)
+        if not here then
+            S.status.ak = "could not read AK's list (" .. tostring(err or "unexpected answer") .. ")"
+            return
+        end
+        if S.opt("tags") and (not S.ranksAt or os.clock() - S.ranksAt > S.RANKS_EVERY) then pcall(S.refreshRanks) end
+        S.ak = here
+        local n = 0
+        for _ in pairs(here) do n = n + 1 end
+        S.status.ak = n .. " here (AK lists " .. servers .. " servers)"
+    end
+    function S.novoClient()
+        local env = (getgenv and getgenv()) or _G
+        local c = type(env) == "table" and env.nametags_client
+        if type(c) ~= "table" and type(shared) == "table" then c = shared.nametags_client end
+        return type(c) == "table" and c or nil
+    end
+    function S.refreshNovo()
+        if not S.opt("novo") then S.novo = {}; S.status.novo = "off"; return end
+        local c = S.novoClient()
+        if not c or type(c.get_active_users) ~= "function" then
+            S.novo = {}
+            S.status.novo = S.loading and "loading Novoline's tag client..." or "Novoline's tag client is not running (run Novoline, or turn on loading it below)"
+            return
+        end
+        local ok, rows = pcall(c.get_active_users, true)
+        if not ok then S.status.novo = "Novoline's client failed: " .. tostring(rows):sub(1, 60); return end
+        S.novo = S.parseNovo(rows, game.JobId)
+        S.novo[plr.UserId] = nil
+        local n = 0
+        for _ in pairs(S.novo) do n = n + 1 end
+        S.status.novo = n .. " here"
+    end
+    -- runs Novoline's own tag client (only when the owner turned it on)
+    function S.loadNovo()
+        if S.novoClient() or S.loading then return end
+        S.loading = true
+        task.spawn(function()
+            local body, err = get(S.NOVO_CLIENT)
+            local fn = body and #body > 32 and loadstring(body)
+            if fn then
+                local ok, e = pcall(fn)
+                if not ok then note("Script users", "Novoline's tag client failed: " .. tostring(e):sub(1, 80), RED) end
+            else
+                note("Script users", "Could not download Novoline's tag client (" .. tostring(err or "bad file") .. ")", RED)
+            end
+            S.loading = false
+        end)
+    end
+
+    ------------------------------------------------------------ tags above heads
+    function S.clearTag(uid)
+        local t = S.tags[uid]
+        if t then pcall(function() t.gui:Destroy() end); S.tags[uid] = nil end
+    end
+    function S.paintTag(p)
+        local labels = S.opt("tags") and S.opt("on") and S.labels(p) or {}
+        local head = p.Character and p.Character:FindFirstChild("Head")
+        local key = ""
+        for _, l in ipairs(labels) do key = key .. l.kind .. ":" .. l.text .. ";" end
+        local t = S.tags[p.UserId]
+        if #labels == 0 or not head then S.clearTag(p.UserId); return end
+        if t and t.key == key and t.head == head and t.gui.Parent then return end
+        S.clearTag(p.UserId)
+        local gui = Instance.new("BillboardGui")
+        gui.Name = "PuppyScriptTag"
+        gui.Adornee = head
+        gui.AlwaysOnTop = true
+        gui.LightInfluence = 0
+        gui.MaxDistance = 150
+        gui.StudsOffset = Vector3.new(0, 1.7, 0)
+        gui.Size = UDim2.fromOffset(#labels * 96, 20)
+        pcall(function() gui.ResetOnSpawn = false end)
+        local row = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, gui)
+        make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            Padding = UDim.new(0, 4) }, row)
+        for _, l in ipairs(labels) do
+            local look = S.LOOK[l.kind]
+            local pill = make("TextLabel", { Size = UDim2.fromOffset(0, 18), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = look.bg,
+                BackgroundTransparency = 0.15, Text = l.text, TextColor3 = Color3.new(1, 1, 1), TextSize = 11, Font = Enum.Font.GothamBold,
+                BorderSizePixel = 0 }, row)
+            make("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) }, pill)
+            make("UICorner", { CornerRadius = UDim.new(0, 9) }, pill)
+            make("UIStroke", { Color = look.accent, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, pill)
+        end
+        gui.Parent = guiRoot()
+        S.tags[p.UserId] = { gui = gui, key = key, head = head }
+    end
+    function S.paintAll()
+        local present = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr then present[p.UserId] = true; pcall(S.paintTag, p) end
+        end
+        for uid in pairs(S.tags) do if not present[uid] then S.clearTag(uid) end end
+        if S.render then pcall(S.render) end
+    end
+
+    ------------------------------------------------------------ loop
+    function S.start()
+        S.gen = (S.gen or 0) + 1
+        local gen = S.gen
+        if not S.opt("on") then S.ak, S.novo = {}, {}; S.paintAll(); return end
+        if S.opt("novoLoad") and S.opt("novo") then S.loadNovo() end
+        task.spawn(function()
+            local akAt = -math.huge
+            while S.gen == gen do
+                if os.clock() - akAt >= S.AK_EVERY then akAt = os.clock(); pcall(S.refreshAk) end
+                pcall(S.refreshNovo)
+                S.paintAll()
+                task.wait(S.NOVO_EVERY)
+            end
+        end)
+    end
+    function S.stop()
+        S.gen = (S.gen or 0) + 1
+        for uid in pairs(S.tags) do S.clearTag(uid) end
+    end
+    function S.set(key, v)
+        cfg()[key] = v and true or false
+        cfgSave()
+        if key == "on" or key == "novoLoad" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
+    end
+    table.insert(conns, Players.PlayerRemoving:Connect(function(p) S.clearTag(p.UserId); S.ak[p.UserId] = nil; S.novo[p.UserId] = nil end))
+    table.insert(cleanups, S.stop)
+
+    ------------------------------------------------------------ window
+    function UIAPI.buildScriptUsersPanel(screenGui)
+        local W, HGT = 420, 540
+        local f = uiWindow(screenGui, "scriptusers", "Script users", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local IW = W - 32
+        local y = 46
+        local switches = {
+            { "on", "Look for AK Admin / Novoline users" }, { "tags", "Show their tags above their heads (only you see them)" },
+            { "ak", "AK Admin (AK's public user list)" }, { "novo", "Novoline (its tag client)" },
+        }
+        for _, s in ipairs(switches) do
+            uiSwitch(f, s[2], UDim2.fromOffset(16, y), IW, S.opt(s[1]), function(v) S.set(s[1], v) end)
+            y = y + 32
+        end
+        uiSwitch(f, "Load Novoline's tag client myself", UDim2.fromOffset(16, y), IW, S.opt("novoLoad"), function(v) S.set("novoLoad", v) end)
+        y = y + 30
+        label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 42), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
+            Text = "Only needed without Novoline running. It runs Novoline's own code (Puppy Admin cannot check it) and puts you on their list, where Novoline Plus users can use their commands on you." })
+        y = y + 46
+        local status = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
+        y = y + 36
+        local list = make("ScrollingFrame", { Position = UDim2.fromOffset(16, y), Size = UDim2.new(1, -32, 1, -(y + 56)), BackgroundColor3 = PAL.CARD,
+            BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+        corner(list, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, list)
+        uiButton(f, "Check now", UDim2.fromOffset(IW, 32), UDim2.new(0, 16, 1, -44), function()
+            task.spawn(function() pcall(S.refreshAk); pcall(S.refreshNovo); S.paintAll() end)
+        end)
+        local shown = ""
+        S.render = function()
+            status.Text = "AK Admin: " .. S.status.ak .. "\nNovoline: " .. S.status.novo
+            local rows, key = {}, ""
+            for _, p in ipairs(Players:GetPlayers()) do
+                local l = S.labels(p)
+                if #l > 0 then rows[#rows + 1] = { p = p, l = l }; key = key .. p.UserId .. ";" for _, x in ipairs(l) do key = key .. x.text end end
+            end
+            if key == shown then return end
+            shown = key
+            for _, ch in ipairs(list:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
+            for i, r in ipairs(rows) do
+                local card = make("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3,
+                    BorderSizePixel = 0, LayoutOrder = i }, list)
+                corner(card, 8)
+                make("ImageLabel", { Size = UDim2.fromOffset(34, 34), Position = UDim2.fromOffset(5, 5), BackgroundTransparency = 1,
+                    Image = "rbxthumb://type=AvatarHeadShot&id=" .. r.p.UserId .. "&w=48&h=48" }, card)
+                local tags = {}
+                for _, x in ipairs(r.l) do tags[#tags + 1] = x.text end
+                label(card, { Position = UDim2.fromOffset(46, 3), Size = UDim2.new(1, -140, 0, 20), Text = r.p.DisplayName .. "  @" .. r.p.Name,
+                    TextTruncate = Enum.TextTruncate.AtEnd, RichText = false })
+                label(card, { Position = UDim2.fromOffset(46, 22), Size = UDim2.new(1, -140, 0, 18), Text = table.concat(tags, "  ·  "),
+                    TextSize = 11, TextColor3 = PAL.DIM, RichText = false })
+                uiButton(card, "Go to", UDim2.fromOffset(80, 28), UDim2.new(1, -86, 0, 8), function()
+                    local mine = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    local theirs = r.p.Character and r.p.Character:FindFirstChild("HumanoidRootPart")
+                    if mine and theirs then mine.CFrame = theirs.CFrame * CFrame.new(0, 0, 3) end
+                end)
+            end
+            if #rows == 0 then
+                label(list, { Size = UDim2.new(1, 0, 0, 40), TextWrapped = true, TextColor3 = PAL.DIM, TextSize = 12,
+                    Text = S.opt("on") and "Nobody here is listed as using AK Admin or Novoline yet." or "Turn on the first switch to look." })
+            end
+        end
+        S.render()
+    end
+    function H.scriptusers(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "on" or w == "off" then
+            S.set("on", w == "on")
+            note("Script users", w == "on" and "Looking for AK Admin / Novoline users" or "Off: their tags are removed", LIGHT)
+            return
+        end
+        UIAPI.togglePanel("scriptusers")
+    end
+    table.insert(cmds, "scriptusers")
+    cmdDocs.scriptusers = "scriptusers [on|off] - Who here uses AK Admin or Novoline, with their tags above their heads (also: admincheck, akusers, novousers)"
+    ALIASES.admincheck = "scriptusers"; ALIASES.akusers = "scriptusers"; ALIASES.novousers = "scriptusers"; ALIASES.scriptcheck = "scriptusers"
+    task.defer(function() pcall(S.start) end)
+end)()
+
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
 -- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
 -- denied = a refusal or an error (red notes). Built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3,
@@ -17418,6 +17779,7 @@ do
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
+            { "Script users", "scriptusers", "Who here uses AK Admin or Novoline, with their tags." },
         } },
         { "Owner", "Owner tools (owners only).", {
             { "Owner", "owner", "Kick, ban, auras and tag tools." },
@@ -17711,7 +18073,7 @@ do
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
+        Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban", "scriptusers" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "kick", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
@@ -17748,7 +18110,7 @@ do
         games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
-        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle",
+        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -18518,7 +18880,7 @@ local function createUI()
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
-        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" },
+        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3
