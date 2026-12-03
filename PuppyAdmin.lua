@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.03-99" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.03-101" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -401,6 +401,8 @@ local Cfg = {
     altLiteFps = 30,   -- the FPS cap alts use in low-power mode
     altVcAuto = true,  -- alts run the VC-ban bypass by themselves when voice looks unavailable
     altWhitelist = {}, -- players (name -> true) allowed to drive your alts by chat
+    altLimbRagdoll = true, -- separate alt limbs by firing the game's ragdoll remote, not full reanim
+    altRagdollName = "rod", -- the name of that ragdoll RemoteEvent (owner's game uses "rod")
     shaders = {},       -- shaders window: on + the slider values (UIAPI.Fx)
     vcGain = 3,         -- VC booster volume (0.1 - 3)
     rewindKey = "R",    -- rewind: hold this key to go back in time
@@ -16468,9 +16470,9 @@ end)()
     end
     function S.opt(k)
         local v = cfg()[k]
-        -- on / ak / tags default ON (AK's list is a passive read, safe). novo defaults OFF: reading
-        -- Novoline's users needs Novoline's own client running, which puts you on their list.
-        if v == nil then return k == "on" or k == "ak" or k == "tags" end
+        -- everything defaults ON except novoLoad: loading Novoline's own client is the one step
+        -- that puts you on their list (trollable), so it stays an explicit opt-in.
+        if v == nil then return k ~= "novoLoad" end
         return v == true
     end
 
@@ -16610,7 +16612,7 @@ end)()
         local c = S.novoClient()
         if not c or type(c.get_active_users) ~= "function" then
             S.novo = {}
-            S.status.novo = "off (run Novoline yourself to see its users; Puppy Admin will not load it for you)"
+            S.status.novo = S.loading and "loading Novoline's tag client..." or "Novoline's client is not running (run Novoline, or turn on \"Load Novoline's client\" below)"
             return
         end
         local ok, rows = pcall(c.get_active_users, true)
@@ -16621,10 +16623,25 @@ end)()
         for _ in pairs(S.novo) do n = n + 1 end
         S.status.novo = n .. " here"
     end
-    -- Puppy Admin deliberately NEVER loads Novoline's client. Loading it would run their unchecked
-    -- code, put you on their list (Novoline Plus users could then troll you) and draw Novoline's own
-    -- tags, none of which Puppy Admin can take back or remove. So Novoline users only show when you
-    -- are running Novoline yourself; closing Novoline is the only way off their list.
+    -- Loads Novoline's own tag client so Novoline users show without running Novoline (opt-in only).
+    -- WARNING kept in the window: this runs their unchecked code, puts you on their list (Novoline
+    -- Plus users can then troll you) and draws Novoline's own tags -- and once loaded it cannot be
+    -- unloaded, so only rejoining the game clears it. Off by default for that reason.
+    function S.loadNovo()
+        if S.novoClient() or S.loading then return end
+        S.loading = true
+        task.spawn(function()
+            local body, err = get(S.NOVO_CLIENT)
+            local fn = body and #body > 32 and loadstring(body)
+            if fn then
+                local ok, e = pcall(fn)
+                if not ok then note("Script users", "Novoline's tag client failed: " .. tostring(e):sub(1, 80), RED) end
+            else
+                note("Script users", "Could not download Novoline's tag client (" .. tostring(err or "bad file") .. ")", RED)
+            end
+            S.loading = false
+        end)
+    end
 
     ------------------------------------------------------------ tags above heads
     -- where the tags live: the executor's hidden GUI folder, else CoreGui
@@ -16683,6 +16700,7 @@ end)()
         S.gen = (S.gen or 0) + 1
         local gen = S.gen
         if not S.opt("on") then S.ak, S.novo = {}, {}; S.paintAll(); return end
+        if S.opt("novoLoad") and S.opt("novo") then S.loadNovo() end
         task.spawn(function()
             local akAt = -math.huge
             while S.gen == gen do
@@ -16700,7 +16718,7 @@ end)()
     function S.set(key, v)
         cfg()[key] = v and true or false
         cfgSave()
-        if key == "on" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
+        if key == "on" or key == "novoLoad" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
     end
     table.insert(conns, Players.PlayerRemoving:Connect(function(p) S.clearTag(p.UserId); S.ak[p.UserId] = nil; S.novo[p.UserId] = nil end))
     table.insert(cleanups, S.stop)
@@ -16719,10 +16737,11 @@ end)()
             uiSwitch(f, s[2], UDim2.fromOffset(16, y), IW, S.opt(s[1]), function(v) S.set(s[1], v) end)
             y = y + 32
         end
-        y = y + 2
+        uiSwitch(f, "Load Novoline's client (to see Novoline users)", UDim2.fromOffset(16, y), IW, S.opt("novoLoad"), function(v) S.set("novoLoad", v) end)
+        y = y + 32
         label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 56), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "Novoline users only show when YOU run Novoline (its list comes from its own client). Running Novoline puts you on their list, so Novoline Plus users can troll you, and shows Novoline's own tags. Puppy Admin never loads Novoline, and cannot remove its tags or take you off its list -- only closing Novoline does. AK is just a public list, so it is safe." })
+            Text = "Novoline users only show when Novoline's client runs. Turn the switch above on to load it (or run Novoline). That runs Novoline's code, puts you on their list (Novoline Plus users can troll you) and shows Novoline's own tags -- and it cannot be unloaded, so only rejoining clears it. AK is just a public list, so it is safe." })
         y = y + 60
         local status = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
@@ -20190,6 +20209,7 @@ function UIAPI.altsSetup()
         end
     end
     Alts.REANIM_WAIT = 25 -- seconds to keep asking for reanim (the first start builds the reanim panel)
+    Alts.ROD_WAIT = 8 -- seconds to keep firing the ragdoll remote before falling back to reanim
     Alts.REANIM_RETRY = 3 -- seconds between reanim requests (the panel may not be ready yet)
 
     -- What this alt's limbs are doing, for the main's Alts window (limbs_<UserId>.json,
@@ -20281,6 +20301,59 @@ function UIAPI.altsSetup()
             ls.startedReanim = false
             task.spawn(function() pcall(Pup.setActive, false) end)
         end
+    end
+
+    -- Fire the game's ragdoll remote (owner: separate limbs with a ragdoll named "rod", not reanim).
+    -- Finds a RemoteEvent whose name matches Cfg.altRagdollName (default "rod") and FireServer()s it.
+    -- The exact name / arguments are the game's; this is unverified. Returns true if a remote was fired.
+    Alts.RAGDOLL_CACHE = nil
+    function Alts.findRagdoll()
+        local want = tostring(Cfg.altRagdollName or "rod")
+        if want == "" then return nil end
+        if Alts.RAGDOLL_CACHE and Alts.RAGDOLL_CACHE.Parent and Alts.RAGDOLL_CACHE.Name == want then return Alts.RAGDOLL_CACHE end
+        local found
+        for _, where in ipairs({ game:GetService("ReplicatedStorage"), workspace }) do
+            local ok, list = pcall(function() return where:GetDescendants() end)
+            if ok then
+                for _, d in ipairs(list) do
+                    if d.Name == want and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent")) then
+                        found = d
+                        break
+                    end
+                end
+            end
+            if found then break end
+        end
+        Alts.RAGDOLL_CACHE = found
+        return found
+    end
+    function Alts.fireRagdoll()
+        local r = Alts.findRagdoll()
+        if not r then return false, "no remote named '" .. tostring(Cfg.altRagdollName or "rod") .. "'" end
+        local ok = pcall(function()
+            if r:IsA("RemoteFunction") then r:InvokeServer() else r:FireServer() end
+        end)
+        return ok, ok and "fired" or "fire failed"
+    end
+
+    -- drive the body's own loose parts directly (the game ragdolled it, or it died): no clone,
+    -- no reanim engine. Same shape as the clone path but the real parts move, kept awake by step().
+    local function freeLooseParts(ls, char, method)
+        local root = char:FindFirstChild("HumanoidRootPart")
+        ls.parts, ls.constraints = {}, {}
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("BasePart") and d ~= root then
+                pcall(function() d.CanCollide = false end)
+                table.insert(ls.parts, d)
+            elseif d:IsA("Motor6D") and d.Enabled then
+                pcall(function() d.Enabled = false end) -- drop any joint the ragdoll left holding
+            end
+        end
+        table.sort(ls.parts, function(a, b) return a.Name < b.Name end)
+        pcall(function() settings().Physics.AllowSleep = false end)
+        if sethiddenproperty then pcall(function() sethiddenproperty(plr, "SimulationRadius", math.huge) end) end
+        ls.root = (root and root:IsA("BasePart")) and root or nil
+        ls.phase, ls.method, ls.anchored = "free", method or "ragdoll", false
     end
 
     -- death fallback: the dead body's own broken parts
@@ -20389,9 +20462,32 @@ function UIAPI.altsSetup()
                 if jointsLoose(real) then freeDeadParts(ls, real) end
                 return ls
             end
-            local wait = Alts.SETTLE + (st and st.index or 0) * (Alts.lite and Alts.STAGGER_LITE or Alts.STAGGER)
+            -- the rod (ragdoll remote) path has no engine to load, so it skips the per-alt stagger
+            local useRod = Cfg.altLimbRagdoll ~= false and Alts.findRagdoll() ~= nil
+            local wait = useRod and Alts.SETTLE or (Alts.SETTLE + (st and st.index or 0) * (Alts.lite and Alts.STAGGER_LITE or Alts.STAGGER))
             if now - ls.born < wait or not ownsBody(real:FindFirstChild("HumanoidRootPart")) then return ls end
-            ls.phase, ls.asked, ls.tries = "reanim", now, 0
+            ls.phase, ls.asked, ls.tries = useRod and "rod" or "reanim", now, 0
+        end
+        -- rod: fire the game's ragdoll remote and drive the real loose parts directly (no reanim)
+        if ls.phase == "rod" then
+            if jointsLoose(real) then
+                freeLooseParts(ls, real, "ragdoll")
+                Alts.limbNote("free", "separated by ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "': " .. #ls.parts .. " parts")
+                return ls
+            end
+            if now - (ls.lastTry or 0) >= Alts.REANIM_RETRY then
+                ls.lastTry = now
+                local ok, why = Alts.fireRagdoll()
+                ls.tries = (ls.tries or 0) + 1
+                Alts.limbNote("rod", ok and ("fired ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "' (try " .. ls.tries .. ")") or ("ragdoll: " .. tostring(why)))
+            end
+            if now - ls.asked > Alts.ROD_WAIT then
+                -- the ragdoll did not loosen the body: fall back to the reanim path
+                Alts.limbNote("reanim", "ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "' did not separate; trying reanim")
+                ls.phase, ls.asked, ls.tries = "reanim", now, 0
+            else
+                return ls
+            end
         end
         if ls.phase == "reanim" and not reanimated() and not ls.busy and not Alts.takeLoadLock() then
             if not ls.queued then ls.queued = true; Alts.limbNote("reanim", "waiting: another alt is loading reanim") end
@@ -21699,6 +21795,28 @@ function UIAPI.altsSetup()
     if not table.find(cmds, "altcmds") then table.insert(cmds, "altcmds") end
     cmdDocs.altcmds = "altcmds - open the Alts window on the Commands tab"
     ALIASES.altcommands = "altcmds"
+
+    -- set the ragdoll remote alts fire to separate limbs (owner's game: "rod"), or turn the mode off
+    function H.altragdoll(a)
+        local w = a and a[1] and tostring(a[1])
+        if not w then
+            note("Alts", Cfg.altLimbRagdoll ~= false and ("Alt limbs separate with ragdoll remote '" .. tostring(Cfg.altRagdollName or "rod") .. "' (altragdoll <name|off> to change)")
+                or "Alt limbs use full reanim (altragdoll <name> to use a ragdoll remote)", LIGHT)
+            return
+        end
+        if w:lower() == "off" then
+            Cfg.altLimbRagdoll = false; cfgSave()
+            note("Alts", "Alt limbs will use full reanim to separate", LIGHT)
+        elseif w:lower() == "reanim" then
+            Cfg.altLimbRagdoll = false; cfgSave(); note("Alts", "Alt limbs will use full reanim", LIGHT)
+        else
+            Cfg.altLimbRagdoll = true; Cfg.altRagdollName = w; cfgSave()
+            if UIAPI.Alts then UIAPI.Alts.RAGDOLL_CACHE = nil end
+            note("Alts", "Alt limbs will fire the ragdoll remote '" .. w .. "' (not full reanim)", LIGHT)
+        end
+    end
+    if not table.find(cmds, "altragdoll") then table.insert(cmds, "altragdoll") end
+    cmdDocs.altragdoll = "altragdoll <name|off> - how alts separate limbs: fire a ragdoll RemoteEvent of that name (default 'rod'), or off = full reanim"
 
     -- every copy watches the command file while it is an alt (the roster can change while it runs)
     task.spawn(function()

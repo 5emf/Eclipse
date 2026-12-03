@@ -230,7 +230,8 @@ local function runDelays() local d = delays; delays = {}; for _, fn in ipairs(d)
 
 -- ReplicatedStorage holds whatever ragdoll remote a test puts in REMOTES
 REMOTES = {}
-local repStorage = { FindFirstChild = function(_, n) return REMOTES[n] end }
+local repStorage = { FindFirstChild = function(_, n) return REMOTES[n] end,
+    GetDescendants = function() local t = {} for _, v in pairs(REMOTES) do t[#t + 1] = v end return t end }
 local game = { PlaceId = 1818, GameId = 77, JobId = "job-A",
     GetService = function(_, n) if n == "ReplicatedStorage" then return repStorage end end }
 local os2 = { time = function() return NOW end, clock = function() return CLOCK end, date = function() return "12:00:00" end }
@@ -619,6 +620,54 @@ do
     check(FS["PuppyAdmin/companion/reanim_loading.json"] == "{}", "and frees the lock for the next alt")
     main.H.unform(); runTasks()
     main.Cfg.altForm.limbs = false
+end
+
+-- ragdoll "rod": the alt fires the game's ragdoll remote and drives its own loose parts, no reanim
+do
+    REMOTES.rod = { Name = "rod", IsA = function(_, c) return c == "RemoteEvent" end,
+        FireServer = function(self) self.fired = (self.fired or 0) + 1 end }
+    ENGINE[2] = { mode = "reanim" } -- would separate via reanim, but rod should win and skip it
+    PLAYERS[2].Character = character(Vector3.new(0, 3, 0))
+    local real = PLAYERS[2].Character
+    main.Cfg.altForm.limbs = true
+    main.Cfg.altLimbRagdoll = true
+    main.Cfg.altRagdollName = "rod"
+    main.H.alt({ "orbit1" }); runTasks()
+    for f = 1, 6 do Heartbeat:fire(1 / 60) end
+    CLOCK = CLOCK + 3 -- past settle (rod skips the per-alt stagger)
+    for f = 1, 6 do Heartbeat:fire(1 / 60) end
+    local ls = alts[1].UIAPI.Alts.limbState
+    check(ls and ls.phase == "rod" and (REMOTES.rod.fired or 0) >= 1, "fires the ragdoll remote, waits for the body to loosen")
+    check(not ENGINE[2].on, "the reanim engine is never loaded")
+    for _, m in ipairs(real.motors) do m.Enabled = false end -- the server ragdolled the body
+    for f = 1, 4 do Heartbeat:fire(1 / 60) end
+    ls = alts[1].UIAPI.Alts.limbState
+    check(ls and ls.phase == "free" and ls.method == "ragdoll", "separated by rod, driving the real parts")
+    check(not ENGINE[2].on, "still no reanim")
+    check(json.decode(FS["PuppyAdmin/companion/limbs_2.json"]).why:find("ragdoll", 1, true) ~= nil, "reports the ragdoll step to the main")
+    main.H.unform(); runTasks()
+    main.Cfg.altForm.limbs = false
+    main.Cfg.altLimbRagdoll = false
+    REMOTES.rod = nil
+    alts[1].UIAPI.Alts.RAGDOLL_CACHE = nil
+end
+
+-- without a matching ragdoll remote, rod mode falls back to the reanim path (no regression)
+do
+    ENGINE[2] = { mode = "reanim" }
+    PLAYERS[2].Character = character(Vector3.new(0, 3, 0))
+    main.Cfg.altForm.limbs = true
+    main.Cfg.altLimbRagdoll = true -- on, but there is no "rod" remote in this game
+    main.H.alt({ "orbit1" }); runTasks()
+    for f = 1, 6 do Heartbeat:fire(1 / 60) end
+    CLOCK = CLOCK + 5
+    for f = 1, 12 do Heartbeat:fire(1 / 60) end
+    runTasks()
+    local ls = alts[1].UIAPI.Alts.limbState
+    check(ls and ls.phase == "free" and ls.method == "reanim", "no ragdoll remote: falls back to reanim")
+    main.H.unform(); runTasks()
+    main.Cfg.altForm.limbs = false
+    main.Cfg.altLimbRagdoll = false
 end
 
 -- puppet + death allowed: the alt dies to separate; a respawned body settles first
