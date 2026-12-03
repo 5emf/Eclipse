@@ -39,6 +39,8 @@ local env = setmetatable({
 }, { __index = _G })
 assert(load(block, "scriptusers", "t", env))()
 local S = env.UIAPI.ScriptUsers
+check(S.opt("on") and S.opt("ak") and S.opt("tags") and not S.opt("novo"), "defaults: on/ak/tags on, Novoline off (never loads their client)")
+Cfg.scriptUsers.novo = true  -- the Novoline tests below need detection on
 
 -- pure parts
 local here, n = S.parseAk({ servers = { ["123"] = { [JOB] = { 10, "11", 30 }, other = { 99 } }, ["place 456"] = { x = { [77] = true } } } }, JOB)
@@ -68,7 +70,7 @@ check(S.status.ak:find("could not read", 1, true) and S.ak[10], "AK down: says s
 
 -- Novoline: no client -> nothing; a running client -> its users
 S.refreshNovo()
-check(next(S.novo) == nil and S.status.novo:find("not running", 1, true), "no Novoline client: says how to get one")
+check(next(S.novo) == nil and S.status.novo:find("run Novoline", 1, true), "no Novoline client: says to run Novoline yourself")
 genv.nametags_client = { get_active_users = function(all) return { { user_id = 20, job_id = JOB }, { user_id = 30, job_id = JOB, tag = "Cool" }, { user_id = 1, job_id = JOB } } end }
 S.refreshNovo()
 check(S.novo[20] and S.novo[30] and not S.novo[1], "Novoline users from its running client, not yourself")
@@ -96,7 +98,6 @@ check(S.tags[11] == nil and t.gui.destroyed, "tags off: removed")
 Cfg.scriptUsers.tags = nil
 
 -- switches
-check(S.opt("on") and S.opt("ak") and S.opt("tags") and not S.opt("novoLoad"), "defaults: on, loading Novoline's client off")
 S.set("ak", false)
 S.refreshAk()
 check(next(S.ak) == nil and S.status.ak == "off", "AK off: list cleared")
