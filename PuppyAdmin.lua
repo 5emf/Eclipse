@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-102" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-103" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17187,7 +17187,9 @@ end)()
 -- against the original: friction is frame-rate independent (f ^ (dt * 60)), no NaN when looking
 -- straight up / down, respawn-safe, pauses while fly / freecam / reanim / alt formations / seats
 -- move you, and WalkSpeed, Workspace.Gravity, FOV and the camera are put back when it is turned
--- off or Puppy Admin stops. Crouch is camera-only (others do not see it), like the original.
+-- off or Puppy Admin stops. Crouch / slide (Evade-style: crouch while running fast = a boosted,
+-- low-friction glide with a cooldown) lower the Humanoid's HipHeight on R15, so others see the body
+-- drop; the camera also drops (local).
 -- Cosmetics (FOV by speed, strafe tilt, speed readout) are local. Unverified in live games;
 -- server speed checks can flag high caps.
 ;(function()
@@ -17202,6 +17204,9 @@ end)()
         gravity = 190, trimpGravity = 130, walkSpeed = 90,
         fovBySpeed = true, baseFov = 85, sprintFov = 110, maxFov = 130,
         tilt = true, tiltDeg = 5, hud = true,
+        -- slide (Evade-style: crouch while running fast) and a crouch others can see
+        slide = true, slideMinSpeed = 40, slideBoost = 1.25, slideFriction = 0.995, slideTime = 0.9, slideCooldown = 1.2,
+        crouchVisible = true, crouchDrop = 1.2, slideDrop = 1.8,
         sprintKey = "LeftShift", crouchKey = "C",
     }
     function V.cfg()
@@ -17226,11 +17231,13 @@ end)()
         return f ^ (dt * 60)
     end
     -- one step of horizontal movement: returns the new vx, vz
-    function V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, built, dt)
+    -- maxOverride / fricOverride (optional): a slide raises the cap and swaps the friction
+    function V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, built, dt, maxOverride, fricOverride)
         local maxS, base = V.maxSpeed(c, sprint, crouch, built)
+        if maxOverride and maxOverride > maxS then maxS = maxOverride end
         local a = base * c.accel * dt * 80
         vx, vz = vx + mx * a, vz + mz * a
-        local f = V.friction(c, onGround, sprint, dt)
+        local f = fricOverride and (fricOverride ^ (dt * 60)) or V.friction(c, onGround, sprint, dt)
         vx, vz = vx * f, vz * f
         local s = math.sqrt(vx * vx + vz * vz)
         if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
@@ -17238,6 +17245,24 @@ end)()
     end
     -- the bonus speed from chained jumps
     function V.drain(c, built, dt) return math.max(built - c.buildDecay * dt, 0) end
+    -- may a slide start now? (crouch pressed on the ground, fast enough, cooldown over)
+    function V.canSlide(c, speed, onGround, now, readyAt)
+        return c.slide and onGround and speed >= c.slideMinSpeed and now >= (readyAt or 0)
+    end
+    -- the raised speed cap a slide gives (never above the overall cap)
+    function V.slideCapFor(c, speed) return math.min(speed * c.slideBoost, math.max(c.cap, speed)) end
+    -- the slide cap fades with friction; nil once it is back under the normal cap (no sudden stop)
+    function V.slideCapStep(cap, f, normalMax)
+        if not cap then return nil end
+        cap = cap * f
+        if cap <= normalMax then return nil end
+        return cap
+    end
+    -- the hip height for the stance (R15: the body sinks so others see the crouch / slide)
+    function V.hipFor(c, baseHip, crouch, sliding)
+        local drop = sliding and c.slideDrop or (crouch and c.crouchDrop or 0)
+        return math.max(baseHip - drop, 0.1)
+    end
     function V.onJump(c, built) return math.min(built + c.buildRate, c.cap) end
     function V.jumpBoost(c, built)
         return c.jumpBoost + (built / math.max(c.cap, 1)) * (c.jumpBoostMax - c.jumpBoost)
@@ -17340,7 +17365,7 @@ end)()
         local _, hum, root = myChar()
         local why = V.pausedBy(hum, root)
         V.status = why
-        if why then V.trimping = false; return end
+        if why then V.trimping = false; V.restoreHip(); return end
         local v = root.AssemblyLinearVelocity
         local vx, vy, vz = v.X, v.Y, v.Z
         local onGround = hum.FloorMaterial ~= Enum.Material.Air
@@ -17349,7 +17374,15 @@ end)()
         if onGround and not justLanded then V.built = V.drain(c, V.built, dt) end
         local mx, mz = inputDir()
         local sprint, crouch = V.sprint and not V.crouch, V.crouch
-        vx, vz = V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, V.built, dt)
+        local now = os.clock()
+        local sliding = V.slideUntil ~= nil and now < V.slideUntil
+        if V.slideUntil and not sliding then V.slideUntil = nil end
+        V.sliding = sliding
+        local normalMax = V.maxSpeed(c, sprint, crouch, V.built)
+        vx, vz = V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, V.built, dt, V.slideCap,
+            (sliding and onGround) and c.slideFriction or nil)
+        V.slideCap = V.slideCapStep(V.slideCap, sliding and (c.slideFriction ^ (dt * 60)) or V.friction(c, onGround, sprint, dt), normalMax)
+        V.applyHip(c, hum, crouch, sliding, dt)
         local trimped = false
         if c.trimp then
             local rp = RaycastParams.new()
@@ -17386,12 +17419,52 @@ end)()
             workspace.Gravity = math.min(g + (c.gravity - g) * math.min(5 * dt, 1), math.max(c.gravity, g))
             if math.abs(workspace.Gravity - c.gravity) < 0.5 then workspace.Gravity = c.gravity end
         end
-        local maxS = V.maxSpeed(c, sprint, crouch, V.built)
+        local maxS = math.max(V.maxSpeed(c, sprint, crouch, V.built), V.slideCap or 0)
         local s = math.sqrt(vx * vx + vz * vz)
         if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
         if V.finite(vx, vy, vz) then root.AssemblyLinearVelocity = Vector3.new(vx, vy, vz) end
         V.speed = math.sqrt(vx * vx + vz * vz)
     end
+    -- the visible crouch / slide: lower the Humanoid's hip height (R15 only; R6 ignores it)
+    function V.applyHip(c, hum, crouch, sliding, dt)
+        if not (c.crouchVisible and hum and V.baseHip) then V.restoreHip(); return end
+        local isR15 = false
+        pcall(function() isR15 = hum.RigType == Enum.HumanoidRigType.R15 end)
+        if not isR15 then return end
+        if not crouch and not sliding and not V.hipSet then return end -- standing: leave hip height alone (hipheight command)
+        if not V.hipSet then V.baseHip = hum.HipHeight end -- the height to come back to
+        local goal = V.hipFor(c, V.baseHip, crouch, sliding)
+        local cur = hum.HipHeight
+        local nxt = cur + (goal - cur) * math.min(14 * dt, 1)
+        if math.abs(nxt - V.baseHip) < 0.01 and goal == V.baseHip then nxt = V.baseHip end
+        if V.finite(nxt) and math.abs(nxt - cur) > 1e-4 then hum.HipHeight = nxt end
+        V.hipSet = nxt ~= V.baseHip
+    end
+    function V.restoreHip()
+        if not V.hipSet then return end
+        local _, hum = myChar()
+        if hum and V.baseHip then pcall(function() hum.HipHeight = V.baseHip end) end
+        V.hipSet = false
+    end
+    -- crouch pressed: a slide when running fast on the ground, else a plain crouch
+    function V.crouchDown()
+        V.crouch, V.sprint = true, false
+        local c = V.cfg()
+        local _, hum, root = myChar()
+        if not (hum and root) or V.pausedBy(hum, root) then return end
+        local v = root.AssemblyLinearVelocity
+        local speed = math.sqrt(v.X * v.X + v.Z * v.Z)
+        local now = os.clock()
+        if V.canSlide(c, speed, hum.FloorMaterial ~= Enum.Material.Air, now, V.slideReady) then
+            V.slideUntil = now + c.slideTime
+            V.slideReady = now + c.slideTime + c.slideCooldown
+            V.slideCap = V.slideCapFor(c, speed)
+            local k = V.slideCap / math.max(speed, 1e-3)
+            local nx, nz = v.X * k, v.Z * k
+            if V.finite(nx, nz) then root.AssemblyLinearVelocity = Vector3.new(nx, v.Y, nz) end
+        end
+    end
+    function V.crouchUp() V.crouch = false end
     function V.jumped()
         local c = V.cfg()
         local _, hum, root = myChar()
@@ -17437,7 +17510,7 @@ end)()
         local off = hum.CameraOffset
         hum.CameraOffset = Vector3.new(off.X, off.Y + (cGoal - off.Y) * math.min(10 * dt, 1), off.Z)
         V.camSet = true
-        if V.hudLabel then V.hudLabel.Text = math.floor(speed + 0.5) .. " studs/s" .. (V.built > 0.5 and ("  +" .. math.floor(V.built)) or "") end
+        if V.hudLabel then V.hudLabel.Text = math.floor(speed + 0.5) .. " studs/s" .. (V.built > 0.5 and ("  +" .. math.floor(V.built)) or "") .. (V.sliding and "  SLIDE" or "") end
     end
     local function hookCharacter(ch)
         if V.jumpConn then V.jumpConn:Disconnect(); V.jumpConn = nil end
@@ -17445,6 +17518,8 @@ end)()
         if not hum then return end
         V.jumpConn = hum.Jumping:Connect(function(active) if active ~= false then V.jumped() end end)
         V.built, V.wasGround, V.trimping = 0, true, false
+        V.slideUntil, V.slideCap, V.sliding, V.hipSet = nil, nil, false, false
+        V.baseHip = hum.HipHeight
         if V.on then pcall(function() hum.WalkSpeed = V.cfg().walkSpeed end) end
     end
     function V.hud(on)
@@ -17470,8 +17545,8 @@ end)()
                 BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.6, Text = "CROUCH", TextColor3 = Color3.new(1, 1, 1),
                 TextSize = 14, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
             corner(cb, 12)
-            cb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouch = true; cb.BackgroundTransparency = 0.2 end end)
-            cb.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouch = false; cb.BackgroundTransparency = 0.6 end end)
+            cb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouchDown(); cb.BackgroundTransparency = 0.2 end end)
+            cb.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouchUp(); cb.BackgroundTransparency = 0.6 end end)
         end
         V.hudGui = g
     end
@@ -17492,12 +17567,12 @@ end)()
             V.conns.inB = UserInputService.InputBegan:Connect(function(i, gp)
                 if gp or UserInputService:GetFocusedTextBox() or UIAPI.capturingKey then return end
                 local cc = V.cfg()
-                if i.KeyCode.Name == cc.crouchKey then V.crouch = true; V.sprint = false
+                if i.KeyCode.Name == cc.crouchKey then V.crouchDown()
                 elseif i.KeyCode.Name == cc.sprintKey and not V.crouch then V.sprint = true end
             end)
             V.conns.inE = UserInputService.InputEnded:Connect(function(i)
                 local cc = V.cfg()
-                if i.KeyCode.Name == cc.crouchKey then V.crouch = false
+                if i.KeyCode.Name == cc.crouchKey then V.crouchUp()
                 elseif i.KeyCode.Name == cc.sprintKey then V.sprint = false end
             end)
             V.conns.ch = plr.CharacterAdded:Connect(function(ch) task.spawn(hookCharacter, ch) end)
@@ -17516,7 +17591,9 @@ end)()
                 if V.camSet then pcall(function() h.CameraOffset = Vector3.zero end) end
             end
             if V.fovSet and cam and s.fov then pcall(function() cam.FieldOfView = s.fov end) end
+            V.restoreHip()
             V.fovSet, V.camSet, V.sprint, V.crouch, V.trimping = false, false, false, false, false
+            V.slideUntil, V.slideCap, V.sliding = nil, nil, false
             V.hud(false)
         end
         Cfg.evade = Cfg.evade or {}
@@ -17537,6 +17614,11 @@ end)()
         { "Jumping", nil },
         { "Speed gained per jump", "buildRate", 0, 30, 1, "%.0f" }, { "Speed lost on the ground /s", "buildDecay", 0, 100, 1, "%.0f" },
         { "Jump boost", "jumpBoost", 1, 1.6, 0.01, "%.2f" }, { "Jump boost at full build", "jumpBoostMax", 1, 1.8, 0.01, "%.2f" },
+        { "Slide and crouch", nil },
+        { "Slide from this speed", "slideMinSpeed", 10, 150, 1, "%.0f" }, { "Slide boost", "slideBoost", 1, 2, 0.05, "%.2f" },
+        { "Slide friction", "slideFriction", 0.95, 1, 0.001, "%.3f" }, { "Slide time (s)", "slideTime", 0.2, 3, 0.1, "%.1f" },
+        { "Slide cooldown (s)", "slideCooldown", 0, 5, 0.1, "%.1f" }, { "Slide body drop", "slideDrop", 0, 3, 0.1, "%.1f" },
+        { "Crouch body drop", "crouchDrop", 0, 3, 0.1, "%.1f" },
         { "Trimps and gravity", nil },
         { "Slope launch", "trimpPower", 0, 6, 0.1, "%.1f" }, { "Wall kick", "wallPower", 0, 5, 0.1, "%.1f" },
         { "Gravity", "gravity", 50, 300, 5, "%.0f" }, { "Gravity while trimping", "trimpGravity", 30, 300, 5, "%.0f" },
@@ -17556,7 +17638,9 @@ end)()
         local status = label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
         local switches = {
-            { "trimp", "Trimps (slopes launch you, walls kick you)" }, { "fovBySpeed", "FOV widens with speed" },
+            { "trimp", "Trimps (slopes launch you, walls kick you)" },
+            { "slide", "Slide (crouch while running fast)" }, { "crouchVisible", "Others see you crouch / slide (lowers your body, R15)" },
+            { "fovBySpeed", "FOV widens with speed" },
             { "tilt", "Camera tilts when strafing" }, { "hud", "Speed readout (+ sprint / crouch buttons on phones)" },
         }
         for _, s in ipairs(switches) do
@@ -17606,8 +17690,8 @@ end)()
             onSw.set(V.on)
             if not V.on then status.Text = "Off."
             elseif V.status then status.Text = "Paused: " .. V.status
-            else status.Text = string.format("Running: %d studs/s, jump build +%d%s", math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
-                V.trimping and ", trimping" or "") end
+            else status.Text = string.format("Running: %d studs/s, jump build +%d%s%s", math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
+                V.trimping and ", trimping" or "", V.sliding and ", sliding" or "") end
         end)
         table.insert(conns, conn)
     end

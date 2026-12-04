@@ -20,7 +20,7 @@ local function signal() local s = { fns = {} }
     return s end
 
 local keys = {}
-local hum = { Health = 100, WalkSpeed = 16, JumpPower = 50, Sit = false, PlatformStand = false, FloorMaterial = "Plastic",
+local hum = { Health = 100, HipHeight = 2, RigType = "HumanoidRigType.R15", WalkSpeed = 16, JumpPower = 50, Sit = false, PlatformStand = false, FloorMaterial = "Plastic",
     CameraOffset = V3(0, 0, 0), MoveDirection = V3(0, 0, 0), Jumping = signal(), ChangeState = function() end }
 local root = { Anchored = false, AssemblyLinearVelocity = V3(0, 0, 0), Position = V3(0, 3, 0), Parent = true,
     CFrame = { LookVector = V3(0, 0, -1), RightVector = V3(1, 0, 0) }, GetChildren = function() return {} end }
@@ -85,6 +85,16 @@ mx, mz = V.moveDir(0, -1, 1, 0, 1, 1)
 check(near(math.sqrt(mx * mx + mz * mz), 1), "diagonal input is normalised")
 check(not V.finite(0 / 0) and not V.finite(math.huge) and V.finite(1, 2), "NaN / inf are refused")
 
+-- slide maths
+check(V.canSlide(c, 50, true, 10, 0) and not V.canSlide(c, 30, true, 10, 0) and not V.canSlide(c, 50, false, 10, 0)
+    and not V.canSlide(c, 50, true, 10, 11), "slide needs speed, ground and the cooldown over")
+check(near(V.slideCapFor(c, 60), 75) and V.slideCapFor(c, 200) == 200, "slide raises the cap by the boost, never over the cap")
+check(V.slideCapStep(80, 0.9, 50) == 72 and V.slideCapStep(52, 0.9, 50) == nil and V.slideCapStep(nil, 0.9, 50) == nil, "the slide cap fades back to normal")
+check(V.hipFor(c, 2, true, false) == 2 - 1.2 and near(V.hipFor(c, 2, false, true), 0.2) and V.hipFor(c, 2, false, false) == 2
+    and V.hipFor(c, 1, false, true) == 0.1, "body drop: crouch 1.2, slide 1.8, never below 0.1")
+local sx, sz = V.integrate(c, 0, -70, 0, 0, true, false, true, 0, 1 / 60, 80, 0.995)
+check(near(math.sqrt(sx * sx + sz * sz), 70 * 0.995, 1e-6), "while sliding: the crouch cap is lifted, slide friction used")
+
 -- turning it on saves and changes, physics moves the root, off restores
 V.set(true)
 check(V.on and hum.WalkSpeed == 90 and bound.PuppyEvadeCam ~= nil and #hb.fns > 0, "on: walk speed 90, camera hook, heartbeat")
@@ -110,7 +120,29 @@ root.AssemblyLinearVelocity = nanV
 hb:Fire(1 / 60)
 check(root.AssemblyLinearVelocity == nanV, "a NaN result is never written to the root")
 root.AssemblyLinearVelocity = V3(0, 0, 0)
+-- slide: crouch while running fast on the ground
+root.AssemblyLinearVelocity = V3(0, 0, -60)
+hum.FloorMaterial = "Plastic"
+V.crouchDown()
+check(V.slideUntil ~= nil and near(root.AssemblyLinearVelocity.Z, -75), "crouch at speed starts a slide with a boost")
+hb:Fire(1 / 60)
+check(V.sliding and math.abs(root.AssemblyLinearVelocity.Z) > 60, "the slide keeps you faster than the crouch cap")
+check(hum.HipHeight < 2, "R15: the body drops while sliding (others see it)")
+local again = V.slideReady
+V.crouchUp(); V.crouchDown()
+check(V.slideReady == again, "no second slide during the cooldown")
+V.crouchUp()
+V.slideUntil = 0 -- slide over
+for _ = 1, 120 do hb:Fire(1 / 60) end
+check(near(hum.HipHeight, 2, 1e-3) and not V.sliding, "standing again: hip height back")
+hum.HipHeight = 5 -- the hipheight command while standing
+hb:Fire(1 / 60)
+check(hum.HipHeight == 5, "standing: never overrides the hipheight command")
+hum.HipHeight = 2
+V.crouchDown(); hb:Fire(1 / 60)
 V.set(false)
+check(hum.HipHeight == 2, "off while crouched: hip height put back")
+V.set(true); V.set(false)
 check(not V.on and hum.WalkSpeed == 16 and workspace.Gravity == 196.2 and cam.FieldOfView == 70 and bound.PuppyEvadeCam == nil, "off: walk speed, gravity, FOV, camera hook put back")
 check(Cfg.evade.on == false, "the choice is saved")
 -- stopping Puppy Admin turns it off
