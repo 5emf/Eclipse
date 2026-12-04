@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-109" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-110" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17414,11 +17414,23 @@ end)()
         if okR and re and not V.cfg().reanim then return "reanimated" end
         if UIAPI.Alts and UIAPI.Alts.state then return "alt formation" end
         for _, d in ipairs(root:GetChildren()) do
-            if d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("AlignPosition") or d:IsA("VectorForce") then
-                if d.Name ~= "PuppyEvade" then return "fly / another mover" end
-            end
+            if V.flyMover(d) then return "fly / another mover (" .. d.ClassName .. " " .. d.Name .. ")" end
         end
         return nil
+    end
+    -- a mover that pushes the root around (fly, tween, another script). Rotation-only movers
+    -- (the reanim engine's ShiftLockGyro on the clone root, shift lock gyros) and idle ones (zero
+    -- force, disabled) do not count (owner: "reanim triggers fly detection on evade").
+    function V.flyMover(d)
+        if d.Name == "PuppyEvade" then return false end
+        if d:IsA("BodyGyro") or d:IsA("BodyAngularVelocity") or d:IsA("AlignOrientation") or d:IsA("AngularVelocity") then return false end
+        if not (d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("AlignPosition") or d:IsA("VectorForce")) then return false end
+        local function get(prop) local ok, v = pcall(function() return d[prop] end); if ok then return v end end
+        if get("Enabled") == false then return false end
+        local f = get("MaxForce") or get("Force")
+        if typeof(f) == "Vector3" and f.Magnitude < 1 then return false end
+        if type(f) == "number" and f < 1 and get("RigidityEnabled") ~= true then return false end
+        return true
     end
     local function keyDown(name)
         if name == "" then return false end
@@ -17850,12 +17862,17 @@ end)()
         end)
         local KSP = game:GetService("KeyframeSequenceProvider")
         local pack, used, names = {}, {}, {}
-        V.weightZero = 0
+        V.weightZero, V.folded = 0, 0
         for _, s in ipairs(seqs) do
             local name = V.cleanName(s.name, used)
             local e = { name = name }
             local okF, frames, kept = pcall(sequenceFrames, s.seq)
             if okF and (kept or 0) > 0 then e.weightZero = kept; V.weightZero = (V.weightZero or 0) + kept end
+            local Rt = UIAPI.Retarget
+            if okF and type(frames) == "table" and Rt and Rt.hasExtra and Rt.hasExtra(frames) then
+                local okX, folded = pcall(function() return Rt.foldExtra(frames, Rt.myC0s()) end)
+                if okX and type(folded) == "table" then frames = folded; e.folded = true; V.folded = (V.folded or 0) + 1 end
+            end
             if okF and type(frames) == "table" and #frames >= 2 then
                 local path = "PuppyAdmin/custom/Evade/" .. name .. ".lua"
                 e.rig = V.rigOf(frames)
@@ -17867,7 +17884,13 @@ end)()
                     if type(rs) == "table" and type(rs.localAnimCache) == "table" then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
                 end
             end
-            local okR, cid = pcall(function() return KSP:RegisterKeyframeSequence(s.seq) end)
+            local okR, cid = pcall(function()
+                -- Roblox's Animator ignores poses for joints you do not have, so a folded animation
+                -- is registered from the folded frames
+                local seq = s.seq
+                if e.folded and e.frames and UIAPI.Retarget then seq = UIAPI.Retarget.buildSequence(e.frames, name) end
+                return KSP:RegisterKeyframeSequence(seq)
+            end)
             if okR and type(cid) == "string" and cid ~= "" then e.localId = cid end
             if e.path or e.localId then pack[#pack + 1] = e; names[#names + 1] = name end
         end
@@ -17876,6 +17899,9 @@ end)()
         V.autoMap(V.map(), names)
         cfgSave()
         V.animEnsure()
+        if V.folded > 0 then
+            note("Evade animations", "Torso fixed: " .. V.folded .. " animation(s) move the torso with an extra TorsoRot / ArmRot joint your body does not have; folded into Torso / arms", LIGHT)
+        end
         if V.weightZero > 0 then
             note("Evade animations", "Fixed: " .. V.weightZero .. " torso / parent keyframes had weight 0 and were being dropped; they play now", LIGHT)
         end
@@ -18307,6 +18333,80 @@ end)()
         for i, f in ipairs(kfs) do out[i] = { Time = f.Time, Data = R.frameToR6(f.Data or {}, Q) } end
         return out
     end
+    -- Extra joints some rigs animate (Evade's pack: TorsoRot carries the lean / bob / sway, ArmRot keeps
+    -- the arms upright against it). A body without those parts ignores their poses, so the torso never
+    -- moved. Read from the owner's exported files: TorsoRot's bob is on Y (two bobs per walk cycle =
+    -- vertical) and its run lean is about X, so it uses character axes (Y up) at the root; ArmRot
+    -- counter-rotates the lean, so it sits between the Torso and both arms. ASSUMED hierarchy (the
+    -- pack's own rig is not visible from here): HumanoidRootPart > TorsoRot > Torso > ArmRot > arms,
+    -- pivots at the root / torso centre. child' = C0^-1 * extra * C0 * child, C0 = the child's joint C0.
+    R.EXTRA = { TorsoRot = { "Torso" }, ArmRot = { "Left Arm", "Right Arm" } }
+    -- Roblox's standard R6 joint C0s, used only when the body's own cannot be read
+    -- built on first use
+    function R.r6C0()
+        if R.R6_C0 then return R.R6_C0 end
+        R.R6_C0 = {
+            Torso = CFrame.new(0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0),
+            Head = CFrame.new(0, 1, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0),
+            ["Right Arm"] = CFrame.new(1, 0.5, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0),
+            ["Left Arm"] = CFrame.new(-1, 0.5, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0),
+            ["Right Leg"] = CFrame.new(1, -1, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0),
+            ["Left Leg"] = CFrame.new(-1, -1, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0),
+        }
+        return R.R6_C0
+    end
+    function R.hasExtra(kfs)
+        if type(kfs) ~= "table" then return false end
+        for i = 1, math.min(#kfs, 4) do
+            local d = type(kfs[i]) == "table" and kfs[i].Data
+            if type(d) == "table" then for k in pairs(R.EXTRA) do if d[k] then return true end end end
+        end
+        return false
+    end
+    -- keyframes with the extra joints folded into the real ones (pure apart from CFrame math)
+    function R.foldExtra(kfs, C0)
+        C0 = C0 or {}
+        local out = {}
+        for i, f in ipairs(kfs) do
+            local d, n = f.Data or {}, {}
+            for k, v in pairs(d) do if not R.EXTRA[k] then n[k] = v end end
+            for k, kids in pairs(R.EXTRA) do
+                local X = d[k]
+                if X then
+                    for _, kid in ipairs(kids) do
+                        local c = C0[kid] or R.r6C0()[kid]
+                        if c then n[kid] = c:Inverse() * X * c * (d[kid] or CFrame.identity) end
+                    end
+                end
+            end
+            out[i] = { Time = f.Time, Data = n }
+        end
+        return out
+    end
+    -- rest C0 of every joint on this body, by Part1 name
+    function R.c0Map(body, rest)
+        local m = {}
+        if typeof(body) ~= "Instance" then return m end
+        for _, d in ipairs(body:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = (rest and rest[d]) or d.C0 end
+        end
+        return m
+    end
+    function R.myC0s()
+        local rs = type(_G._pup_reanimState) == "table" and _G._pup_reanimState or {}
+        local a = _G._reanimAPI
+        local body
+        if type(a) == "table" then
+            pcall(function() body = (a.get_anim_body and a.get_anim_body(plr)) or (a.get_clone and a.get_clone(plr)) end)
+        end
+        body = body or plr.Character
+        local rest
+        pcall(function() rest = a and a.get_original_c0s and a.get_original_c0s() end)
+        if type(rest) ~= "table" or not next(rest) then rest = rs.reanimLocalOrigC0s end
+        if not R.isR6Body(body) then return {} end
+        return R.c0Map(body, rest)
+    end
+
     -- R6 keyframes -> a KeyframeSequence for Roblox's Animator (HumanoidRootPart > Torso > limbs)
     function R.buildSequence(frames, name)
         local ks = Instance.new("KeyframeSequence")
@@ -18346,16 +18446,20 @@ end)()
     -- puts an R6 copy of the keyframes in the engine's cache; returns its key, or nil to play as is
     function R.cacheR6(rs, key, kfs, name)
         local body = animBody()
-        if not (R.enabled() and R.isR6Body(body) and R.isR15(kfs)) then return nil end
+        if not R.isR6Body(body) then return nil end
+        local r15 = R.enabled() and R.isR15(kfs)
+        local extra = not r15 and R.hasExtra(kfs) -- folding extra joints does not depend on the R15 switch
+        if not (r15 or extra) then return nil end
         local k6 = key .. "#R6"
         local m = R.made[key]
         if not (m and m.body == body and m.src == kfs) then
-            local Q = R.jointRotations(body, restC0s(rs))
+            local rest = restC0s(rs)
+            local out = r15 and R.toR6(kfs, R.jointRotations(body, rest)) or R.foldExtra(kfs, R.c0Map(body, rest))
             rs.localAnimCache = rs.localAnimCache or {}
-            rs.localAnimCache[k6] = { [name or "animation"] = R.toR6(kfs, Q) }
+            rs.localAnimCache[k6] = { [name or "animation"] = out }
             R.made[key] = { body = body, src = kfs }
         end
-        R.last = (name or key) .. " converted from R15 to R6"
+        R.last = (name or key) .. (r15 and " converted from R15 to R6" or ": TorsoRot / ArmRot folded into Torso / arms")
         return k6
     end
     local function firstList(data)
@@ -18382,7 +18486,7 @@ end)()
             local orig = rs.reanimPlayLocal
             R.origLocal, R.rs = orig, rs
             R.playLocal = function(path, gen, ...)
-                if type(path) == "string" and not path:find("#R6$") and R.enabled() and R.isR6Body(animBody()) then
+                if type(path) == "string" and not path:find("#R6$") and R.isR6Body(animBody()) then
                     local okC, k6 = pcall(function()
                         local kfs, name = R.parseFile(rs, path)
                         return kfs and R.cacheR6(rs, path, kfs, name)

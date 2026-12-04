@@ -54,7 +54,12 @@ function CF:Lerp(goal, alpha) -- only used from identity here
 end
 local CFrame = {
     identity = mk(ident()),
-    new = function(x, y, z) if type(x) == "table" then return mk(ident(), { x.v[1], x.v[2], x.v[3] }) end return mk(ident(), { x or 0, y or 0, z or 0 }) end,
+    new = function(x, y, z, ...)
+        if type(x) == "table" then return mk(ident(), { x.v[1], x.v[2], x.v[3] }) end
+        local m = { ... }
+        if #m == 9 then return mk({ { m[1], m[2], m[3] }, { m[4], m[5], m[6] }, { m[7], m[8], m[9] } }, { x, y, z }) end
+        return mk(ident(), { x or 0, y or 0, z or 0 })
+    end,
 }
 local deg = math.rad
 local function rx(d) return mk(rot({ 1, 0, 0 }, deg(d))) end
@@ -177,6 +182,35 @@ hb.fns[1](2)
 check(rs.reanimPlayLocal == R.playLocal, "installing again does not wrap twice")
 for _, fn in ipairs(cleanups) do fn() end
 check(rs.reanimPlayLocal ~= R.playLocal and api.play_animation ~= R.playLink, "stopping Puppy Admin puts the engine's functions back")
+
+-- extra joints (Evade's pack: TorsoRot / ArmRot) folded into the real ones
+local TR = CFrame.new(0, -0.14, 0) * rx(-28) -- a run lean + bob, like the owner's FLeft / back files
+local AR = rx(26)                          -- the arms' counter-lean
+local P_T, P_LA, P_H = rz(8), rx(30), ry(10)
+local C0 = R.c0Map(R6BODY)
+check(R.hasExtra({ { Data = { TorsoRot = TR } } }) and not R.hasExtra({ { Data = { Torso = TR } } }), "extra joints recognised")
+local f = R.foldExtra({ { Time = 0.5, Data = { TorsoRot = TR, ArmRot = AR, Torso = P_T, ["Left Arm"] = P_LA, Head = P_H } } }, C0)[1]
+check(f.Time == 0.5 and f.Data.TorsoRot == nil and f.Data.ArmRot == nil, "the extra joints are gone from the folded frame")
+check(same(C0.Torso * f.Data.Torso, TR * C0.Torso * P_T), "Torso: the real root joint reproduces root > TorsoRot > Torso")
+check(same(C0["Left Arm"] * f.Data["Left Arm"], AR * C0["Left Arm"] * P_LA), "arm: the shoulder reproduces Torso > ArmRot > arm")
+check(same(C0["Right Arm"] * f.Data["Right Arm"], AR * C0["Right Arm"]), "an arm with no pose of its own still takes ArmRot")
+check(f.Data.Head == P_H and f.Data["Left Leg"] == nil, "other parts untouched")
+local fd = R.foldExtra({ { Time = 0, Data = { TorsoRot = TR } } }, {})[1]
+check(same(R.r6C0().Torso * fd.Data.Torso, TR * R.r6C0().Torso), "no body: Roblox's standard R6 C0s are used")
+local g = R.foldExtra({ { Time = 0, Data = { Torso = P_T } } }, C0)[1]
+check(g.Data.Torso == P_T, "a frame without extra joints is unchanged")
+-- through the hook: an R6 file with TorsoRot plays a folded copy, even with the R15 switch off
+for _, fn in ipairs(cleanups) do fn() end
+hb.fns[1](2)
+BODY = R6BODY; Cfg.reanimR6 = false
+local loadAnim = rs.loadAnim
+rs.loadAnim = function(text) if text == "EVADE" then return { Run = { { Time = 0, Data = { TorsoRot = TR, Torso = P_T } }, { Time = 1, Data = { TorsoRot = TR } } } } end return loadAnim(text) end
+files["PuppyAdmin/custom/Evade/forward.lua"] = "EVADE"
+rs.reanimPlayLocal("PuppyAdmin/custom/Evade/forward.lua", 7)
+local fc = rs.localAnimCache["PuppyAdmin/custom/Evade/forward.lua#R6"]
+check(played[#played][1] == "PuppyAdmin/custom/Evade/forward.lua#R6" and fc and fc.Run[1].Data.TorsoRot == nil
+    and same(C0.Torso * fc.Run[1].Data.Torso, TR * C0.Torso * P_T), "file with TorsoRot: the folded copy plays (switch off too)")
+Cfg.reanimR6 = true
 
 H.reanimr6({ "off" }); check(Cfg.reanimR6 == false, "reanimr6 off")
 H.reanimr6({ "on" }); check(Cfg.reanimR6 == true and cmdDocs.reanimr6, "reanimr6 on + docs")

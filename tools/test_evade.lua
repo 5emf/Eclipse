@@ -66,7 +66,7 @@ local env = setmetatable({
     sequenceFrames = function(seq) return { { Time = 0, Data = {} }, { Time = 1, Data = {} } } end,
     encodeFrames = function(name) return "return {" .. name .. "}" end,
     writefile = function(p, src) WROTE[p] = src end, isfolder = function() return true end, makefolder = function() end,
-    typeof = function(v) return type(v) == "table" and v.IsInstance and "Instance" or type(v) end,
+    typeof = function(v) if getmetatable(v) == V3mt then return "Vector3" end return type(v) == "table" and v.IsInstance and "Instance" or type(v) end,
     math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
 }, { __index = _G })
 assert(load(block, "evade", "t", env))()
@@ -200,6 +200,16 @@ check(V.slotEntry({ sprint = "Run" }, pk, "walk").name == "Run" and V.slotEntry(
 check(V.animRate(c, "walk", 25) == 0.5 and V.animRate(c, "sprint", 500) == 3 and V.animRate(c, "jump", 80) == 1, "moving slots follow speed (0.4 to 3)")
 check(V.cleanName("a/b:c", {}) == "abc" and V.cleanName("", {}) == "Animation", "file-safe names")
 local used = {}; V.cleanName("Walk", used); check(V.cleanName("Walk", used) == "Walk 2", "duplicate names get a number")
+-- movers on the root: rotation-only and idle ones are not fly (reanim's ShiftLockGyro on the clone)
+local function mover(cls, props) local o = props or {}; o.ClassName = cls; o.Name = o.Name or cls
+    o.IsA = function(_, c) return c == cls or (c == "BodyMover" and cls:sub(1, 4) == "Body") end; return o end
+check(not V.flyMover(mover("BodyGyro", { Name = "ShiftLockGyro", MaxTorque = V3(4e5, 4e5, 4e5) })), "reanim's ShiftLockGyro is not fly")
+check(not V.flyMover(mover("AlignOrientation")), "rotation-only movers are not fly")
+check(not V.flyMover(mover("BodyVelocity", { MaxForce = V3(0, 0, 0) })), "an idle BodyVelocity (zero force) is not fly")
+check(not V.flyMover(mover("LinearVelocity", { Enabled = false, MaxForce = 1e9 })), "a disabled LinearVelocity is not fly")
+check(V.flyMover(mover("BodyVelocity", { MaxForce = V3(9e9, 9e9, 9e9) })), "a working BodyVelocity is fly")
+check(V.flyMover(mover("LinearVelocity", { Enabled = true, MaxForce = 1e9 })), "a working LinearVelocity is fly")
+check(not V.flyMover(mover("BodyVelocity", { Name = "PuppyEvade", MaxForce = V3(9e9, 9e9, 9e9) })), "Evade's own mover is ignored")
 check(select(2, V.loadPack("")) == "Type an asset id", "no id: refused")
 PACK_OBJS = {}; check(select(2, V.loadPack("15516031564")):find("would not load") ~= nil, "empty asset: says so")
 local animObj = { Name = "Animation", AnimationId = "rbxassetid://777", Parent = { Name = "Slide" },
@@ -211,6 +221,18 @@ local okP, names = V.loadPack("15516031564")
 check(okP and LOADED_URL == "rbxassetid://15516031564" and #names == 5, "loads the pack: 4 sequences + 1 Animation followed to its sequence")
 check(WROTE["PuppyAdmin/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
 check(Cfg.evade.animMap.idle == "Idle" and Cfg.evade.animMap.sprint == "Sprint" and Cfg.evade.animMap.slide == "Slide", "slots filled from the names")
+-- a pack whose torso moves through extra joints: folded, saved and registered from the folded frames
+env.UIAPI.Retarget = { hasExtra = function(fr) return fr.extra == true end, myC0s = function() return {} end,
+    foldExtra = function(fr) return { { Time = 0, Data = { Torso = "folded" } }, { Time = 1, Data = {} } } end,
+    buildSequence = function(_, n) return { Name = n .. "-folded" } end }
+local sf = env.sequenceFrames
+env.sequenceFrames = function(seq) local r = sf(seq); if seq.Name == "Walk" then r.extra = true end; return r end
+V.loadPack("15516031564")
+local walkE; for _, e in ipairs(V.pack) do if e.name == "Walk" then walkE = e end end
+check(walkE and walkE.folded and walkE.frames[1].Data.Torso == "folded" and walkE.localId == "rbxassetid://local-Walk-folded" and V.folded == 1,
+    "extra torso joints folded: file and local id built from the folded frames")
+env.sequenceFrames = sf; env.UIAPI.Retarget = nil
+V.loadPack("15516031564")
 -- local playback on the Animator
 local loaded, played = {}, {}
 local animator = { LoadAnimation = function(_, an) local t = { id = an.AnimationId, speed = 1 }
