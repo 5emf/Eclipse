@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-107" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-108" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -416,9 +416,23 @@ local Cfg = {
     reanimR6 = true, -- R15 animations converted for an R6 avatar (`UIAPI.Retarget`)
 }
 
-local function cfgSave()
-    if not writefile then return end
-    pcall(function() writefile(SETTINGS.ConfigFile, HttpService:JSONEncode(Cfg)) end)
+-- Writes are coalesced: a slider drag used to JSON-encode and write the whole config dozens of
+-- times a second. The first call schedules one write 0.3 s later; calls meanwhile ride along.
+-- cfgSave(true), or any save while Puppy Admin is shutting down, writes at once.
+local cfgSave
+do
+    local pending = false
+    local function write()
+        pending = false
+        pcall(function() writefile(SETTINGS.ConfigFile, HttpService:JSONEncode(Cfg)) end)
+    end
+    cfgSave = function(now)
+        if not writefile then return end
+        if now == true or genv.PuppyAdminActive == false or not (task and task.delay) then write(); return end
+        if pending then return end
+        pending = true
+        task.delay(0.3, function() if pending then write() end end)
+    end
 end
 
 local function cfgLoad()
@@ -1861,6 +1875,14 @@ function Tags.setCompact(v, on)
 end
 
 function Tags.step(t)
+    -- visibility and the near / far switch only need ~10 checks a second (they ran every frame)
+    if not Tags.viewAt or t - Tags.viewAt >= 0.1 or t < Tags.viewAt then
+        Tags.viewAt = t
+        Tags.stepView()
+    end
+    Tags.stepRainbow(t)
+end
+function Tags.stepView()
     -- `hide <player>` hides their tag too (the billboard is not under their head any more);
     -- Cfg.tagsHidden (hidetags / Settings) hides them all, on your screen only
     local all = not Cfg.tagsHidden
@@ -1886,6 +1908,9 @@ function Tags.step(t)
             Tags.setCompact(v, far > limit)
         end
     end
+end
+function Tags.stepRainbow(t)
+    if next(Tags.rainbow) == nil then return end
     local c = Color3.fromHSV((t * 0.25) % 1, 0.9, 1)
     for uid, pair in pairs(Tags.rainbow) do
         if pair[1].Parent then
@@ -3350,14 +3375,28 @@ end
 
 -- KeyframeSequence -> { { Time, Data = { [Part1 name] = pose CFrame } } }, every
 -- frame holding every part (a part missing from a keyframe keeps its last pose).
+-- A pose counts when Weight > 0 OR it carries a non-identity CFrame: exporters often give the
+-- parent poses (R6 Torso, R15 LowerTorso / UpperTorso / upper limbs) Weight 0 while Roblox's
+-- Animator still plays their CFrame, so a Weight-only check dropped every torso keyframe.
+-- Second result: how many such Weight-0 poses were kept.
 local function sequenceFrames(seq)
     local kfs = seq:GetKeyframes()
     table.sort(kfs, function(a, b) return a.Time < b.Time end)
-    local frames, last = {}, {}
+    local frames, last, kept = {}, {}, 0
+    local function moved(cf)
+        local c = { cf:GetComponents() }
+        local id = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 }
+        for i = 1, 12 do if math.abs(c[i] - id[i]) > 1e-5 then return true end end
+        return false
+    end
+    local function take(pose, out)
+        if pose.Weight > 0 then out[pose.Name] = pose.CFrame
+        elseif moved(pose.CFrame) then out[pose.Name] = pose.CFrame; kept = kept + 1 end
+    end
     local function collect(pose, out)
         for _, sub in ipairs(pose:GetSubPoses()) do
             if sub:IsA("Pose") then
-                if sub.Weight > 0 then out[sub.Name] = sub.CFrame end
+                take(sub, out)
                 collect(sub, out)
             end
         end
@@ -3367,7 +3406,7 @@ local function sequenceFrames(seq)
         for k, v in pairs(last) do data[k] = v end
         for _, top in ipairs(kf:GetPoses()) do
             if top:IsA("Pose") then
-                if top.Weight > 0 then data[top.Name] = top.CFrame end
+                take(top, data)
                 collect(top, data)
             end
         end
@@ -3375,7 +3414,7 @@ local function sequenceFrames(seq)
         table.insert(frames, { Time = kf.Time, Data = data })
     end
     if #frames == 1 then table.insert(frames, { Time = 1, Data = frames[1].Data }) end
-    return frames
+    return frames, kept
 end
 
 local function encodeFrames(name, frames)
@@ -5166,7 +5205,7 @@ end
 function UIAPI.setTagsHidden(on, quiet)
     Cfg.tagsHidden = on and true or false
     cfgSave()
-    Tags.step(os.clock())
+    Tags.viewAt = nil; Tags.step(os.clock())
     if UIAPI.tagsVisChanged then pcall(UIAPI.tagsVisChanged) end
     if not quiet then note("Nametags", Cfg.tagsHidden and "Hidden on your screen" or "Shown", LIGHT) end
 end
@@ -17777,16 +17816,22 @@ end)()
         end)
         local KSP = game:GetService("KeyframeSequenceProvider")
         local pack, used, names = {}, {}, {}
+        V.weightZero = 0
         for _, s in ipairs(seqs) do
             local name = V.cleanName(s.name, used)
             local e = { name = name }
-            local okF, frames = pcall(sequenceFrames, s.seq)
+            local okF, frames, kept = pcall(sequenceFrames, s.seq)
+            if okF and (kept or 0) > 0 then e.weightZero = kept; V.weightZero = (V.weightZero or 0) + kept end
             if okF and type(frames) == "table" and #frames >= 2 then
                 local path = "PuppyAdmin/custom/Evade/" .. name .. ".lua"
                 e.rig = V.rigOf(frames)
                 e.frames = frames
                 local okE, src = pcall(encodeFrames, name, frames)
-                if okE and pcall(writefile, path, src) then e.path = path end
+                if okE and pcall(writefile, path, src) then
+                    e.path = path
+                    local rs = _G._pup_reanimState -- the engine caches files by path: drop the old copy
+                    if type(rs) == "table" and type(rs.localAnimCache) == "table" then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
+                end
             end
             local okR, cid = pcall(function() return KSP:RegisterKeyframeSequence(s.seq) end)
             if okR and type(cid) == "string" and cid ~= "" then e.localId = cid end
@@ -17797,6 +17842,9 @@ end)()
         V.autoMap(V.map(), names)
         cfgSave()
         V.animEnsure()
+        if V.weightZero > 0 then
+            note("Evade animations", "Fixed: " .. V.weightZero .. " torso / parent keyframes had weight 0 and were being dropped; they play now", LIGHT)
+        end
         return true, names
     end
 
@@ -18828,6 +18876,10 @@ do
         if not b and K.restTarget then
             local ok, r = pcall(K.restTarget)
             b = ok and r or nil
+        end
+        if not b then
+            if K.glove.Visible then K.glove.Visible = false; K.light.Visible = false end
+            return
         end
         local show = b and b.Parent and b.Visible and b.AbsoluteSize.X > 0 and b:IsDescendantOf(game)
         if show then
@@ -23208,12 +23260,35 @@ table.insert(conns, RunService.RenderStepped:Connect(function(dt)
     end
 end))
 
-table.insert(conns, RunService.Stepped:Connect(function()
-    pcall(function()
-        settings().Physics.AllowSleep = false
-        plr.SimulationRadius = SETTINGS.SimulationRadius
-    end)
+-- Physics ownership helpers, only while the tools system or the alts need them. This used to run
+-- every physics step for the whole session: AllowSleep = false keeps EVERY part in the game
+-- awake (a real frame-time cost in big games) and the SimulationRadius write ran inside a fresh
+-- pcall closure each step. Now: applied every 0.25 s while needed, the game's AllowSleep put back
+-- when nothing needs it.
+S.physAcc = 0
+S.physSet = function()
+    pcall(function() settings().Physics.AllowSleep = false end)
+    pcall(function() plr.SimulationRadius = SETTINGS.SimulationRadius end)
+end
+table.insert(conns, RunService.Stepped:Connect(function(_, dt)
+    local need = S.enabled or (UIAPI.Alts ~= nil and UIAPI.Alts.state ~= nil)
+    if need then
+        if S.sleepWas == nil then
+            local ok, v = pcall(function() return settings().Physics.AllowSleep end)
+            S.sleepWas = ok and v or true
+            S.physAcc = 1
+        end
+        S.physAcc = S.physAcc + (dt or 0)
+        if S.physAcc >= 0.25 then S.physAcc = 0; S.physSet() end
+    elseif S.sleepWas ~= nil then
+        local was = S.sleepWas
+        S.sleepWas = nil
+        pcall(function() settings().Physics.AllowSleep = was end)
+    end
 end))
+table.insert(cleanups, function()
+    if S.sleepWas ~= nil then local was = S.sleepWas; S.sleepWas = nil; pcall(function() settings().Physics.AllowSleep = was end) end
+end)
 
 local lastHRPPos = hrp.Position
 local hrpVel = Vector3.zero
