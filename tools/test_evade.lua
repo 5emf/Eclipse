@@ -240,9 +240,28 @@ check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[
 check(not loaded[#loaded].playing, "the local track stops when switching to reanim")
 check(RS.reanimSpeed ~= 1 and RS.reanimSpeed >= 0.4, "engine speed follows your speed")
 local n0 = #RS.plays; hb:Fire(1 / 60); check(#RS.plays == n0, "engine not restarted every frame")
+check(V.animWhy:find("through reanim") ~= nil, "status says it plays through reanim")
 V.set(false)
-check(RS.reanimSpeed == 1 and RS.stops == 1 and V.anim.cur == nil, "off: engine speed put back, its own animations back")
-REANIM = nil; _G._pup_reanimState = nil; keys["KeyCode.W"] = false; Cfg.evade.animOn = false
+hb:Fire(1 / 60)
+check(V.anim.cur == "Walk" and V.animConn ~= nil, "Evade off: the animations keep going on their own loop")
+Cfg.evade.animOn = false; V.animEnsure()
+check(RS.reanimSpeed == 1 and RS.stops == 1 and V.anim.cur == nil and V.animConn == nil, "animations off: engine speed put back, its own animations back")
+REANIM = nil; _G._pup_reanimState = nil; keys["KeyCode.W"] = false
+-- without Evade movement at all, speed comes from the root
+Cfg.evade.animOn = true; V.animEnsure()
+root.AssemblyLinearVelocity = V3(0, 0, 0); hb:Fire(1 / 60)
+check(V.anim.mode == "local" and V.anim.cur == "Idle", "Evade off, standing: Idle plays")
+root.AssemblyLinearVelocity = V3(0, 0, -20); hb:Fire(1 / 60)
+check(V.anim.cur == "Walk", "Evade off, moving: Walk from the root's speed")
+-- why nothing plays
+Cfg.evade.animMap.walk = false; Cfg.evade.animMap.sprint = false; hb:Fire(1 / 60)
+check(V.anim.cur == nil and V.animWhy:find("no animation chosen") ~= nil, "a slot without an animation says so")
+Cfg.evade.animMap.walk = "Walk"
+V.pack[2].rig = "R6"; V.anim.cur = nil; hb:Fire(1 / 60)
+check(V.animWhy:find("R6 animation and your avatar is R15") ~= nil, "rig mismatch is reported")
+check(V.rigOf({ { Data = { Torso = 1, ["Left Arm"] = 1 } } }) == "R6" and V.rigOf({ { Data = { UpperTorso = 1, LeftHand = 1 } } }) == "R15"
+    and V.rigOf({ { Data = {} } }) == nil, "rig from the posed part names")
+Cfg.evade.animOn = false; V.animEnsure(); root.AssemblyLinearVelocity = V3(0, 0, 0)
 hum.FindFirstChildOfClass = function() return nil end
 -- stopping Puppy Admin turns it off
 V.set(true); for _, fn in ipairs(cleanups) do fn() end

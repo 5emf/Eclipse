@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-105" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-106" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17370,7 +17370,7 @@ end)()
         if plr.Character and plr.Character ~= V.char and V.hook then V.char = plr.Character; task.spawn(V.hook, plr.Character) end
         local why = V.pausedBy(hum, root)
         V.status = why
-        if why then V.trimping = false; V.restoreHip(); V.animStop(); return end
+        if why then V.trimping = false; V.restoreHip(); return end
         local v = root.AssemblyLinearVelocity
         local vx, vy, vz = v.X, v.Y, v.Z
         local onGround = hum.FloorMaterial ~= Enum.Material.Air
@@ -17435,7 +17435,6 @@ end)()
         if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
         if V.finite(vx, vy, vz) then root.AssemblyLinearVelocity = Vector3.new(vx, vy, vz) end
         V.speed = math.sqrt(vx * vx + vz * vz)
-        V.animTick(c, hum, onGround, vy)
     end
     -- the visible crouch / slide: lower the Humanoid's hip height (R15 only; R6 ignores it)
     function V.applyHip(c, hum, crouch, sliding, dt)
@@ -17630,6 +17629,7 @@ end)()
             V.hud(c.hud)
             V.applyShiftLockKey(true)
             if c.animOn and #V.pack == 0 then task.spawn(function() pcall(V.loadPack, c.animAsset) end) end
+            V.animEnsure()
             -- the camera module can finish loading after us: look again once
             task.delay(2, function() if V.on and V.slMode == "puppy" then V.applyShiftLockKey(true) end end)
         else
@@ -17647,7 +17647,6 @@ end)()
             if V.fovSet and cam and s.fov then pcall(function() cam.FieldOfView = s.fov end) end
             V.restoreHip()
             V.applyShiftLockKey(false)
-            V.animStop()
             V.fovSet, V.camSet, V.sprint, V.crouch, V.trimping = false, false, false, false, false
             V.slideUntil, V.slideCap, V.sliding = nil, nil, false
             V.hud(false)
@@ -17657,6 +17656,10 @@ end)()
         cfgSave()
     end
     table.insert(cleanups, function() pcall(V.set, false) end)
+    table.insert(cleanups, function()
+        if V.animConn then pcall(function() V.animConn:Disconnect() end); V.animConn = nil end
+        pcall(V.animStop)
+    end)
 
     ------------------------------------------------------------ window
     ------------------------------------------------------------ pack animations (owner: the EVADE-ANIMATIONS pack, option 2)
@@ -17697,11 +17700,11 @@ end)()
             if l:find("walk", 1, true) or l:find("move", 1, true) or l:find("run", 1, true) then return "crouchwalk" end
             return "crouch"
         end
-        if l:find("sprint", 1, true) or l:find("run", 1, true) then return "sprint" end
-        if l:find("walk", 1, true) then return "walk" end
-        if l:find("jump", 1, true) then return "jump" end
-        if l:find("fall", 1, true) or l:find("air", 1, true) then return "fall" end
-        if l:find("idle", 1, true) or l:find("stand", 1, true) then return "idle" end
+        if l:find("sprint", 1, true) or l:find("run", 1, true) or l:find("dash", 1, true) then return "sprint" end
+        if l:find("walk", 1, true) or l:find("jog", 1, true) then return "walk" end
+        if l:find("jump", 1, true) or l:find("hop", 1, true) then return "jump" end
+        if l:find("fall", 1, true) or l:find("air", 1, true) or l:find("land", 1, true) then return "fall" end
+        if l:find("idle", 1, true) or l:find("stand", 1, true) or l:find("breath", 1, true) then return "idle" end
         return nil
     end
     -- fills only slots nobody chose yet (false = the player picked the game's own animation)
@@ -17772,6 +17775,7 @@ end)()
             local okF, frames = pcall(sequenceFrames, s.seq)
             if okF and type(frames) == "table" and #frames >= 2 then
                 local path = "PuppyAdmin/custom/Evade/" .. name .. ".lua"
+                e.rig = V.rigOf(frames)
                 local okE, src = pcall(encodeFrames, name, frames)
                 if okE and pcall(writefile, path, src) then e.path = path end
             end
@@ -17783,6 +17787,7 @@ end)()
         V.pack = pack
         V.autoMap(V.map(), names)
         cfgSave()
+        V.animEnsure()
         return true, names
     end
 
@@ -17810,23 +17815,53 @@ end)()
         end
         A.savedSpeed, A.cur, A.mode = nil, nil, nil
     end
-    function V.animTick(c, hum, onGround, vy)
+    -- R6 / R15 from the part names an animation poses (pure)
+    function V.rigOf(frames)
+        local r6, r15 = 0, 0
+        for _, f in ipairs(frames or {}) do
+            for part in pairs(f.Data or {}) do
+                if part == "Torso" or part == "Left Arm" or part == "Right Arm" or part == "Left Leg" or part == "Right Leg" then r6 = r6 + 1
+                elseif part == "UpperTorso" or part == "LowerTorso" or part:find("Upper", 1, true) or part:find("Lower", 1, true)
+                    or part:find("Hand", 1, true) or part:find("Foot", 1, true) then r15 = r15 + 1 end
+            end
+            if r6 + r15 > 0 then break end
+        end
+        if r6 > r15 then return "R6" elseif r15 > 0 then return "R15" end
+        return nil
+    end
+    function V.myRig(hum)
+        local r15 = false
+        pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
+        return r15 and "R15" or "R6"
+    end
+    -- plays the slot's animation; V.animWhy always says what is happening or why nothing is
+    function V.animTick(c, hum, onGround, vy, speed, crouch, sliding, sprint)
         local A = V.anim
-        if not c.animOn or #V.pack == 0 then
+        if #V.pack == 0 then
             if A.cur or A.track then V.animStop() end
+            V.animWhy = "Pack not loaded yet (Load pack)."
             return
         end
-        local slot = V.animSlot(onGround, vy, V.speed or 0, V.crouch, V.sliding, V.sprint and not V.crouch)
+        local slot = V.animSlot(onGround, vy, speed, crouch, sliding, sprint and not crouch)
         V.animSlotNow = slot
         local e = V.slotEntry(V.map(), V.pack, slot)
         local mode = reanimOn() and "reanim" or "local"
         if A.mode and A.mode ~= mode then V.animStop() end
-        local rate = V.animRate(c, slot, V.speed or 0)
+        if not e then
+            if A.cur or A.track then V.animStop() end
+            V.animWhy = V.SLOT_LABEL[slot] .. ": no animation chosen, the game's own plays (pick one in the " .. V.SLOT_LABEL[slot] .. " list)."
+            return
+        end
+        local rigWarn = ""
+        local mine = V.myRig(hum)
+        if e.rig and e.rig ~= mine then rigWarn = " WARNING: " .. e.name .. " is an " .. e.rig .. " animation and your avatar is " .. mine .. ", so Roblox moves nothing." end
+        local rate = V.animRate(c, slot, speed)
         if mode == "reanim" then
             local rs = reanimState()
-            if not (rs and rs.playAnim) then return end
-            if not (e and e.path) then
+            if not (rs and rs.playAnim) then V.animWhy = "Reanimated, but the reanim engine is not ready yet."; return end
+            if not e.path then
                 if A.cur then V.animStop() end
+                V.animWhy = e.name .. " could not be converted for reanim (no keyframes)."
                 return
             end
             if A.cur ~= e.name then
@@ -17835,13 +17870,15 @@ end)()
                 A.cur, A.mode = e.name, "reanim"
             end
             rs.reanimSpeed = rate
+            V.animWhy = string.format("%s: playing %s through reanim at %.1fx.%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
         else
-            if not (e and e.localId) then
+            if not e.localId then
                 if A.track then V.animStop() end
+                V.animWhy = "Roblox would not register " .. e.name .. " on this client (KeyframeSequenceProvider). Reanimate to play it through reanim."
                 return
             end
             local animator = hum:FindFirstChildOfClass("Animator")
-            if not animator then return end
+            if not animator then V.animWhy = "Your Humanoid has no Animator."; return end
             if A.animator ~= animator then A.tracks, A.animator, A.track, A.trackId = {}, animator, nil, nil end
             if A.trackId ~= e.localId or not A.track then
                 local tr = A.tracks[e.localId]
@@ -17850,17 +17887,60 @@ end)()
                     an.AnimationId = e.localId
                     local okL, t = pcall(function() return animator:LoadAnimation(an) end)
                     pcall(function() an:Destroy() end)
-                    if not okL or not t then return end
-                    pcall(function() t.Priority = Enum.AnimationPriority.Action2 end)
+                    if not okL or not t then V.animWhy = "The Animator refused " .. e.name .. ": " .. tostring(t); return end
+                    pcall(function() t.Priority = Enum.AnimationPriority.Action4 end) -- above the game's own Animate tracks
                     pcall(function() t.Looped = true end)
                     tr = t
                     A.tracks[e.localId] = t
                 end
                 if A.track and A.track ~= tr then pcall(function() A.track:Stop(0.15) end) end
                 pcall(function() tr:Play(0.15) end)
-                A.track, A.trackId, A.cur, A.mode = tr, e.localId, e.name, "local"
+                A.track, A.trackId, A.cur, A.mode, A.started = tr, e.localId, e.name, "local", os.clock()
             end
             pcall(function() A.track:AdjustSpeed(rate) end)
+            local len = 1
+            pcall(function() len = A.track.Length end)
+            if len == 0 and os.clock() - (A.started or 0) > 1.5 then
+                V.animWhy = e.name .. ": the track loaded empty (length 0), Roblox did not accept the registered animation." .. rigWarn
+            else
+                V.animWhy = string.format("%s: playing %s on your Animator at %.1fx (only you see it; reanimate so others do).%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
+            end
+        end
+    end
+    -- its own Heartbeat: runs with or without Evade movement switched on
+    function V.animStep()
+        local c = V.cfg()
+        if not c.animOn then
+            if V.anim.cur or V.anim.track then V.animStop() end
+            V.animWhy = "Off."
+            return
+        end
+        local _, hum, root = myChar()
+        if not (hum and root) then V.animWhy = "No character."; return end
+        if reanimOn() and not c.reanim then
+            if V.anim.cur or V.anim.track then V.animStop() end
+            V.animWhy = "Reanimated: turn on Keep running while reanimated."
+            return
+        end
+        local v = root.AssemblyLinearVelocity
+        local onGround = hum.FloorMaterial ~= Enum.Material.Air
+        local speed, crouch, sliding, sprint
+        if V.on and not V.status then
+            speed, crouch, sliding, sprint = V.speed or 0, V.crouch, V.sliding, V.sprint
+        else
+            speed = math.sqrt(v.X * v.X + v.Z * v.Z)
+            crouch, sliding = false, false
+            pcall(function() sprint = UserInputService:IsKeyDown(Enum.KeyCode[c.sprintKey]) end)
+        end
+        V.animTick(c, hum, onGround, v.Y, speed, crouch, sliding, sprint)
+    end
+    function V.animEnsure()
+        local want = V.cfg().animOn
+        if want and not V.animConn then
+            V.animConn = RunService.Heartbeat:Connect(function() pcall(V.animStep) end)
+        elseif not want and V.animConn then
+            V.animConn:Disconnect(); V.animConn = nil
+            V.animStop()
         end
     end
 
@@ -17946,6 +18026,7 @@ end)()
             for _, e in ipairs(V.pack) do n[#n + 1] = e.name end
             return #V.pack .. " animations: " .. table.concat(n, ", ")
         end
+        V.packText = packText
         local function slotIndex(slot)
             local name = V.map()[slot]
             if not name then return 1 end
@@ -17963,7 +18044,8 @@ end)()
         end
         uiSwitch(body, "Play the pack's animations", UDim2.fromOffset(12, add(32)), IW, c.animOn, function(v)
             setKey("animOn", v and true or false)
-            if not v then V.animStop() elseif #V.pack == 0 then load(V.cfg().animAsset) end
+            V.animEnsure()
+            if v and #V.pack == 0 then load(V.cfg().animAsset) end
         end)
         uiSwitch(body, "Keep running while reanimated (others see it where the game ragdolls you)", UDim2.fromOffset(12, add(32)), IW, c.reanim, function(v)
             setKey("reanim", v and true or false)
@@ -17977,7 +18059,7 @@ end)()
             setKey("animAsset", id)
             load(id)
         end)
-        packStatus = label(body, { Position = UDim2.fromOffset(12, add(48)), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11,
+        packStatus = label(body, { Position = UDim2.fromOffset(12, add(80)), Size = UDim2.fromOffset(IW, 76), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = packText() })
         local function packOptions()
             local t = { "(game's own)" }
@@ -18020,6 +18102,7 @@ end)()
             else status.Text = string.format("Running%s: %d studs/s, jump build +%d%s%s%s", V.reanimOn() and " (reanimated)" or "",
                 math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
                 V.trimping and ", trimping" or "", V.sliding and ", sliding" or "", V.anim.cur and (", anim " .. V.anim.cur) or "") end
+            if packStatus and #V.pack > 0 and V.packText then packStatus.Text = V.packText() .. "\nNow: " .. tostring(V.animWhy or "-") end
         end)
         table.insert(conns, conn)
     end
@@ -18038,6 +18121,12 @@ end)()
     cmdDocs.unevade = "unevade - Evade movement off (speed, gravity, FOV, camera put back)"
     ALIASES.momentum = "evade"; ALIASES.evademove = "evade"
     task.defer(function() if type(Cfg.evade) == "table" and Cfg.evade.on then pcall(V.set, true) end end)
+    task.defer(function()
+        if V.cfg().animOn then
+            V.animEnsure()
+            if #V.pack == 0 then task.spawn(function() pcall(V.loadPack, V.cfg().animAsset) end) end
+        end
+    end)
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
