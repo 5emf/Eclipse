@@ -4,7 +4,7 @@
 -- WalkSpeed / gravity / FOV / camera back.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Evade movement (`UIAPI.Evade`", 1, true))
-local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
+local b = assert(src:find("-- Reanim R6 retarget (`UIAPI.Retarget`", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0

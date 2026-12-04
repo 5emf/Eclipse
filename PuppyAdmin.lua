@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-106" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-107" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -413,6 +413,7 @@ local Cfg = {
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
     allowTrolls = true, -- Puppy Admin owners may send you trolls (same server; Settings > General)
+    reanimR6 = true, -- R15 animations converted for an R6 avatar (`UIAPI.Retarget`)
 }
 
 local function cfgSave()
@@ -7872,6 +7873,13 @@ local function buildReanimPanel(screenGui)
         end
         sectionTitle(body, add, "Body")
         switch(body, add, "Noclip while reanimated", function() return RS().noclipOn end, function(on) call("setNoclip", on) end)
+        do
+            local r6 = uiSwitch(body, "R6 avatar: convert R15 animations", UDim2.fromOffset(12, add(32)), IW, Cfg.reanimR6 ~= false, function(on)
+                Cfg.reanimR6 = on and true or false
+                cfgSave()
+            end)
+            table.insert(syncers, function() r6.set(Cfg.reanimR6 ~= false) end)
+        end
         switch(body, add, "Live mode (move limbs with the mouse)", function() return RS().liveActive end, function(on)
             local rs = RS()
             if (rs.liveActive == true) ~= on then call("toggleLive") end
@@ -17776,6 +17784,7 @@ end)()
             if okF and type(frames) == "table" and #frames >= 2 then
                 local path = "PuppyAdmin/custom/Evade/" .. name .. ".lua"
                 e.rig = V.rigOf(frames)
+                e.frames = frames
                 local okE, src = pcall(encodeFrames, name, frames)
                 if okE and pcall(writefile, path, src) then e.path = path end
             end
@@ -17854,7 +17863,10 @@ end)()
         end
         local rigWarn = ""
         local mine = V.myRig(hum)
-        if e.rig and e.rig ~= mine then rigWarn = " WARNING: " .. e.name .. " is an " .. e.rig .. " animation and your avatar is " .. mine .. ", so Roblox moves nothing." end
+        local R = UIAPI.Retarget
+        local convert = e.rig == "R15" and mine == "R6" and R and R.enabled()
+        if convert then rigWarn = " (R15 animation converted to R6)"
+        elseif e.rig and e.rig ~= mine then rigWarn = " WARNING: " .. e.name .. " is an " .. e.rig .. " animation and your avatar is " .. mine .. ", so Roblox moves nothing." end
         local rate = V.animRate(c, slot, speed)
         if mode == "reanim" then
             local rs = reanimState()
@@ -17872,7 +17884,19 @@ end)()
             rs.reanimSpeed = rate
             V.animWhy = string.format("%s: playing %s through reanim at %.1fx.%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
         else
-            if not e.localId then
+            local useId = e.localId
+            if convert and e.frames then
+                local ch = hum.Parent
+                if e.r6For ~= ch then
+                    e.r6For, e.localIdR6 = ch, nil
+                    pcall(function()
+                        local ks = R.buildSequence(R.toR6(e.frames, R.jointRotations(ch)), e.name .. " R6")
+                        e.localIdR6 = game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
+                    end)
+                end
+                useId = e.localIdR6 or useId
+            end
+            if not useId then
                 if A.track then V.animStop() end
                 V.animWhy = "Roblox would not register " .. e.name .. " on this client (KeyframeSequenceProvider). Reanimate to play it through reanim."
                 return
@@ -17880,22 +17904,22 @@ end)()
             local animator = hum:FindFirstChildOfClass("Animator")
             if not animator then V.animWhy = "Your Humanoid has no Animator."; return end
             if A.animator ~= animator then A.tracks, A.animator, A.track, A.trackId = {}, animator, nil, nil end
-            if A.trackId ~= e.localId or not A.track then
-                local tr = A.tracks[e.localId]
+            if A.trackId ~= useId or not A.track then
+                local tr = A.tracks[useId]
                 if not tr then
                     local an = Instance.new("Animation")
-                    an.AnimationId = e.localId
+                    an.AnimationId = useId
                     local okL, t = pcall(function() return animator:LoadAnimation(an) end)
                     pcall(function() an:Destroy() end)
                     if not okL or not t then V.animWhy = "The Animator refused " .. e.name .. ": " .. tostring(t); return end
                     pcall(function() t.Priority = Enum.AnimationPriority.Action4 end) -- above the game's own Animate tracks
                     pcall(function() t.Looped = true end)
                     tr = t
-                    A.tracks[e.localId] = t
+                    A.tracks[useId] = t
                 end
                 if A.track and A.track ~= tr then pcall(function() A.track:Stop(0.15) end) end
                 pcall(function() tr:Play(0.15) end)
-                A.track, A.trackId, A.cur, A.mode, A.started = tr, e.localId, e.name, "local", os.clock()
+                A.track, A.trackId, A.cur, A.mode, A.started = tr, useId, e.name, "local", os.clock()
             end
             pcall(function() A.track:AdjustSpeed(rate) end)
             local len = 1
@@ -18127,6 +18151,214 @@ end)()
             if #V.pack == 0 then task.spawn(function() pcall(V.loadPack, V.cfg().animAsset) end) end
         end
     end)
+end)()
+
+-- Reanim R6 retarget (`UIAPI.Retarget`, `reanimr6 [on|off]`, `Cfg.reanimR6`; owner: "Make reanim r6
+-- compatible if possible"). The engine poses a body by Motor6D: C0 = restC0 * pose, keyed by Part1's
+-- name, so an R15 file on an R6 body only moves the Head. This turns R15 keyframes into R6 ones:
+-- each R6 joint's rotation Q is read from YOUR body (rest C0), and pose6 = Q^-1 * pose15 * Q gives the
+-- same motion in the R6 joint's axes (R15 joints rest unrotated). Torso = LowerTorso * UpperTorso,
+-- legs undo the waist (R6 legs hang off the Torso), an arm / leg = upper limb + half the elbow / knee
+-- bend (R6 limbs have no elbow). Hooked around the engine's _pup_reanimState.reanimPlayLocal (files)
+-- and _reanimAPI.play_animation (links), and used by Evade's pack for the local Animator.
+-- R6 animations on an R15 body are not converted (that needs the R6 rig's rest pose, not on you).
+;(function()
+    local R = {}
+    UIAPI.Retarget = R
+    R.R6_PARTS = { "Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+    R.R15_KEYS = { UpperTorso = true, LowerTorso = true, LeftUpperArm = true, RightUpperArm = true, LeftUpperLeg = true, RightUpperLeg = true,
+        LeftLowerArm = true, RightLowerArm = true, LeftLowerLeg = true, RightLowerLeg = true, LeftHand = true, RightHand = true, LeftFoot = true, RightFoot = true }
+    function R.enabled() return Cfg.reanimR6 ~= false end
+    -- keyframes posing R15 parts and no R6 Torso (pure)
+    function R.isR15(kfs)
+        if type(kfs) ~= "table" then return false end
+        for i = 1, math.min(#kfs, 4) do
+            local d = type(kfs[i]) == "table" and kfs[i].Data
+            if type(d) == "table" then
+                if d.Torso or d["Left Arm"] then return false end
+                for k in pairs(d) do if R.R15_KEYS[k] then return true end end
+            end
+        end
+        return false
+    end
+    function R.isR6Body(body)
+        return typeof(body) == "Instance" and body:FindFirstChild("Torso") ~= nil and body:FindFirstChild("UpperTorso") == nil
+    end
+    -- rest rotation of each R6 joint on this body, by Part1 name
+    function R.jointRotations(body, rest)
+        local Q = {}
+        for _, d in ipairs(body:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part1 then
+                local c0 = (rest and rest[d]) or d.C0
+                Q[d.Part1.Name] = c0.Rotation
+            end
+        end
+        return Q
+    end
+    local function half(cf) return CFrame.identity:Lerp(cf.Rotation, 0.5) end
+    function R.limb(upper, lower)
+        if not upper then return nil end
+        local r = upper.Rotation
+        if lower then r = r * half(lower) end
+        return r
+    end
+    -- one R15 pose table -> R6 pose table (pure apart from CFrame math)
+    function R.frameToR6(d, Q)
+        local I = CFrame.identity
+        local L, U = d.LowerTorso or I, d.UpperTorso or I
+        local out = {}
+        local function put(name, src)
+            if not src then return end
+            local q = Q[name]
+            out[name] = q and (q:Inverse() * src * q) or src
+        end
+        put("Torso", CFrame.new(L.Position) * L.Rotation * U.Rotation)
+        put("Head", d.Head and d.Head.Rotation)
+        put("Left Arm", R.limb(d.LeftUpperArm, d.LeftLowerArm))
+        put("Right Arm", R.limb(d.RightUpperArm, d.RightLowerArm))
+        put("Left Leg", U.Rotation:Inverse() * (R.limb(d.LeftUpperLeg, d.LeftLowerLeg) or I))
+        put("Right Leg", U.Rotation:Inverse() * (R.limb(d.RightUpperLeg, d.RightLowerLeg) or I))
+        return out
+    end
+    function R.toR6(kfs, Q)
+        local out = {}
+        for i, f in ipairs(kfs) do out[i] = { Time = f.Time, Data = R.frameToR6(f.Data or {}, Q) } end
+        return out
+    end
+    -- R6 keyframes -> a KeyframeSequence for Roblox's Animator (HumanoidRootPart > Torso > limbs)
+    function R.buildSequence(frames, name)
+        local ks = Instance.new("KeyframeSequence")
+        ks.Name = tostring(name or "R6")
+        pcall(function() ks.Loop = true end)
+        for _, f in ipairs(frames) do
+            local kf = Instance.new("Keyframe")
+            kf.Time = f.Time
+            local root = Instance.new("Pose"); root.Name = "HumanoidRootPart"; root.Weight = 0; root.Parent = kf
+            local torso = Instance.new("Pose"); torso.Name = "Torso"; torso.CFrame = f.Data.Torso or CFrame.identity; torso.Parent = root
+            for _, n in ipairs(R.R6_PARTS) do
+                if n ~= "Torso" and f.Data[n] then
+                    local p = Instance.new("Pose"); p.Name = n; p.CFrame = f.Data[n]; p.Parent = torso
+                end
+            end
+            kf.Parent = ks
+        end
+        return ks
+    end
+
+    -- engine hooks -----------------------------------------------------------------------------
+    local function api() return _G._reanimAPI end
+    local function animBody()
+        local a = api()
+        if not a then return nil end
+        local lp = plr
+        local ok, b = pcall(function() return (a.get_anim_body and a.get_anim_body(lp)) or a.get_clone(lp) end)
+        return ok and b or nil
+    end
+    local function restC0s(rs)
+        local a = api()
+        local ok, m = pcall(function() return a and a.get_original_c0s and a.get_original_c0s() end)
+        if ok and type(m) == "table" and next(m) then return m end
+        return rs.reanimLocalOrigC0s
+    end
+    R.made = {}
+    -- puts an R6 copy of the keyframes in the engine's cache; returns its key, or nil to play as is
+    function R.cacheR6(rs, key, kfs, name)
+        local body = animBody()
+        if not (R.enabled() and R.isR6Body(body) and R.isR15(kfs)) then return nil end
+        local k6 = key .. "#R6"
+        local m = R.made[key]
+        if not (m and m.body == body and m.src == kfs) then
+            local Q = R.jointRotations(body, restC0s(rs))
+            rs.localAnimCache = rs.localAnimCache or {}
+            rs.localAnimCache[k6] = { [name or "animation"] = R.toR6(kfs, Q) }
+            R.made[key] = { body = body, src = kfs }
+        end
+        R.last = (name or key) .. " converted from R15 to R6"
+        return k6
+    end
+    local function firstList(data)
+        if type(data) ~= "table" then return nil end
+        for n, v in pairs(data) do if type(v) == "table" then return v, n end end
+    end
+    R.parsed = {}
+    function R.parseFile(rs, path)
+        if path:match("%.json$") then return nil end -- the engine's own JSON reader is not exposed
+        local ok, src = pcall(readfile, path)
+        if not ok or type(src) ~= "string" then return nil end
+        local p = R.parsed[path]
+        if p and p.len == #src and p.head == src:sub(1, 200) then return p.kfs, p.name end
+        if not rs.loadAnim then return nil end
+        local data = rs.loadAnim(src)
+        local kfs, name = firstList(data)
+        R.parsed[path] = { len = #src, head = src:sub(1, 200), kfs = kfs, name = name }
+        return kfs, name
+    end
+    R.links = {}
+    function R.install()
+        local rs = _G._pup_reanimState
+        if type(rs) == "table" and type(rs.reanimPlayLocal) == "function" and rs.reanimPlayLocal ~= R.playLocal then
+            local orig = rs.reanimPlayLocal
+            R.origLocal, R.rs = orig, rs
+            R.playLocal = function(path, gen, ...)
+                if type(path) == "string" and not path:find("#R6$") and R.enabled() and R.isR6Body(animBody()) then
+                    local okC, k6 = pcall(function()
+                        local kfs, name = R.parseFile(rs, path)
+                        return kfs and R.cacheR6(rs, path, kfs, name)
+                    end)
+                    if okC and k6 then return orig(k6, gen, ...) end
+                end
+                return orig(path, gen, ...)
+            end
+            rs.reanimPlayLocal = R.playLocal
+        end
+        local a = api()
+        if type(rs) == "table" and type(a) == "table" and type(a.play_animation) == "function" and a.play_animation ~= R.playLink then
+            local origP = a.play_animation
+            R.origLink, R.api = origP, a
+            R.playLink = function(url, speed, ...)
+                if type(url) == "string" and R.enabled() and R.isR6Body(animBody()) and rs.loadAnim and rs.reanimPlayLocal then
+                    local okC, k6 = pcall(function()
+                        local l = R.links[url]
+                        if not l then
+                            local src = game:HttpGet(url)
+                            local kfs, name = firstList(rs.loadAnim(src))
+                            l = { kfs = kfs, name = name }
+                            R.links[url] = l
+                        end
+                        return l.kfs and R.cacheR6(rs, url, l.kfs, l.name)
+                    end)
+                    if okC and k6 then
+                        rs.reanimPlayLocal(k6, rs.reanimGeneration)
+                        return
+                    end
+                end
+                return origP(url, speed, ...)
+            end
+            a.play_animation = R.playLink
+        end
+    end
+    function R.uninstall()
+        if R.rs and R.rs.reanimPlayLocal == R.playLocal then R.rs.reanimPlayLocal = R.origLocal end
+        if R.api and R.api.play_animation == R.playLink then R.api.play_animation = R.origLink end
+    end
+    local tick = 0
+    table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+        tick = tick + dt
+        if tick < 1 then return end
+        tick = 0
+        pcall(R.install)
+    end))
+    table.insert(cleanups, function() pcall(R.uninstall) end)
+
+    function H.reanimr6(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "on" or w == "off" then Cfg.reanimR6 = (w == "on") else Cfg.reanimR6 = not R.enabled() end
+        cfgSave()
+        note("Reanim R6", R.enabled() and "On: R15 animations are converted when your avatar is R6 (play it again to apply)"
+            or "Off: animations play as they are", LIGHT)
+    end
+    table.insert(cmds, "reanimr6")
+    cmdDocs.reanimr6 = "reanimr6 [on|off] - play R15 reanim / Evade animations on an R6 avatar (converted per joint)"
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and

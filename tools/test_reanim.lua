@@ -70,6 +70,7 @@ local env = setmetatable({
     Enum = setmetatable({}, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
     PAL = setmetatable({}, { __index = function(_, k) return "PAL." .. k end }),
     RED = "red", LIGHT = "light",
+    Cfg = { reanimR6 = true }, cfgSave = function() end,
     make = function(_, props, parent) return obj(parent, props) end,
     corner = function() end,
     stroke = function() return obj(nil, {}) end,
