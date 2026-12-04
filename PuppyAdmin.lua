@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-108" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-109" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -419,12 +419,51 @@ local Cfg = {
 -- Writes are coalesced: a slider drag used to JSON-encode and write the whole config dozens of
 -- times a second. The first call schedules one write 0.3 s later; calls meanwhile ride along.
 -- cfgSave(true), or any save while Puppy Admin is shutting down, writes at once.
-local cfgSave
+-- Writes MERGE per key: every account on this PC (main, alts) and an older build that is
+-- shutting down share puppyadmin.json, and writing the whole table let a client with an old
+-- copy put back settings you had just changed elsewhere (owner: "Cursor settings don't save").
+-- A key this client did not change since it last read / wrote the file keeps the file's value;
+-- puppyTime adds this client's increase. A value that cannot be JSON-encoded is skipped (the
+-- file keeps its old value) and named once, instead of the whole save failing silently.
+local cfgSave, cfgLoad
 do
     local pending = false
+    local base = {}   -- key -> JSON of the value as this client last read / wrote it
+    local told = {}
+    local function enc(v)
+        local ok, s = pcall(function() return HttpService:JSONEncode(v) end)
+        if ok and type(s) == "string" then return s end
+    end
+    local function readDisk()
+        if not (isfile and readfile) then return nil end
+        local ok, data = pcall(function()
+            if isfile(SETTINGS.ConfigFile) then return HttpService:JSONDecode(readfile(SETTINGS.ConfigFile)) end
+        end)
+        if ok and type(data) == "table" then return data end
+    end
     local function write()
         pending = false
-        pcall(function() writefile(SETTINGS.ConfigFile, HttpService:JSONEncode(Cfg)) end)
+        local disk = readDisk() or {}
+        local out = {}
+        for k, v in pairs(disk) do out[k] = v end -- keys this build does not know stay in the file
+        for k, v in pairs(Cfg) do
+            local s = enc(v)
+            if s == nil then
+                if not told[k] then
+                    told[k] = true
+                    warn("[Puppy Admin] setting '" .. tostring(k) .. "' could not be saved (not JSON); the file keeps its old value")
+                end
+            elseif k == "puppyTime" then
+                local was = tonumber(base[k]) or 0
+                local d = tonumber(disk[k])
+                out[k] = d and (d + math.max(0, (tonumber(v) or 0) - was)) or v
+                base[k] = s
+            elseif s ~= base[k] or disk[k] == nil or type(disk[k]) ~= type(v) then
+                out[k] = v; base[k] = s -- changed here (or missing in the file): ours wins
+            end -- else unchanged here: the file's value (maybe set by another client) stays
+        end
+        local s = enc(out)
+        if s then pcall(writefile, SETTINGS.ConfigFile, s) end
     end
     cfgSave = function(now)
         if not writefile then return end
@@ -433,27 +472,22 @@ do
         pending = true
         task.delay(0.3, function() if pending then write() end end)
     end
-end
-
-local function cfgLoad()
-    if not (isfile and readfile) then return end
-    local ok, data = pcall(function()
-        if isfile(SETTINGS.ConfigFile) then
-            return HttpService:JSONDecode(readfile(SETTINGS.ConfigFile))
+    cfgLoad = function()
+        local data = readDisk()
+        if data then
+            for k, default in pairs(Cfg) do
+                if type(data[k]) == type(default) then Cfg[k] = data[k] end
+            end
         end
-    end)
-    if ok and type(data) == "table" then
-        for k, default in pairs(Cfg) do
-            if type(data[k]) == type(default) then Cfg[k] = data[k] end
+        for k, v in pairs(Cfg) do base[k] = enc(v) end
+        local clean = {}
+        for _, p in ipairs(Cfg.prefixes) do
+            if validatePrefix(p) then table.insert(clean, p) end
         end
+        if #clean == 0 then clean = { "." } end
+        Cfg.prefixes = clean
+        if type(Cfg.uiKey) ~= "string" then Cfg.uiKey = "RightControl" end
     end
-    local clean = {}
-    for _, p in ipairs(Cfg.prefixes) do
-        if validatePrefix(p) then table.insert(clean, p) end
-    end
-    if #clean == 0 then clean = { "." } end
-    Cfg.prefixes = clean
-    if type(Cfg.uiKey) ~= "string" then Cfg.uiKey = "RightControl" end
 end
 
 cfgLoad()
