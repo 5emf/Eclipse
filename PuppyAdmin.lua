@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-104" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-105" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17209,6 +17209,8 @@ end)()
         crouchVisible = true, crouchDrop = 1.2, slideDrop = 1.8,
         sprintKey = "LeftShift", crouchKey = "C",
         shiftlockKey = "LeftControl", -- shift lock moves here while Evade movement is on ("" = leave it alone)
+        -- pack animations + running while reanimated (others see the animations where the game ragdolls you)
+        animOn = false, animAsset = "15516031564", animMap = {}, animRefSpeed = 50, reanim = true,
     }
     function V.cfg()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
@@ -17328,7 +17330,7 @@ end)()
         if UIAPI.Extra and UIAPI.Extra.isOn and UIAPI.Extra.isOn("freecam") then return "freecam" end
         local api = pupApi and pupApi()
         local okR, re = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
-        if okR and re then return "reanimated" end
+        if okR and re and not V.cfg().reanim then return "reanimated" end
         if UIAPI.Alts and UIAPI.Alts.state then return "alt formation" end
         for _, d in ipairs(root:GetChildren()) do
             if d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("AlignPosition") or d:IsA("VectorForce") then
@@ -17364,9 +17366,11 @@ end)()
     function V.physics(dt)
         local c = V.cfg()
         local _, hum, root = myChar()
+        -- reanim swaps your Character to the clone (and back): follow it
+        if plr.Character and plr.Character ~= V.char and V.hook then V.char = plr.Character; task.spawn(V.hook, plr.Character) end
         local why = V.pausedBy(hum, root)
         V.status = why
-        if why then V.trimping = false; V.restoreHip(); return end
+        if why then V.trimping = false; V.restoreHip(); V.animStop(); return end
         local v = root.AssemblyLinearVelocity
         local vx, vy, vz = v.X, v.Y, v.Z
         local onGround = hum.FloorMaterial ~= Enum.Material.Air
@@ -17388,7 +17392,13 @@ end)()
         if c.trimp then
             local rp = RaycastParams.new()
             rp.FilterType = Enum.RaycastFilterType.Exclude
-            rp.FilterDescendantsInstances = { plr.Character }
+            local ignore = { plr.Character }
+            pcall(function()
+                local api = pupApi and pupApi()
+                local real = api and api.get_real_character and api.get_real_character()
+                if typeof(real) == "Instance" and real ~= plr.Character then ignore[2] = real end -- the body the clone drags along
+            end)
+            rp.FilterDescendantsInstances = ignore
             local s = math.sqrt(vx * vx + vz * vz)
             local look = root.CFrame.LookVector
             local dx, dz = look.X, look.Z
@@ -17425,6 +17435,7 @@ end)()
         if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
         if V.finite(vx, vy, vz) then root.AssemblyLinearVelocity = Vector3.new(vx, vy, vz) end
         V.speed = math.sqrt(vx * vx + vz * vz)
+        V.animTick(c, hum, onGround, vy)
     end
     -- the visible crouch / slide: lower the Humanoid's hip height (R15 only; R6 ignores it)
     function V.applyHip(c, hum, crouch, sliding, dt)
@@ -17551,8 +17562,11 @@ end)()
         V.built, V.wasGround, V.trimping = 0, true, false
         V.slideUntil, V.slideCap, V.sliding, V.hipSet = nil, nil, false, false
         V.baseHip = hum.HipHeight
+        V.char = ch
+        V.anim.tracks, V.anim.animator, V.anim.track, V.anim.trackId = {}, nil, nil, nil
         if V.on then pcall(function() hum.WalkSpeed = V.cfg().walkSpeed end) end
     end
+    V.hook = hookCharacter
     function V.hud(on)
         if V.hudGui then pcall(function() V.hudGui:Destroy() end); V.hudGui, V.hudLabel = nil, nil end
         if not on then return end
@@ -17615,6 +17629,7 @@ end)()
             hookCharacter(plr.Character)
             V.hud(c.hud)
             V.applyShiftLockKey(true)
+            if c.animOn and #V.pack == 0 then task.spawn(function() pcall(V.loadPack, c.animAsset) end) end
             -- the camera module can finish loading after us: look again once
             task.delay(2, function() if V.on and V.slMode == "puppy" then V.applyShiftLockKey(true) end end)
         else
@@ -17632,6 +17647,7 @@ end)()
             if V.fovSet and cam and s.fov then pcall(function() cam.FieldOfView = s.fov end) end
             V.restoreHip()
             V.applyShiftLockKey(false)
+            V.animStop()
             V.fovSet, V.camSet, V.sprint, V.crouch, V.trimping = false, false, false, false, false
             V.slideUntil, V.slideCap, V.sliding = nil, nil, false
             V.hud(false)
@@ -17643,6 +17659,211 @@ end)()
     table.insert(cleanups, function() pcall(V.set, false) end)
 
     ------------------------------------------------------------ window
+    ------------------------------------------------------------ pack animations (owner: the EVADE-ANIMATIONS pack, option 2)
+    -- A Creator Store pack (default asset 15516031564, from the owner's link) is loaded with
+    -- game:GetObjects; every KeyframeSequence in it (Animations are followed to theirs with
+    -- findKeyframeSequence) is (a) converted to the reanim engine's keyframe file in
+    -- PuppyAdmin/custom/Evade (sequenceFrames + encodeFrames, the catalog importer's converter) and
+    -- (b) registered locally with KeyframeSequenceProvider. Movement picks a slot (idle / walk / sprint
+    -- / crouch / crouch walk / slide / jump / fall); while reanimated the slot's file plays through the
+    -- engine (_pup_reanimState.playAnim; the engine copies the clone onto your body, so others see it in
+    -- games that ragdoll you) with reanimSpeed following your speed; otherwise the local id plays on
+    -- Roblox's Animator (only you see it: other clients cannot load a locally registered id, and Roblox
+    -- only loads uploaded animations in games their owner owns). Slots are guessed from the pack's own
+    -- names and can be changed per slot in the window. The pack's contents are unverified from here.
+    V.SLOTS = { "idle", "walk", "sprint", "crouch", "crouchwalk", "slide", "jump", "fall" }
+    V.SLOT_LABEL = { idle = "Idle", walk = "Walk", sprint = "Sprint", crouch = "Crouch", crouchwalk = "Crouch walk",
+        slide = "Slide", jump = "Jump", fall = "Fall" }
+    V.SLOT_FALLBACK = { walk = { "sprint" }, sprint = { "walk" }, crouchwalk = { "crouch" }, slide = { "crouch" }, fall = { "jump" } }
+    V.pack = V.pack or {}
+    function V.map()
+        if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
+        if type(Cfg.evade.animMap) ~= "table" then Cfg.evade.animMap = {} end
+        return Cfg.evade.animMap
+    end
+    -- the movement slot right now (pure)
+    function V.animSlot(onGround, vy, speed, crouch, sliding, sprint)
+        if not onGround then return vy > 2 and "jump" or "fall" end
+        if sliding then return "slide" end
+        if crouch then return speed > 2 and "crouchwalk" or "crouch" end
+        if speed > 2 then return sprint and "sprint" or "walk" end
+        return "idle"
+    end
+    -- a slot guessed from an animation's own name (pure)
+    function V.guessSlot(name)
+        local l = tostring(name or ""):lower()
+        if l:find("slide", 1, true) then return "slide" end
+        if l:find("crouch", 1, true) or l:find("duck", 1, true) then
+            if l:find("walk", 1, true) or l:find("move", 1, true) or l:find("run", 1, true) then return "crouchwalk" end
+            return "crouch"
+        end
+        if l:find("sprint", 1, true) or l:find("run", 1, true) then return "sprint" end
+        if l:find("walk", 1, true) then return "walk" end
+        if l:find("jump", 1, true) then return "jump" end
+        if l:find("fall", 1, true) or l:find("air", 1, true) then return "fall" end
+        if l:find("idle", 1, true) or l:find("stand", 1, true) then return "idle" end
+        return nil
+    end
+    -- fills only slots nobody chose yet (false = the player picked the game's own animation)
+    function V.autoMap(map, names)
+        for _, n in ipairs(names) do
+            local s = V.guessSlot(n)
+            if s and map[s] == nil then map[s] = n end
+        end
+        return map
+    end
+    -- the pack entry for a slot, with fallbacks (false in the map = never play one for that slot)
+    function V.slotEntry(map, pack, slot)
+        local function find(n) for _, e in ipairs(pack) do if e.name == n then return e end end end
+        if map[slot] == false then return nil end
+        local e = map[slot] and find(map[slot])
+        if e then return e end
+        for _, alt in ipairs(V.SLOT_FALLBACK[slot] or {}) do
+            if map[alt] then e = find(map[alt]); if e then return e end end
+        end
+        return nil
+    end
+    -- moving slots follow your speed
+    function V.animRate(c, slot, speed)
+        if slot == "walk" or slot == "sprint" or slot == "crouchwalk" then
+            return math.clamp(speed / math.max(c.animRefSpeed, 1), 0.4, 3)
+        end
+        return 1
+    end
+    function V.cleanName(n, used)
+        local b = tostring(n or "Animation"):gsub("[^%w%s%-_]", ""):gsub("%s+", " "):match("^%s*(.-)%s*$"):sub(1, 40)
+        if b == "" then b = "Animation" end
+        local out, k = b, 2
+        while used[out] do out = b .. " " .. k; k = k + 1 end
+        used[out] = true
+        return out
+    end
+    -- yields; returns ok, list of names or reason
+    function V.loadPack(id)
+        id = tostring(id or ""):match("%d+")
+        if not id then return false, "Type an asset id" end
+        local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+        if not ok or type(objs) ~= "table" or #objs == 0 then return false, "Roblox would not load asset " .. id end
+        local seqs = {}
+        for _, o in ipairs(objs) do
+            local list = { o }
+            pcall(function() for _, d in ipairs(o:GetDescendants()) do list[#list + 1] = d end end)
+            for _, d in ipairs(list) do
+                if d:IsA("KeyframeSequence") then
+                    seqs[#seqs + 1] = { name = d.Name, seq = d }
+                elseif d:IsA("Animation") then
+                    local aid = tostring(d.AnimationId):match("%d+")
+                    local ks = aid and findKeyframeSequence(aid)
+                    if ks then seqs[#seqs + 1] = { name = (d.Name ~= "Animation" and d.Name) or (d.Parent and d.Parent.Name) or ks.Name, seq = ks } end
+                end
+            end
+        end
+        if #seqs == 0 then return false, "No animations found in asset " .. id end
+        pcall(function()
+            if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
+            if not isfolder("PuppyAdmin/custom") then makefolder("PuppyAdmin/custom") end
+            if not isfolder("PuppyAdmin/custom/Evade") then makefolder("PuppyAdmin/custom/Evade") end
+        end)
+        local KSP = game:GetService("KeyframeSequenceProvider")
+        local pack, used, names = {}, {}, {}
+        for _, s in ipairs(seqs) do
+            local name = V.cleanName(s.name, used)
+            local e = { name = name }
+            local okF, frames = pcall(sequenceFrames, s.seq)
+            if okF and type(frames) == "table" and #frames >= 2 then
+                local path = "PuppyAdmin/custom/Evade/" .. name .. ".lua"
+                local okE, src = pcall(encodeFrames, name, frames)
+                if okE and pcall(writefile, path, src) then e.path = path end
+            end
+            local okR, cid = pcall(function() return KSP:RegisterKeyframeSequence(s.seq) end)
+            if okR and type(cid) == "string" and cid ~= "" then e.localId = cid end
+            if e.path or e.localId then pack[#pack + 1] = e; names[#names + 1] = name end
+        end
+        if #pack == 0 then return false, "Found " .. #seqs .. " animations but could not convert any" end
+        V.pack = pack
+        V.autoMap(V.map(), names)
+        cfgSave()
+        return true, names
+    end
+
+    local function reanimState()
+        local rs = _G._pup_reanimState
+        return type(rs) == "table" and rs or nil
+    end
+    local function reanimOn()
+        local api = pupApi and pupApi()
+        local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
+        return ok and on == true
+    end
+    V.reanimOn = reanimOn
+    V.anim = { tracks = {}, cur = nil, mode = nil }
+    function V.animStop()
+        local A = V.anim
+        if A.track then pcall(function() A.track:Stop(0.15) end) end
+        A.track, A.trackId = nil, nil
+        if A.mode == "reanim" then
+            local rs = reanimState()
+            if rs then
+                if A.savedSpeed then rs.reanimSpeed = A.savedSpeed end
+                if A.cur and rs.stopCurrent then pcall(rs.stopCurrent) end
+            end
+        end
+        A.savedSpeed, A.cur, A.mode = nil, nil, nil
+    end
+    function V.animTick(c, hum, onGround, vy)
+        local A = V.anim
+        if not c.animOn or #V.pack == 0 then
+            if A.cur or A.track then V.animStop() end
+            return
+        end
+        local slot = V.animSlot(onGround, vy, V.speed or 0, V.crouch, V.sliding, V.sprint and not V.crouch)
+        V.animSlotNow = slot
+        local e = V.slotEntry(V.map(), V.pack, slot)
+        local mode = reanimOn() and "reanim" or "local"
+        if A.mode and A.mode ~= mode then V.animStop() end
+        local rate = V.animRate(c, slot, V.speed or 0)
+        if mode == "reanim" then
+            local rs = reanimState()
+            if not (rs and rs.playAnim) then return end
+            if not (e and e.path) then
+                if A.cur then V.animStop() end
+                return
+            end
+            if A.cur ~= e.name then
+                if not A.savedSpeed then A.savedSpeed = rs.reanimSpeed or 1 end
+                pcall(rs.playAnim, e.name, e.path)
+                A.cur, A.mode = e.name, "reanim"
+            end
+            rs.reanimSpeed = rate
+        else
+            if not (e and e.localId) then
+                if A.track then V.animStop() end
+                return
+            end
+            local animator = hum:FindFirstChildOfClass("Animator")
+            if not animator then return end
+            if A.animator ~= animator then A.tracks, A.animator, A.track, A.trackId = {}, animator, nil, nil end
+            if A.trackId ~= e.localId or not A.track then
+                local tr = A.tracks[e.localId]
+                if not tr then
+                    local an = Instance.new("Animation")
+                    an.AnimationId = e.localId
+                    local okL, t = pcall(function() return animator:LoadAnimation(an) end)
+                    pcall(function() an:Destroy() end)
+                    if not okL or not t then return end
+                    pcall(function() t.Priority = Enum.AnimationPriority.Action2 end)
+                    pcall(function() t.Looped = true end)
+                    tr = t
+                    A.tracks[e.localId] = t
+                end
+                if A.track and A.track ~= tr then pcall(function() A.track:Stop(0.15) end) end
+                pcall(function() tr:Play(0.15) end)
+                A.track, A.trackId, A.cur, A.mode = tr, e.localId, e.name, "local"
+            end
+            pcall(function() A.track:AdjustSpeed(rate) end)
+        end
+    end
+
     V.SLIDERS = {
         { "Movement", nil },
         { "Walk speed", "baseSpeed", 4, 60, 1, "%.0f" }, { "Sprint speed", "sprintSpeed", 4, 80, 1, "%.0f" },
@@ -17717,6 +17938,66 @@ end)()
                     end })
             end
         end
+        sectionTitle(body, add, "Animations (Evade pack)")
+        local slotDrops, packStatus = {}, nil
+        local function packText()
+            if #V.pack == 0 then return "Not loaded. Press Load pack (the asset id is the pack on the Creator Store)." end
+            local n = {}
+            for _, e in ipairs(V.pack) do n[#n + 1] = e.name end
+            return #V.pack .. " animations: " .. table.concat(n, ", ")
+        end
+        local function slotIndex(slot)
+            local name = V.map()[slot]
+            if not name then return 1 end
+            for i, e in ipairs(V.pack) do if e.name == name then return i + 1 end end
+            return 1
+        end
+        local function refreshDrops() for slot, dd in pairs(slotDrops) do pcall(dd.set, slotIndex(slot)) end end
+        local function load(id)
+            if packStatus then packStatus.Text = "Loading the pack..." end
+            task.spawn(function()
+                local ok, r = V.loadPack(id)
+                if packStatus then packStatus.Text = ok and packText() or tostring(r) end
+                refreshDrops()
+            end)
+        end
+        uiSwitch(body, "Play the pack's animations", UDim2.fromOffset(12, add(32)), IW, c.animOn, function(v)
+            setKey("animOn", v and true or false)
+            if not v then V.animStop() elseif #V.pack == 0 then load(V.cfg().animAsset) end
+        end)
+        uiSwitch(body, "Keep running while reanimated (others see it where the game ragdolls you)", UDim2.fromOffset(12, add(32)), IW, c.reanim, function(v)
+            setKey("reanim", v and true or false)
+            if not v and V.reanimOn() then V.animStop() end
+        end)
+        local ay = add(38)
+        local abox = uiBox(body, UDim2.fromOffset(12, ay), UDim2.fromOffset(IW - 100, 30), "pack asset id", c.animAsset)
+        uiButton(body, "Load pack", UDim2.fromOffset(92, 30), UDim2.fromOffset(12 + IW - 92, ay), function()
+            local id = tostring(abox.Text):match("%d+")
+            if not id then if packStatus then packStatus.Text = "Type the pack's asset id" end; return end
+            setKey("animAsset", id)
+            load(id)
+        end)
+        packStatus = label(body, { Position = UDim2.fromOffset(12, add(48)), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = packText() })
+        local function packOptions()
+            local t = { "(game's own)" }
+            for _, e in ipairs(V.pack) do t[#t + 1] = e.name end
+            return t
+        end
+        for _, slot in ipairs(V.SLOTS) do
+            slotDrops[slot] = uiDropdown(body, V.SLOT_LABEL[slot] .. ": ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(34)), packOptions,
+                slotIndex(slot), function(i, text)
+                    V.map()[slot] = (i > 1) and text or false
+                    cfgSave()
+                    V.anim.cur = nil -- replay the slot with the new choice
+                    if V.anim.track then pcall(function() V.anim.track:Stop(0.15) end); V.anim.track, V.anim.trackId = nil, nil end
+                end)
+        end
+        uiSlider(body, "Animation speed matches this movement speed", UDim2.fromOffset(12, add(48)), IW, { min = 10, max = 150, step = 1,
+            value = c.animRefSpeed, format = function(v) return string.format("%.0f studs/s", v) end, onChange = function(v) setKey("animRefSpeed", v) end })
+        label(body, { Position = UDim2.fromOffset(12, add(76)), Size = UDim2.fromOffset(IW, 72), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
+            Text = "Reanimated: the animations play through the reanim engine, so others see them in games where reanim ragdolls you. Not reanimated: only you see them (Roblox only loads uploaded animations in games their owner owns). The animations are also saved to Your animations > Evade in the reanim window." })
         uiButton(body, "Back to the defaults", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
             local keepOn = Cfg.evade and Cfg.evade.on
             Cfg.evade = { on = keepOn }
@@ -17727,7 +18008,7 @@ end)()
         end)
         label(body, { Position = UDim2.fromOffset(12, add(64)), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "Your own character's speed is driven, so everyone sees the movement. Crouch, FOV and tilt are only on your screen. It pauses during fly, freecam, reanim and alt formations. High caps can trip a game's speed checks. While it is on, shift lock moves to Left Ctrl (the key above) so Shift is free for sprint; it goes back when off." })
+            Text = "Your own character's speed is driven, so everyone sees the movement. FOV and tilt are only on your screen. It pauses during fly, freecam and alt formations; while reanimated it drives the reanim clone (switch above). High caps can trip a game's speed checks. While it is on, shift lock moves to Left Ctrl (the key above) so Shift is free for sprint; it goes back when off." })
         local t = 0
         local conn = RunService.Heartbeat:Connect(function(dt)
             t = t + dt
@@ -17736,8 +18017,9 @@ end)()
             onSw.set(V.on)
             if not V.on then status.Text = "Off."
             elseif V.status then status.Text = "Paused: " .. V.status
-            else status.Text = string.format("Running: %d studs/s, jump build +%d%s%s", math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
-                V.trimping and ", trimping" or "", V.sliding and ", sliding" or "") end
+            else status.Text = string.format("Running%s: %d studs/s, jump build +%d%s%s%s", V.reanimOn() and " (reanimated)" or "",
+                math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
+                V.trimping and ", trimping" or "", V.sliding and ", sliding" or "", V.anim.cur and (", anim " .. V.anim.cur) or "") end
         end)
         table.insert(conns, conn)
     end

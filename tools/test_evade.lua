@@ -37,6 +37,8 @@ local hb = signal()
 local bound = {}
 local workspace = { Gravity = 196.2, CurrentCamera = cam, Raycast = function() return RAYHIT end }
 local Cfg = { evade = {} }
+WROTE, LINKED = {}, {}
+local function kfs(name) return { Name = name, IsA = function(_, c) return c == "KeyframeSequence" end, GetDescendants = function() return {} end } end
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Extra = { isOn = function(k) if k == "shiftlock" then return PA_SL == true end return FREECAM and k == "freecam" end,
@@ -57,6 +59,14 @@ local env = setmetatable({
     corner = function() end, CoreGui = { Name = "CoreGui" },
     UDim2 = { fromOffset = function() return {} end, new = function() return {} end, fromScale = function() return {} end },
     Color3 = { new = function() return {} end },
+    -- pack animations
+    game = { GetObjects = function(_, url) LOADED_URL = url; return PACK_OBJS or {} end,
+        GetService = function(_, n) if n == "KeyframeSequenceProvider" then return { RegisterKeyframeSequence = function(_, s) return "rbxassetid://local-" .. s.Name end } end end },
+    findKeyframeSequence = function(id) return LINKED[id] end,
+    sequenceFrames = function(seq) return { { Time = 0, Data = {} }, { Time = 1, Data = {} } } end,
+    encodeFrames = function(name) return "return {" .. name .. "}" end,
+    writefile = function(p, src) WROTE[p] = src end, isfolder = function() return true end, makefolder = function() end,
+    typeof = function(v) return type(v) == "table" and v.IsInstance and "Instance" or type(v) end,
     math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
 }, { __index = _G })
 assert(load(block, "evade", "t", env))()
@@ -119,7 +129,16 @@ bound.PuppyEvadeCam(1 / 60)
 check(cam.FieldOfView > 70, "FOV widens with speed")
 -- pauses
 FREECAM = true; hb:Fire(1 / 60); check(V.status == "freecam", "pauses during freecam"); FREECAM = false
-REANIM = { is_reanimated = function() return true end }; hb:Fire(1 / 60); check(V.status == "reanimated", "pauses while reanimated"); REANIM = nil
+Cfg.evade.reanim = false
+REANIM = { is_reanimated = function() return true end }; hb:Fire(1 / 60); check(V.status == "reanimated", "switch off: pauses while reanimated"); REANIM = nil
+Cfg.evade.reanim = nil
+local filtered
+workspace.Raycast = function(_, _, _, rp) filtered = rp.FilterDescendantsInstances; return nil end
+local realBody = { IsInstance = true }
+REANIM = { is_reanimated = function() return true end, get_real_character = function() return realBody end }
+hb:Fire(1 / 60); check(V.status == nil, "default: keeps running while reanimated (drives the clone)")
+check(filtered and filtered[1] == char and filtered[2] == realBody, "trimp rays skip the clone and the real body it drags")
+REANIM = nil; workspace.Raycast = function() return RAYHIT end
 hum.PlatformStand = true; hb:Fire(1 / 60); check(V.status ~= nil, "pauses while fly / platform stand"); hum.PlatformStand = false
 local nanV = V3(0 / 0, 0, 0)
 root.AssemblyLinearVelocity = nanV
@@ -165,6 +184,66 @@ check(PA_SL == true, "Left Ctrl turns Puppy Admin's shift lock on")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "LeftControl" } }, false)
 check(PA_SL == false, "and off again")
 V.set(false); HAS_PS = nil
+
+-- pack animations: slots, guessing, loading, playback (local Animator and through reanim)
+check(V.animSlot(false, 10, 0) == "jump" and V.animSlot(false, -5, 0) == "fall", "air: jump rising, fall dropping")
+check(V.animSlot(true, 0, 30, false, true) == "slide" and V.animSlot(true, 0, 1, true) == "crouch" and V.animSlot(true, 0, 10, true) == "crouchwalk", "slide / crouch / crouch walk")
+check(V.animSlot(true, 0, 10, false, false, true) == "sprint" and V.animSlot(true, 0, 10) == "walk" and V.animSlot(true, 0, 0) == "idle", "sprint / walk / idle")
+check(V.guessSlot("Slide") == "slide" and V.guessSlot("CrouchWalk") == "crouchwalk" and V.guessSlot("Crouch Idle") == "crouch"
+    and V.guessSlot("Sprint") == "sprint" and V.guessSlot("Run") == "sprint" and V.guessSlot("Walk") == "walk" and V.guessSlot("Jump") == "jump"
+    and V.guessSlot("Falling") == "fall" and V.guessSlot("Idle") == "idle" and V.guessSlot("Emote1") == nil, "slots guessed from the pack's own names")
+local m = V.autoMap({ walk = "Mine", run = nil, idle = false }, { "Walk", "Idle", "Slide" })
+check(m.walk == "Mine" and m.idle == false and m.slide == "Slide", "auto map never overrides a choice (false = game's own)")
+local pk = { { name = "Run" }, { name = "Crouch" } }
+check(V.slotEntry({ sprint = "Run" }, pk, "walk").name == "Run" and V.slotEntry({ crouch = "Crouch" }, pk, "slide").name == "Crouch"
+    and V.slotEntry({ walk = false, sprint = "Run" }, pk, "walk") == nil, "slot fallbacks, false = none")
+check(V.animRate(c, "walk", 25) == 0.5 and V.animRate(c, "sprint", 500) == 3 and V.animRate(c, "jump", 80) == 1, "moving slots follow speed (0.4 to 3)")
+check(V.cleanName("a/b:c", {}) == "abc" and V.cleanName("", {}) == "Animation", "file-safe names")
+local used = {}; V.cleanName("Walk", used); check(V.cleanName("Walk", used) == "Walk 2", "duplicate names get a number")
+check(select(2, V.loadPack("")) == "Type an asset id", "no id: refused")
+PACK_OBJS = {}; check(select(2, V.loadPack("15516031564")):find("would not load") ~= nil, "empty asset: says so")
+local animObj = { Name = "Animation", AnimationId = "rbxassetid://777", Parent = { Name = "Slide" },
+    IsA = function(_, c) return c == "Animation" end, GetDescendants = function() return {} end }
+LINKED["777"] = kfs("SlideKF")
+local model = { Name = "EVADE", IsA = function() return false end, GetDescendants = function() return { kfs("Idle"), kfs("Walk"), kfs("Sprint"), kfs("Jump"), animObj } end }
+PACK_OBJS = { model }
+local okP, names = V.loadPack("15516031564")
+check(okP and LOADED_URL == "rbxassetid://15516031564" and #names == 5, "loads the pack: 4 sequences + 1 Animation followed to its sequence")
+check(WROTE["PuppyAdmin/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
+check(Cfg.evade.animMap.idle == "Idle" and Cfg.evade.animMap.sprint == "Sprint" and Cfg.evade.animMap.slide == "Slide", "slots filled from the names")
+-- local playback on the Animator
+local loaded, played = {}, {}
+local animator = { LoadAnimation = function(_, an) local t = { id = an.AnimationId, speed = 1 }
+    function t:Play() played[#played + 1] = self.id; self.playing = true end
+    function t:Stop() self.playing = false end
+    function t:AdjustSpeed(s) self.speed = s end
+    loaded[#loaded + 1] = t; return t end }
+hum.FindFirstChildOfClass = function(_, cl) if cl == "Animator" then return animator end end
+Cfg.evade.animOn = true
+V.set(true)
+root.AssemblyLinearVelocity = V3(0, 0, 0); keys["KeyCode.W"] = false
+hb:Fire(1 / 60)
+check(played[#played] == "rbxassetid://local-Idle" and V.anim.mode == "local", "standing: plays Idle on your Animator")
+keys["KeyCode.W"] = true; root.AssemblyLinearVelocity = V3(0, 0, -30)
+hb:Fire(1 / 60)
+check(played[#played] == "rbxassetid://local-Walk" and loaded[#loaded].speed > 0.4, "moving: Walk, sped by movement")
+local before = #played; hb:Fire(1 / 60); check(#played == before, "same slot: not restarted every frame")
+-- through reanim
+local RS = { reanimSpeed = 1, plays = {}, stops = 0 }
+function RS.playAnim(n, path) RS.plays[#RS.plays + 1] = { n, path } end
+function RS.stopCurrent() RS.stops = RS.stops + 1 end
+_G._pup_reanimState = RS
+REANIM = { is_reanimated = function() return true end, get_real_character = function() return nil end }
+hb:Fire(1 / 60)
+check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "PuppyAdmin/custom/Evade/Walk.lua",
+    "reanimated: the slot's file plays through the engine")
+check(not loaded[#loaded].playing, "the local track stops when switching to reanim")
+check(RS.reanimSpeed ~= 1 and RS.reanimSpeed >= 0.4, "engine speed follows your speed")
+local n0 = #RS.plays; hb:Fire(1 / 60); check(#RS.plays == n0, "engine not restarted every frame")
+V.set(false)
+check(RS.reanimSpeed == 1 and RS.stops == 1 and V.anim.cur == nil, "off: engine speed put back, its own animations back")
+REANIM = nil; _G._pup_reanimState = nil; keys["KeyCode.W"] = false; Cfg.evade.animOn = false
+hum.FindFirstChildOfClass = function() return nil end
 -- stopping Puppy Admin turns it off
 V.set(true); for _, fn in ipairs(cleanups) do fn() end
 check(not V.on and hum.WalkSpeed == 16, "Puppy Admin stopping turns it off")
