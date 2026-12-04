@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-103" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-104" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17208,6 +17208,7 @@ end)()
         slide = true, slideMinSpeed = 40, slideBoost = 1.25, slideFriction = 0.995, slideTime = 0.9, slideCooldown = 1.2,
         crouchVisible = true, crouchDrop = 1.2, slideDrop = 1.8,
         sprintKey = "LeftShift", crouchKey = "C",
+        shiftlockKey = "LeftControl", -- shift lock moves here while Evade movement is on ("" = leave it alone)
     }
     function V.cfg()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
@@ -17446,6 +17447,36 @@ end)()
         if hum and V.baseHip then pcall(function() hum.HipHeight = V.baseHip end) end
         V.hipSet = false
     end
+    -- Shift lock on another key while Evade movement is on (owner: "make shiftlock keybind left ctrl"),
+    -- so Shift is free for sprint. Roblox's default camera keeps its shift-lock keys in the StringValue
+    -- PlayerModule.CameraModule.MouseLockController.BoundKeys ("LeftShift,RightShift") and rebinds when
+    -- it changes; that value is set to the key and put back when off. Games with their own camera have
+    -- no such value: then the key toggles Puppy Admin's own shift lock instead (V.slMode "puppy").
+    function V.boundKeys()
+        local ps = plr:FindFirstChild("PlayerScripts")
+        local pm = ps and ps:FindFirstChild("PlayerModule")
+        local cm = pm and pm:FindFirstChild("CameraModule")
+        local mlc = cm and cm:FindFirstChild("MouseLockController")
+        local bk = mlc and mlc:FindFirstChild("BoundKeys")
+        if bk and bk:IsA("StringValue") then return bk end
+        return nil
+    end
+    function V.applyShiftLockKey(on)
+        local key = V.cfg().shiftlockKey
+        local bk = V.boundKeys()
+        if on and key ~= "" then
+            if bk then
+                if V.savedBound == nil then V.savedBound = bk.Value end
+                pcall(function() bk.Value = key end)
+                V.slMode = "roblox"
+            else
+                V.slMode = "puppy"
+            end
+        else
+            if bk and V.savedBound ~= nil then pcall(function() bk.Value = V.savedBound end) end
+            V.savedBound, V.slMode = nil, nil
+        end
+    end
     -- crouch pressed: a slide when running fast on the ground, else a plain crouch
     function V.crouchDown()
         V.crouch, V.sprint = true, false
@@ -17567,6 +17598,11 @@ end)()
             V.conns.inB = UserInputService.InputBegan:Connect(function(i, gp)
                 if gp or UserInputService:GetFocusedTextBox() or UIAPI.capturingKey then return end
                 local cc = V.cfg()
+                if V.slMode == "puppy" and cc.shiftlockKey ~= "" and i.KeyCode.Name == cc.shiftlockKey
+                    and UIAPI.Extra and UIAPI.Extra.shiftlockSet then
+                    pcall(UIAPI.Extra.shiftlockSet, not UIAPI.Extra.isOn("shiftlock"))
+                    return
+                end
                 if i.KeyCode.Name == cc.crouchKey then V.crouchDown()
                 elseif i.KeyCode.Name == cc.sprintKey and not V.crouch then V.sprint = true end
             end)
@@ -17578,6 +17614,9 @@ end)()
             V.conns.ch = plr.CharacterAdded:Connect(function(ch) task.spawn(hookCharacter, ch) end)
             hookCharacter(plr.Character)
             V.hud(c.hud)
+            V.applyShiftLockKey(true)
+            -- the camera module can finish loading after us: look again once
+            task.delay(2, function() if V.on and V.slMode == "puppy" then V.applyShiftLockKey(true) end end)
         else
             V.on = false
             for k, cn in pairs(V.conns) do pcall(function() cn:Disconnect() end); V.conns[k] = nil end
@@ -17592,6 +17631,7 @@ end)()
             end
             if V.fovSet and cam and s.fov then pcall(function() cam.FieldOfView = s.fov end) end
             V.restoreHip()
+            V.applyShiftLockKey(false)
             V.fovSet, V.camSet, V.sprint, V.crouch, V.trimping = false, false, false, false, false
             V.slideUntil, V.slideCap, V.sliding = nil, nil, false
             V.hud(false)
@@ -17657,6 +17697,12 @@ end)()
         local ck = uiButton(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, ky), function() end)
         UIAPI.keyCapture(ck, function() return V.cfg().crouchKey end, function(n) setKey("crouchKey", n) end,
             function(k) return "Crouch: " .. (k == "" and "none" or k) end, true)
+        local slk = uiButton(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() end)
+        UIAPI.keyCapture(slk, function() return V.cfg().shiftlockKey end, function(n)
+            if V.on then V.applyShiftLockKey(false) end
+            setKey("shiftlockKey", n)
+            if V.on then V.applyShiftLockKey(true) end
+        end, function(k) return "Shift lock while on: " .. (k == "" and "game's own key" or k) end, true)
         local sliders = {}
         for _, d in ipairs(V.SLIDERS) do
             if not d[2] then
@@ -17681,7 +17727,7 @@ end)()
         end)
         label(body, { Position = UDim2.fromOffset(12, add(64)), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "Your own character's speed is driven, so everyone sees the movement. Crouch, FOV and tilt are only on your screen. It pauses during fly, freecam, reanim and alt formations. High caps can trip a game's speed checks. Shift is Roblox's shift-lock key too: pick another sprint key if you use shift lock." })
+            Text = "Your own character's speed is driven, so everyone sees the movement. Crouch, FOV and tilt are only on your screen. It pauses during fly, freecam, reanim and alt formations. High caps can trip a game's speed checks. While it is on, shift lock moves to Left Ctrl (the key above) so Shift is free for sprint; it goes back when off." })
         local t = 0
         local conn = RunService.Heartbeat:Connect(function(dt)
             t = t + dt

@@ -26,7 +26,12 @@ local root = { Anchored = false, AssemblyLinearVelocity = V3(0, 0, 0), Position 
     CFrame = { LookVector = V3(0, 0, -1), RightVector = V3(1, 0, 0) }, GetChildren = function() return {} end }
 local char = { FindFirstChildOfClass = function(_, c) if c == "Humanoid" then return hum end end,
     FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return root end end }
-local plr = { Character = char, CharacterAdded = signal() }
+local function node(name, kids) local n = { Name = name, kids = kids or {} }
+    function n:FindFirstChild(k) return self.kids[k] end; function n:IsA(c) return c == self.cls end; return n end
+local boundKeys = node("BoundKeys"); boundKeys.cls = "StringValue"; boundKeys.Value = "LeftShift,RightShift"
+local playerScripts = node("PlayerScripts", { PlayerModule = node("PlayerModule", { CameraModule = node("CameraModule",
+    { MouseLockController = node("MouseLockController", { BoundKeys = boundKeys }) }) }) })
+local plr = { Character = char, CharacterAdded = signal(), FindFirstChild = function(_, n) if n == "PlayerScripts" and HAS_PS ~= false then return playerScripts end end }
 local cam = { FieldOfView = 70, CFrame = setmetatable({ LookVector = V3(0, 0, -1), RightVector = V3(1, 0, 0) }, { __mul = function(l) return l end }) }
 local hb = signal()
 local bound = {}
@@ -34,7 +39,8 @@ local workspace = { Gravity = 196.2, CurrentCamera = cam, Raycast = function() r
 local Cfg = { evade = {} }
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({
-    UIAPI = { togglePanel = function(k) TOGGLED = k end, Extra = { isOn = function(k) return FREECAM and k == "freecam" end } },
+    UIAPI = { togglePanel = function(k) TOGGLED = k end, Extra = { isOn = function(k) if k == "shiftlock" then return PA_SL == true end return FREECAM and k == "freecam" end,
+        shiftlockSet = function(on) PA_SL = on end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
     plr = plr, workspace = workspace, note = function() end, LIGHT = 1, RED = 2, pupApi = function() return REANIM end,
     RunService = { Heartbeat = hb, BindToRenderStep = function(_, n, _, fn) bound[n] = fn end, UnbindFromRenderStep = function(_, n) bound[n] = nil end },
@@ -44,7 +50,7 @@ local env = setmetatable({
     CFrame = { Angles = function() return {} end },
     RaycastParams = { new = function() return {} end },
     Enum = setmetatable({ Material = { Air = "Air" }, RenderPriority = { Camera = { Value = 200 } } }, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
-    task = { defer = function(fn) fn() end, spawn = function(fn, ...) fn(...) end },
+    task = { defer = function(fn) fn() end, spawn = function(fn, ...) fn(...) end, delay = function(_, fn) DELAYED = fn end },
     Instance = { new = function(cl) return { ClassName = cl, Destroy = function(self) self.Parent = nil end } end },
     make = function(cl, props, parent) local o = { ClassName = cl, InputBegan = signal(), InputEnded = signal() }
         for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end,
@@ -145,6 +151,20 @@ check(hum.HipHeight == 2, "off while crouched: hip height put back")
 V.set(true); V.set(false)
 check(not V.on and hum.WalkSpeed == 16 and workspace.Gravity == 196.2 and cam.FieldOfView == 70 and bound.PuppyEvadeCam == nil, "off: walk speed, gravity, FOV, camera hook put back")
 check(Cfg.evade.on == false, "the choice is saved")
+-- shift lock moves to Left Ctrl while on (Roblox's BoundKeys), back when off
+V.set(true)
+check(boundKeys.Value == "LeftControl" and V.slMode == "roblox", "on: Roblox's shift lock key becomes LeftControl")
+V.set(false)
+check(boundKeys.Value == "LeftShift,RightShift" and V.slMode == nil, "off: Roblox's shift lock keys put back")
+-- a game with its own camera: Left Ctrl toggles Puppy Admin's shift lock instead
+HAS_PS = false
+V.set(true)
+check(V.slMode == "puppy", "no BoundKeys: falls back to Puppy Admin's shift lock")
+env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "LeftControl" } }, false)
+check(PA_SL == true, "Left Ctrl turns Puppy Admin's shift lock on")
+env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "LeftControl" } }, false)
+check(PA_SL == false, "and off again")
+V.set(false); HAS_PS = nil
 -- stopping Puppy Admin turns it off
 V.set(true); for _, fn in ipairs(cleanups) do fn() end
 check(not V.on and hum.WalkSpeed == 16, "Puppy Admin stopping turns it off")
