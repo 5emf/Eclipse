@@ -4,7 +4,7 @@
 -- gates and Force are Novoline's and surfaced honestly.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Trolls on Novoline users (`UIAPI.Trolls`", 1, true))
-local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
+local b = assert(src:find("-- Evade movement (`UIAPI.Evade`", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0

@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.03-101" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.04-102" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -408,7 +408,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {}, scriptUsers = {}, trollFreeze = 10, trollForce = false, trollChannel = "pa",    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {}, trollFreeze = 10, trollForce = false, trollChannel = "pa", evade = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -13403,6 +13403,7 @@ local function buildPanels(screenGui)
     B.vcbooster = function() UIAPI.buildVcBoosterPanel(screenGui) end
     B.scriptusers = function() UIAPI.buildScriptUsersPanel(screenGui) end
     B.trolls = function() UIAPI.buildTrollsPanel(screenGui) end
+    B.evade = function() UIAPI.buildEvadePanel(screenGui) end
     B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
     B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
 end
@@ -17176,6 +17177,457 @@ end)()
 
 
 
+-- Evade movement (`UIAPI.Evade`, command `evade`, window "Evade movement"; owner: "incorporate
+-- evade movement ... make it a separate ui"). Momentum movement in the style of the owner's
+-- "Evade_Movement" script, rewritten from scratch (its tuning numbers kept as defaults, no code
+-- copied): every Heartbeat your own root's velocity is driven Source-style -- acceleration along
+-- the camera-relative move direction, friction on the ground / when sprinting / in the air, a
+-- speed cap that grows with chained jumps, a speed boost just after each jump, and trimps (slopes
+-- launch you up, walls kick you sideways). You own your character, so everyone sees it. Fixed
+-- against the original: friction is frame-rate independent (f ^ (dt * 60)), no NaN when looking
+-- straight up / down, respawn-safe, pauses while fly / freecam / reanim / alt formations / seats
+-- move you, and WalkSpeed, Workspace.Gravity, FOV and the camera are put back when it is turned
+-- off or Puppy Admin stops. Crouch is camera-only (others do not see it), like the original.
+-- Cosmetics (FOV by speed, strafe tilt, speed readout) are local. Unverified in live games;
+-- server speed checks can flag high caps.
+;(function()
+    local V = { built = 0, sprint = false, crouch = false, on = false, conns = {} }
+    UIAPI.Evade = V
+    -- defaults = the original script's values (cap lowered from 200 to 120 for server speed checks)
+    V.DEFAULTS = {
+        baseSpeed = 16, sprintSpeed = 28, crouchSpeed = 8, speedMult = 4.5, accel = 5,
+        groundFriction = 0.94, sprintFriction = 0.985, airFriction = 0.995, cap = 120,
+        buildRate = 6, buildDecay = 18, jumpBoost = 1.18, jumpBoostMax = 1.22,
+        trimp = true, trimpPower = 2.2, wallPower = 1.6, trimpMinSpeed = 18,
+        gravity = 190, trimpGravity = 130, walkSpeed = 90,
+        fovBySpeed = true, baseFov = 85, sprintFov = 110, maxFov = 130,
+        tilt = true, tiltDeg = 5, hud = true,
+        sprintKey = "LeftShift", crouchKey = "C",
+    }
+    function V.cfg()
+        if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
+        local out = {}
+        for k, d in pairs(V.DEFAULTS) do
+            local v = Cfg.evade[k]
+            if type(v) == type(d) and (type(v) ~= "number" or v == v) then out[k] = v else out[k] = d end
+        end
+        return out
+    end
+
+    ------------------------------------------------------------ pure maths (tested)
+    -- the speed cap and the acceleration base for the current stance
+    function V.maxSpeed(c, sprint, crouch, built)
+        local base = crouch and c.crouchSpeed or sprint and c.sprintSpeed or c.baseSpeed
+        return math.min(base * c.speedMult + (built or 0), c.cap), base
+    end
+    -- friction for one step, independent of the frame rate (the original's numbers are per 60 fps frame)
+    function V.friction(c, onGround, sprint, dt)
+        local f = (not onGround) and c.airFriction or sprint and c.sprintFriction or c.groundFriction
+        return f ^ (dt * 60)
+    end
+    -- one step of horizontal movement: returns the new vx, vz
+    function V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, built, dt)
+        local maxS, base = V.maxSpeed(c, sprint, crouch, built)
+        local a = base * c.accel * dt * 80
+        vx, vz = vx + mx * a, vz + mz * a
+        local f = V.friction(c, onGround, sprint, dt)
+        vx, vz = vx * f, vz * f
+        local s = math.sqrt(vx * vx + vz * vz)
+        if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
+        return vx, vz
+    end
+    -- the bonus speed from chained jumps
+    function V.drain(c, built, dt) return math.max(built - c.buildDecay * dt, 0) end
+    function V.onJump(c, built) return math.min(built + c.buildRate, c.cap) end
+    function V.jumpBoost(c, built)
+        return c.jumpBoost + (built / math.max(c.cap, 1)) * (c.jumpBoostMax - c.jumpBoost)
+    end
+    -- a trimp from a surface normal (nx, ny, nz) at speed (vx, vz): returns new vy, vx, vz, hit
+    function V.trimp(c, vx, vz, vy, nx, ny, nz)
+        local s = math.sqrt(vx * vx + vz * vz)
+        if s < c.trimpMinSpeed then return vy, vx, vz, false end
+        if ny < 0.92 and ny > 0.08 then
+            local launch = s * (1 - ny) * c.trimpPower
+            if vy < launch then return launch, vx, vz, true end
+        elseif math.abs(ny) < 0.15 then
+            local sx, sz = nx, nz
+            local sl = math.sqrt(sx * sx + sz * sz)
+            if sl > 1e-6 then
+                sx, sz = sx / sl, sz / sl
+                local dot = (vx / s) * -sx + (vz / s) * -sz
+                if dot > 0.3 then
+                    local boost = s * dot * c.wallPower
+                    if vy < boost then return boost, vx + sx * s * 0.4, vz + sz * s * 0.4, true end
+                end
+            end
+        end
+        return vy, vx, vz, false
+    end
+    -- the camera-relative move direction from keys / stick (mx, mz), safe when the camera looks straight down
+    function V.moveDir(lookX, lookZ, rightX, rightZ, fwd, side)
+        local fl = math.sqrt(lookX * lookX + lookZ * lookZ)
+        local rl = math.sqrt(rightX * rightX + rightZ * rightZ)
+        if fl < 1e-4 or rl < 1e-4 then return 0, 0 end
+        local mx = lookX / fl * fwd + rightX / rl * side
+        local mz = lookZ / fl * fwd + rightZ / rl * side
+        local m = math.sqrt(mx * mx + mz * mz)
+        if m > 1 then mx, mz = mx / m, mz / m end
+        return mx, mz
+    end
+    function V.finite(...)
+        for i = 1, select("#", ...) do
+            local v = select(i, ...)
+            if v ~= v or v == math.huge or v == -math.huge then return false end
+        end
+        return true
+    end
+    -- the FOV for a speed
+    function V.fovFor(c, speed, sprint, crouch)
+        local r = math.clamp(speed / math.max(c.cap, 1), 0, 1)
+        if crouch then return c.baseFov - 5 end
+        if sprint and speed > 2 then return c.sprintFov + (c.maxFov - c.sprintFov) * r end
+        return c.baseFov + (c.sprintFov - c.baseFov) * r
+    end
+
+    ------------------------------------------------------------ runtime
+    local function myChar()
+        local ch = plr.Character
+        return ch, ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+    end
+    -- why the controller should not move you right now (another feature owns your movement)
+    function V.pausedBy(hum, root)
+        if not (hum and root) or hum.Health <= 0 then return "no character" end
+        if root.Anchored then return "you are anchored" end
+        if hum.Sit or hum.PlatformStand then return "seated / another movement" end
+        if UIAPI.Extra and UIAPI.Extra.isOn and UIAPI.Extra.isOn("freecam") then return "freecam" end
+        local api = pupApi and pupApi()
+        local okR, re = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
+        if okR and re then return "reanimated" end
+        if UIAPI.Alts and UIAPI.Alts.state then return "alt formation" end
+        for _, d in ipairs(root:GetChildren()) do
+            if d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("AlignPosition") or d:IsA("VectorForce") then
+                if d.Name ~= "PuppyEvade" then return "fly / another mover" end
+            end
+        end
+        return nil
+    end
+    local function keyDown(name)
+        if name == "" then return false end
+        local ok, kc = pcall(function() return Enum.KeyCode[name] end)
+        return ok and kc and UserInputService:IsKeyDown(kc) or false
+    end
+    local function inputDir()
+        if UserInputService:GetFocusedTextBox() then return 0, 0 end
+        local fwd, side = 0, 0
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then fwd = fwd + 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then fwd = fwd - 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then side = side + 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then side = side - 1 end
+        if fwd == 0 and side == 0 then
+            -- phones / pads: the Humanoid's own move direction (thumbstick), already camera-relative
+            local _, hum = myChar()
+            local md = hum and hum.MoveDirection
+            if md and md.Magnitude > 0.1 then return md.X, md.Z end
+            return 0, 0
+        end
+        local cam = workspace.CurrentCamera
+        local cf = cam and cam.CFrame
+        if not cf then return 0, 0 end
+        return V.moveDir(cf.LookVector.X, cf.LookVector.Z, cf.RightVector.X, cf.RightVector.Z, fwd, side)
+    end
+    function V.physics(dt)
+        local c = V.cfg()
+        local _, hum, root = myChar()
+        local why = V.pausedBy(hum, root)
+        V.status = why
+        if why then V.trimping = false; return end
+        local v = root.AssemblyLinearVelocity
+        local vx, vy, vz = v.X, v.Y, v.Z
+        local onGround = hum.FloorMaterial ~= Enum.Material.Air
+        local justLanded = onGround and not V.wasGround
+        V.wasGround = onGround
+        if onGround and not justLanded then V.built = V.drain(c, V.built, dt) end
+        local mx, mz = inputDir()
+        local sprint, crouch = V.sprint and not V.crouch, V.crouch
+        vx, vz = V.integrate(c, vx, vz, mx, mz, onGround, sprint, crouch, V.built, dt)
+        local trimped = false
+        if c.trimp then
+            local rp = RaycastParams.new()
+            rp.FilterType = Enum.RaycastFilterType.Exclude
+            rp.FilterDescendantsInstances = { plr.Character }
+            local s = math.sqrt(vx * vx + vz * vz)
+            local look = root.CFrame.LookVector
+            local dx, dz = look.X, look.Z
+            if s > 5 then dx, dz = vx / s, vz / s end
+            local rays = { Vector3.new(dx * 2.5, -4.5, dz * 2.5) }
+            local r = root.CFrame.RightVector
+            local rl = math.sqrt(r.X * r.X + r.Z * r.Z)
+            if rl > 1e-4 then
+                rays[2] = Vector3.new(r.X / rl * 2.2, -1.5, r.Z / rl * 2.2)
+                rays[3] = Vector3.new(-r.X / rl * 2.2, -1.5, -r.Z / rl * 2.2)
+            end
+            for _, dir in ipairs(rays) do
+                local hit = workspace:Raycast(root.Position, dir, rp)
+                if hit then
+                    local n = hit.Normal
+                    local hitNow
+                    vy, vx, vz, hitNow = V.trimp(c, vx, vz, vy, n.X, n.Y, n.Z)
+                    if hitNow then trimped = true end
+                end
+            end
+            if trimped then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Freefall) end) end
+        end
+        if trimped then V.trimping = true end
+        if V.trimping and vy > 5 then
+            workspace.Gravity = c.trimpGravity
+        else
+            V.trimping = false
+            local g = workspace.Gravity
+            workspace.Gravity = math.min(g + (c.gravity - g) * math.min(5 * dt, 1), math.max(c.gravity, g))
+            if math.abs(workspace.Gravity - c.gravity) < 0.5 then workspace.Gravity = c.gravity end
+        end
+        local maxS = V.maxSpeed(c, sprint, crouch, V.built)
+        local s = math.sqrt(vx * vx + vz * vz)
+        if s > maxS and s > 0 then vx, vz = vx / s * maxS, vz / s * maxS end
+        if V.finite(vx, vy, vz) then root.AssemblyLinearVelocity = Vector3.new(vx, vy, vz) end
+        V.speed = math.sqrt(vx * vx + vz * vz)
+    end
+    function V.jumped()
+        local c = V.cfg()
+        local _, hum, root = myChar()
+        if V.pausedBy(hum, root) then return end
+        V.built = V.onJump(c, V.built)
+        local before = root.AssemblyLinearVelocity
+        task.defer(function()
+            if not root.Parent then return end
+            local k = V.jumpBoost(c, V.built)
+            local now = root.AssemblyLinearVelocity
+            local nx, nz = before.X * k, before.Z * k
+            if V.finite(nx, nz) then root.AssemblyLinearVelocity = Vector3.new(nx, now.Y, nz) end
+        end)
+    end
+    -- local look: FOV by speed, strafe tilt, crouch camera (runs after Roblox's camera)
+    function V.camera(dt)
+        local c = V.cfg()
+        local cam = workspace.CurrentCamera
+        local _, hum = myChar()
+        if not cam or not hum then return end
+        if V.status then
+            if V.fovSet then cam.FieldOfView = V.saved.fov; V.fovSet = false end
+            return
+        end
+        local speed = V.speed or 0
+        if c.fovBySpeed then
+            local goal = V.fovFor(c, speed, V.sprint and not V.crouch, V.crouch)
+            V.fov = (V.fov or cam.FieldOfView) + (goal - (V.fov or cam.FieldOfView)) * math.min(6 * dt, 1)
+            cam.FieldOfView = math.clamp(V.fov, 1, 120)
+            V.fovSet = true
+        elseif V.fovSet then
+            cam.FieldOfView = V.saved.fov; V.fovSet = false
+        end
+        if c.tilt then
+            local side = 0
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then side = side - 1 end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then side = side + 1 end
+            local goal = math.rad(side * c.tiltDeg * (speed > 2 and 1 or 0.4))
+            V.tiltNow = (V.tiltNow or 0) + (goal - (V.tiltNow or 0)) * math.min(8 * dt, 1)
+            if math.abs(V.tiltNow) > 1e-4 then cam.CFrame = cam.CFrame * CFrame.Angles(0, 0, V.tiltNow) end
+        end
+        local cGoal = V.crouch and -1.8 or 0
+        local off = hum.CameraOffset
+        hum.CameraOffset = Vector3.new(off.X, off.Y + (cGoal - off.Y) * math.min(10 * dt, 1), off.Z)
+        V.camSet = true
+        if V.hudLabel then V.hudLabel.Text = math.floor(speed + 0.5) .. " studs/s" .. (V.built > 0.5 and ("  +" .. math.floor(V.built)) or "") end
+    end
+    local function hookCharacter(ch)
+        if V.jumpConn then V.jumpConn:Disconnect(); V.jumpConn = nil end
+        local hum = ch and (ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid", 10))
+        if not hum then return end
+        V.jumpConn = hum.Jumping:Connect(function(active) if active ~= false then V.jumped() end end)
+        V.built, V.wasGround, V.trimping = 0, true, false
+        if V.on then pcall(function() hum.WalkSpeed = V.cfg().walkSpeed end) end
+    end
+    function V.hud(on)
+        if V.hudGui then pcall(function() V.hudGui:Destroy() end); V.hudGui, V.hudLabel = nil, nil end
+        if not on then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "PuppyEvadeHud"; g.ResetOnSpawn = false; g.IgnoreGuiInset = true; g.DisplayOrder = 50
+        local ok, host = pcall(function() return gethui and gethui() end)
+        g.Parent = (ok and host) or CoreGui
+        local box = make("Frame", { Size = UDim2.fromOffset(150, 30), Position = UDim2.new(0, 16, 1, -120), BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.35, BorderSizePixel = 0 }, g)
+        corner(box, 8)
+        V.hudLabel = make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "0 studs/s", TextColor3 = Color3.new(1, 1, 1),
+            TextSize = 15, Font = Enum.Font.GothamBold }, box)
+        if UIAPI.Mobile and UIAPI.Mobile.on and UIAPI.Mobile.on() then
+            local b = make("TextButton", { Name = "Sprint", Size = UDim2.fromOffset(96, 56), Position = UDim2.new(1, -230, 1, -160),
+                BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.6, Text = "SPRINT", TextColor3 = Color3.new(1, 1, 1),
+                TextSize = 16, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+            corner(b, 12)
+            b.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.sprint = true; b.BackgroundTransparency = 0.2 end end)
+            b.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.sprint = false; b.BackgroundTransparency = 0.6 end end)
+            local cb = make("TextButton", { Name = "Crouch", Size = UDim2.fromOffset(96, 40), Position = UDim2.new(1, -230, 1, -96),
+                BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.6, Text = "CROUCH", TextColor3 = Color3.new(1, 1, 1),
+                TextSize = 14, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+            corner(cb, 12)
+            cb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouch = true; cb.BackgroundTransparency = 0.2 end end)
+            cb.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then V.crouch = false; cb.BackgroundTransparency = 0.6 end end)
+        end
+        V.hudGui = g
+    end
+    function V.set(on)
+        on = on and true or false
+        if on == V.on then return end
+        local c = V.cfg()
+        local _, hum = myChar()
+        local cam = workspace.CurrentCamera
+        if on then
+            V.saved = { gravity = workspace.Gravity, walk = hum and hum.WalkSpeed or 16, fov = cam and cam.FieldOfView or 70 }
+            V.on, V.built, V.sprint, V.crouch, V.fov, V.tiltNow = true, 0, false, false, nil, 0
+            if hum then pcall(function() hum.WalkSpeed = c.walkSpeed end) end
+            V.conns.hb = RunService.Heartbeat:Connect(function(dt) local ok, e = pcall(V.physics, dt); if not ok then V.status = "error: " .. tostring(e):sub(1, 60) end end)
+            pcall(function()
+                RunService:BindToRenderStep("PuppyEvadeCam", Enum.RenderPriority.Camera.Value + 1, function(dt) pcall(V.camera, dt) end)
+            end)
+            V.conns.inB = UserInputService.InputBegan:Connect(function(i, gp)
+                if gp or UserInputService:GetFocusedTextBox() or UIAPI.capturingKey then return end
+                local cc = V.cfg()
+                if i.KeyCode.Name == cc.crouchKey then V.crouch = true; V.sprint = false
+                elseif i.KeyCode.Name == cc.sprintKey and not V.crouch then V.sprint = true end
+            end)
+            V.conns.inE = UserInputService.InputEnded:Connect(function(i)
+                local cc = V.cfg()
+                if i.KeyCode.Name == cc.crouchKey then V.crouch = false
+                elseif i.KeyCode.Name == cc.sprintKey then V.sprint = false end
+            end)
+            V.conns.ch = plr.CharacterAdded:Connect(function(ch) task.spawn(hookCharacter, ch) end)
+            hookCharacter(plr.Character)
+            V.hud(c.hud)
+        else
+            V.on = false
+            for k, cn in pairs(V.conns) do pcall(function() cn:Disconnect() end); V.conns[k] = nil end
+            if V.jumpConn then V.jumpConn:Disconnect(); V.jumpConn = nil end
+            pcall(function() RunService:UnbindFromRenderStep("PuppyEvadeCam") end)
+            local s = V.saved or {}
+            pcall(function() if s.gravity then workspace.Gravity = s.gravity end end)
+            local _, h = myChar()
+            if h then
+                pcall(function() if s.walk then h.WalkSpeed = s.walk end end)
+                if V.camSet then pcall(function() h.CameraOffset = Vector3.zero end) end
+            end
+            if V.fovSet and cam and s.fov then pcall(function() cam.FieldOfView = s.fov end) end
+            V.fovSet, V.camSet, V.sprint, V.crouch, V.trimping = false, false, false, false, false
+            V.hud(false)
+        end
+        Cfg.evade = Cfg.evade or {}
+        Cfg.evade.on = on
+        cfgSave()
+    end
+    table.insert(cleanups, function() pcall(V.set, false) end)
+
+    ------------------------------------------------------------ window
+    V.SLIDERS = {
+        { "Movement", nil },
+        { "Walk speed", "baseSpeed", 4, 60, 1, "%.0f" }, { "Sprint speed", "sprintSpeed", 4, 80, 1, "%.0f" },
+        { "Crouch speed", "crouchSpeed", 1, 40, 1, "%.0f" }, { "Speed multiplier", "speedMult", 1, 8, 0.1, "%.1f" },
+        { "Acceleration", "accel", 0.5, 15, 0.5, "%.1f" }, { "Top speed cap", "cap", 30, 300, 5, "%.0f" },
+        { "Friction", nil },
+        { "Ground friction", "groundFriction", 0.8, 1, 0.005, "%.3f" }, { "Sprint friction", "sprintFriction", 0.8, 1, 0.005, "%.3f" },
+        { "Air friction", "airFriction", 0.95, 1, 0.001, "%.3f" },
+        { "Jumping", nil },
+        { "Speed gained per jump", "buildRate", 0, 30, 1, "%.0f" }, { "Speed lost on the ground /s", "buildDecay", 0, 100, 1, "%.0f" },
+        { "Jump boost", "jumpBoost", 1, 1.6, 0.01, "%.2f" }, { "Jump boost at full build", "jumpBoostMax", 1, 1.8, 0.01, "%.2f" },
+        { "Trimps and gravity", nil },
+        { "Slope launch", "trimpPower", 0, 6, 0.1, "%.1f" }, { "Wall kick", "wallPower", 0, 5, 0.1, "%.1f" },
+        { "Gravity", "gravity", 50, 300, 5, "%.0f" }, { "Gravity while trimping", "trimpGravity", 30, 300, 5, "%.0f" },
+        { "Humanoid walk speed", "walkSpeed", 16, 200, 2, "%.0f" },
+        { "Camera (only you see it)", nil },
+        { "Normal FOV", "baseFov", 50, 110, 1, "%.0f" }, { "Sprint FOV", "sprintFov", 60, 120, 1, "%.0f" },
+        { "Top-speed FOV", "maxFov", 60, 120, 1, "%.0f" }, { "Strafe tilt (degrees)", "tiltDeg", 0, 15, 0.5, "%.1f" },
+    }
+    local function setKey(k, v) Cfg.evade = Cfg.evade or {}; Cfg.evade[k] = v; cfgSave() end
+    function UIAPI.buildEvadePanel(screenGui)
+        local W, HGT = 380, 580
+        local f = uiWindow(screenGui, "evade", "Evade movement", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local body, add = scrollBody(f, 42)
+        local IW = W - 40
+        local c = V.cfg()
+        local onSw = uiSwitch(body, "Evade movement on", UDim2.fromOffset(12, add(34)), IW, V.on, function(v) V.set(v) end)
+        local status = label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
+        local switches = {
+            { "trimp", "Trimps (slopes launch you, walls kick you)" }, { "fovBySpeed", "FOV widens with speed" },
+            { "tilt", "Camera tilts when strafing" }, { "hud", "Speed readout (+ sprint / crouch buttons on phones)" },
+        }
+        for _, s in ipairs(switches) do
+            uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
+                setKey(s[1], v and true or false)
+                if s[1] == "hud" and V.on then V.hud(v) end
+            end)
+        end
+        local half = (IW - 8) / 2
+        local ky = add(38)
+        local sk = uiButton(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, ky), function() end)
+        UIAPI.keyCapture(sk, function() return V.cfg().sprintKey end, function(n) setKey("sprintKey", n) end,
+            function(k) return "Sprint: " .. (k == "" and "none" or k) end, true)
+        local ck = uiButton(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, ky), function() end)
+        UIAPI.keyCapture(ck, function() return V.cfg().crouchKey end, function(n) setKey("crouchKey", n) end,
+            function(k) return "Crouch: " .. (k == "" and "none" or k) end, true)
+        local sliders = {}
+        for _, d in ipairs(V.SLIDERS) do
+            if not d[2] then
+                sectionTitle(body, add, d[1])
+            else
+                local key, fmt = d[2], d[6]
+                sliders[key] = uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = c[key],
+                    format = function(v) return string.format(fmt, v) end,
+                    onChange = function(v)
+                        setKey(key, v)
+                        if key == "walkSpeed" and V.on then local _, h = myChar(); if h then h.WalkSpeed = v end end
+                    end })
+            end
+        end
+        uiButton(body, "Back to the defaults", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
+            local keepOn = Cfg.evade and Cfg.evade.on
+            Cfg.evade = { on = keepOn }
+            cfgSave()
+            local d = V.cfg()
+            for k, s in pairs(sliders) do pcall(s.set, d[k]) end
+            note("Evade movement", "Back to the defaults (reopen the window to refresh the switches)", LIGHT)
+        end)
+        label(body, { Position = UDim2.fromOffset(12, add(64)), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
+            Text = "Your own character's speed is driven, so everyone sees the movement. Crouch, FOV and tilt are only on your screen. It pauses during fly, freecam, reanim and alt formations. High caps can trip a game's speed checks. Shift is Roblox's shift-lock key too: pick another sprint key if you use shift lock." })
+        local t = 0
+        local conn = RunService.Heartbeat:Connect(function(dt)
+            t = t + dt
+            if t < 0.25 or not f.Visible then return end
+            t = 0
+            onSw.set(V.on)
+            if not V.on then status.Text = "Off."
+            elseif V.status then status.Text = "Paused: " .. V.status
+            else status.Text = string.format("Running: %d studs/s, jump build +%d%s", math.floor((V.speed or 0) + 0.5), math.floor(V.built + 0.5),
+                V.trimping and ", trimping" or "") end
+        end)
+        table.insert(conns, conn)
+    end
+    function H.evade(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "on" or w == "off" then
+            V.set(w == "on")
+            note("Evade movement", w == "on" and "On: momentum, jump build and trimps" or "Off: speed, gravity and camera put back", LIGHT)
+            return
+        end
+        UIAPI.togglePanel("evade")
+    end
+    function H.unevade() H.evade({ "off" }) end
+    table.insert(cmds, "evade"); table.insert(cmds, "unevade")
+    cmdDocs.evade = "evade [on|off] - Evade movement window: momentum, sprint / crouch, jump-built speed, trimps (others see it; also: momentum, evademove)"
+    cmdDocs.unevade = "unevade - Evade movement off (speed, gravity, FOV, camera put back)"
+    ALIASES.momentum = "evade"; ALIASES.evademove = "evade"
+    task.defer(function() if type(Cfg.evade) == "table" and Cfg.evade.on then pcall(V.set, true) end end)
+end)()
+
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
 -- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
 -- denied = a refusal or an error (red notes). Built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3,
@@ -18162,6 +18614,7 @@ do
             { "Limbs", "limbs", "While reanimated: every body part on its own path." },
             { "Emotes", "emotes", "Search and play marketplace emotes, favourites with hotkeys." },
             { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
+            { "Evade movement", "evade", "Momentum, jump-built speed and trimps that everyone sees." },
             { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
@@ -18477,7 +18930,7 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },
@@ -18523,7 +18976,7 @@ do
         games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
-        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", trolls = "trolls",
+        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", trolls = "trolls", evade = "evade",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -19297,7 +19750,7 @@ local function createUI()
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
-        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Trolls", "trolls" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" },
+        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Trolls", "trolls" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3
