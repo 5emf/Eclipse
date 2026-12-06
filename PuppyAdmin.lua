@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-112" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-113" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -408,11 +408,10 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {}, scriptUsers = {}, trollFreeze = 10, trollForce = false, trollChannel = "pa", evade = {},    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {}, evade = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
-    allowTrolls = true, -- Puppy Admin owners may send you trolls (same server; Settings > General)
     reanimR6 = true, -- R15 animations converted for an R6 avatar (`UIAPI.Retarget`)
 }
 
@@ -2764,7 +2763,7 @@ do
         for i = 1, math.min(#list, 5000) do
             local e = list[i]
             local uid = type(e) == "table" and tostring(e.userId or "") or ""
-            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick" or e.type == "bring" or e.type == "troll") then
+            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick" or e.type == "bring") then
                 out[#out + 1] = {
                     type = e.type, userId = uid,
                     reason = type(e.reason) == "string" and e.reason:sub(1, 120) or "",
@@ -2773,7 +2772,6 @@ do
                     name = type(e.name) == "string" and e.name:sub(1, 40) or nil,
                     jobId = type(e.jobId) == "string" and e.jobId:sub(1, 64) or nil,
                     to = tostring(e.to or ""):match("^%d+$") and tostring(e.to):sub(1, 20) or nil,
-                    troll = type(e.troll) == "string" and e.troll:sub(1, 20):lower() or nil,
                 }
             end
         end
@@ -2813,13 +2811,6 @@ do
                     Moderation.handled[e.id] = true
                     if e.at and os.time() - e.at <= BRING_WINDOW and e.jobId and e.jobId == game.JobId then
                         pcall(Moderation.bringSelf, e)
-                    end
-                elseif e.type == "troll" and e.id and not Moderation.handled[e.id] then
-                    Moderation.handled[e.id] = true
-                    if Cfg.allowTrolls ~= false and e.troll and e.at and os.time() - e.at <= BRING_WINDOW
-                        and e.jobId and e.jobId == game.JobId and UIAPI.Trolls and UIAPI.Trolls.perform then
-                        local from = (Moderation.nameOf and Moderation.nameOf(e.to, true)) or "A Puppy Admin owner"
-                        pcall(UIAPI.Trolls.perform, e.troll, from, e)
                     end
                 elseif e.type == "kick" and e.id and not Moderation.handled[e.id] then
                     Moderation.handled[e.id] = true
@@ -2943,25 +2934,6 @@ do
                 end
             end
             return "Bring sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Puppy Admin and allow it)"
-        end)
-    end
-
-    -- send a Puppy Admin troll to players (lands on anyone in this server running Puppy Admin
-    -- who has not turned trolls off; the effect runs on their own client)
-    function Moderation.troll(uids, name)
-        return write(function(list)
-            local n = 0
-            for _, uid in ipairs(uids) do
-                if tonumber(uid) ~= plr.UserId then
-                    list[#list + 1] = {
-                        type = "troll", userId = tostring(uid), troll = tostring(name), to = tostring(plr.UserId), reason = "",
-                        id = "t" .. tostring(uid) .. "-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)), at = os.time(),
-                        jobId = game.JobId,
-                    }
-                    n = n + 1
-                end
-            end
-            return name .. " sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Puppy Admin and allow trolls)"
         end)
     end
 
@@ -13483,7 +13455,6 @@ local function buildPanels(screenGui)
     B.shaders = function() UIAPI.buildShadersPanel(screenGui) end
     B.vcbooster = function() UIAPI.buildVcBoosterPanel(screenGui) end
     B.scriptusers = function() UIAPI.buildScriptUsersPanel(screenGui) end
-    B.trolls = function() UIAPI.buildTrollsPanel(screenGui) end
     B.evade = function() UIAPI.buildEvadePanel(screenGui) end
     B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
     B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
@@ -16909,377 +16880,6 @@ end)()
     task.defer(function() pcall(S.start) end)
 end)()
 
--- Trolls on Novoline users (`UIAPI.Trolls`; owner: "send trolls to Novoline users through Puppy
--- Admin"). How Novoline's own troll system works (read from the Novoline source; no code copied):
--- its "Plus" tab sends trolls through the tag client's `send_command_request(uid, name, payload)`;
--- Novoline's backend relays each one to the TARGET's client, which performs the troll ON ITSELF.
--- So a troll only lands on someone whose Novoline client is running and accepts it; Puppy Admin
--- cannot make a non-Novoline player do anything. Novoline also gates sending behind Novoline Plus
--- (`client.can_use_commands()` -> false without it) and per-command cooldowns (`client.cooldowns`).
--- Novoline wraps all this in `getgenv()._nv_plus` { fire(uid,name,payload), canFire, cdLeft, cmds }.
--- Puppy Admin drives that: `_nv_plus.fire` when Novoline is running, else the raw client's
--- `send_command_request` (loaded via the Script users opt-in). The troll list is Novoline's own
--- Plus set (freeze, bring, fakeban, weed, drunk, flashbang, flip, spasm). Unverified live: the
--- client, its backend and Plus could not be reached from the build container.
-;(function()
-    local T = {}
-    UIAPI.Trolls = T
-    -- Novoline's Plus set; payload = what Novoline sends with each (freeze carries seconds)
-    T.CMDS = {
-        { name = "freeze", label = "Freeze", desc = "Holds them in place for a few seconds." },
-        { name = "bring", label = "Bring", desc = "Pulls them to you." },
-        { name = "fakeban", label = "Fake ban", desc = "Shows them a fake ban / kick screen." },
-        { name = "weed", label = "Weed", desc = "Smoke effect around them." },
-        { name = "drunk", label = "Drunk", desc = "Makes their camera / walk sway." },
-        { name = "flashbang", label = "Flashbang", desc = "A bright flash on their screen." },
-        { name = "flip", label = "Flip", desc = "Flips their character upside down." },
-        { name = "spasm", label = "Spasm", desc = "Makes their body twitch." },
-    }
-    function T.byName(n)
-        n = tostring(n or ""):lower()
-        for _, c in ipairs(T.CMDS) do if c.name == n or c.label:lower() == n then return c end end
-        return nil
-    end
-    function T.payload(name)
-        if name == "freeze" then return { seconds = math.clamp(tonumber(Cfg.trollFreeze) or 10, 1, 60) } end
-        return {}
-    end
-
-    ------------------------------------------------------------ Novoline's Plus module / client
-    function T.plus()
-        local env = (getgenv and getgenv()) or _G
-        local p = type(env) == "table" and env._nv_plus
-        if type(p) ~= "table" then p = _G._nv_plus end
-        return type(p) == "table" and p or nil
-    end
-    function T.client()
-        local S = UIAPI.ScriptUsers
-        return S and S.novoClient and S.novoClient() or nil
-    end
-    -- why sending is not possible right now, or nil when it is
-    function T.blocked()
-        local p, c = T.plus(), T.client()
-        if not p and not c then
-            return "Novoline's client isn't running. Open Novoline, or turn on \"Load Novoline's tag client\" in Script users."
-        end
-        local canUse
-        if p and type(p.client) == "function" then local cl = p.client(); canUse = cl and cl.can_use_commands end
-        canUse = canUse or (c and c.can_use_commands)
-        if type(canUse) == "function" then
-            local ok, v = pcall(canUse)
-            if ok and v ~= true then return "Novoline Plus is needed to send trolls (this is Novoline's own paywall, not Puppy Admin's)." end
-        end
-        return nil
-    end
-    -- cooldown left on a troll (Novoline's own), in seconds
-    function T.cooldown(name)
-        local p = T.plus()
-        if p and type(p.cdLeft) == "function" then
-            local g = tonumber(p.cdLeft("global")) or 0
-            local s = tonumber(p.cdLeft(name)) or 0
-            return math.max(g, s)
-        end
-        local c = T.client()
-        local cd = c and type(c.cooldowns) == "table" and c.cooldowns
-        if cd then return math.max(tonumber(cd.global) or 0, tonumber(cd[name]) or 0) end
-        return 0
-    end
-    -- send troll `name` to a user id; returns ok, reason
-    -- Force mode (Cfg.trollForce): call the client's send_command_request directly, skipping
-    -- Novoline's own can_use_commands() / canFire() gate. This only removes the CLIENT-side Plus
-    -- check (the greyed buttons). If Novoline's backend also checks Plus for the sender -- which it
-    -- almost certainly does, since that is how a paid feature is enforced -- the request still gets
-    -- rejected on their server and the troll will not land. Puppy Admin cannot crack their server.
-    function T.send(uid, name)
-        uid = tonumber(uid)
-        local cmd = T.byName(name)
-        if not uid or not cmd then return false, "Unknown troll or target" end
-        if uid == plr.UserId then return false, "That is you" end
-        local S = UIAPI.ScriptUsers
-        if not (S and S.novo and S.novo[uid]) then return false, "That player is not showing as a Novoline user here" end
-        local force = Cfg.trollForce == true
-        local c = T.client()
-        if force then
-            -- the client isn't needed through _nv_plus; go straight to its sender when present
-            local sender = c and type(c.send_command_request) == "function" and c.send_command_request
-            if not sender then
-                local p = T.plus()
-                local cl = p and type(p.client) == "function" and p.client()
-                sender = cl and type(cl.send_command_request) == "function" and cl.send_command_request
-            end
-            if not sender then return false, "Novoline's client isn't running (nothing to send through)" end
-            local ok = pcall(sender, uid, cmd.name, T.payload(cmd.name))
-            if not ok then return false, "Novoline's client errored" end
-            return true, "forced"
-        end
-        local why = T.blocked()
-        if why then return false, why end
-        local left = T.cooldown(cmd.name)
-        if left > 0.05 then return false, string.format("On cooldown (%.1fs)", left) end
-        local p = T.plus()
-        if p and type(p.fire) == "function" then
-            if type(p.canFire) == "function" and p.canFire(cmd.name) ~= true then
-                return false, "Novoline would not send it (Plus or cooldown)"
-            end
-            local ok = pcall(p.fire, uid, cmd.name, T.payload(cmd.name))
-            if not ok then return false, "Novoline's Plus module errored" end
-            return true
-        end
-        if c and type(c.send_command_request) == "function" then
-            local ok = pcall(c.send_command_request, uid, cmd.name, T.payload(cmd.name))
-            if not ok then return false, "Novoline's client errored" end
-            return true
-        end
-        return false, "No way to send (Novoline's client is gone)"
-    end
-    ------------------------------------------------------------ the receiver (runs trolls on YOUR OWN client)
-    -- Original effects (Novoline's receiver is remote code we never see; these are written fresh).
-    -- Each runs on the local player's own character, which the player network-owns, so freeze /
-    -- flip / spasm / weed replicate to everyone; drunk / flashbang / fakeban are screen-only (local).
-    T.running = T.running or {}
-    function T.fxGui()
-        if T.gui and T.gui.Parent then return T.gui end
-        local g = Instance.new("ScreenGui")
-        g.Name = "PuppyTrollFx"
-        g.ResetOnSpawn = false
-        g.IgnoreGuiInset = true
-        g.DisplayOrder = 2000000000
-        local ok, host = pcall(function() return gethui and gethui() end)
-        g.Parent = (ok and host) or CoreGui
-        T.gui = g
-        return g
-    end
-    local function myChar()
-        local c = plr.Character
-        return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
-    end
-    -- run onStep every frame for `secs`, then onStop; one effect of each name at a time
-    function T.runFor(name, secs, onStep, onStop)
-        local prev = T.running[name]
-        if prev then pcall(prev) end
-        local conn, deadline = nil, os.clock() + secs
-        local stopped = false
-        local function stop()
-            if stopped then return end
-            stopped = true
-            if conn then conn:Disconnect() end
-            if T.running[name] == stop then T.running[name] = nil end
-            pcall(onStop)
-        end
-        T.running[name] = stop
-        conn = RunService.RenderStepped:Connect(function()
-            local c, hum, root = myChar()
-            if not (c and hum and root) or hum.Health <= 0 or os.clock() >= deadline then stop(); return end
-            pcall(onStep, c, hum, root)
-        end)
-        return stop
-    end
-    function T.perform(name, fromName, e)
-        name = tostring(name or ""):lower()
-        local cmd = T.byName(name)
-        if not cmd then return false end
-        local c, hum, root = myChar()
-        note("Trolls", (fromName or "Someone") .. " used " .. cmd.label .. " on you. Settings > General can turn trolls off.", RED)
-        if name == "freeze" then
-            if not root then return false end
-            local sec = math.clamp(tonumber(e and e.seconds) or (T.payload("freeze").seconds), 1, 30)
-            local ws, jp = hum and hum.WalkSpeed, hum and hum.JumpPower
-            root.Anchored = true
-            if hum then hum.WalkSpeed = 0; pcall(function() hum.JumpHeight = 0 end); pcall(function() hum.JumpPower = 0 end) end
-            T.runFor("freeze", sec, function() end, function()
-                local _, h2, r2 = myChar()
-                if r2 then r2.Anchored = false end
-                if h2 and ws then h2.WalkSpeed = ws; pcall(function() h2.JumpPower = jp end) end
-            end)
-        elseif name == "flip" then
-            if hum then hum.PlatformStand = true end
-            T.runFor("flip", 6, function(_, _, r)
-                r.CFrame = CFrame.new(r.Position) * CFrame.Angles(0, 0, math.pi)
-            end, function() local _, h2 = myChar(); if h2 then h2.PlatformStand = false end end)
-        elseif name == "spasm" then
-            if hum then hum.PlatformStand = true end
-            T.runFor("spasm", 4, function(_, _, r)
-                r.CFrame = CFrame.new(r.Position) * CFrame.Angles(math.random() * 6, math.random() * 6, math.random() * 6)
-            end, function() local _, h2 = myChar(); if h2 then h2.PlatformStand = false end end)
-        elseif name == "drunk" then
-            local t0 = os.clock()
-            T.runFor("drunk", 8, function(_, h)
-                local t = os.clock() - t0
-                h.CameraOffset = Vector3.new(math.sin(t * 3) * 1.5, math.cos(t * 2.3) * 0.8, 0)
-            end, function() local _, h2 = myChar(); if h2 then h2.CameraOffset = Vector3.zero end end)
-        elseif name == "flashbang" then
-            local g = T.fxGui()
-            local flash = make("Frame", { Name = "Flash", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
-                BackgroundTransparency = 0, BorderSizePixel = 0, ZIndex = 50 }, g)
-            local t0 = os.clock()
-            T.runFor("flashbang", 2.5, function()
-                flash.BackgroundTransparency = math.clamp((os.clock() - t0) / 2.5, 0, 1)
-            end, function() if flash then flash:Destroy() end end)
-        elseif name == "weed" then
-            if not root then return false end
-            local em = Instance.new("ParticleEmitter")
-            em.Name = "PuppyWeed"
-            em.Texture = "rbxassetid://243660364" -- Roblox's built-in smoke texture
-            em.Color = ColorSequence.new(Color3.fromRGB(120, 180, 90))
-            em.Size = NumberSequence.new(3)
-            em.Transparency = NumberSequence.new(0.3)
-            em.Lifetime = NumberRange.new(1.5, 2.5)
-            em.Rate = 25
-            em.Speed = NumberRange.new(1, 2)
-            em.Parent = root
-            T.runFor("weed", 12, function() end, function() if em then em:Destroy() end end)
-        elseif name == "fakeban" then
-            local g = T.fxGui()
-            local back = make("Frame", { Name = "FakeBan", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(12, 12, 16),
-                BackgroundTransparency = 0.1, BorderSizePixel = 0, ZIndex = 40 }, g)
-            make("TextLabel", { Size = UDim2.new(1, -80, 0, 120), Position = UDim2.new(0, 40, 0.5, -60), BackgroundTransparency = 1,
-                Text = "You have been banned.", TextColor3 = Color3.fromRGB(235, 70, 70), TextScaled = true, Font = Enum.Font.GothamBold, ZIndex = 41 }, back)
-            make("TextLabel", { Size = UDim2.new(1, -80, 0, 40), Position = UDim2.new(0, 40, 0.5, 70), BackgroundTransparency = 1,
-                Text = "(not really: a Puppy Admin troll)", TextColor3 = Color3.fromRGB(150, 150, 160), TextScaled = true, Font = Enum.Font.Gotham, ZIndex = 41 }, back)
-            T.runFor("fakeban", 5, function() end, function() if back then back:Destroy() end end)
-        elseif name == "bring" then
-            if e and e.to then pcall(Moderation.bringSelf, { to = e.to }) end
-        end
-        return true
-    end
-
-    ------------------------------------------------------------ sending
-    function T.channel() return Cfg.trollChannel == "novo" and "novo" or "pa" end
-    -- send to several players, via the chosen channel; returns ok, message
-    function T.sendMany(uids, name, channel)
-        channel = channel or T.channel()
-        local cmd = T.byName(name)
-        if not cmd then return false, "Unknown troll" end
-        local list = {}
-        for _, u in ipairs(uids) do local n = tonumber(u); if n and n ~= plr.UserId then list[#list + 1] = n end end
-        if #list == 0 then return false, "Name a player" end
-        if channel == "pa" then
-            return Moderation.troll(list, cmd.label)
-        end
-        local sent, lastWhy = 0
-        for _, uid in ipairs(list) do
-            local ok, why = T.send(uid, cmd.name)
-            if ok then sent = sent + 1 else lastWhy = why end
-        end
-        if sent > 0 then return true, "Sent " .. cmd.label .. " to " .. sent .. " via Novoline" end
-        return false, lastWhy or "Nobody to send to"
-    end
-    function T.sendTo(target, name, channel)
-        local cmd = T.byName(name)
-        if not cmd then return note("Trolls", "Unknown troll: " .. tostring(name) .. ". Try: freeze, bring, fakeban, weed, drunk, flashbang, flip, spasm", RED) end
-        local who = resolveTargets(target and tostring(target):gsub("%s+$", ""))
-        if #who == 0 then return note("Trolls", "Name a player", RED) end
-        local uids = {}
-        for _, p in ipairs(who) do uids[#uids + 1] = p.UserId end
-        task.spawn(function()
-            local ok, msg = T.sendMany(uids, cmd.name, channel)
-            note("Trolls", msg or (ok and "Sent" or "Could not send"), ok and LIGHT or RED)
-        end)
-    end
-
-    ------------------------------------------------------------ window
-    function UIAPI.buildTrollsPanel(screenGui)
-        local S = UIAPI.ScriptUsers
-        local W, HGT = 420, 560
-        local f = uiWindow(screenGui, "trolls", "Trolls", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
-        local IW = W - 32
-        local status = label(f, { Position = UDim2.fromOffset(16, 44), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11,
-            TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
-        local refresh
-        uiSwitch(f, "Send via Novoline instead of Puppy Admin", UDim2.fromOffset(16, 92), IW, Cfg.trollChannel == "novo", function(v)
-            Cfg.trollChannel = v and "novo" or "pa"; cfgSave(); if refresh then refresh() end
-        end)
-        local targetName = label(f, { Position = UDim2.fromOffset(16, 126), Size = UDim2.fromOffset(IW, 20), Text = "Target: nobody picked", TextColor3 = PAL.DIM })
-        local list = make("ScrollingFrame", { Position = UDim2.fromOffset(16, 150), Size = UDim2.fromOffset(IW, 148), BackgroundColor3 = PAL.CARD,
-            BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
-        corner(list, 8)
-        make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-        make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, list)
-        local picked
-        local function setPicked(p) picked = p; targetName.Text = "Target: " .. (p and (p.DisplayName .. " (@" .. p.Name .. ")") or "nobody picked") end
-        uiSwitch(f, "Force (skip Novoline's Plus check)", UDim2.new(0, 16, 1, -84), IW, Cfg.trollForce == true, function(v)
-            Cfg.trollForce = v and true or false; cfgSave(); if refresh then refresh() end
-        end)
-        local grid = make("Frame", { Position = UDim2.fromOffset(16, 306), Size = UDim2.fromOffset(IW, 160), BackgroundTransparency = 1 }, f)
-        make("UIGridLayout", { CellSize = UDim2.fromOffset((IW - 8) / 2, 38), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
-        refresh = function()
-            local novo = T.channel() == "novo"
-            if novo then
-                if Cfg.trollForce == true then
-                    status.Text = "Novoline, Force on: sending without Novoline's Plus check. If their server enforces Plus, it still will not land."
-                else
-                    local why = T.blocked()
-                    status.Text = why or "Novoline: lands on Novoline users whose client accepts it (needs Novoline Plus)."
-                end
-            else
-                status.Text = "Puppy Admin: lands on players running Puppy Admin who allow trolls. You must be a Puppy Admin owner (needs the repo token) to send."
-            end
-            status.TextColor3 = PAL.DIM
-            local present = {}
-            local nv = (S and S.novo) or {}
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= plr and (not novo or nv[p.UserId]) then present[p.UserId] = true end
-            end
-            for _, ch in ipairs(list:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
-            local n = 0
-            for _, p in ipairs(Players:GetPlayers()) do
-                if present[p.UserId] then
-                    n = n + 1
-                    local row = uiButton(list, "", UDim2.new(1, 0, 0, 30), UDim2.new(), function() setPicked(p) end)
-                    row.Size = UDim2.new(1, 0, 0, 30)
-                    row.Text = (picked == p and "> " or "") .. p.DisplayName .. "  @" .. p.Name
-                    row.TextXAlignment = Enum.TextXAlignment.Left
-                    row.LayoutOrder = n
-                    make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, row)
-                end
-            end
-            if n == 0 then
-                label(list, { Size = UDim2.new(1, 0, 0, 40), TextWrapped = true, TextColor3 = PAL.DIM, TextSize = 12,
-                    Text = novo and "No Novoline users here yet. Turn on Script users to find them." or "Nobody else is in this server." })
-            elseif picked and not present[picked.UserId] then setPicked(nil) end
-        end
-        for i, c in ipairs(T.CMDS) do
-            local b = uiButton(grid, c.label, UDim2.fromOffset(100, 38), UDim2.new(), function()
-                if not picked then note("Trolls", "Pick a player from the list first", RED); return end
-                task.spawn(function()
-                    local ok, why = T.sendMany({ picked.UserId }, c.name)
-                    note("Trolls", ok and ((why or ("Sent " .. c.label)) .. "") or (why or "Could not send"), ok and LIGHT or RED)
-                    refresh()
-                end)
-            end)
-            b.LayoutOrder = i
-        end
-        label(f, { Position = UDim2.new(0, 16, 1, -50), Size = UDim2.fromOffset(IW, 42), TextWrapped = true, TextSize = 10, TextColor3 = PAL.DIM,
-            TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "A troll always runs on the target's own client. Puppy Admin = free, needs them on Puppy Admin. Novoline = needs their client and Novoline Plus (their paywall, server-side)." })
-        refresh()
-        T.refreshPanel = refresh
-        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then refresh() end end)
-    end
-    function H.trolls() UIAPI.togglePanel("trolls") end
-    -- troll = Puppy Admin channel (any player running Puppy Admin); nvtroll = Novoline channel
-    function H.troll(a)
-        if not a or not a[1] then return note("Trolls", "troll <player> <freeze|bring|fakeban|weed|drunk|flashbang|flip|spasm> (to Puppy Admin users)", LIGHT) end
-        local name = a[#a]
-        if not T.byName(name) then return note("Trolls", "Unknown troll: " .. tostring(name), RED) end
-        T.sendTo(table.concat(a, " ", 1, math.max(1, #a - 1)), name, "pa")
-    end
-    function H.nvtroll(a)
-        if not a or not a[1] then return note("Trolls", "nvtroll <player> <name> (to Novoline users; needs Novoline Plus)", LIGHT) end
-        local name = a[#a]
-        if not T.byName(name) then return note("Trolls", "Unknown troll: " .. tostring(name), RED) end
-        T.sendTo(table.concat(a, " ", 1, math.max(1, #a - 1)), name, "novo")
-    end
-    table.insert(cmds, "trolls"); table.insert(cmds, "troll"); table.insert(cmds, "nvtroll")
-    cmdDocs.trolls = "trolls - Trolls window: send trolls to Puppy Admin users (free) or Novoline users (needs Novoline Plus)"
-    cmdDocs.troll = "troll <player> <freeze|bring|fakeban|weed|drunk|flashbang|flip|spasm> - Troll a Puppy Admin user (owner; lands if they run Puppy Admin)"
-    cmdDocs.nvtroll = "nvtroll <player> <name> - Troll a Novoline user through Novoline (needs Novoline Plus)"
-    ALIASES.nvtrolls = "trolls"; ALIASES.patroll = "troll"
-    table.insert(cleanups, function() for _, stop in pairs(T.running or {}) do pcall(stop) end if T.gui then pcall(function() T.gui:Destroy() end) end end)
-end)()
-
-
-
 -- Evade movement (`UIAPI.Evade`, command `evade`, window "Evade movement"; owner: "incorporate
 -- evade movement ... make it a separate ui"). Momentum movement in the style of the owner's
 -- "Evade_Movement" script, rewritten from scratch (its tuning numbers kept as defaults, no code
@@ -19629,7 +19229,6 @@ do
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
             { "Script users", "scriptusers", "Who here uses AK Admin or Novoline, with their tags." },
-            { "Trolls", "trolls", "Troll Puppy Admin users (free) or Novoline users (needs Novoline Plus)." },
         } },
         { "Owner", "Owner tools (owners only).", {
             { "Owner", "owner", "Kick, ban, auras and tag tools." },
@@ -19923,7 +19522,7 @@ do
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban", "scriptusers", "trolls" },
+        Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban", "scriptusers" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "kick", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
@@ -19960,7 +19559,7 @@ do
         games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
-        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", trolls = "trolls", evade = "evade",
+        shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", evade = "evade",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -20542,11 +20141,7 @@ local function createUI()
         Cfg.allowBring = on
         cfgSave()
     end)
-    uiSwitch(gen, "Puppy Admin owners may send me trolls (same server)", UDim2.new(0, 15, 0, 512), 330, Cfg.allowTrolls ~= false, function(on)
-        Cfg.allowTrolls = on
-        cfgSave()
-    end)
-    gen.CanvasSize = UDim2.new(0, 0, 0, 556)
+    gen.CanvasSize = UDim2.new(0, 0, 0, 520)
 
     ---------------------------------------------------------------- Look
     local look = pages.Look
@@ -20734,7 +20329,7 @@ local function createUI()
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
-        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Trolls", "trolls" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
+        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3

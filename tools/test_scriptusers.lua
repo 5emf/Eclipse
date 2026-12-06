@@ -2,7 +2,7 @@
 -- AK's global user list and rank file, Novoline's tag client rows, the tags shown, the switches.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Script users (`UIAPI.ScriptUsers`", 1, true))
-local b = assert(src:find("-- Trolls on Novoline users (`UIAPI.Trolls`", a, true))
+local b = assert(src:find("-- Evade movement (`UIAPI.Evade`", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0
