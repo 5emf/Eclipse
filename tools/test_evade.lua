@@ -41,7 +41,7 @@ local bound = {}
 local workspace = { Gravity = 196.2, CurrentCamera = cam, Raycast = function() return RAYHIT end }
 local Cfg = { evade = {} }
 WROTE, LINKED = {}, {}
-local function kfs(name) return { Name = name, IsA = function(_, c) return c == "KeyframeSequence" end, GetDescendants = function() return {} end } end
+local function kfs(name, loop) return { Name = name, Loop = loop ~= false, IsA = function(_, c) return c == "KeyframeSequence" end, GetDescendants = function() return {} end } end
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Extra = { isOn = function(k) if k == "shiftlock" then return PA_SL == true end return FREECAM and k == "freecam" end,
@@ -228,6 +228,24 @@ check(V.slotEntry({ walk = "W", sprint = "R", walkback = "WB" }, dp, "sprintback
     "directional fallbacks: run back -> walk back, sides -> forward")
 check(V.animRate(c, "walkleft", 25) == 0.5 and V.animRate(c, "sprintback", 500) == 3, "directional slots follow speed too")
 for _, s in ipairs(V.SLOTS) do if not V.SLOT_LABEL[s] then check(false, "label for slot " .. s) end end
+-- several packs in one box; the old single-pack default upgrades once
+local ids = V.packIds("74987847468722, 15516031564 74987847468722 x 12")
+check(#ids == 2 and ids[1] == "74987847468722" and ids[2] == "15516031564", "pack ids: every id once, in order, short numbers ignored")
+check(V.DEFAULTS.animAsset == "74987847468722 15516031564", "default = the standard R6 pack first, then Evade's directional pack")
+local ev1 = { animAsset = "15516031564" }
+check(V.upgradePacks(ev1) and ev1.animAsset == V.DEFAULTS.animAsset and ev1.packsV2 == true, "the old default becomes the two packs")
+check(not V.upgradePacks(ev1), "only once")
+local ev2 = { animAsset = "123456789" }
+V.upgradePacks(ev2); check(ev2.animAsset == "123456789", "an id the player typed is left alone")
+-- view bob
+local ph, p0, r0 = V.bobStep(0, 0.1, 0, 1.2, true)
+check(p0 == 0 and r0 == 0 and ph > 0, "standing: no bob (the phase still runs)")
+local _, p1, r1 = V.bobStep(1, 0.016, 30, 1.2, true)
+local _, p2, r2 = V.bobStep(1, 0.016, 60, 1.2, true)
+check(p1 <= 0 and math.abs(r1) > 0 and near(p1, p2) and near(r1, r2), "moving: dips down and rolls, size capped at 30 studs/s")
+local _, p3, r3 = V.bobStep(1, 0.016, 30, 1.2, false)
+check(p3 == 0 and r3 == 0, "in the air: no bob")
+check(math.abs(r1) <= math.rad(1.2) + 1e-9, "never more than the chosen degrees")
 -- movers on the root: rotation-only and idle ones are not fly (reanim's ShiftLockGyro on the clone)
 local function mover(cls, props) local o = props or {}; o.ClassName = cls; o.Name = o.Name or cls
     o.IsA = function(_, c) return c == cls or (c == "BodyMover" and cls:sub(1, 4) == "Body") end; return o end
@@ -243,12 +261,30 @@ PACK_OBJS = {}; check(select(2, V.loadPack("15516031564")):find("would not load"
 local animObj = { Name = "Animation", AnimationId = "rbxassetid://777", Parent = { Name = "Slide" },
     IsA = function(_, c) return c == "Animation" end, GetDescendants = function() return {} end }
 LINKED["777"] = kfs("SlideKF")
-local model = { Name = "EVADE", IsA = function() return false end, GetDescendants = function() return { kfs("Idle"), kfs("Walk"), kfs("Sprint"), kfs("Jump"), animObj } end }
+local model = { Name = "EVADE", IsA = function() return false end, GetDescendants = function() return { kfs("Idle"), kfs("Walk"), kfs("Sprint"), kfs("Jump", false), animObj } end }
 PACK_OBJS = { model }
 local okP, names = V.loadPack("15516031564")
 check(okP and LOADED_URL == "rbxassetid://15516031564" and #names == 5, "loads the pack: 4 sequences + 1 Animation followed to its sequence")
 check(WROTE["PuppyAdmin/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
 check(Cfg.evade.animMap.idle == "Idle" and Cfg.evade.animMap.sprint == "Sprint" and Cfg.evade.animMap.slide == "Slide", "slots filled from the names")
+local jumpE; for _, e in ipairs(V.pack) do if e.name == "Jump" then jumpE = e end end
+check(jumpE and jumpE.loop == false and V.pack[1].loop == true, "each animation keeps its own looping (Jump plays once)")
+-- two packs in one load: both sequences, a pack that fails is reported but the other still loads
+local GO = env.game.GetObjects
+env.game.GetObjects = function(_, url)
+    if url == "rbxassetid://111111" then return { { Name = "A", IsA = function() return false end, GetDescendants = function() return { kfs("Fall") } end } } end
+    if url == "rbxassetid://222222" then return {} end
+    return GO(_, url)
+end
+local okTwo, twoNames = V.loadPack("111111 222222 15516031564")
+check(okTwo and twoNames[1] == "Fall" and #twoNames == 6 and V.packFailed[1] == "222222" and Cfg.evade.animMap.fall == "Fall",
+    "several packs load together; the failed one is named")
+env.game.GetObjects = GO
+Cfg.evade.animMap.crouch = false
+V.loadPack("15516031564")
+check(Cfg.evade.animMap.fall == nil and Cfg.evade.animMap.crouch == false and Cfg.evade.animMap.idle == "Idle",
+    "a saved choice whose animation is gone is cleared; (game's own) is kept")
+Cfg.evade.animMap.crouch = nil
 -- a pack whose torso moves through extra joints: folded, saved and registered from the folded frames
 env.UIAPI.Retarget = { hasExtra = function(fr) return fr.extra == true end, myC0s = function() return {} end,
     foldExtra = function(fr) return { { Time = 0, Data = { Torso = "folded" } }, { Time = 1, Data = {} } } end,

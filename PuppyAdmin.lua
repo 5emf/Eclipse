@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-116" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-117" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17123,14 +17123,20 @@ end)()
         gravity = 190, trimpGravity = 130, walkSpeed = 90,
         fovBySpeed = true, baseFov = 85, sprintFov = 110, maxFov = 130,
         tilt = true, tiltDeg = 5, hud = true,
+        bob = false, bobAmount = 1.2, -- view bob: the camera sways with your steps (degrees)
         -- slide (Evade-style: crouch while running fast) and a crouch others can see
         slide = true, slideMinSpeed = 40, slideBoost = 1.25, slideFriction = 0.995, slideTime = 0.9, slideCooldown = 1.2,
         crouchVisible = true, crouchDrop = 1.2, slideDrop = 1.8,
         sprintKey = "LeftShift", crouchKey = "C",
         shiftlockKey = "LeftControl", -- shift lock moves here while Evade movement is on ("" = leave it alone)
         -- pack animations + running while reanimated (others see the animations where the game ragdolls you)
-        animOn = false, animAsset = "15516031564", animMap = {}, animRefSpeed = 50, reanim = true,
+        -- animAsset: one or more pack ids. 74987847468722 = "Evade Animations | Character Animations [v1]"
+        -- (standard R6 rig: Walk / Run / Idle / Jump / Fall, no scripts inside; listed first so it takes
+        -- those slots), 15516031564 = EVADE ANIMATIONS (Evade's own rig, the directional walk / run set)
+        animOn = false, animAsset = "74987847468722 15516031564", animMap = {}, animRefSpeed = 50, reanim = true,
+        packsV2 = false, -- set once the old single-pack default has been upgraded to the two packs
     }
+    V.OLD_PACK = "15516031564"
     function V.cfg()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
         local out = {}
@@ -17452,6 +17458,16 @@ end)()
         end)
     end
     -- local look: FOV by speed, strafe tilt, crouch camera (runs after Roblox's camera)
+    -- view bob (pure): step rate rises when running (about 12 steps a second walking, 20 running), the
+    -- size grows with speed up to 30 studs/s; the camera dips twice per stride and rolls once.
+    -- Returns the new phase, pitch and roll in radians.
+    function V.bobStep(phase, dt, speed, amountDeg, onGround)
+        local k = (onGround and speed > 1) and math.min(speed / 30, 1) or 0
+        local rate = speed > 12 and 20 or 12
+        phase = (phase + dt * rate * 0.5) % (math.pi * 2)
+        local a = math.rad(amountDeg) * k
+        return phase, -math.abs(math.sin(phase)) * a * 0.6, math.sin(phase) * a
+    end
     function V.camera(dt)
         local c = V.cfg()
         local cam = workspace.CurrentCamera
@@ -17477,6 +17493,16 @@ end)()
             local goal = math.rad(side * c.tiltDeg * (speed > 2 and 1 or 0.4))
             V.tiltNow = (V.tiltNow or 0) + (goal - (V.tiltNow or 0)) * math.min(8 * dt, 1)
             if math.abs(V.tiltNow) > 1e-4 then cam.CFrame = cam.CFrame * CFrame.Angles(0, 0, V.tiltNow) end
+        end
+        if c.bob then
+            local onGround = hum.FloorMaterial ~= Enum.Material.Air
+            local pitch, roll
+            V.bobPhase, pitch, roll = V.bobStep(V.bobPhase or 0, dt, speed, c.bobAmount, onGround)
+            -- eased so stopping or landing settles instead of snapping
+            local e = math.min(10 * dt, 1)
+            V.bobP = (V.bobP or 0) + (pitch - (V.bobP or 0)) * e
+            V.bobR = (V.bobR or 0) + (roll - (V.bobR or 0)) * e
+            if math.abs(V.bobP) + math.abs(V.bobR) > 1e-5 then cam.CFrame = cam.CFrame * CFrame.Angles(V.bobP, 0, V.bobR) end
         end
         local cGoal = V.crouch and -1.8 or 0
         local off = hum.CameraOffset
@@ -17706,11 +17732,29 @@ end)()
         return out
     end
     -- yields; returns ok, list of names or reason
-    function V.loadPack(id)
-        id = tostring(id or ""):match("%d+")
-        if not id then return false, "Type an asset id" end
-        local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
-        if not ok or type(objs) ~= "table" or #objs == 0 then return false, "Roblox would not load asset " .. id end
+    -- every asset id in a text such as "74987847468722 15516031564" (pure)
+    function V.packIds(text)
+        local ids, seen = {}, {}
+        for id in tostring(text or ""):gmatch("%d+") do
+            if #id >= 4 and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+        end
+        return ids
+    end
+    -- loads one or more packs (ids in one text, first listed fills the slots first)
+    function V.loadPack(idText)
+        local ids = V.packIds(idText)
+        if #ids == 0 then return false, "Type an asset id" end
+        local objs, failed = {}, {}
+        for _, id in ipairs(ids) do
+            local ok, got = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+            if ok and type(got) == "table" and #got > 0 then
+                for _, o in ipairs(got) do objs[#objs + 1] = o end
+            else
+                failed[#failed + 1] = id
+            end
+        end
+        V.packFailed = failed
+        if #objs == 0 then return false, "Roblox would not load asset " .. table.concat(failed, ", ") end
         local seqs = {}
         for _, o in ipairs(objs) do
             local list = { o }
@@ -17725,7 +17769,7 @@ end)()
                 end
             end
         end
-        if #seqs == 0 then return false, "No animations found in asset " .. id end
+        if #seqs == 0 then return false, "No animations found in asset " .. table.concat(ids, ", ") end
         pcall(function()
             if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
             if not isfolder("PuppyAdmin/custom") then makefolder("PuppyAdmin/custom") end
@@ -17737,6 +17781,7 @@ end)()
         for _, s in ipairs(seqs) do
             local name = V.cleanName(s.name, used)
             local e = { name = name }
+            pcall(function() e.loop = s.seq.Loop end) -- Jump plays once; the rest loop
             local okF, frames, kept = pcall(sequenceFrames, s.seq)
             if okF and (kept or 0) > 0 then e.weightZero = kept; V.weightZero = (V.weightZero or 0) + kept end
             local Rt = UIAPI.Retarget
@@ -17767,7 +17812,12 @@ end)()
         end
         if #pack == 0 then return false, "Found " .. #seqs .. " animations but could not convert any" end
         V.pack = pack
-        V.autoMap(V.map(), names, origs)
+        -- a saved choice naming an animation that is no longer loaded (a pack added in front renames
+        -- "idle" to "idle 2") is cleared so it fills again; "(game's own)" (false) is kept
+        local present, map = {}, V.map()
+        for _, n in ipairs(names) do present[n] = true end
+        for slot, n in pairs(map) do if type(n) == "string" and not present[n] then map[slot] = nil end end
+        V.autoMap(map, names, origs)
         cfgSave()
         V.animEnsure()
         if V.folded > 0 then
@@ -17775,6 +17825,9 @@ end)()
         end
         if V.weightZero > 0 then
             note("Evade animations", "Fixed: " .. V.weightZero .. " torso / parent keyframes had weight 0 and were being dropped; they play now", LIGHT)
+        end
+        if #failed > 0 then
+            note("Evade animations", "Roblox would not load pack " .. table.concat(failed, ", ") .. "; the others loaded", RED)
         end
         return true, names
     end
@@ -17892,7 +17945,7 @@ end)()
                     pcall(function() an:Destroy() end)
                     if not okL or not t then V.animWhy = "The Animator refused " .. e.name .. ": " .. tostring(t); return end
                     pcall(function() t.Priority = Enum.AnimationPriority.Action4 end) -- above the game's own Animate tracks
-                    pcall(function() t.Looped = true end)
+                    pcall(function() t.Looped = e.loop ~= false end)
                     tr = t
                     A.tracks[useId] = t
                 end
@@ -17975,6 +18028,7 @@ end)()
         { "Camera (only you see it)", nil },
         { "Normal FOV", "baseFov", 50, 110, 1, "%.0f" }, { "Sprint FOV", "sprintFov", 60, 120, 1, "%.0f" },
         { "Top-speed FOV", "maxFov", 60, 120, 1, "%.0f" }, { "Strafe tilt (degrees)", "tiltDeg", 0, 15, 0.5, "%.1f" },
+        { "View bob (degrees)", "bobAmount", 0, 4, 0.1, "%.1f" },
     }
     local function setKey(k, v) Cfg.evade = Cfg.evade or {}; Cfg.evade[k] = v; cfgSave() end
     function UIAPI.buildEvadePanel(screenGui)
@@ -17990,7 +18044,8 @@ end)()
             { "trimp", "Trimps (slopes launch you, walls kick you)" },
             { "slide", "Slide (crouch while running fast)" }, { "crouchVisible", "Others see you crouch / slide (lowers your body, R15)" },
             { "fovBySpeed", "FOV widens with speed" },
-            { "tilt", "Camera tilts when strafing" }, { "hud", "Speed readout (+ sprint / crouch buttons on phones)" },
+            { "tilt", "Camera tilts when strafing" }, { "bob", "View bob: the camera sways with your steps" },
+            { "hud", "Speed readout (+ sprint / crouch buttons on phones)" },
         }
         for _, s in ipairs(switches) do
             uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
@@ -18060,12 +18115,12 @@ end)()
             if not v and V.reanimOn() then V.animStop() end
         end)
         local ay = add(38)
-        local abox = uiBox(body, UDim2.fromOffset(12, ay), UDim2.fromOffset(IW - 100, 30), "pack asset id", c.animAsset)
+        local abox = uiBox(body, UDim2.fromOffset(12, ay), UDim2.fromOffset(IW - 100, 30), "pack asset ids (first fills slots first)", c.animAsset)
         uiButton(body, "Load pack", UDim2.fromOffset(92, 30), UDim2.fromOffset(12 + IW - 92, ay), function()
-            local id = tostring(abox.Text):match("%d+")
-            if not id then if packStatus then packStatus.Text = "Type the pack's asset id" end; return end
-            setKey("animAsset", id)
-            load(id)
+            local ids = V.packIds(abox.Text)
+            if #ids == 0 then if packStatus then packStatus.Text = "Type the pack's asset id (several: separate with spaces)" end; return end
+            setKey("animAsset", table.concat(ids, " "))
+            load(table.concat(ids, " "))
         end)
         packStatus = label(body, { Position = UDim2.fromOffset(12, add(80)), Size = UDim2.fromOffset(IW, 76), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = packText() })
@@ -18129,7 +18184,16 @@ end)()
     cmdDocs.unevade = "unevade - Evade movement off (speed, gravity, FOV, camera put back)"
     ALIASES.momentum = "evade"; ALIASES.evademove = "evade"
     task.defer(function() if type(Cfg.evade) == "table" and Cfg.evade.on then pcall(V.set, true) end end)
+    -- once: a saved animAsset that is still the old single-pack default becomes the two packs (pure
+    -- apart from the table it is given); an id the player typed themselves is left alone
+    function V.upgradePacks(ev)
+        if type(ev) ~= "table" or ev.packsV2 == true then return false end
+        ev.packsV2 = true
+        if ev.animAsset == V.OLD_PACK then ev.animAsset = V.DEFAULTS.animAsset end
+        return true
+    end
     task.defer(function()
+        if type(Cfg.evade) == "table" and V.upgradePacks(Cfg.evade) then cfgSave() end
         if V.cfg().animOn then
             V.animEnsure()
             if #V.pack == 0 then task.spawn(function() pcall(V.loadPack, V.cfg().animAsset) end) end
