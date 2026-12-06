@@ -47,6 +47,8 @@ function Inst:FindFirstChildWhichIsA(cl, deep)
     end
 end
 function Inst:GetChildren() return self.children end
+function Inst:GetAttribute(k) return self.attrs and self.attrs[k] end
+function Inst:SetAttribute(k, v) self.attrs = self.attrs or {}; self.attrs[k] = v end
 function Inst:IsA(cl) return self.ClassName == cl end
 function Inst:Destroy()
     if self.Parent then for i, c in ipairs(self.Parent.children) do if c == self then table.remove(self.Parent.children, i) break end end end
@@ -176,6 +178,28 @@ check(animScript:FindFirstChild("idle").children[1].AnimationId == "rbxassetid:/
     and animScript:FindFirstChild("walk").children[1].AnimationId == "rbxassetid://own-walk", "custom: your ids, the rest your own")
 H.animbundle({ "reset" })
 check(animScript:FindFirstChild("run").children[1].AnimationId == "rbxassetid://own-run" and Cfg.animBundle == "", "reset: your own animations back")
+-- reanim pauses the clone's Animate while its animation plays: a bundle never switches it back on
+animScript.Disabled = true
+stopped = 0
+F.wearNamed("ninja")
+check(animScript.Disabled == true and stopped == 0 and animScript:FindFirstChild("walk").children[1].AnimationId == "rbxassetid://" .. F.findBundle("ninja").walk,
+    "Animate paused (reanim / rewind): ids change, Animate stays off, nothing stopped")
+animScript.Disabled = false
+local cloneChar = { Name = "PuppyAdminClone", FindFirstChild = bchar.FindFirstChild, FindFirstChildOfClass = bchar.FindFirstChildOfClass }
+F.wearBundle(F.findBundle("robot"), cloneChar)
+check(animScript.Disabled == false and stopped == 0, "the reanim clone's Animate is never restarted")
+-- a re-execute (fresh F) keeps your own ids: they live on the Animation as PuppyOrigId
+check(animScript:FindFirstChild("idle").children[1]:GetAttribute("PuppyOrigId") == "rbxassetid://own-idle", "your own ids are kept on each Animation")
+-- a newer wear owns the restart: the older delayed re-enable does nothing
+local delayed = {}
+local realDelay = env.task.delay
+env.task.delay = function(_, fn) delayed[#delayed + 1] = fn end
+F.wearNamed("robot"); F.wearNamed("ninja")
+check(#delayed == 2, "a second click inside the restart window still restarts (Animate off because of us, not paused)")
+delayed[1](); check(animScript.Disabled == true, "the first wear's late restart is skipped")
+delayed[2](); check(animScript.Disabled == false, "the newest wear restarts Animate")
+env.task.delay = realDelay
+H.animbundle({ "reset" })
 
 -- catalog bundles
 check(F.stateOf("Robot Idle") == "idle" and F.stateOf("Ninja Walk") == "walk" and F.stateOf("Levitation Climb") == "climb"
@@ -186,6 +210,13 @@ local cb, n = F.bundleFromParts("Robo", { { id = "11", name = "Robo Idle", type 
     function(id) resolvedIds[#resolvedIds + 1] = id; return "rbxassetid://9" .. id end)
 check(cb and n == 3 and cb[1] == "Robo" and cb.idle == "rbxassetid://911" and cb.walk == "rbxassetid://914" and cb.jump == nil, "a catalog bundle's animations")
 check(#resolvedIds == 3, "the outfit part is skipped")
+-- picking another bundle while a catalog bundle is still loading: the later pick wins
+local slowItem = { name = "Slow", id = "1", parts = { { id = "21", name = "Slow Idle", type = "Asset" } } }
+local realResolve = env.resolveAnimationId
+env.resolveAnimationId = function(u) F.wearNamed("ninja"); return u end
+local okS, whyS = F.wearCatalog(slowItem)
+env.resolveAnimationId = realResolve
+check(okS == false and whyS:find("another bundle") and Cfg.animBundle == "Ninja", "a catalog bundle that finishes late does not override a newer pick")
 F.wearBundle(cb)
 check(animScript:FindFirstChild("run").children[1].AnimationId == "rbxassetid://912"
     and animScript:FindFirstChild("jump").children[1].AnimationId == "rbxassetid://own-jump", "catalog ids worn as they are, the rest your own")

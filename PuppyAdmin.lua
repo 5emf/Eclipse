@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.04-110" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-111" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -16141,42 +16141,59 @@ end)()
         return partial
     end
     -- bundle: a row of F.BUNDLES, "custom" (Cfg.animCustom) or nil (the avatar's own animations)
+    -- The avatar's own ids are kept on each Animation as the PuppyOrigId attribute, so they survive a
+    -- re-execute (a new build used to read the previous bundle's ids as "your own"). Animate is only
+    -- restarted when it was running: the reanim engine switches the clone's Animate off while a reanim
+    -- animation plays and back on when it stops, and rewind pauses it, so a disabled Animate just gets
+    -- the new ids and picks them up when its owner turns it on again (owner: "anim bundles breaks when
+    -- switching animations": the restart re-enabled Animate in the middle of reanim animations).
+    F.wearGen = 0
+    function F.animateOn(animate)
+        local ok, on = pcall(function() return animate.Enabled end)
+        if ok and type(on) == "boolean" then return on end
+        return not animate.Disabled
+    end
     function F.wearBundle(bundle, char)
         char = char or plr.Character
         local animate = char and char:FindFirstChild("Animate")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not animate or not hum then return false, "No Animate script on your character (this game uses its own)" end
-        F.defaults = F.defaults or {}
-        local saved = F.defaults[char]
-        if not saved then
-            saved = {}
-            for _, state in ipairs(F.STATES) do
-                local st = animate:FindFirstChild(state)
-                if st then
-                    saved[state] = {}
-                    for _, an in ipairs(st:GetChildren()) do if an:IsA("Animation") then saved[state][an.Name] = an.AnimationId end end
-                end
-            end
-            F.defaults[char] = saved
-        end
+        F.wearGen = F.wearGen + 1
+        local gen = F.wearGen
         for _, state in ipairs(F.STATES) do
             local st = animate:FindFirstChild(state)
             if st then
                 for _, an in ipairs(st:GetChildren()) do
                     if an:IsA("Animation") then
+                        local orig = an:GetAttribute("PuppyOrigId")
+                        if type(orig) ~= "string" then orig = an.AnimationId; pcall(function() an:SetAttribute("PuppyOrigId", orig) end) end
                         local id = nil
                         if bundle == "custom" then id = tonumber(Cfg.animCustom[state])
                         elseif type(bundle) == "table" then id = bundle[state] end
-                        if type(id) == "string" and id:find("://", 1, true) then an.AnimationId = id
-                        elseif id then an.AnimationId = "rbxassetid://" .. tostring(id)
-                        elseif saved[state] and saved[state][an.Name] then an.AnimationId = saved[state][an.Name] end
+                        local want
+                        if type(id) == "string" and id:find("://", 1, true) then want = id
+                        elseif id then want = "rbxassetid://" .. tostring(id)
+                        else want = orig end
+                        if an.AnimationId ~= want then an.AnimationId = want end
                     end
                 end
             end
         end
-        for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do pcall(function() tr:Stop() end) end
+        -- off because WE are restarting it (a quick second click) still counts as running
+        if char.Name == "PuppyAdminClone" or (not F.animateOn(animate) and F.restarting ~= animate) then
+            return true, "ids changed (Animate is paused by reanim / rewind; they apply when it runs again)"
+        end
+        -- restart Animate so the new ids play now: off first, so it cannot restart what is stopped
         animate.Disabled = true
-        task.delay(0.05, function() if animate.Parent then animate.Disabled = false end end)
+        F.restarting = animate
+        for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do pcall(function() tr:Stop() end) end
+        task.delay(0.05, function()
+            -- a newer wear owns the restart
+            if gen ~= F.wearGen then return end
+            if F.restarting == animate then F.restarting = nil end
+            if not animate.Parent or plr.Character ~= char then return end
+            animate.Disabled = false
+        end)
         return true
     end
     -- which bundle Cfg.animBundle means: "custom", a catalog bundle saved in Cfg.animBundleIds, or a pack
@@ -16189,6 +16206,7 @@ end)()
         return F.findBundle(n)
     end
     function F.wearNamed(name)
+        F.catalogGen = (F.catalogGen or 0) + 1 -- a pack or "your own" beats a catalog bundle still loading
         if name == "" or name == nil then Cfg.animBundle = ""; cfgSave(); return F.wearBundle(nil) end
         local b = (name == "custom") and "custom" or F.findBundle(name)
         if not b and type(Cfg.animBundleIds) == "table" and tostring(Cfg.animBundleIds[1]):lower() == tostring(name):lower() then b = Cfg.animBundleIds end
@@ -16229,7 +16247,11 @@ end)()
                 for _, it in ipairs(d.Items or {}) do parts[#parts + 1] = { id = tostring(it.Id), name = tostring(it.Name or ""), type = tostring(it.Type or "") } end
             end
         end
+        F.catalogGen = (F.catalogGen or 0) + 1
+        local mine = F.catalogGen
         local b, n = F.bundleFromParts(item.name, parts, function(id) return resolveAnimationId("rbxassetid://" .. id) end)
+        -- another bundle was picked while this one's animations were being looked up: that one wins
+        if mine ~= F.catalogGen then return false, "Switched to another bundle first" end
         if not b then return false, "Could not read the animations of " .. tostring(item.name) end
         Cfg.animBundleIds = b
         Cfg.animBundle = b[1]
