@@ -4,7 +4,7 @@
 local path = arg[1] or "PuppyAdmin.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("-- Reanim R6 retarget (`UIAPI.Retarget`", 1, true))
-local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
+local b = assert(src:find("-- Space + Invincible fly (`UIAPI.Space`", a, true))
 local block = src:sub(a, b - 1)
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end

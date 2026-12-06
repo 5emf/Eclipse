@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-118" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-119" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -408,7 +408,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {}, scriptUsers = {}, evade = {},    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {}, evade = {}, space = {}, ifly = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -13456,6 +13456,7 @@ local function buildPanels(screenGui)
     B.vcbooster = function() UIAPI.buildVcBoosterPanel(screenGui) end
     B.scriptusers = function() UIAPI.buildScriptUsersPanel(screenGui) end
     B.evade = function() UIAPI.buildEvadePanel(screenGui) end
+    B.ifly = function() UIAPI.buildIFlyPanel(screenGui) end
     B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
     B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
 end
@@ -18565,6 +18566,872 @@ end)()
     cmdDocs.reanimr6 = "reanimr6 [on|off] - play R15 reanim / Evade animations on an R6 avatar (converted per joint)"
 end)()
 
+-- Space + Invincible fly (`UIAPI.Space`, `UIAPI.IFly`; commands `ifly` / `unifly`, `space`, `tospace`;
+-- window "Invincible fly & space"; owner: "create an outer space system ... it would only load space
+-- when you exit the atmosphere ... use the skybox in studio that i added and also the flying system
+-- animations and how it functions ... into a cmd called ifly aka invincible fly ... erasing the renders
+-- of everything but space ... planets to be added later").
+-- Space: nothing is loaded until you pass the edge of the atmosphere (`Cfg.space.height` studs above
+-- the ground you last stood on). On the way up the air thins (the game's Atmosphere fades, a slight
+-- colour change); past the edge the game's Sky / Atmosphere are taken out (put back on the way down),
+-- post effects and clouds are switched off, the owner's Studio "Space Sky" goes up (its six faces, no
+-- sun, 3000 stars), lighting turns to space light, and every part / decal / effect in the world is hidden
+-- on your screen (LocalTransparencyModifier / Enabled; your own body, the camera's children and the
+-- planet folder stay). Coming back down (80 studs of hysteresis) puts all of it back. Local only.
+-- Planets: `S.PLANETS` entries { name, build = function(folder, origin) } are built into a folder under
+-- the camera when you reach space (empty for now; to be added later).
+-- Invincible fly: after the owner's Studio "Flying System" (keybind F, floating 100 studs/s with WASD,
+-- Shift = 500 studs/s along the camera, FOV widens, a LinearVelocity on the root eased by dt * 5, the
+-- body turned to face the camera, PlatformStand, no landing at full speed, shockwave / wind / dust
+-- effects, its two sounds). Rewritten from scratch: its server half (a BodyGyro through a RemoteEvent)
+-- became a local AlignOrientation, which replicates because you own your root; boosting lies flat along
+-- the flight (the Flying pose has the arms overhead and the head pitched up, made for a flat body);
+-- FOV capped at 120 (the original asked for 200, Roblox's limit is 120); the effects are made in code
+-- (the original cloned models from its own ReplicatedStorage). Its seven R6 animations (AnimSaves,
+-- no scripts inside) are stored below as joint poses; they play on your Animator (registered locally:
+-- only you see them) or, while reanimated, through the reanim engine (others see them where the game
+-- ragdolls you). Unverified in live games; server speed checks can flag 500+ studs/s.
+;(function()
+    local S = { inSpace = false, hidden = {}, conns = {}, hideGen = 0, fadeT = 0 }
+    local I = { mode = false, flying = false, boosting = false, climb = false, anim = { tracks = {} }, ids = {}, files = {} }
+    UIAPI.Space, UIAPI.IFly = S, I
+    local Lighting = game:GetService("Lighting")
+
+    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true }
+    I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
+        layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
+    local function cfgOf(name, defaults)
+        if type(Cfg[name]) ~= "table" then Cfg[name] = {} end
+        local out = {}
+        for k, d in pairs(defaults) do
+            local v = Cfg[name][k]
+            if type(v) == type(d) and (type(v) ~= "number" or v == v) then out[k] = v else out[k] = d end
+        end
+        return out
+    end
+    function S.cfg() return cfgOf("space", S.DEFAULTS) end
+    function I.cfg() return cfgOf("ifly", I.DEFAULTS) end
+    function S.setKey(k, v) if type(Cfg.space) ~= "table" then Cfg.space = {} end; Cfg.space[k] = v; cfgSave() end
+    function I.setKey(k, v) if type(Cfg.ifly) ~= "table" then Cfg.ifly = {} end; Cfg.ifly[k] = v; cfgSave() end
+
+    ------------------------------------------------------------ pure (tested)
+    S.HYST = 80 -- studs below the edge before space unloads, so hovering on the line does not flicker
+    -- how far into the thin air (0 = normal sky, 1 = at the edge) and whether you are in space
+    function S.zone(alt, height, fade, inSpace)
+        if type(alt) ~= "number" or alt ~= alt then return 0, inSpace and true or false end
+        local want
+        if inSpace then want = alt >= height - S.HYST else want = alt >= height end
+        local t
+        if fade > 0 then t = math.max(0, math.min(1, (alt - (height - fade)) / fade)) else t = alt >= height and 1 or 0 end
+        return t, want
+    end
+    -- the animation for this input (the original played Flying while boosting, else the direction held)
+    function I.slotFor(boost, fwd, side)
+        if boost then return "Flying" end
+        if fwd > 0 then return "Forward" elseif fwd < 0 then return "Backward" end
+        if side > 0 then return "Right" elseif side < 0 then return "Left" end
+        return "Floating"
+    end
+    function I.speedFor(c, boost, inSpace)
+        local s = boost and c.flySpeed or c.floatSpeed
+        if inSpace then s = s * c.spaceMult end
+        return s
+    end
+    -- the original eases the velocity toward the target by dt * 5 each frame (numbers or Vector3s)
+    function I.ease(cur, target, dt)
+        local a = math.max(0, math.min(1, dt * 5))
+        return cur + (target - cur) * a
+    end
+    -- forward / side input -> how much of look / right to use (boosting always goes along the look)
+    function I.mix(boost, fwd, side)
+        if boost then return 1, side * 0.5 end
+        local m = math.sqrt(fwd * fwd + side * side)
+        if m > 1 then return fwd / m, side / m end
+        return fwd, side
+    end
+
+    ------------------------------------------------------------ altitude
+    local function myRoot()
+        local ch = plr.Character
+        return ch and ch:FindFirstChild("HumanoidRootPart"), ch and ch:FindFirstChildOfClass("Humanoid"), ch
+    end
+    S.myRoot = myRoot
+    local function reanimOn()
+        local api = pupApi and pupApi()
+        local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
+        return ok and on == true
+    end
+    -- height above the ground you last stood on
+    function S.altitude()
+        local root, hum = myRoot()
+        if not root then return nil end
+        local y = root.Position.Y
+        local grounded = false
+        -- standing: on a floor, not platform-standing (flying), not moving up or down
+        pcall(function()
+            grounded = hum ~= nil and not hum.PlatformStand and hum.FloorMaterial ~= Enum.Material.Air
+                and math.abs(root.AssemblyLinearVelocity.Y) < 5
+        end)
+        if grounded or S.baseY == nil then S.baseY = y end
+        return y - S.baseY
+    end
+
+    ------------------------------------------------------------ space look
+    S.LIT = { "Brightness", "ClockTime", "Ambient", "OutdoorAmbient", "FogEnd", "FogStart", "FogColor", "ExposureCompensation",
+        "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ColorShift_Top", "ColorShift_Bottom" }
+    S.SPACE_LIGHT = { Brightness = 2, Ambient = Color3.fromRGB(18, 18, 26), OutdoorAmbient = Color3.fromRGB(30, 30, 42),
+        FogEnd = 1e6, FogStart = 1e6, ExposureCompensation = 0, EnvironmentDiffuseScale = 0, EnvironmentSpecularScale = 0.3,
+        ColorShift_Top = Color3.new(0, 0, 0), ColorShift_Bottom = Color3.new(0, 0, 0) }
+    -- the owner's "Space Sky" from the Studio place (Lighting > Space Sky), face for face
+    S.SKY = { SkyboxBk = "http://www.roblox.com/asset/?id=168387023", SkyboxDn = "http://www.roblox.com/asset/?id=168387089",
+        SkyboxFt = "http://www.roblox.com/asset/?id=168387054", SkyboxLf = "http://www.roblox.com/asset/?id=168534432",
+        SkyboxRt = "http://www.roblox.com/asset/?id=168387190", SkyboxUp = "http://www.roblox.com/asset/?id=168387135",
+        SunTextureId = "rbxassetid://0", MoonTextureId = "rbxasset://sky/moon.jpg", StarCount = 3000, CelestialBodiesShown = true }
+    local function ours(d) local n = d.Name; return type(n) == "string" and n:sub(1, 10) == "PuppySpace" end
+    -- takes one Lighting / Terrain child out of the way while in space
+    function S.stash(d)
+        if ours(d) or not S.saved then return end
+        if d:IsA("Sky") or d:IsA("Atmosphere") then
+            local p = d.Parent
+            if pcall(function() d.Parent = nil end) then table.insert(S.saved.moved, { d, p }) end
+        elseif d:IsA("PostEffect") or d:IsA("Clouds") then
+            local was = false
+            pcall(function() was = d.Enabled end)
+            if was and pcall(function() d.Enabled = false end) then table.insert(S.saved.disabled, d) end
+        end
+    end
+    function S.applyLight()
+        if not (S.sky and S.sky.Parent == Lighting) then
+            local sky = Instance.new("Sky")
+            sky.Name = "PuppySpaceSky"
+            for k, v in pairs(S.SKY) do pcall(function() sky[k] = v end) end
+            sky.Parent = Lighting
+            S.sky = sky
+        end
+        for k, v in pairs(S.SPACE_LIGHT) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+    end
+    -- the air thins on the way up: the game's Atmosphere fades out and colours dim a little
+    function S.thin(t)
+        if t <= 0 or S.inSpace then
+            if S.thinCC then pcall(function() S.thinCC:Destroy() end); S.thinCC = nil end
+        end
+        if t <= 0 then
+            local a = S.atmoBase
+            if a then pcall(function() a.inst.Density, a.inst.Haze, a.inst.Glare = a.Density, a.Haze, a.Glare end) end
+            S.atmoBase = nil
+            return
+        end
+        if S.inSpace then return end
+        if not (S.thinCC and S.thinCC.Parent) then
+            local cc = Instance.new("ColorCorrectionEffect")
+            cc.Name = "PuppySpaceThin"
+            cc.Parent = Lighting
+            S.thinCC = cc
+        end
+        pcall(function() S.thinCC.Brightness, S.thinCC.Saturation, S.thinCC.Contrast = -0.1 * t, -0.25 * t, 0.08 * t end)
+        local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+        if atmo and not ours(atmo) then
+            if not (S.atmoBase and S.atmoBase.inst == atmo) then
+                S.atmoBase = { inst = atmo, Density = atmo.Density, Haze = atmo.Haze, Glare = atmo.Glare }
+            end
+            local a = S.atmoBase
+            pcall(function() atmo.Density, atmo.Haze, atmo.Glare = a.Density * (1 - t), a.Haze * (1 - t), a.Glare * (1 - t) end)
+        end
+    end
+
+    ------------------------------------------------------------ hiding the world (your screen only)
+    function S.keepRoots()
+        local list = { workspace.CurrentCamera }
+        if plr.Character then list[#list + 1] = plr.Character end
+        local api = pupApi and pupApi()
+        pcall(function()
+            local r = api and api.get_real_character and api.get_real_character()
+            if r then list[#list + 1] = r end
+        end)
+        return list
+    end
+    function S.kept(d, roots)
+        for _, r in ipairs(roots) do if r and (d == r or d:IsDescendantOf(r)) then return true end end
+        return false
+    end
+    function S.hideOne(d)
+        if S.hidden[d] ~= nil then return end
+        if d:IsA("BasePart") or d:IsA("Decal") then -- Decal covers Texture
+            local old = 0
+            if pcall(function() old = d.LocalTransparencyModifier end) and old < 1 then
+                if pcall(function() d.LocalTransparencyModifier = 1 end) then S.hidden[d] = { "ltm", old } end
+            end
+        elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Light") or d:IsA("Fire") or d:IsA("Smoke")
+            or d:IsA("Sparkles") or d:IsA("Highlight") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+            if d.Enabled then d.Enabled = false; S.hidden[d] = { "en" } end
+        end
+    end
+    function S.hideWorld()
+        S.water(true)
+        S.hideGen = S.hideGen + 1
+        local gen = S.hideGen
+        table.insert(S.conns, workspace.DescendantAdded:Connect(function(d)
+            task.defer(function()
+                if S.inSpace and S.hideGen == gen and d.Parent and not S.kept(d, S.keepRoots()) then pcall(S.hideOne, d) end
+            end)
+        end))
+        task.spawn(function()
+            local roots = S.keepRoots()
+            for i, d in ipairs(workspace:GetDescendants()) do
+                if S.hideGen ~= gen or not S.inSpace then return end
+                if not S.kept(d, roots) then pcall(S.hideOne, d) end
+                if i % 3000 == 0 then task.wait() end
+            end
+        end)
+    end
+    -- all at once (no yield), so a quick return to space cannot mix the two passes
+    function S.showWorld()
+        S.water(false)
+        S.hideGen = S.hideGen + 1
+        local list = S.hidden
+        S.hidden = {}
+        for d, h in pairs(list) do
+            pcall(function()
+                if h[1] == "ltm" then d.LocalTransparencyModifier = h[2] else d.Enabled = true end
+            end)
+        end
+    end
+    function S.hiddenCount() local n = 0; for _ in pairs(S.hidden) do n = n + 1 end; return n end
+    -- Terrain ignores LocalTransparencyModifier (checked in Studio): its water at least goes clear
+    S.WATER = { WaterTransparency = 1, WaterReflectance = 0, WaterWaveSize = 0 }
+    function S.water(hide)
+        local t = workspace:FindFirstChildOfClass("Terrain")
+        if not t then return end
+        if hide and not S.waterSaved then
+            S.waterSaved = {}
+            for k, v in pairs(S.WATER) do pcall(function() S.waterSaved[k] = t[k]; t[k] = v end) end
+        elseif not hide and S.waterSaved then
+            for k, v in pairs(S.waterSaved) do pcall(function() t[k] = v end) end
+            S.waterSaved = nil
+        end
+    end
+
+    ------------------------------------------------------------ planets (later)
+    S.PLANETS = {}
+    function S.clearPlanets()
+        if S.folder then pcall(function() S.folder:Destroy() end); S.folder = nil end
+    end
+    function S.spawnPlanets()
+        S.clearPlanets()
+        if #S.PLANETS == 0 then return end
+        local f = Instance.new("Folder")
+        f.Name = "PuppySpaceObjects"
+        f.Parent = workspace.CurrentCamera -- local, and kept visible by S.keepRoots
+        S.folder = f
+        local root = myRoot()
+        for _, p in ipairs(S.PLANETS) do pcall(p.build, f, root and root.Position) end
+    end
+
+    ------------------------------------------------------------ entering / leaving
+    function S.enter()
+        if S.inSpace then return end
+        S.inSpace = true
+        S.saved = { lit = {}, moved = {}, disabled = {} }
+        for _, k in ipairs(S.LIT) do pcall(function() S.saved.lit[k] = Lighting[k] end) end
+        S.thin(1) -- drops the thin-air colour filter
+        for _, d in ipairs(Lighting:GetChildren()) do S.stash(d) end
+        pcall(function() for _, d in ipairs(workspace.Terrain:GetChildren()) do if d:IsA("Clouds") then S.stash(d) end end end)
+        S.applyLight()
+        table.insert(S.conns, Lighting.ChildAdded:Connect(function(d)
+            task.defer(function() if S.inSpace and d.Parent == Lighting then S.stash(d) end end)
+        end))
+        if S.cfg().hideWorld then S.hideWorld() end
+        S.spawnPlanets()
+        note("Space", "You left the atmosphere", LIGHT)
+    end
+    function S.leave(quiet)
+        if not S.inSpace then return end
+        S.inSpace = false
+        for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
+        S.conns = {}
+        if S.sky then pcall(function() S.sky:Destroy() end); S.sky = nil end
+        local sv = S.saved or { lit = {}, moved = {}, disabled = {} }
+        for k, v in pairs(sv.lit) do pcall(function() Lighting[k] = v end) end
+        for _, m in ipairs(sv.moved) do pcall(function() if m[2] then m[1].Parent = m[2] end end) end
+        for _, d in ipairs(sv.disabled) do pcall(function() d.Enabled = true end) end
+        S.saved = nil
+        S.showWorld()
+        S.clearPlanets()
+        if not quiet then note("Space", "Back in the atmosphere", LIGHT) end
+    end
+    function S.tick()
+        local c = S.cfg()
+        if not c.on then
+            if S.inSpace then S.leave() end
+            if S.fadeT > 0 or S.atmoBase or S.thinCC then S.thin(0) end
+            S.fadeT, S.alt = 0, nil
+            return
+        end
+        local alt = S.altitude()
+        if not alt then return end
+        S.alt = alt
+        local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
+        if want and not S.inSpace then S.enter() elseif not want and S.inSpace then S.leave() end
+        if t ~= S.fadeT or (t > 0 and not S.inSpace) then S.thin(t) end
+        S.fadeT = t
+        if S.inSpace and c.holdLight then S.applyLight() end -- day / night scripts keep changing Lighting
+    end
+    function S.setOn(on)
+        S.setKey("on", on and true or false)
+        S.tick()
+    end
+    do
+        local acc = 0
+        table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+            acc = acc + dt
+            if acc < 0.2 then return end
+            acc = 0
+            pcall(S.tick)
+        end))
+    end
+    table.insert(conns, plr.CharacterAdded:Connect(function() S.baseY = nil end))
+
+    ------------------------------------------------------------ the flying system's animations
+    -- R6 joint poses from the owner's Studio place (Flying System > Animations > AnimSaves): per
+    -- keyframe { time, { part = CFrame components } }. The directional ones hold a pose; Land plays once.
+    I.ANIMS = {
+        Floating = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, -0.0285, 0.982, -0.1804, -0.0561, 0.1856, 0.9766, 0.1086, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.9983, -0.0578, 0, 0.0578, 0.9983, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.9931, 0.1075, 0.047, -0.1125, 0.9862, 0.1211, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.33, 0.1937, 0, 0.9797, 0.2006, 0, -0.2006, 0.9797, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
+        Flying = { loop = true, { 0, { ["Head"] = { 0, 0, 0.4376, 1, 0, 0, 0, 0.1162, 0.9932, 0, -0.9932, 0.1162 }, ["Left Arm"] = { 0, 0.8436, -0.231, -0.9973, 0.0731, 0, -0.0716, -0.977, 0.2006, 0.0147, 0.2001, 0.9797 }, ["Left Leg"] = { 0.0881, -0.0025, 0, 0.9983, -0.0575, 0, 0.0575, 0.9983, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0.8436, -0.2877, -0.9973, -0.0731, 0, 0.0709, -0.9664, 0.247, -0.0181, 0.2464, 0.969 }, ["Right Leg"] = { 0.0391, 0.1887, 0, 0.9977, -0.0676, 0, 0.0676, 0.9977, 0, 0, 0, 1 } } } },
+        Forward = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, -0.0285, 0.8445, -0.5276, -0.0922, 0.5345, 0.8414, 0.0803, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.8073, -0.5901, 0, 0.5901, 0.8073, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.8817, 0.4634, 0.0883, -0.4706, 0.8772, 0.0953, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.3556, 0.0272, 0, 0.8855, 0.4646, 0, -0.4646, 0.8855, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
+        Backward = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, 0.0336, 0, -0.0336, 0.9994 }, ["Left Arm"] = { 0, 0, -0.0285, 0.8557, 0.5165, 0.0306, -0.5162, 0.8482, 0.1184, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.9521, 0.3056, 0, -0.3056, 0.9521, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.8152, -0.5773, -0.0457, 0.5782, 0.8068, 0.1216, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.1154, 0.1388, 0, 0.8967, -0.4427, 0, 0.4427, 0.8967, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
+        Left = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { -0.3673, 0.0127, -0.1705, 0.9987, 0.0145, -0.0495, -0.033, 0.9175, -0.3964, 0.0397, 0.3975, 0.9167 }, ["Left Leg"] = { -0.1606, -0.1227, -0.0636, 0.9795, -0.2013, -0.0069, 0.1959, 0.9601, -0.1996, 0.0468, 0.1942, 0.9798 }, ["Right Arm"] = { 0, 0, 0.0681, 0.9975, 0.0564, 0.0426, -0.0604, 0.9933, 0.0989, -0.0367, -0.1012, 0.9942 }, ["Right Leg"] = { -0.2501, 0.156, 0.0557, 0.9983, 0.0581, -0.0047, -0.057, 0.9892, 0.1349, 0.0125, -0.1344, 0.9909 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
+        Right = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, 0.0681, 0.9975, -0.0564, -0.0427, 0.0602, 0.9937, 0.0945, 0.0371, -0.0968, 0.9946 }, ["Left Leg"] = { 0.2474, 0.0798, 0.0911, 0.9983, -0.0581, 0.0047, 0.057, 0.9892, 0.1349, -0.0125, -0.1344, 0.9909 }, ["Right Arm"] = { 0.3673, 0.0127, -0.1705, 0.9987, -0.0145, 0.0495, 0.033, 0.9175, -0.3964, -0.0397, 0.3975, 0.9167 }, ["Right Leg"] = { 0.1606, -0.1227, -0.0636, 0.9795, 0.2013, 0.0069, -0.1959, 0.9601, -0.1996, -0.0468, 0.1942, 0.9798 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
+        Land = { loop = false,
+            { 0, { ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.5495, 0.8318, 0.0786, -0.8347, 0.5426, 0.0936, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.9957, -0.1852, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.2603, -0.9589, -0.1127, 0.9649, 0.2544, 0.0646, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 1.1699, 0.4971, 0, 0.8407, -0.5416, 0, 0.5416, 0.8407, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.8238, -0.5668, 0, 0.5668, 0.8238 } } },
+            { 0.1333, { ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.5495, 0.8318, 0.0786, -0.8347, 0.5426, 0.0936, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.9957, -0.1852, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.2603, -0.9589, -0.1127, 0.9649, 0.2544, 0.0646, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 1.1699, 0.4971, 0, 0.8407, -0.5416, 0, 0.5416, 0.8407, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.8238, -0.5668, 0, 0.5668, 0.8238 } } },
+            { 0.3, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9976, 0.0697, 0, -0.0697, 0.9976 }, ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.9938, 0.1093, -0.0223, -0.1058, 0.9871, 0.1202, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.3278, -0.1439, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.9106, -0.4127, -0.0217, 0.4119, 0.9022, 0.1281, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.3943, -0.0366, 0, 0.9211, -0.3894, 0, 0.3894, 0.9211, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.95, -0.3123, 0, 0.3123, 0.95 } } },
+            { 0.4, { ["Left Arm"] = { -0.0209, -0.0173, -0.0285, 0.9978, -0.0511, -0.0414, 0.0555, 0.9918, 0.115, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.0969, -0.1331, 0, 0.9997, -0.0239, 0, 0.0239, 0.9997, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.9959, 0.0792, 0.0435, -0.0839, 0.9889, 0.1224, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { -0.0646, -0.0248, 0, 0.9999, -0.0147, 0, 0.0147, 0.9999, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9997, 0.0256, 0, -0.0256, 0.9997 } } } },
+    }
+    -- keyframes as the engine / R.buildSequence take them; a one-pose animation gets a second frame
+    -- (the engine wants two)
+    function I.frames(name)
+        local d = I.ANIMS[name]
+        local frames = {}
+        for _, k in ipairs(d) do
+            local data = {}
+            for part, c in pairs(k[2]) do data[part] = CFrame.new(table.unpack(c)) end
+            frames[#frames + 1] = { Time = k[1], Data = data }
+        end
+        if #frames == 1 then frames[2] = { Time = 1, Data = frames[1].Data } end
+        return frames
+    end
+    -- the reanim engine plays files: written once per session into PuppyAdmin/custom/IFly
+    function I.filePath(name)
+        if I.files[name] then return I.files[name] end
+        local path = "PuppyAdmin/custom/IFly/" .. name .. ".lua"
+        local ok = pcall(function()
+            if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
+            if not isfolder("PuppyAdmin/custom") then makefolder("PuppyAdmin/custom") end
+            if not isfolder("PuppyAdmin/custom/IFly") then makefolder("PuppyAdmin/custom/IFly") end
+            writefile(path, encodeFrames("IFly " .. name, I.frames(name)))
+        end)
+        if not ok then return nil end
+        local rs = _G._pup_reanimState
+        if type(rs) == "table" and type(rs.localAnimCache) == "table" then rs.localAnimCache[path] = nil end
+        I.files[name] = path
+        return path
+    end
+    local function isR6(hum)
+        local r15 = false
+        pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
+        return not r15
+    end
+    function I.localTrack(name, hum)
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then return nil, "your Humanoid has no Animator" end
+        local A = I.anim
+        if A.animator ~= animator then A.animator, A.tracks, A.track = animator, {}, nil end
+        if A.tracks[name] then return A.tracks[name] end
+        if not I.ids[name] then
+            local R = UIAPI.Retarget
+            if not (R and R.buildSequence) then return nil, "the R6 sequence builder is missing" end
+            local ok, id = pcall(function()
+                local ks = R.buildSequence(I.frames(name), "PuppyIFly " .. name)
+                ks.Loop = I.ANIMS[name].loop ~= false
+                pcall(function() ks.Priority = Enum.AnimationPriority.Action4 end)
+                return game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
+            end)
+            if not ok or type(id) ~= "string" or id == "" then return nil, "Roblox would not register the animation (" .. tostring(id) .. ")" end
+            I.ids[name] = id
+        end
+        local an = Instance.new("Animation")
+        an.AnimationId = I.ids[name]
+        local ok, t = pcall(function() return animator:LoadAnimation(an) end)
+        pcall(function() an:Destroy() end)
+        if not ok or not t then return nil, "the Animator refused it (" .. tostring(t) .. ")" end
+        pcall(function() t.Priority = Enum.AnimationPriority.Action4; t.Looped = I.ANIMS[name].loop ~= false end)
+        A.tracks[name] = t
+        return t
+    end
+    function I.animStop()
+        local A = I.anim
+        if A.track then pcall(function() A.track:Stop(0.2) end) end
+        if A.mode == "reanim" then
+            local rs = _G._pup_reanimState
+            if type(rs) == "table" and rs.stopCurrent then pcall(rs.stopCurrent) end
+        end
+        A.track, A.cur, A.mode = nil, nil, nil
+    end
+    function I.animSet(name)
+        local A = I.anim
+        local mode = reanimOn() and "reanim" or "local"
+        if A.cur == name and A.mode == mode then return end
+        if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
+        local _, hum = myRoot()
+        if not hum then return end
+        if A.mode and A.mode ~= mode then I.animStop() end
+        if mode == "reanim" then
+            local rs = _G._pup_reanimState
+            local path = I.filePath(name)
+            if not (type(rs) == "table" and rs.playAnim) then I.animWhy = "Reanimated, but the reanim engine is not ready."; return end
+            if not path then I.animWhy = "Could not write the animation file for reanim."; return end
+            pcall(rs.playAnim, "IFly " .. name, path)
+            A.cur, A.mode = name, "reanim"
+            I.animWhy = name .. " through reanim (others see it where the game ragdolls you)."
+            return
+        end
+        A.cur, A.mode = name, "local"
+        if not isR6(hum) then I.animWhy = "Your avatar is R15 and the flying animations are R6, so they do not move it."; return end
+        local t, why = I.localTrack(name, hum)
+        if not t then I.animWhy = name .. ": " .. tostring(why); return end
+        if A.track and A.track ~= t then pcall(function() A.track:Stop(0.2) end) end
+        pcall(function() t:Play(0.2) end)
+        A.track = t
+        I.animWhy = name .. " on your Animator (only you see it; reanimate so others do)."
+    end
+    function I.playOnce(name)
+        local _, hum = myRoot()
+        if not hum or reanimOn() or not isR6(hum) then return end
+        local t = I.localTrack(name, hum)
+        if t then pcall(function() t:Play(0.1) end) end
+    end
+
+    ------------------------------------------------------------ effects (only you see them)
+    I.SOUNDS = { boom = "rbxassetid://125726093797253", wind = "rbxassetid://596046130" } -- the original's Shockwave / Flying sounds
+    local function sound(key, looped, volume)
+        I.snd = I.snd or {}
+        local s = I.snd[key]
+        if not (s and s.Parent) then
+            s = Instance.new("Sound")
+            s.Name = "PuppyIFly" .. key
+            s.SoundId, s.Looped, s.Volume = I.SOUNDS[key], looped, volume
+            s.Parent = game:GetService("SoundService")
+            I.snd[key] = s
+        end
+        return s
+    end
+    function I.shockwave(root)
+        local cam = workspace.CurrentCamera
+        local look = cam.CFrame.LookVector
+        local p = Instance.new("Part")
+        p.Name = "PuppyIFlyWave"
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+        p.Shape = Enum.PartType.Cylinder
+        p.Material = Enum.Material.Neon
+        p.Color = Color3.new(1, 1, 1)
+        p.Transparency = 0.35
+        p.Size = Vector3.new(0.3, 5, 5)
+        -- a cylinder's axis is its X: turned to point along the flight
+        p.CFrame = CFrame.lookAt(root.Position + look * 2, root.Position + look * 3) * CFrame.Angles(0, math.pi / 2, 0)
+        p.Parent = cam
+        TweenService:Create(p, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.1, 50, 50), Transparency = 1 }):Play()
+        task.delay(0.6, function() pcall(function() p:Destroy() end) end)
+    end
+    function I.wind(on, root)
+        if I.windFx then pcall(function() I.windFx:Destroy() end); I.windFx = nil end
+        if I.snd and I.snd.wind then pcall(function() I.snd.wind:Stop() end) end
+        if not on or not root then return end
+        local c = I.cfg()
+        if c.effects then
+            local att = Instance.new("Attachment")
+            att.Name = "PuppyIFlyWind"
+            att.Position = Vector3.new(0, 2.5, 0) -- ahead of the head when lying flat
+            local pe = Instance.new("ParticleEmitter")
+            pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+            pe.EmissionDirection = Enum.NormalId.Bottom
+            pe.Rate, pe.Speed, pe.Lifetime = 60, NumberRange.new(70, 90), NumberRange.new(0.2, 0.35)
+            pe.SpreadAngle = Vector2.new(25, 25)
+            pe.LightEmission = 1
+            pe.Size = NumberSequence.new(0.15)
+            pe.Transparency = NumberSequence.new(0.4, 1)
+            pe.Parent = att
+            att.Parent = root
+            I.windFx = att
+        end
+        if c.sounds then pcall(function() sound("wind", true, 0.5):Play() end) end
+    end
+    function I.dust(root)
+        local now = os.clock()
+        if now - (I.dustAt or 0) < 0.12 then return end
+        I.dustAt = now
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = S.keepRoots()
+        local hit = workspace:Raycast(root.Position, Vector3.new(0, -15, 0), rp)
+        if not hit then return end
+        local color = Color3.fromRGB(150, 140, 120)
+        pcall(function() if hit.Instance:IsA("BasePart") and hit.Instance ~= workspace.Terrain then color = hit.Instance.Color end end)
+        local holder = Instance.new("Part")
+        holder.Name = "PuppyIFlyDust"
+        holder.Anchored, holder.CanCollide, holder.CanQuery, holder.CanTouch, holder.Transparency = true, false, false, false, 1
+        holder.Size = Vector3.new(1, 1, 1)
+        holder.Position = hit.Position
+        local pe = Instance.new("ParticleEmitter")
+        pe.Rate = 0
+        pe.Color = ColorSequence.new(color)
+        pe.Speed, pe.Lifetime = NumberRange.new(10, 25), NumberRange.new(0.6, 1.2)
+        pe.SpreadAngle = Vector2.new(80, 80)
+        pe.Size = NumberSequence.new(1.5, 4)
+        pe.Transparency = NumberSequence.new(0.3, 1)
+        pe.Parent = holder
+        holder.Parent = workspace.CurrentCamera
+        pe:Emit(20)
+        task.delay(2, function() pcall(function() holder:Destroy() end) end)
+    end
+    function I.fov(boost)
+        local cam = workspace.CurrentCamera
+        if boost and not I.savedFov then I.savedFov = cam.FieldOfView end
+        local target = boost and math.min(120, I.cfg().boostFov) or I.savedFov
+        if not target then return end
+        pcall(function() TweenService:Create(cam, TweenInfo.new(1, Enum.EasingStyle.Linear), { FieldOfView = target }):Play() end)
+        if not boost then I.savedFov = nil end
+    end
+
+    ------------------------------------------------------------ flying
+    local function keyDown(name)
+        if name == "" then return false end
+        local ok, kc = pcall(function() return Enum.KeyCode[name] end)
+        return ok and kc and UserInputService:IsKeyDown(kc) or false
+    end
+    function I.input()
+        if UserInputService:GetFocusedTextBox() then return 0, 0 end
+        local fwd, side = 0, 0
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then fwd = fwd + 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then fwd = fwd - 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then side = side + 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then side = side - 1 end
+        if fwd == 0 and side == 0 then -- phones / pads: Roblox's own thumbstick
+            if I.controls == nil then
+                I.controls = false
+                pcall(function() I.controls = require(plr.PlayerScripts:FindFirstChild("PlayerModule")):GetControls() end)
+            end
+            local mv
+            if I.controls then pcall(function() mv = I.controls:GetMoveVector() end) end
+            if mv and mv.Magnitude > 0.1 then side, fwd = mv.X, -mv.Z end
+        end
+        return fwd, side
+    end
+    local function holdForce(root)
+        local m = 20
+        pcall(function() m = root.AssemblyMass end)
+        return math.max(1e4, m * workspace.Gravity * 4)
+    end
+    local function moveForce(root) return math.max(1e6, holdForce(root) * 20) end
+    function I.removeMovers()
+        if I.att then pcall(function() I.att:Destroy() end) end
+        I.att, I.lv, I.ao = nil, nil, nil
+        local root = myRoot()
+        if root then
+            local old = root:FindFirstChild("PuppyIFlyAtt")
+            if old then pcall(function() old:Destroy() end) end
+        end
+    end
+    function I.start()
+        local root, hum, ch = myRoot()
+        if not (root and hum) or hum.Health <= 0 then note("Invincible fly", "No character to fly with", RED); return false end
+        I.removeMovers()
+        I.flying, I.boosting, I.climb, I.char = true, false, false, ch
+        pcall(function() hum.PlatformStand = true end)
+        local att = Instance.new("Attachment")
+        att.Name = "PuppyIFlyAtt"
+        local lv = Instance.new("LinearVelocity")
+        lv.Name = "PuppyIFlyVel"
+        lv.Attachment0 = att
+        pcall(function() lv.RelativeTo = Enum.ActuatorRelativeTo.World end)
+        lv.MaxForce = holdForce(root)
+        lv.VectorVelocity = Vector3.new(0, 15, 0) -- the original's lift-off
+        lv.Parent = att
+        local ao = Instance.new("AlignOrientation")
+        ao.Name = "PuppyIFlyGyro"
+        ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        ao.Attachment0 = att
+        ao.MaxTorque, ao.Responsiveness = 1e9, 40
+        ao.CFrame = root.CFrame.Rotation
+        ao.Parent = att
+        att.Parent = root
+        I.att, I.lv, I.ao, I.vel = att, lv, ao, Vector3.new(0, 15, 0)
+        I.animSet("Floating")
+        I.pad(true)
+        return true
+    end
+    function I.stop(quiet, land)
+        if not I.flying then return end
+        I.flying, I.boosting, I.climb = false, false, false
+        I.removeMovers()
+        local root, hum = myRoot()
+        if hum then pcall(function() hum.PlatformStand = false end) end
+        if root then -- stand back up, facing the way you flew
+            pcall(function()
+                local f = root.CFrame.LookVector
+                f = Vector3.new(f.X, 0, f.Z)
+                if f.Magnitude < 0.1 then local u = root.CFrame.UpVector; f = Vector3.new(u.X, 0, u.Z) end
+                if f.Magnitude < 0.1 then f = Vector3.new(0, 0, -1) end
+                root.CFrame = CFrame.lookAt(root.Position, root.Position + f.Unit)
+            end)
+        end
+        I.fov(false)
+        I.wind(false)
+        I.animStop()
+        if land and I.cfg().anims then I.playOnce("Land") end
+        I.pad(I.mode)
+    end
+    function I.onBoost(on, root)
+        local c = I.cfg()
+        I.fov(on)
+        I.wind(on, root)
+        if on then
+            if c.effects then pcall(I.shockwave, root) end
+            if c.sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 0.8)) end) end
+        end
+    end
+    function I.step(dt)
+        if not I.flying then return end
+        local root, hum, ch = myRoot()
+        if not (root and hum) or ch ~= I.char or hum.Health <= 0 or not (I.lv and I.lv.Parent and I.ao and I.ao.Parent) then
+            I.stop(true)
+            return
+        end
+        local c = I.cfg()
+        local cam = workspace.CurrentCamera
+        local look, right = cam.CFrame.LookVector, cam.CFrame.RightVector
+        local fwd, side = I.input()
+        if I.climb and S.inSpace then I.climb = false end
+        local boost = I.climb or keyDown(c.boostKey) or I.padBoost == true
+        if boost ~= I.boosting then I.boosting = boost; I.onBoost(boost, root) end
+        local speed = I.speedFor(c, boost, S.inSpace)
+        local move
+        if I.climb then
+            move = Vector3.new(0, speed, 0)
+        else
+            local a, b = I.mix(boost, fwd, side)
+            move = look * (a * speed) + right * (b * speed)
+        end
+        if move.Magnitude > 0 then
+            I.lv.MaxForce = moveForce(root)
+            I.vel = I.ease(I.vel, move, dt)
+        else
+            I.lv.MaxForce = holdForce(root)
+            I.vel = I.ease(I.vel, Vector3.zero, dt)
+        end
+        if I.vel.Magnitude ~= I.vel.Magnitude then I.vel = Vector3.zero end
+        I.lv.VectorVelocity = I.vel
+        -- face the camera (the original's gyro); boosting lies flat along the flight
+        local dir = (c.pitch and not I.climb) and look or Vector3.new(look.X, 0, look.Z)
+        if dir.Magnitude < 1e-3 then dir = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z) end
+        if dir.Magnitude < 1e-3 then dir = Vector3.new(0, 0, -1) end
+        dir = dir.Unit
+        local up = Vector3.new(0, 1, 0)
+        if math.abs(dir.Y) > 0.98 then
+            local f = root.CFrame.UpVector
+            up = Vector3.new(f.X, 0, f.Z)
+            if up.Magnitude < 0.1 then up = Vector3.new(0, 0, 1) end
+            up = up.Unit
+        end
+        local cf = CFrame.lookAt(Vector3.zero, dir, up)
+        if boost and c.layFlat and not I.climb then cf = cf * CFrame.Angles(-math.pi / 2, 0, 0) end
+        I.ao.CFrame = cf
+        I.animSet(I.climb and "Floating" or I.slotFor(boost, fwd, side))
+        if boost and c.effects then pcall(I.dust, root) end
+    end
+    table.insert(conns, RunService.Heartbeat:Connect(function(dt) if I.flying then pcall(I.step, dt) end end))
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
+        if gp or not I.mode or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return end
+        local k = I.cfg().key
+        if k == "" or input.KeyCode.Name ~= k then return end
+        if I.flying then
+            if I.boosting then return end -- like the original: no landing at full speed
+            I.stop(false, true)
+        else
+            I.start()
+        end
+    end))
+    table.insert(conns, plr.CharacterAdded:Connect(function()
+        if I.flying then I.stop(true) end
+        I.anim = { tracks = {} }
+    end))
+
+    ------------------------------------------------------------ phone buttons
+    function I.pad(show)
+        if I.padGui then pcall(function() I.padGui:Destroy() end); I.padGui = nil end
+        I.padBoost = false
+        if not show or not I.cfg().pad or not (UIAPI.Mobile and UIAPI.Mobile.on and UIAPI.Mobile.on()) then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "PuppyIFlyPad"; g.ResetOnSpawn = false; g.IgnoreGuiInset = true; g.DisplayOrder = 50
+        local ok, host = pcall(function() return gethui and gethui() end)
+        g.Parent = (ok and host) or CoreGui
+        local function btn(text, size, pos)
+            local b = make("TextButton", { Size = size, Position = pos, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.6,
+                Text = text, TextColor3 = Color3.new(1, 1, 1), TextSize = 15, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+            corner(b, 12)
+            return b
+        end
+        local fly = btn(I.flying and "LAND" or "FLY", UDim2.fromOffset(96, 40), UDim2.new(1, -230, 1, -96))
+        fly.MouseButton1Click:Connect(function()
+            if I.flying then if not I.boosting then I.stop(false, true) end else I.start() end
+        end)
+        if I.flying then
+            local b = btn("BOOST", UDim2.fromOffset(96, 56), UDim2.new(1, -230, 1, -160))
+            b.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then I.padBoost = true; b.BackgroundTransparency = 0.2 end end)
+            b.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then I.padBoost = false; b.BackgroundTransparency = 0.6 end end)
+        end
+        I.padGui = g
+    end
+
+    ------------------------------------------------------------ switches
+    function I.setMode(on)
+        I.mode = on and true or false
+        if I.mode then
+            if not I.flying then I.start() end
+        else
+            I.stop(true)
+        end
+        I.pad(I.mode)
+    end
+    -- fly straight up until you reach space
+    function I.goSpace()
+        if not S.cfg().on then S.setOn(true) end
+        if S.inSpace then note("Space", "You are already in space", LIGHT); return end
+        if not I.mode then I.setMode(true) elseif not I.flying then I.start() end
+        if I.flying then I.climb = true end
+    end
+    table.insert(cleanups, function()
+        I.mode = false
+        pcall(I.stop, true)
+        pcall(I.pad, false)
+        pcall(S.leave, true)
+        pcall(S.thin, 0)
+        if I.snd then for _, s in pairs(I.snd) do pcall(function() s:Destroy() end) end end
+    end)
+
+    ------------------------------------------------------------ window
+    function UIAPI.buildIFlyPanel(screenGui)
+        local W, HGT = 380, 580
+        local f = uiWindow(screenGui, "ifly", "Invincible fly & space", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local body, add = scrollBody(f, 42)
+        local IW = W - 40
+        local c, sc = I.cfg(), S.cfg()
+        local function header(text)
+            label(body, { Position = UDim2.fromOffset(12, add(26)), Size = UDim2.fromOffset(IW, 22), TextSize = 13, Font = Enum.Font.GothamBold,
+                TextXAlignment = Enum.TextXAlignment.Left, Text = text })
+        end
+        local onSw = uiSwitch(body, "Invincible fly on (the key takes off / lands)", UDim2.fromOffset(12, add(34)), IW, I.mode, function(v) I.setMode(v) end)
+        local status = label(body, { Position = UDim2.fromOffset(12, add(48)), Size = UDim2.fromOffset(IW, 44), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
+        local half = (IW - 8) / 2
+        local ky = add(38)
+        local tk = uiButton(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, ky), function() end)
+        UIAPI.keyCapture(tk, function() return I.cfg().key end, function(n) I.setKey("key", n) end,
+            function(k) return "Fly / land: " .. (k == "" and "none" or k) end, true)
+        local bk = uiButton(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, ky), function() end)
+        UIAPI.keyCapture(bk, function() return I.cfg().boostKey end, function(n) I.setKey("boostKey", n) end,
+            function(k) return "Boost: " .. (k == "" and "none" or k) end, true)
+        for _, s in ipairs({
+            { "layFlat", "Lie flat when boosting (the Flying pose)" }, { "pitch", "Tilt with the camera (off = stay level)" },
+            { "anims", "Flying animations (others see them while reanimated)" }, { "effects", "Shockwave, wind and dust (only you see them)" },
+            { "sounds", "Boost sounds" }, { "pad", "Phone buttons (FLY / LAND, BOOST)" },
+        }) do
+            uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
+                I.setKey(s[1], v and true or false)
+                if s[1] == "anims" and not v then I.animStop() end
+                if s[1] == "pad" then I.pad(I.mode) end
+            end)
+        end
+        for _, d in ipairs({
+            { "Floating speed", "floatSpeed", 10, 400, 5, "%.0f" }, { "Boost speed", "flySpeed", 50, 3000, 25, "%.0f" },
+            { "Speed in space (x)", "spaceMult", 1, 10, 0.5, "%.1f" }, { "Boost FOV", "boostFov", 70, 120, 1, "%.0f" },
+        }) do
+            local key, fmt = d[2], d[6]
+            uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = c[key],
+                format = function(v) return string.format(fmt, v) end, onChange = function(v) I.setKey(key, v) end })
+        end
+        header("Space")
+        local spSw = uiSwitch(body, "Space above the atmosphere", UDim2.fromOffset(12, add(32)), IW, sc.on, function(v) S.setOn(v) end)
+        uiSwitch(body, "Hide the world while in space (your screen only)", UDim2.fromOffset(12, add(32)), IW, sc.hideWorld, function(v)
+            S.setKey("hideWorld", v and true or false)
+            if S.inSpace then if v then S.hideWorld() else S.showWorld() end end
+        end)
+        for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
+            local key = d[2]
+            uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = sc[key],
+                format = function(v) return string.format("%.0f", v) end, onChange = function(v) S.setKey(key, v) end })
+        end
+        uiButton(body, "Fly up to space", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() I.goSpace() end)
+        local spStatus = label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
+        label(body, { Position = UDim2.fromOffset(12, add(56)), Size = UDim2.fromOffset(IW, 52), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+            Text = "Space only loads past the edge, measured from the ground you last stood on. The sky, lighting and hidden world are your screen only; your flight is seen by everyone. Planets come later." })
+        local t = 0
+        table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+            t = t + dt
+            if t < 0.25 or not f.Visible then return end
+            t = 0
+            local cc, ssc = I.cfg(), S.cfg()
+            onSw.set(I.mode)
+            spSw.set(ssc.on)
+            local s
+            if not I.mode then s = "Off."
+            elseif not I.flying then s = "On, standing. Press " .. (cc.key == "" and "the FLY button" or cc.key) .. " to take off."
+            else
+                local v = I.vel and I.vel.Magnitude or 0
+                s = string.format("%s at %d studs/s%s.", I.climb and "Climbing to space" or I.boosting and "Boosting" or "Floating",
+                    math.floor(v + 0.5), S.inSpace and " (in space)" or "")
+            end
+            if I.animWhy and I.flying then s = s .. "\n" .. I.animWhy end
+            status.Text = s
+            if not ssc.on then spStatus.Text = "Space is off."
+            elseif S.inSpace then spStatus.Text = string.format("In space: %d studs up. %d things hidden.", math.floor((S.alt or 0) + 0.5), S.hiddenCount())
+            elseif S.alt then spStatus.Text = string.format("%d studs up; space starts at %d (%d to go)%s.", math.floor(S.alt + 0.5), ssc.height,
+                math.max(0, math.floor(ssc.height - S.alt + 0.5)), S.fadeT > 0 and ", the air is thinning" or "")
+            else spStatus.Text = "No character." end
+        end))
+    end
+
+    ------------------------------------------------------------ commands
+    function H.ifly(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "ui" or w == "window" then UIAPI.togglePanel("ifly"); return end
+        local on
+        if w == "on" then on = true elseif w == "off" then on = false else on = not I.mode end
+        I.setMode(on)
+        local k = I.cfg().key
+        note("Invincible fly", on and ("On: WASD floats, " .. I.cfg().boostKey .. " boosts" .. (k ~= "" and (", " .. k .. " lands / takes off") or "")) or "Off", LIGHT)
+    end
+    function H.unifly() H.ifly({ "off" }) end
+    function H.space(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "on" or w == "off" then
+            S.setOn(w == "on")
+            note("Space", w == "on" and ("On: space starts " .. S.cfg().height .. " studs up") or "Off: the game's sky is back", LIGHT)
+            return
+        end
+        if w == "up" or w == "go" then I.goSpace(); return end
+        UIAPI.togglePanel("ifly")
+    end
+    function H.tospace() I.goSpace() end
+    for _, n in ipairs({ "ifly", "unifly", "space", "tospace" }) do table.insert(cmds, n) end
+    cmdDocs.ifly = "ifly [on|off|ui] - Invincible fly: WASD floats, Shift boosts along the camera, F lands / takes off (also: invinciblefly)"
+    cmdDocs.unifly = "unifly - Invincible fly off"
+    cmdDocs.space = "space [on|off|up] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
+    cmdDocs.tospace = "tospace - fly straight up with Invincible fly until you reach space"
+    ALIASES.invinciblefly = "ifly"
+end)()
+
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
 -- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
 -- denied = a refusal or an error (red notes). Built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3,
@@ -19556,6 +20423,7 @@ do
             { "Emotes", "emotes", "Search and play marketplace emotes, favourites with hotkeys." },
             { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
             { "Evade movement", "evade", "Momentum, jump-built speed and trimps that everyone sees." },
+            { "Invincible fly & space", "ifly", "Fly like a superhero; past the edge of the atmosphere you reach space." },
             { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
@@ -19870,7 +20738,7 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },
@@ -19917,6 +20785,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", evade = "evade",
+        ifly = "ifly", space = "ifly",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -20687,6 +21556,7 @@ local function createUI()
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
         { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
+        { "Invincible fly & space", "ifly" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3
