@@ -213,6 +213,28 @@ local g = R.foldExtra({ { Time = 0, Data = { TorsoRot = TR } } }, altC0, altC1)[
 check(same(altC0.Torso * g.Data.Torso * altC1.Torso:Inverse(), TR), "your body's own joint frames are used when they can be read")
 local plain = R.foldExtra({ { Time = 0, Data = { TorsoRot = CFrame.identity } } }, C0s, C1s)[1]
 check(same(plain.Data.Torso, CFrame.identity) and same(plain.Data["Left Arm"], CFrame.identity), "rest stays rest")
+-- the pack's real "Forward" keyframe 0 (docs/evade_rig.txt / evade_r6_check.txt) on a standard R6 rig, by
+-- forward kinematics: a stride front-to-back (not the build 110 split), a forward lean with no side tilt,
+-- and arms swinging against the legs
+do
+    local function Cf(...) return CFrame.new(...) end
+    local raw = {
+        TorsoRot = Cf(0, 0, 0, 1, 0, 0, 0, 0.882, 0.471, 0, -0.471, 0.882), ArmRot = Cf(0, 0, 0, 1, 0, 0, 0, 0.896, -0.445, 0, 0.445, 0.896),
+        Torso = Cf(0, 0, 0, 0.976, 0, -0.220, 0, 1, 0, 0.220, 0, 0.976), Head = Cf(0, 0, 0, 0.966, -0.029, 0.256, 0.069, 0.987, -0.148, -0.248, 0.160, 0.955),
+        ["Right Arm"] = Cf(-0.067, 0.171, 0.285, 0.989, 0.031, -0.146, 0.143, 0.070, 0.987, 0.040, -0.997, 0.065),
+        ["Left Arm"] = Cf(0.235, -0.594, -0.316, 0.857, -0.507, 0.096, -0.024, -0.226, -0.974, 0.515, 0.832, -0.206),
+        ["Right Leg"] = Cf(0, 0.403, -0.585, 1, 0, 0, 0, 0.711, -0.703, 0, 0.703, 0.711),
+        ["Left Leg"] = Cf(-0.005, 0.031, -0.244, 1, 0, 0, 0, 0.329, 0.945, 0, -0.945, 0.329),
+    }
+    local K = R.foldExtra({ { Time = 0, Data = raw } }, C0s, C1s)[1].Data
+    local tw = C0s.Torso * K.Torso * C1s.Torso:Inverse()
+    local function tip(n) return (tw * C0s[n] * K[n] * C1s[n]:Inverse() * CFrame.new(0, -1, 0)).p end
+    local rf, lf, rh, lh = tip("Right Leg"), tip("Left Leg"), tip("Right Arm"), tip("Left Arm")
+    check(math.abs(rf[3] - lf[3]) > 2 and math.abs(rf[1] - lf[1]) < 1.1, "Forward on R6: feet apart front-to-back (stride), only hip width side to side")
+    local up = { tw.r[1][2], tw.r[2][2], tw.r[3][2] }
+    check(math.abs(math.deg(math.asin(-up[3])) - 28.1) < 0.5 and math.abs(up[1]) < 1e-3, "Forward on R6: torso leans 28 deg forward, no side tilt")
+    check((rf[3] < lf[3]) == (lh[3] < rh[3]), "Forward on R6: arms swing against the legs")
+end
 -- through the hook: an R6 file with TorsoRot plays a folded copy, even with the R15 switch off
 for _, fn in ipairs(cleanups) do fn() end
 hb.fns[1](2)
