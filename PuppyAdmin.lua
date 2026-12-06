@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-117" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-118" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17132,11 +17132,15 @@ end)()
         -- pack animations + running while reanimated (others see the animations where the game ragdolls you)
         -- animAsset: one or more pack ids. 74987847468722 = "Evade Animations | Character Animations [v1]"
         -- (standard R6 rig: Walk / Run / Idle / Jump / Fall, no scripts inside; listed first so it takes
-        -- those slots), 15516031564 = EVADE ANIMATIONS (Evade's own rig, the directional walk / run set)
-        animOn = false, animAsset = "74987847468722 15516031564", animMap = {}, animRefSpeed = 50, reanim = true,
-        packsV2 = false, -- set once the old single-pack default has been upgraded to the two packs
+        -- those slots), 15516031564 = EVADE ANIMATIONS (Evade's own rig, the directional walk / run set),
+        -- 121504470265621 = "R6 Idle, Walk, Run, Jump, Fall, Crouch animation" (standard R6, no scripts:
+        -- its CrouchIdle / CrouchWalk fill the crouch slots; its other clips only fill empty slots)
+        animOn = false, animAsset = "74987847468722 15516031564 121504470265621", animMap = {}, animRefSpeed = 50, reanim = true,
+        packsVer = 0, -- which pack default this config was last upgraded to (V.upgradePacks)
     }
-    V.OLD_PACK = "15516031564"
+    -- earlier defaults: a saved animAsset still equal to one of these is moved to the current default
+    V.OLD_DEFAULTS = { ["15516031564"] = true, ["74987847468722 15516031564"] = true }
+    V.PACKS_VER = 3
     function V.cfg()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
         local out = {}
@@ -17648,6 +17652,27 @@ end)()
     -- the Evade pack's own sequence names (exact case: "forward" is the walk, "Forward" the run)
     V.EVADE_NAMES = { idle = "idle", forward = "walk", back = "walkback", left = "walkleft", right = "walkright",
         Forward = "sprint", FLeft = "sprintleft", FRight = "sprintright" }
+    -- Puppy Admin's own R6 slide (original; posed and checked on a standard R6 dummy in Studio: torso low
+    -- and leaning back 60 degrees, lead leg out along the floor, the other folded, one hand trailing,
+    -- the other arm forward with a small sway). Joint poses for standard R6 C0 / C1. Added as "Puppy
+    -- Slide" when the packs have no slide: every public Evade / R6 slide upload checked hid malware
+    -- inside its poses (fake "texture system" scripts), so none is loaded.
+    function V.builtinSlide()
+        -- the numbers are rounded to 3 places: put the rotations back to exact right angles
+        local function C(...) local cf = CFrame.new(...); return cf.Orthonormalize and cf:Orthonormalize() or cf end
+        local torso = C(0, 0.35, -1.4, 1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5)
+        local head = C(0, 0.321, 0.117, 1, 0, 0, 0, 0.766, -0.643, 0, 0.643, 0.766)
+        local rleg = C(-0.006, 0.023, -0.001, 0.973, -0.23, -0.011, 0.23, 0.972, 0.047, 0, -0.048, 0.999)
+        local lleg = C(0.025, 0.12, -0.015, 0.98, 0.194, 0.049, -0.2, 0.95, 0.24, 0, -0.245, 0.969)
+        local rarmA = C(-0.458, -0.301, 0.947, 0.548, 0.832, 0.083, 0.317, -0.299, 0.9, 0.774, -0.467, -0.427)
+        local larmA = C(-0.365, -0.123, 1.093, -0.796, 0.589, 0.141, 0.46, 0.739, -0.492, -0.394, -0.327, -0.859)
+        local rarmB = C(-0.488, -0.249, 0.947, 0.548, 0.822, 0.153, 0.317, -0.374, 0.872, 0.774, -0.429, -0.465)
+        local larmB = C(-0.2, -0.238, 1.135, -0.863, 0.496, -0.096, 0.498, 0.803, -0.327, -0.085, -0.33, -0.94)
+        local function frame(t, ra, la)
+            return { Time = t, Data = { Torso = torso, Head = head, ["Right Leg"] = rleg, ["Left Leg"] = lleg, ["Right Arm"] = ra, ["Left Arm"] = la } }
+        end
+        return { frame(0, rarmA, larmA), frame(0.35, rarmB, larmB), frame(0.7, rarmA, larmA) }
+    end
     V.pack = V.pack or {}
     function V.map()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
@@ -17748,7 +17773,14 @@ end)()
         for _, id in ipairs(ids) do
             local ok, got = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
             if ok and type(got) == "table" and #got > 0 then
-                for _, o in ipairs(got) do objs[#objs + 1] = o end
+                for _, o in ipairs(got) do
+                    -- packs are read for their animations only: any script inside (toolbox uploads hide
+                    -- them even inside poses) is destroyed first and never parented anywhere
+                    pcall(function()
+                        for _, d in ipairs(o:GetDescendants()) do if d:IsA("LuaSourceContainer") then d:Destroy() end end
+                    end)
+                    objs[#objs + 1] = o
+                end
             else
                 failed[#failed + 1] = id
             end
@@ -17770,6 +17802,9 @@ end)()
             end
         end
         if #seqs == 0 then return false, "No animations found in asset " .. table.concat(ids, ", ") end
+        -- Puppy Admin's own slide goes last, so a pack's slide wins the slot
+        local okB, slideFrames = pcall(V.builtinSlide)
+        if okB and type(slideFrames) == "table" then seqs[#seqs + 1] = { name = "Puppy Slide", frames = slideFrames, loop = true } end
         pcall(function()
             if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
             if not isfolder("PuppyAdmin/custom") then makefolder("PuppyAdmin/custom") end
@@ -17782,7 +17817,12 @@ end)()
             local name = V.cleanName(s.name, used)
             local e = { name = name }
             pcall(function() e.loop = s.seq.Loop end) -- Jump plays once; the rest loop
-            local okF, frames, kept = pcall(sequenceFrames, s.seq)
+            local okF, frames, kept
+            if s.frames then
+                okF, frames, kept, e.loop, e.builtin = true, s.frames, 0, s.loop, true
+            else
+                okF, frames, kept = pcall(sequenceFrames, s.seq)
+            end
             if okF and (kept or 0) > 0 then e.weightZero = kept; V.weightZero = (V.weightZero or 0) + kept end
             local Rt = UIAPI.Retarget
             if okF and type(frames) == "table" and Rt and Rt.hasExtra and Rt.hasExtra(frames) then
@@ -17804,7 +17844,7 @@ end)()
                 -- Roblox's Animator ignores poses for joints you do not have, so a folded animation
                 -- is registered from the folded frames
                 local seq = s.seq
-                if e.folded and e.frames and UIAPI.Retarget then seq = UIAPI.Retarget.buildSequence(e.frames, name) end
+                if (e.folded or e.builtin) and e.frames and UIAPI.Retarget then seq = UIAPI.Retarget.buildSequence(e.frames, name) end
                 return KSP:RegisterKeyframeSequence(seq)
             end)
             if okR and type(cid) == "string" and cid ~= "" then e.localId = cid end
@@ -18184,12 +18224,13 @@ end)()
     cmdDocs.unevade = "unevade - Evade movement off (speed, gravity, FOV, camera put back)"
     ALIASES.momentum = "evade"; ALIASES.evademove = "evade"
     task.defer(function() if type(Cfg.evade) == "table" and Cfg.evade.on then pcall(V.set, true) end end)
-    -- once: a saved animAsset that is still the old single-pack default becomes the two packs (pure
-    -- apart from the table it is given); an id the player typed themselves is left alone
+    -- once per new default: a saved animAsset that is still an earlier default becomes the current one
+    -- (pure apart from the table it is given); ids the player typed themselves are left alone
     function V.upgradePacks(ev)
-        if type(ev) ~= "table" or ev.packsV2 == true then return false end
-        ev.packsV2 = true
-        if ev.animAsset == V.OLD_PACK then ev.animAsset = V.DEFAULTS.animAsset end
+        if type(ev) ~= "table" or (tonumber(ev.packsVer) or 0) >= V.PACKS_VER then return false end
+        ev.packsVer = V.PACKS_VER
+        ev.packsV2 = nil
+        if V.OLD_DEFAULTS[tostring(ev.animAsset)] then ev.animAsset = V.DEFAULTS.animAsset end
         return true
     end
     task.defer(function()

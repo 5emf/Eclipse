@@ -231,12 +231,17 @@ for _, s in ipairs(V.SLOTS) do if not V.SLOT_LABEL[s] then check(false, "label f
 -- several packs in one box; the old single-pack default upgrades once
 local ids = V.packIds("74987847468722, 15516031564 74987847468722 x 12")
 check(#ids == 2 and ids[1] == "74987847468722" and ids[2] == "15516031564", "pack ids: every id once, in order, short numbers ignored")
-check(V.DEFAULTS.animAsset == "74987847468722 15516031564", "default = the standard R6 pack first, then Evade's directional pack")
+check(V.DEFAULTS.animAsset == "74987847468722 15516031564 121504470265621",
+    "default = standard R6 pack, Evade's directional pack, then the crouch pack")
 local ev1 = { animAsset = "15516031564" }
-check(V.upgradePacks(ev1) and ev1.animAsset == V.DEFAULTS.animAsset and ev1.packsV2 == true, "the old default becomes the two packs")
+check(V.upgradePacks(ev1) and ev1.animAsset == V.DEFAULTS.animAsset and ev1.packsVer == 3, "the first default becomes the three packs")
 check(not V.upgradePacks(ev1), "only once")
+local ev3 = { animAsset = "74987847468722 15516031564", packsV2 = true }
+check(V.upgradePacks(ev3) and ev3.animAsset == V.DEFAULTS.animAsset and ev3.packsV2 == nil, "the two-pack default (build 116) gains the crouch pack")
 local ev2 = { animAsset = "123456789" }
 V.upgradePacks(ev2); check(ev2.animAsset == "123456789", "an id the player typed is left alone")
+check(V.guessSlot("CrouchIdle") == "crouch" and V.guessSlot("CrouchWalk") == "crouchwalk" and V.guessSlot("Puppy Slide") == "slide",
+    "the crouch pack's names and the built-in slide find their slots")
 -- view bob
 local ph, p0, r0 = V.bobStep(0, 0.1, 0, 1.2, true)
 check(p0 == 0 and r0 == 0 and ph > 0, "standing: no bob (the phase still runs)")
@@ -280,6 +285,29 @@ local okTwo, twoNames = V.loadPack("111111 222222 15516031564")
 check(okTwo and twoNames[1] == "Fall" and #twoNames == 6 and V.packFailed[1] == "222222" and Cfg.evade.animMap.fall == "Fall",
     "several packs load together; the failed one is named")
 env.game.GetObjects = GO
+-- scripts inside a pack are destroyed before anything is read; the built-in slide fills an empty slide slot
+local destroyed = 0
+local evil = { Name = "CoreTextureSystem", IsA = function(_, c) return c == "LuaSourceContainer" end, Destroy = function() destroyed = destroyed + 1 end }
+env.game.GetObjects = function(_, url)
+    if url == "rbxassetid://333333" then
+        return { { Name = "B", IsA = function() return false end, GetDescendants = function() return { kfs("CrouchIdle"), evil } end } }
+    end
+    return GO(_, url)
+end
+env.CFrame.new = function(...) return { ... } end
+local built
+env.UIAPI.Retarget = { hasExtra = function() return false end, buildSequence = function(fr, n) built = fr; return { Name = n .. "-built" } end }
+Cfg.evade.animMap.slide = nil
+local okS, sNames = V.loadPack("333333")
+local slideE; for _, e in ipairs(V.pack) do if e.name == "Puppy Slide" then slideE = e end end
+check(destroyed == 1, "a script hidden in a pack is destroyed")
+check(okS and sNames[#sNames] == "Puppy Slide" and Cfg.evade.animMap.slide == "Puppy Slide" and Cfg.evade.animMap.crouch == "CrouchIdle",
+    "the built-in slide is added last and takes the empty slide slot")
+check(slideE and slideE.loop == true and slideE.localId == "rbxassetid://local-Puppy Slide-built" and #built == 3 and built[1].Data.Torso ~= nil,
+    "the built-in slide is registered from its own R6 frames")
+env.CFrame.new = nil; env.UIAPI.Retarget = nil; env.game.GetObjects = GO
+Cfg.evade.animMap.slide = nil; Cfg.evade.animMap.crouch = nil
+V.loadPack("15516031564")
 Cfg.evade.animMap.crouch = false
 V.loadPack("15516031564")
 check(Cfg.evade.animMap.fall == nil and Cfg.evade.animMap.crouch == false and Cfg.evade.animMap.idle == "Idle",
