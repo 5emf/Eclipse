@@ -39,7 +39,8 @@ local env = setmetatable({
 }, { __index = _G })
 assert(load(block, "scriptusers", "t", env))()
 local S = env.UIAPI.ScriptUsers
-check(S.opt("on") and S.opt("ak") and S.opt("tags") and S.opt("novo") and not S.opt("novoLoad"), "defaults: on/ak/tags/novo on, novoLoad (loading their client) off")
+check(S.opt("on") and S.opt("ak") and S.opt("tags") and S.opt("novo"), "defaults: on/ak/tags/novo on")
+check(S.loadNovo == nil and S.NOVO_CLIENT == nil, "no way to load Novoline's client (the bridge that let Novoline users troll you is gone)")
 
 -- pure parts
 local here, n = S.parseAk({ servers = { ["123"] = { [JOB] = { 10, "11", 30 }, other = { 99 } }, ["place 456"] = { x = { [77] = true } } } }, JOB)
@@ -62,7 +63,7 @@ web[S.AK_DATA] = 'return { tagOrder = { "OWNER" } }'
 S.refreshAk()
 check(S.ak[10] and S.ak[11] and S.status.ak:find("3 here", 1, true), "AK users here: " .. S.status.ak)
 check(S.akRanks.bossman == "OWNER", "AK ranks loaded")
-for _, u in ipairs(requests) do check(u ~= S.NOVO_CLIENT, "nothing loads Novoline's client by itself") end
+for _, u in ipairs(requests) do check(not tostring(u):find("rawth", 1, true), "nothing downloads Novoline's client (" .. tostring(u) .. ")") end
 web[S.AK_USERS] = nil
 S.refreshAk()
 check(S.status.ak:find("could not read", 1, true) and S.ak[10], "AK down: says so, keeps the last list")

@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-114" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-115" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -16522,10 +16522,10 @@ end)()
 --   AK's per-server list (`fetchCurrentUsers`) needs AK's signed login and is not used.
 --   Novoline: its users come from its tag client (getgenv().nametags_client, loaded by
 --   Novoline from ugh.rawth.net/client.lua): `get_active_users(true)` rows { user_id, job_id }.
---   Read only when that client is already running (Novoline in the same executor), unless
---   the owner turns on "Load Novoline's tag client" (off by default: it runs their code, which
---   Puppy Admin cannot check, and puts you on their list, where Novoline Plus users can use
---   their commands on you).
+--   Read only when that client is already running because YOU run Novoline in the same executor.
+--   Puppy Admin never downloads or runs Novoline's client (owner: "remove the bridge that allows
+--   novoline users to troll me"): loading it registered you on Novoline's list, where Novoline
+--   Plus users can send their trolls to your client.
 -- Endpoints and formats are from the scripts' code and unverified live.
 ;(function()
     local S = { ak = {}, novo = {}, akRanks = {}, akOrder = {}, status = { ak = "not checked", novo = "not checked" }, tags = {} }
@@ -16533,7 +16533,6 @@ end)()
     S.AK_USERS = "https://ib2.dev/absent/fetchGlobalUsers"
     S.AK_TAGS = "https://absent.wtf/Mains/Tags.json"
     S.AK_DATA = "https://absent.wtf/Mains/combineddata.lua"
-    S.NOVO_CLIENT = "https://ugh.rawth.net/client.lua"
     S.AK_EVERY, S.NOVO_EVERY, S.RANKS_EVERY = 45, 3, 600
     S.LOOK = {
         ak = { label = "AK USER", bg = Color3.fromRGB(20, 20, 20), accent = Color3.fromRGB(114, 47, 55) },
@@ -16545,11 +16544,10 @@ end)()
     end
     function S.opt(k)
         local v = cfg()[k]
-        -- everything defaults ON except novoLoad: loading Novoline's own client is the one step
-        -- that puts you on their list (trollable), so it stays an explicit opt-in.
-        if v == nil then return k ~= "novoLoad" end
+        if v == nil then return true end
         return v == true
     end
+    cfg().novoLoad = nil -- the old "Load Novoline's client" switch: gone, its saved value too
 
     ------------------------------------------------------------ pure helpers (tested)
     local function uidOf(v)
@@ -16687,7 +16685,7 @@ end)()
         local c = S.novoClient()
         if not c or type(c.get_active_users) ~= "function" then
             S.novo = {}
-            S.status.novo = S.loading and "loading Novoline's tag client..." or "Novoline's client is not running (run Novoline, or turn on \"Load Novoline's client\" below)"
+            S.status.novo = "Novoline is not running on your client (Puppy Admin never loads it)"
             return
         end
         local ok, rows = pcall(c.get_active_users, true)
@@ -16698,26 +16696,6 @@ end)()
         for _ in pairs(S.novo) do n = n + 1 end
         S.status.novo = n .. " here"
     end
-    -- Loads Novoline's own tag client so Novoline users show without running Novoline (opt-in only).
-    -- WARNING kept in the window: this runs their unchecked code, puts you on their list (Novoline
-    -- Plus users can then troll you) and draws Novoline's own tags -- and once loaded it cannot be
-    -- unloaded, so only rejoining the game clears it. Off by default for that reason.
-    function S.loadNovo()
-        if S.novoClient() or S.loading then return end
-        S.loading = true
-        task.spawn(function()
-            local body, err = get(S.NOVO_CLIENT)
-            local fn = body and #body > 32 and loadstring(body)
-            if fn then
-                local ok, e = pcall(fn)
-                if not ok then note("Script users", "Novoline's tag client failed: " .. tostring(e):sub(1, 80), RED) end
-            else
-                note("Script users", "Could not download Novoline's tag client (" .. tostring(err or "bad file") .. ")", RED)
-            end
-            S.loading = false
-        end)
-    end
-
     ------------------------------------------------------------ tags above heads
     -- where the tags live: the executor's hidden GUI folder, else CoreGui
     function S.tagRoot()
@@ -16775,7 +16753,6 @@ end)()
         S.gen = (S.gen or 0) + 1
         local gen = S.gen
         if not S.opt("on") then S.ak, S.novo = {}, {}; S.paintAll(); return end
-        if S.opt("novoLoad") and S.opt("novo") then S.loadNovo() end
         task.spawn(function()
             local akAt = -math.huge
             while S.gen == gen do
@@ -16793,7 +16770,7 @@ end)()
     function S.set(key, v)
         cfg()[key] = v and true or false
         cfgSave()
-        if key == "on" or key == "novoLoad" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
+        if key == "on" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
     end
     table.insert(conns, Players.PlayerRemoving:Connect(function(p) S.clearTag(p.UserId); S.ak[p.UserId] = nil; S.novo[p.UserId] = nil end))
     table.insert(cleanups, S.stop)
@@ -16812,11 +16789,9 @@ end)()
             uiSwitch(f, s[2], UDim2.fromOffset(16, y), IW, S.opt(s[1]), function(v) S.set(s[1], v) end)
             y = y + 32
         end
-        uiSwitch(f, "Load Novoline's client (to see Novoline users)", UDim2.fromOffset(16, y), IW, S.opt("novoLoad"), function(v) S.set("novoLoad", v) end)
-        y = y + 32
         label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 56), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "Novoline users only show when Novoline's client runs. Turn the switch above on to load it (or run Novoline). That runs Novoline's code, puts you on their list (Novoline Plus users can troll you) and shows Novoline's own tags -- and it cannot be unloaded, so only rejoining clears it. AK is just a public list, so it is safe." })
+            Text = "Puppy Admin never loads Novoline's client, so Novoline cannot reach you through Puppy Admin. Novoline users only show here when you run Novoline yourself (which puts you on their list on its own). AK is just a public list, so it is safe." })
         y = y + 60
         local status = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
