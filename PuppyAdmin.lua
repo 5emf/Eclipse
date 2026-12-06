@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-111" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-112" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17852,8 +17852,10 @@ end)()
         local b = tostring(n or "Animation"):gsub("[^%w%s%-_]", ""):gsub("%s+", " "):match("^%s*(.-)%s*$"):sub(1, 40)
         if b == "" then b = "Animation" end
         local out, k = b, 2
-        while used[out] do out = b .. " " .. k; k = k + 1 end
-        used[out] = true
+        -- Windows file names ignore case: the pack has both "forward" and "Forward", and the second file
+        -- overwrote the first
+        while used[out:lower()] do out = b .. " " .. k; k = k + 1 end
+        used[out:lower()] = true
         return out
     end
     -- yields; returns ok, list of names or reason
@@ -17892,7 +17894,7 @@ end)()
             if okF and (kept or 0) > 0 then e.weightZero = kept; V.weightZero = (V.weightZero or 0) + kept end
             local Rt = UIAPI.Retarget
             if okF and type(frames) == "table" and Rt and Rt.hasExtra and Rt.hasExtra(frames) then
-                local okX, folded = pcall(function() return Rt.foldExtra(frames, Rt.myC0s()) end)
+                local okX, folded = pcall(function() local c0, c1 = Rt.myC0s(); return Rt.foldExtra(frames, c0, c1) end)
                 if okX and type(folded) == "table" then frames = folded; e.folded = true; V.folded = (V.folded or 0) + 1 end
             end
             if okF and type(frames) == "table" and #frames >= 2 then
@@ -17922,7 +17924,7 @@ end)()
         cfgSave()
         V.animEnsure()
         if V.folded > 0 then
-            note("Evade animations", "Torso fixed: " .. V.folded .. " animation(s) move the torso with an extra TorsoRot / ArmRot joint your body does not have; folded into Torso / arms", LIGHT)
+            note("Evade animations", "Converted " .. V.folded .. " animation(s) from Evade's own rig (TorsoRot / ArmRot, plain axes) to your R6 joints", LIGHT)
         end
         if V.weightZero > 0 then
             note("Evade animations", "Fixed: " .. V.weightZero .. " torso / parent keyframes had weight 0 and were being dropped; they play now", LIGHT)
@@ -18355,15 +18357,19 @@ end)()
         for i, f in ipairs(kfs) do out[i] = { Time = f.Time, Data = R.frameToR6(f.Data or {}, Q) } end
         return out
     end
-    -- Extra joints some rigs animate (Evade's pack: TorsoRot carries the lean / bob / sway, ArmRot keeps
-    -- the arms upright against it). A body without those parts ignores their poses, so the torso never
-    -- moved. Read from the owner's exported files: TorsoRot's bob is on Y (two bobs per walk cycle =
-    -- vertical) and its run lean is about X, so it uses character axes (Y up) at the root; ArmRot
-    -- counter-rotates the lean, so it sits between the Torso and both arms. ASSUMED hierarchy (the
-    -- pack's own rig is not visible from here): HumanoidRootPart > TorsoRot > Torso > ArmRot > arms,
-    -- pivots at the root / torso centre. child' = C0^-1 * extra * C0 * child, C0 = the child's joint C0.
-    R.EXTRA = { TorsoRot = { "Torso" }, ArmRot = { "Left Arm", "Right Arm" } }
-    -- Roblox's standard R6 joint C0s, used only when the body's own cannot be read
+    -- Evade's pack (asset 15516031564) is animated on its own rig. Its pose tree, read in Studio
+    -- (docs/evade_rig.txt): HumanoidRootPart > TorsoRot > { Left Leg, Right Leg, ArmRot > arms,
+    -- Torso > Head }, and every joint uses plain character axes (in "Forward" both legs turn about X
+    -- in opposite directions = a stride; on R6's rotated hip axes that would be a sideways split, and
+    -- the Head turns about Y against the Torso to keep the gaze steady). A standard R6 body has none
+    -- of TorsoRot / ArmRot, hangs legs and arms off the Torso and uses rotated joint frames, so the
+    -- files moved the wrong way or not at all. Conversion: rebuild each part's rotation relative to the
+    -- root on Evade's rig, then solve each R6 joint for it: pose' = C0r^-1 * M * C1r, where M is the
+    -- motion relative to the R6 parent (the Torso for limbs and head, the root for the Torso) and
+    -- C0r / C1r the joint's REST C0 / C1 rotations. Torso translation (bob) is kept; a limb's own pose
+    -- translation is turned into its R6 parent's axes. The rig's joint pivots are not in the asset:
+    -- R6's own pivots are used.
+    R.EXTRA = { TorsoRot = true, ArmRot = true }
     -- built on first use
     function R.r6C0()
         if R.R6_C0 then return R.R6_C0 end
@@ -18377,6 +18383,18 @@ end)()
         }
         return R.R6_C0
     end
+    function R.r6C1()
+        if R.R6_C1 then return R.R6_C1 end
+        R.R6_C1 = {
+            Torso = CFrame.new(0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0),
+            Head = CFrame.new(0, -0.5, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0),
+            ["Right Arm"] = CFrame.new(-0.5, 0.5, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0),
+            ["Left Arm"] = CFrame.new(0.5, 0.5, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0),
+            ["Right Leg"] = CFrame.new(0.5, 1, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0),
+            ["Left Leg"] = CFrame.new(-0.5, 1, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0),
+        }
+        return R.R6_C1
+    end
     function R.hasExtra(kfs)
         if type(kfs) ~= "table" then return false end
         for i = 1, math.min(#kfs, 4) do
@@ -18385,22 +18403,35 @@ end)()
         end
         return false
     end
-    -- keyframes with the extra joints folded into the real ones (pure apart from CFrame math)
-    function R.foldExtra(kfs, C0)
-        C0 = C0 or {}
+    -- Evade-rig keyframes -> R6 keyframes (pure apart from CFrame math). C0 / C1: rest joint CFrames
+    -- of the body by Part1 name; missing ones use Roblox's standard R6 joints.
+    function R.foldExtra(kfs, C0, C1)
+        C0, C1 = C0 or {}, C1 or {}
+        local I = CFrame.identity
+        local function q0(n) return (C0[n] or R.r6C0()[n] or I).Rotation end
+        local function q1(n) return (C1[n] or R.r6C1()[n] or I).Rotation end
+        local function solve(n, M) return q0(n):Inverse() * M * q1(n) end
         local out = {}
         for i, f in ipairs(kfs) do
             local d, n = f.Data or {}, {}
-            for k, v in pairs(d) do if not R.EXTRA[k] then n[k] = v end end
-            for k, kids in pairs(R.EXTRA) do
-                local X = d[k]
-                if X then
-                    for _, kid in ipairs(kids) do
-                        local c = C0[kid] or R.r6C0()[kid]
-                        if c then n[kid] = c:Inverse() * X * c * (d[kid] or CFrame.identity) end
-                    end
-                end
+            for k, v in pairs(d) do if not R.EXTRA[k] and not R.r6C0()[k] then n[k] = v end end
+            local TR = d.TorsoRot or I
+            local Tw = TR * (d.Torso or I)          -- Torso relative to the root (with the bob)
+            local TwR = Tw.Rotation
+            n.Torso = solve("Torso", Tw)
+            if d.Head then n.Head = solve("Head", d.Head) end -- Head hangs off the Torso on both rigs
+            local function limb(name, parentE)
+                local P = d[name]
+                if not (P or d.TorsoRot or d.ArmRot) then return end
+                P = P or I
+                local rot = TwR:Inverse() * parentE * P.Rotation
+                local pos = TwR:Inverse() * parentE * CFrame.new(P.Position)
+                n[name] = solve(name, CFrame.new(pos.Position) * rot)
             end
+            local legParent = TR.Rotation
+            local armParent = TR.Rotation * (d.ArmRot or I).Rotation
+            limb("Left Leg", legParent); limb("Right Leg", legParent)
+            limb("Left Arm", armParent); limb("Right Arm", armParent)
             out[i] = { Time = f.Time, Data = n }
         end
         return out
@@ -18411,6 +18442,14 @@ end)()
         if typeof(body) ~= "Instance" then return m end
         for _, d in ipairs(body:GetDescendants()) do
             if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = (rest and rest[d]) or d.C0 end
+        end
+        return m
+    end
+    function R.c1Map(body)
+        local m = {}
+        if typeof(body) ~= "Instance" then return m end
+        for _, d in ipairs(body:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = d.C1 end
         end
         return m
     end
@@ -18425,8 +18464,8 @@ end)()
         local rest
         pcall(function() rest = a and a.get_original_c0s and a.get_original_c0s() end)
         if type(rest) ~= "table" or not next(rest) then rest = rs.reanimLocalOrigC0s end
-        if not R.isR6Body(body) then return {} end
-        return R.c0Map(body, rest)
+        if not R.isR6Body(body) then return {}, {} end
+        return R.c0Map(body, rest), R.c1Map(body)
     end
 
     -- R6 keyframes -> a KeyframeSequence for Roblox's Animator (HumanoidRootPart > Torso > limbs)
@@ -18476,12 +18515,12 @@ end)()
         local m = R.made[key]
         if not (m and m.body == body and m.src == kfs) then
             local rest = restC0s(rs)
-            local out = r15 and R.toR6(kfs, R.jointRotations(body, rest)) or R.foldExtra(kfs, R.c0Map(body, rest))
+            local out = r15 and R.toR6(kfs, R.jointRotations(body, rest)) or R.foldExtra(kfs, R.c0Map(body, rest), R.c1Map(body))
             rs.localAnimCache = rs.localAnimCache or {}
             rs.localAnimCache[k6] = { [name or "animation"] = out }
             R.made[key] = { body = body, src = kfs }
         end
-        R.last = (name or key) .. (r15 and " converted from R15 to R6" or ": TorsoRot / ArmRot folded into Torso / arms")
+        R.last = (name or key) .. (r15 and " converted from R15 to R6" or ": Evade rig converted to R6")
         return k6
     end
     local function firstList(data)

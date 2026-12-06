@@ -183,22 +183,36 @@ check(rs.reanimPlayLocal == R.playLocal, "installing again does not wrap twice")
 for _, fn in ipairs(cleanups) do fn() end
 check(rs.reanimPlayLocal ~= R.playLocal and api.play_animation ~= R.playLink, "stopping Puppy Admin puts the engine's functions back")
 
--- extra joints (Evade's pack: TorsoRot / ArmRot) folded into the real ones
-local TR = CFrame.new(0, -0.14, 0) * rx(-28) -- a run lean + bob, like the owner's FLeft / back files
-local AR = rx(26)                          -- the arms' counter-lean
-local P_T, P_LA, P_H = rz(8), rx(30), ry(10)
-local C0 = R.c0Map(R6BODY)
-check(R.hasExtra({ { Data = { TorsoRot = TR } } }) and not R.hasExtra({ { Data = { Torso = TR } } }), "extra joints recognised")
-local f = R.foldExtra({ { Time = 0.5, Data = { TorsoRot = TR, ArmRot = AR, Torso = P_T, ["Left Arm"] = P_LA, Head = P_H } } }, C0)[1]
-check(f.Time == 0.5 and f.Data.TorsoRot == nil and f.Data.ArmRot == nil, "the extra joints are gone from the folded frame")
-check(same(C0.Torso * f.Data.Torso, TR * C0.Torso * P_T), "Torso: the real root joint reproduces root > TorsoRot > Torso")
-check(same(C0["Left Arm"] * f.Data["Left Arm"], AR * C0["Left Arm"] * P_LA), "arm: the shoulder reproduces Torso > ArmRot > arm")
-check(same(C0["Right Arm"] * f.Data["Right Arm"], AR * C0["Right Arm"]), "an arm with no pose of its own still takes ArmRot")
-check(f.Data.Head == P_H and f.Data["Left Leg"] == nil, "other parts untouched")
-local fd = R.foldExtra({ { Time = 0, Data = { TorsoRot = TR } } }, {})[1]
-check(same(R.r6C0().Torso * fd.Data.Torso, TR * R.r6C0().Torso), "no body: Roblox's standard R6 C0s are used")
-local g = R.foldExtra({ { Time = 0, Data = { Torso = P_T } } }, C0)[1]
-check(g.Data.Torso == P_T, "a frame without extra joints is unchanged")
+-- Evade's own rig (docs/evade_rig.txt): root > TorsoRot > { legs, ArmRot > arms, Torso > Head }, plain axes.
+-- Converted poses must give every R6 part the same rotation relative to the root as on Evade's rig.
+local TR = CFrame.new(0, -0.14, 0) * rx(-28)   -- lean + bob (owner's FLeft / back files)
+local AR = rx(26)                            -- the arms' counter-lean
+local P_T, P_H, P_LL, P_RL, P_LA = ry(-13), ry(15), CFrame.new(0, 0.03, -0.24) * rx(-71), rx(45), rx(30)
+local C0s, C1s = R.r6C0(), R.r6C1()          -- Roblox's standard R6 joints (rotated frames)
+check(R.hasExtra({ { Data = { TorsoRot = TR } } }) and not R.hasExtra({ { Data = { Torso = TR } } }), "Evade-rig keyframes recognised")
+local f = R.foldExtra({ { Time = 0.5, Data = { TorsoRot = TR, ArmRot = AR, Torso = P_T, Head = P_H, ["Left Leg"] = P_LL, ["Right Leg"] = P_RL, ["Left Arm"] = P_LA } } }, C0s, C1s)[1]
+local D = f.Data
+check(f.Time == 0.5 and D.TorsoRot == nil and D.ArmRot == nil, "TorsoRot / ArmRot are gone")
+local function rot(c) return c.Rotation end
+-- R6 world (relative to the root): Torso = C0 * P * C1^-1, children = Torso * C0 * P * C1^-1
+local torsoW = C0s.Torso * D.Torso * C1s.Torso:Inverse()
+local function childW(n) return rot(torsoW) * rot(C0s[n]) * rot(D[n]) * rot(C1s[n]):Inverse() end
+check(same(torsoW, TR * P_T), "Torso: lean, bob and twist from TorsoRot * Torso (position kept)")
+check(same(childW("Head"), rot(TR * P_T) * P_H), "Head: follows the Torso and turns against it")
+check(same(childW("Left Leg"), rot(TR) * rot(P_LL)) and same(childW("Right Leg"), rot(TR) * P_RL), "legs hang off TorsoRot, not the twisting Torso")
+check(same(childW("Left Arm"), rot(TR) * AR * P_LA), "arm: TorsoRot * ArmRot * arm")
+check(same(childW("Right Arm"), rot(TR) * AR), "an arm with no pose of its own still takes the lean / counter-lean")
+-- a stride about X stays a stride: the leg swings forward / back, it does not split sideways
+local legW = childW("Right Leg")
+local stride = rot(TR):Inverse() * legW
+check(math.abs(stride.r[1][1] - 1) < 1e-6, "a rotation about X on Evade's axes stays about X on the body (stride, not a split)")
+-- the body's own C0 / C1 are used when given
+local altC0 = { Torso = CFrame.new(0, 0, 0) * rz(90) }
+local altC1 = { Torso = CFrame.new(0, 0, 0) * rz(90) }
+local g = R.foldExtra({ { Time = 0, Data = { TorsoRot = TR } } }, altC0, altC1)[1]
+check(same(altC0.Torso * g.Data.Torso * altC1.Torso:Inverse(), TR), "your body's own joint frames are used when they can be read")
+local plain = R.foldExtra({ { Time = 0, Data = { TorsoRot = CFrame.identity } } }, C0s, C1s)[1]
+check(same(plain.Data.Torso, CFrame.identity) and same(plain.Data["Left Arm"], CFrame.identity), "rest stays rest")
 -- through the hook: an R6 file with TorsoRot plays a folded copy, even with the R15 switch off
 for _, fn in ipairs(cleanups) do fn() end
 hb.fns[1](2)
@@ -208,8 +222,10 @@ rs.loadAnim = function(text) if text == "EVADE" then return { Run = { { Time = 0
 files["PuppyAdmin/custom/Evade/forward.lua"] = "EVADE"
 rs.reanimPlayLocal("PuppyAdmin/custom/Evade/forward.lua", 7)
 local fc = rs.localAnimCache["PuppyAdmin/custom/Evade/forward.lua#R6"]
+local bodyC0, bodyC1 = R.c0Map(R6BODY), R.c1Map(R6BODY)
 check(played[#played][1] == "PuppyAdmin/custom/Evade/forward.lua#R6" and fc and fc.Run[1].Data.TorsoRot == nil
-    and same(C0.Torso * fc.Run[1].Data.Torso, TR * C0.Torso * P_T), "file with TorsoRot: the folded copy plays (switch off too)")
+    and same((bodyC0.Torso * fc.Run[1].Data.Torso * (bodyC1.Torso or R.r6C1().Torso):Inverse()).Rotation, rot(TR * P_T)),
+    "Evade-rig file: the converted copy plays (switch off too)")
 Cfg.reanimR6 = true
 
 H.reanimr6({ "off" }); check(Cfg.reanimR6 == false, "reanimr6 off")

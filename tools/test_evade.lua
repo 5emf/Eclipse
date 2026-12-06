@@ -200,6 +200,8 @@ check(V.slotEntry({ sprint = "Run" }, pk, "walk").name == "Run" and V.slotEntry(
 check(V.animRate(c, "walk", 25) == 0.5 and V.animRate(c, "sprint", 500) == 3 and V.animRate(c, "jump", 80) == 1, "moving slots follow speed (0.4 to 3)")
 check(V.cleanName("a/b:c", {}) == "abc" and V.cleanName("", {}) == "Animation", "file-safe names")
 local used = {}; V.cleanName("Walk", used); check(V.cleanName("Walk", used) == "Walk 2", "duplicate names get a number")
+local used2 = {}; V.cleanName("forward", used2)
+check(V.cleanName("Forward", used2) == "Forward 2", "names differing only in case get a number (Windows files ignore case)")
 -- movers on the root: rotation-only and idle ones are not fly (reanim's ShiftLockGyro on the clone)
 local function mover(cls, props) local o = props or {}; o.ClassName = cls; o.Name = o.Name or cls
     o.IsA = function(_, c) return c == cls or (c == "BodyMover" and cls:sub(1, 4) == "Body") end; return o end
