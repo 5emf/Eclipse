@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-115" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-116" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -16533,6 +16533,7 @@ end)()
     S.AK_USERS = "https://ib2.dev/absent/fetchGlobalUsers"
     S.AK_TAGS = "https://absent.wtf/Mains/Tags.json"
     S.AK_DATA = "https://absent.wtf/Mains/combineddata.lua"
+    S.NOVO_CLIENT = "https://ugh.rawth.net/client.lua" -- only ever loaded behind the shield (S.loadShielded)
     S.AK_EVERY, S.NOVO_EVERY, S.RANKS_EVERY = 45, 3, 600
     S.LOOK = {
         ak = { label = "AK USER", bg = Color3.fromRGB(20, 20, 20), accent = Color3.fromRGB(114, 47, 55) },
@@ -16544,7 +16545,7 @@ end)()
     end
     function S.opt(k)
         local v = cfg()[k]
-        if v == nil then return true end
+        if v == nil then return k ~= "novoShield" end -- loading Novoline's client stays an explicit choice
         return v == true
     end
     cfg().novoLoad = nil -- the old "Load Novoline's client" switch: gone, its saved value too
@@ -16680,12 +16681,246 @@ end)()
         if type(c) ~= "table" and type(shared) == "table" then c = shared.nametags_client end
         return type(c) == "table" and c or nil
     end
+    ------------------------------------------------------------ Novoline troll shield
+    -- Owner chose "Option 2": run Novoline's tag client (to see Novoline users) but stop the trolls
+    -- it receives. From the Novoline source: its Plus tab calls the client's
+    -- send_command_request(uid, name, payload); Novoline's server relays the command to the target's
+    -- client, which performs it; the client talks to ugh.rawth.net over a WebSocket (Novoline wraps
+    -- WebSocket.connect / .new, websocket.connect, syn.websocket.connect and WebSocketConnect for that
+    -- host). The client itself (client.lua) is not available here, so the shield does not know its
+    -- message format: it wraps those connect functions (and request / http_request / syn.request) for
+    -- *.rawth.net, hands the client a socket whose OnMessage only passes messages that do not name a
+    -- troll command, and blanks HTTP answers that do. The shape of every message kind (keys and
+    -- command-like values only, never ids or names) goes to PuppyAdmin/novo_shield_log.txt so the
+    -- rule can be checked against what Novoline really sends. Unverified live.
+    local N = { blocked = 0, last = nil, installed = false, late = false, shapes = {}, orig = {} }
+    S.Shield = N
+    N.HOST = "rawth.net"
+    N.NAMES = { freeze = true, bring = true, fakeban = true, weed = true, drunk = true, flashbang = true, flip = true, spasm = true }
+    -- strong: a troll name here is a command; weak: only next to a payload; labels: message-type fields
+    N.STRONG = { cmd = true, command = true, command_name = true, commandname = true, troll = true, action = true }
+    N.WEAK = { name = true, type = true, t = true, op = true, event = true, kind = true, method = true }
+    N.LABELS = { type = true, t = true, op = true, event = true, kind = true, method = true, action = true }
+    N.PAYLOAD = { payload = true, args = true, params = true, data = true, from = true, sender = true, by = true, source = true, seconds = true }
+    N.KEYS = setmetatable({}, { __index = function(_, k) return N.STRONG[k] or N.WEAK[k] end })
+    function N.ours(url) return type(url) == "string" and url:lower():find(N.HOST, 1, true) ~= nil end
+    local function marker(lv)
+        return lv:find("command", 1, true) and not lv:find("users", 1, true) and not lv:find("cooldown", 1, true) and not lv:find("can_use", 1, true)
+    end
+    -- pure: does this incoming message carry a troll command? returns true + the command's name
+    function N.isTroll(msg, decode)
+        if type(msg) ~= "string" or msg == "" then return false end
+        local ok, data = pcall(decode or function(t) return HttpService:JSONDecode(t) end, msg)
+        if ok and type(data) == "table" then
+            local hit
+            local function walk(t, depth)
+                if hit or depth > 6 then return end
+                local strongName, weakName, marked, payload
+                for k, v in pairs(t) do
+                    local lk = type(k) == "string" and k:lower() or nil
+                    if lk and N.PAYLOAD[lk] then payload = true end
+                    if type(v) == "string" and lk then
+                        local lv = v:lower()
+                        if N.STRONG[lk] and N.NAMES[lv] then strongName = lv
+                        elseif N.WEAK[lk] and N.NAMES[lv] then weakName = lv end
+                        if (N.STRONG[lk] or N.WEAK[lk]) and marker(lv) then marked = lv end
+                    elseif type(v) == "table" and lk and (lk == "command" or lk == "cmd" or lk == "command_request") then
+                        marked = marked or lk
+                    end
+                end
+                if strongName then hit = strongName
+                elseif marked then hit = weakName or marked
+                elseif weakName and payload then hit = weakName end
+                if hit then return end
+                for _, v in pairs(t) do if type(v) == "table" then walk(v, depth + 1) end end
+            end
+            walk(data, 0)
+            if hit then return true, hit end
+            return false
+        end
+        -- not JSON: a command word next to a troll name
+        local l = msg:lower()
+        if l:find("command", 1, true) then
+            for name in pairs(N.NAMES) do
+                if l:find("%f[%w]" .. name .. "%f[%W]") then return true, name end
+            end
+        end
+        return false
+    end
+    -- pure: a privacy-safe description of a message (keys + command-like values, no ids / names)
+    function N.shape(msg, decode)
+        local ok, data = pcall(decode or function(t) return HttpService:JSONDecode(t) end, msg)
+        if not ok or type(data) ~= "table" then return "text(" .. #tostring(msg) .. " bytes)" end
+        local parts = {}
+        local function walk(t, prefix, depth)
+            if depth > 3 or #parts > 24 then return end
+            local keys = {}
+            for k in pairs(t) do if type(k) == "string" then keys[#keys + 1] = k end end
+            table.sort(keys)
+            if #keys == 0 and #t > 0 then parts[#parts + 1] = prefix .. "[" .. #t .. "]"; if type(t[1]) == "table" then walk(t[1], prefix .. "[1].", depth + 1) end return end
+            for _, k in ipairs(keys) do
+                local v = t[k]
+                if type(v) == "table" then walk(v, prefix .. k .. ".", depth + 1)
+                elseif type(v) == "string" and #v <= 40 and (N.LABELS[k:lower()] or N.NAMES[v:lower()] or marker(v:lower())) then
+                    parts[#parts + 1] = prefix .. k .. "=" .. v -- message labels and troll names only, never player data
+                else parts[#parts + 1] = prefix .. k .. ":" .. type(v) end
+            end
+        end
+        walk(data, "", 0)
+        return table.concat(parts, " ")
+    end
+    function N.note(kind, msg, blocked, name)
+        local line = os.date("%H:%M:%S") .. " " .. kind .. (blocked and (" BLOCKED " .. tostring(name)) or " ") .. " " .. N.shape(msg)
+        local key = kind .. (blocked and "B" or "") .. line:sub(10)
+        if N.shapes[key] then return end
+        N.shapes[key] = true
+        N.lines = (N.lines or 0) + 1
+        if N.lines > 300 then return end
+        pcall(function()
+            if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
+            local file = "PuppyAdmin/novo_shield_log.txt"
+            if appendfile and isfile(file) then appendfile(file, line .. "\n")
+            else writefile(file, ((isfile(file) and readfile(file)) or "") .. line .. "\n") end
+        end)
+    end
+    function N.count(name)
+        N.blocked = N.blocked + 1
+        N.last = name
+        if S.render then pcall(S.render) end
+        note("Novoline shield", "Blocked a Novoline troll (" .. tostring(name) .. ")", LIGHT)
+    end
+    -- a socket for the client: OnMessage only passes what is not a troll; everything else is the real socket
+    function N.proxy(sock)
+        local relay = Instance.new("BindableEvent")
+        local okEv, ev = pcall(function() return sock.OnMessage end)
+        if okEv and ev then
+            ev:Connect(function(msg, ...)
+                local bad, name = N.isTroll(msg)
+                pcall(N.note, "ws", msg, bad, name)
+                if bad then N.count(name); return end
+                relay:Fire(msg, ...)
+            end)
+        end
+        local px = { OnMessage = relay.Event }
+        return setmetatable(px, {
+            __index = function(_, k)
+                local v = sock[k]
+                if type(v) == "function" then return function(self, ...) if self == px then return v(sock, ...) end return v(self, ...) end end
+                return v
+            end,
+            __newindex = function(_, k, v) sock[k] = v end,
+        })
+    end
+    function N.wrapConnect(fn)
+        if type(fn) ~= "function" then return fn end
+        return function(url, ...)
+            local sock = fn(url, ...)
+            if N.ours(url) and sock ~= nil then
+                local ok, px = pcall(N.proxy, sock)
+                if ok and px then return px end
+            end
+            return sock
+        end
+    end
+    function N.wrapRequest(fn)
+        if type(fn) ~= "function" then return fn end
+        return function(opts, ...)
+            local res = fn(opts, ...)
+            if type(opts) == "table" and N.ours(opts.Url or opts.url) and type(res) == "table" and type(res.Body) == "string" then
+                local bad, name = N.isTroll(res.Body)
+                pcall(N.note, "http", res.Body, bad, name)
+                if bad then
+                    N.count(name)
+                    local copy = {}
+                    for k, v in pairs(res) do copy[k] = v end
+                    copy.Body = "{}"
+                    return copy
+                end
+            end
+            return res
+        end
+    end
+    -- install once, before Novoline's client connects; returns ok, reason
+    function N.install()
+        if N.installed then return true end
+        if S.novoClient() then
+            N.late = true
+            return false, "Novoline's client was already running before the shield: rejoin and execute Puppy Admin before Novoline"
+        end
+        local done = 0
+        local function patch(tbl, key, wrap, label)
+            if type(tbl) ~= "table" then return end
+            local ok = pcall(function()
+                local f = rawget(tbl, key)
+                if type(f) == "function" then
+                    N.orig[#N.orig + 1] = { tbl, key, f }
+                    rawset(tbl, key, wrap(f))
+                    done = done + 1
+                end
+            end)
+            if not ok then
+                pcall(function()
+                    local f = tbl[key]
+                    if type(f) == "function" then N.orig[#N.orig + 1] = { tbl, key, f }; tbl[key] = wrap(f); done = done + 1 end
+                end)
+            end
+        end
+        local envs = { (getgenv and getgenv()) or _G }
+        if envs[1] ~= _G then envs[2] = _G end
+        for _, env in ipairs(envs) do
+            pcall(function()
+                patch(rawget(env, "WebSocket"), "connect", N.wrapConnect)
+                patch(rawget(env, "WebSocket"), "new", N.wrapConnect)
+                patch(rawget(env, "websocket"), "connect", N.wrapConnect)
+                local syn_ = rawget(env, "syn")
+                if type(syn_) == "table" then patch(syn_.websocket, "connect", N.wrapConnect); patch(syn_, "request", N.wrapRequest) end
+                patch(env, "WebSocketConnect", N.wrapConnect)
+                patch(env, "request", N.wrapRequest)
+                patch(env, "http_request", N.wrapRequest)
+            end)
+        end
+        if done == 0 then return false, "this executor gives no WebSocket / request functions to guard" end
+        N.installed = true
+        return true
+    end
+    -- put the original connect / request functions back (sockets already handed out stay filtered)
+    function N.uninstall()
+        for i = #N.orig, 1, -1 do
+            local o = N.orig[i]
+            pcall(function() rawset(o[1], o[2], o[3]) end)
+        end
+        N.orig, N.installed = {}, false
+    end
+    function N.text()
+        if N.installed then
+            return "Troll shield: on, " .. N.blocked .. " blocked" .. (N.last and (" (last: " .. N.last .. ")") or "")
+        end
+        return "Troll shield: " .. (N.late and "too late (Novoline started first; rejoin, execute Puppy Admin first)" or "off")
+    end
+    -- loads Novoline's tag client ONLY behind the shield
+    function S.loadShielded()
+        if S.novoClient() or S.loading then return end
+        local ok, why = N.install()
+        if not ok then note("Novoline shield", tostring(why), RED); return end
+        S.loading = true
+        task.spawn(function()
+            local body, err = get(S.NOVO_CLIENT)
+            local fn = body and #body > 32 and loadstring(body)
+            if fn then
+                local okR, e = pcall(fn)
+                if not okR then note("Script users", "Novoline's tag client failed: " .. tostring(e):sub(1, 80), RED) end
+            else
+                note("Script users", "Could not download Novoline's tag client (" .. tostring(err or "bad file") .. ")", RED)
+            end
+            S.loading = false
+        end)
+    end
     function S.refreshNovo()
         if not S.opt("novo") then S.novo = {}; S.status.novo = "off"; return end
         local c = S.novoClient()
         if not c or type(c.get_active_users) ~= "function" then
             S.novo = {}
-            S.status.novo = "Novoline is not running on your client (Puppy Admin never loads it)"
+            S.status.novo = S.loading and "loading Novoline's tag client behind the shield..." or "Novoline is not running (turn on \"See Novoline users (troll shield on)\" or run Novoline)"
             return
         end
         local ok, rows = pcall(c.get_active_users, true)
@@ -16753,6 +16988,9 @@ end)()
         S.gen = (S.gen or 0) + 1
         local gen = S.gen
         if not S.opt("on") then S.ak, S.novo = {}, {}; S.paintAll(); return end
+        -- the shield goes up at start-up, so Novoline run by hand AFTER Puppy Admin is filtered too
+        if S.opt("novo") then pcall(N.install) end
+        if S.opt("novoShield") and S.opt("novo") then S.loadShielded() end
         task.spawn(function()
             local akAt = -math.huge
             while S.gen == gen do
@@ -16770,10 +17008,11 @@ end)()
     function S.set(key, v)
         cfg()[key] = v and true or false
         cfgSave()
-        if key == "on" or key == "novo" or key == "ak" then S.start() else S.paintAll() end
+        if key == "on" or key == "novo" or key == "ak" or key == "novoShield" then S.start() else S.paintAll() end
     end
     table.insert(conns, Players.PlayerRemoving:Connect(function(p) S.clearTag(p.UserId); S.ak[p.UserId] = nil; S.novo[p.UserId] = nil end))
     table.insert(cleanups, S.stop)
+    table.insert(cleanups, function() pcall(N.uninstall) end)
 
     ------------------------------------------------------------ window
     function UIAPI.buildScriptUsersPanel(screenGui)
@@ -16789,9 +17028,11 @@ end)()
             uiSwitch(f, s[2], UDim2.fromOffset(16, y), IW, S.opt(s[1]), function(v) S.set(s[1], v) end)
             y = y + 32
         end
+        uiSwitch(f, "See Novoline users (load their client, troll shield on)", UDim2.fromOffset(16, y), IW, S.opt("novoShield"), function(v) S.set("novoShield", v) end)
+        y = y + 32
         label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 56), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "Puppy Admin never loads Novoline's client, so Novoline cannot reach you through Puppy Admin. Novoline users only show here when you run Novoline yourself (which puts you on their list on its own). AK is just a public list, so it is safe." })
+            Text = "The switch above loads Novoline's client only behind Puppy Admin's troll shield: every message from Novoline's server that names a troll is dropped before their client sees it. You are still on their list, their code still runs, and it cannot be unloaded (rejoin to clear). Execute Puppy Admin BEFORE Novoline so the shield is in place first. Unverified live: if a troll lands, send PuppyAdmin/novo_shield_log.txt." })
         y = y + 60
         local status = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
@@ -16806,7 +17047,7 @@ end)()
         end)
         local shown = ""
         S.render = function()
-            status.Text = "AK Admin: " .. S.status.ak .. "\nNovoline: " .. S.status.novo
+            status.Text = "AK Admin: " .. S.status.ak .. "\nNovoline: " .. S.status.novo .. "\n" .. S.Shield.text()
             local rows, key = {}, ""
             for _, p in ipairs(Players:GetPlayers()) do
                 local l = S.labels(p)

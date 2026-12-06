@@ -40,7 +40,82 @@ local env = setmetatable({
 assert(load(block, "scriptusers", "t", env))()
 local S = env.UIAPI.ScriptUsers
 check(S.opt("on") and S.opt("ak") and S.opt("tags") and S.opt("novo"), "defaults: on/ak/tags/novo on")
-check(S.loadNovo == nil and S.NOVO_CLIENT == nil, "no way to load Novoline's client (the bridge that let Novoline users troll you is gone)")
+check(not S.opt("novoShield") and S.loadNovo == nil, "loading Novoline's client is off by default, and only exists behind the shield")
+
+-- Novoline troll shield (pure parts: the env's decoder reads Lua-literal tables)
+local N = S.Shield
+check(N.isTroll('{ type = "command", name = "freeze", payload = { seconds = 10 } }') == true, "a freeze command is a troll")
+local okF, nameF = N.isTroll('{ op = "relay", data = { cmd = "flashbang", from = 123 } }')
+check(okF and nameF == "flashbang", "a troll nested in a relay envelope (" .. tostring(nameF) .. ")")
+check(N.isTroll('{ event = "command_request", data = { name = "newtroll" } }') == true, "an envelope marked as a command blocks even an unknown troll name")
+check(N.isTroll('{ command = { name = "x" } }') == true, "a table under a command key blocks")
+check(not N.isTroll('{ type = "users", users = { { user_id = 5, name = "flip" } } }'), "a user list with a player named 'flip' passes (name is not a command field)")
+check(not N.isTroll('{ type = "active_users", users = { { user_id = 5, job_id = "x" } } }'), "the active-users answer passes")
+check(not N.isTroll('{ type = "cooldowns", commands = 3 }'), "cooldown info passes")
+check(N.isTroll("COMMAND spasm from 99") == true and not N.isTroll("hello flip"), "plain text: a command word next to a troll name")
+check(not N.isTroll("") and not N.isTroll(nil), "empty / nil pass")
+local sh = N.shape('{ type = "command", name = "freeze", from = 123456, user = { id = 99, name = "Someone" } }')
+check(sh:find("name=freeze", 1, true) and sh:find("from:number", 1, true) and not sh:find("123456", 1, true) and not sh:find("Someone", 1, true),
+    "the log shape keeps command names but never ids or player names (" .. sh .. ")")
+-- the socket handed to Novoline's client
+local function fakeSock()
+    local sk = { sent = {}, listeners = {} }
+    sk.OnMessage = { Connect = function(_, fn) sk.listeners[#sk.listeners + 1] = fn end }
+    sk.OnClose = { tag = "close" }
+    function sk:Send(m) self.sent[#self.sent + 1] = m end
+    function sk.push(m) for _, fn in ipairs(sk.listeners) do fn(m) end end
+    return sk
+end
+local relays = {}
+local realInstance = env.Instance
+env.Instance = { new = function(c)
+    if c == "BindableEvent" then
+        local b = { got = {} }
+        b.Event = { Connect = function(_, fn) b.fn = fn end }
+        function b:Fire(m) self.got[#self.got + 1] = m; if self.fn then self.fn(m) end end
+        relays[#relays + 1] = b
+        return b
+    end
+    return { ClassName = c, Destroy = function(self) self.Parent = nil end }
+end }
+local sock = fakeSock()
+local connect = N.wrapConnect(function() return sock end)
+local px = connect("wss://ugh.rawth.net/ws")
+local seen = {}
+px.OnMessage:Connect(function(m) seen[#seen + 1] = m end)
+sock.push('{ type = "active_users", users = {} }')
+sock.push('{ type = "command", name = "drunk" }')
+check(#seen == 1 and seen[1]:find("active_users", 1, true), "the client gets normal messages, not the troll")
+check(N.blocked == 1 and N.last == "drunk", "the troll is counted (" .. N.text() .. ")")
+px:Send("hello"); check(sock.sent[1] == "hello", "sending goes to the real socket")
+check(px.OnClose.tag == "close", "other events are the real socket's")
+local other = fakeSock()
+check(N.wrapConnect(function() return other end)("wss://example.com/x") == other, "sockets to other hosts are untouched")
+-- HTTP answers
+local req = N.wrapRequest(function(o) return { StatusCode = 200, Body = o.Url:find("poll") and '{ type = "command", name = "weed" }' or '{ ok = true }' } end)
+check(req({ Url = "https://ugh.rawth.net/poll" }).Body == "{}" and N.blocked == 2, "an HTTP answer carrying a troll is blanked")
+check(req({ Url = "https://ugh.rawth.net/users" }).Body == "{ ok = true }", "other HTTP answers pass")
+check(req({ Url = "https://example.com/poll" }).Body ~= "{}", "other hosts are untouched")
+-- installing on the executor's functions, refusing when Novoline already runs, putting back
+local origConnect = function() return fakeSock() end
+local origReq = function() return { Body = "" } end
+genv.WebSocket = { connect = origConnect }
+genv.request = origReq
+local okI = N.install()
+check(okI and genv.WebSocket.connect ~= origConnect and genv.request ~= origReq and N.installed, "install wraps WebSocket.connect and request")
+check(N.install() == true and #N.orig == 2, "installing twice does not wrap twice")
+N.uninstall()
+check(genv.WebSocket.connect == origConnect and genv.request == origReq and not N.installed, "uninstall puts the originals back")
+genv.nametags_client = { get_active_users = function() return {} end }
+local okL, whyL = N.install()
+check(not okL and whyL:find("rejoin", 1, true) and N.late, "Novoline already running: refuses and says to rejoin, execute Puppy Admin first")
+genv.nametags_client = nil; N.late = false
+-- the loader only runs behind the shield
+genv.WebSocket = nil; genv.request = nil
+local loadedBefore = #requests
+S.loadShielded()
+check(#requests == loadedBefore and not S.loading, "no shield possible (no functions to guard): the client is not loaded")
+env.Instance = realInstance
 
 -- pure parts
 local here, n = S.parseAk({ servers = { ["123"] = { [JOB] = { 10, "11", 30 }, other = { 99 } }, ["place 456"] = { x = { [77] = true } } } }, JOB)
