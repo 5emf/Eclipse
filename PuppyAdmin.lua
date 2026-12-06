@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-112" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-113" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -17789,22 +17789,50 @@ end)()
     -- Roblox's Animator (only you see it: other clients cannot load a locally registered id, and Roblox
     -- only loads uploaded animations in games their owner owns). Slots are guessed from the pack's own
     -- names and can be changed per slot in the window. The pack's contents are unverified from here.
-    V.SLOTS = { "idle", "walk", "sprint", "crouch", "crouchwalk", "slide", "jump", "fall" }
+    -- Directional slots: the Evade pack is directional (docs/evade_rig.txt: AnimSaves forward / back /
+    -- left / right with 25 keyframes each = the walk set, Forward / FRight / FLeft = the run set, matching
+    -- its Animations "EVADE RUN / RIGHT RUN / LEFT RUN" and "BACK / RIGHT / LEFT WALK"; inferred from the
+    -- names and keyframe counts, the uploaded ids are private). They play when you move that way relative
+    -- to where your character faces (shift lock / first person; otherwise Roblox turns you to face the
+    -- way you move, so it stays forward).
+    V.SLOTS = { "idle", "walk", "walkback", "walkleft", "walkright", "sprint", "sprintback", "sprintleft", "sprintright",
+        "crouch", "crouchwalk", "slide", "jump", "fall" }
     V.SLOT_LABEL = { idle = "Idle", walk = "Walk", sprint = "Sprint", crouch = "Crouch", crouchwalk = "Crouch walk",
-        slide = "Slide", jump = "Jump", fall = "Fall" }
-    V.SLOT_FALLBACK = { walk = { "sprint" }, sprint = { "walk" }, crouchwalk = { "crouch" }, slide = { "crouch" }, fall = { "jump" } }
+        slide = "Slide", jump = "Jump", fall = "Fall", walkback = "Walk back", walkleft = "Walk left", walkright = "Walk right",
+        sprintback = "Sprint back", sprintleft = "Sprint left", sprintright = "Sprint right" }
+    V.SLOT_FALLBACK = { walk = { "sprint" }, sprint = { "walk" }, crouchwalk = { "crouch" }, slide = { "crouch" }, fall = { "jump" },
+        walkback = { "walk", "sprint" }, walkleft = { "walk", "sprint" }, walkright = { "walk", "sprint" },
+        sprintback = { "walkback", "sprint", "walk" }, sprintleft = { "walkleft", "sprint", "walk" }, sprintright = { "walkright", "sprint", "walk" } }
+    -- the Evade pack's own sequence names (exact case: "forward" is the walk, "Forward" the run)
+    V.EVADE_NAMES = { idle = "idle", forward = "walk", back = "walkback", left = "walkleft", right = "walkright",
+        Forward = "sprint", FLeft = "sprintleft", FRight = "sprintright" }
     V.pack = V.pack or {}
     function V.map()
         if type(Cfg.evade) ~= "table" then Cfg.evade = {} end
         if type(Cfg.evade.animMap) ~= "table" then Cfg.evade.animMap = {} end
         return Cfg.evade.animMap
     end
-    -- the movement slot right now (pure)
-    function V.animSlot(onGround, vy, speed, crouch, sliding, sprint)
+    -- which way you move relative to your facing (pure): "f" / "b" / "l" / "r"; 90-degree sectors with
+    -- 10 degrees of hysteresis around the previous answer so a diagonal does not flicker
+    function V.moveSide(right, fwd, prev)
+        if right * right + fwd * fwd < 1e-6 then return prev or "f" end
+        local ang = math.deg((math.atan2 or math.atan)(right, fwd)) -- 0 = forward, 90 = right, +-180 = back
+        local centre = { f = 0, r = 90, b = 180, l = -90 }
+        local function off(c) local d = (ang - c) % 360; if d > 180 then d = d - 360 end; return math.abs(d) end
+        if prev and centre[prev] and off(centre[prev]) <= 55 then return prev end
+        if math.abs(ang) <= 45 then return "f" elseif math.abs(ang) >= 135 then return "b" end
+        return ang > 0 and "r" or "l"
+    end
+    -- the movement slot right now (pure); side = V.moveSide's answer (nil = forward)
+    function V.animSlot(onGround, vy, speed, crouch, sliding, sprint, side)
         if not onGround then return vy > 2 and "jump" or "fall" end
         if sliding then return "slide" end
         if crouch then return speed > 2 and "crouchwalk" or "crouch" end
-        if speed > 2 then return sprint and "sprint" or "walk" end
+        if speed > 2 then
+            local base = sprint and "sprint" or "walk"
+            local suffix = ({ b = "back", l = "left", r = "right" })[side or "f"]
+            return suffix and (base .. suffix) or base
+        end
         return "idle"
     end
     -- a slot guessed from an animation's own name (pure)
@@ -17815,17 +17843,20 @@ end)()
             if l:find("walk", 1, true) or l:find("move", 1, true) or l:find("run", 1, true) then return "crouchwalk" end
             return "crouch"
         end
-        if l:find("sprint", 1, true) or l:find("run", 1, true) or l:find("dash", 1, true) then return "sprint" end
-        if l:find("walk", 1, true) or l:find("jog", 1, true) then return "walk" end
+        local dir = (l:find("back", 1, true) and "back") or (l:find("left", 1, true) and "left") or (l:find("right", 1, true) and "right") or ""
+        if l:find("sprint", 1, true) or l:find("run", 1, true) or l:find("dash", 1, true) then return "sprint" .. dir end
+        if l:find("walk", 1, true) or l:find("jog", 1, true) then return "walk" .. dir end
         if l:find("jump", 1, true) or l:find("hop", 1, true) then return "jump" end
         if l:find("fall", 1, true) or l:find("air", 1, true) or l:find("land", 1, true) then return "fall" end
         if l:find("idle", 1, true) or l:find("stand", 1, true) or l:find("breath", 1, true) then return "idle" end
+        if dir ~= "" or l:find("forward", 1, true) or l:find("strafe", 1, true) then return "walk" .. dir end
         return nil
     end
-    -- fills only slots nobody chose yet (false = the player picked the game's own animation)
-    function V.autoMap(map, names)
-        for _, n in ipairs(names) do
-            local s = V.guessSlot(n)
+    -- fills only slots nobody chose yet (false = the player picked the game's own animation);
+    -- origs[i] = the sequence's name before cleaning, checked against the Evade pack's own names first
+    function V.autoMap(map, names, origs)
+        for i, n in ipairs(names) do
+            local s = (origs and V.EVADE_NAMES[origs[i]]) or V.guessSlot(n)
             if s and map[s] == nil then map[s] = n end
         end
         return map
@@ -17843,7 +17874,7 @@ end)()
     end
     -- moving slots follow your speed
     function V.animRate(c, slot, speed)
-        if slot == "walk" or slot == "sprint" or slot == "crouchwalk" then
+        if slot == "crouchwalk" or slot:sub(1, 4) == "walk" or slot:sub(1, 6) == "sprint" then
             return math.clamp(speed / math.max(c.animRefSpeed, 1), 0.4, 3)
         end
         return 1
@@ -17885,7 +17916,7 @@ end)()
             if not isfolder("PuppyAdmin/custom/Evade") then makefolder("PuppyAdmin/custom/Evade") end
         end)
         local KSP = game:GetService("KeyframeSequenceProvider")
-        local pack, used, names = {}, {}, {}
+        local pack, used, names, origs = {}, {}, {}, {}
         V.weightZero, V.folded = 0, 0
         for _, s in ipairs(seqs) do
             local name = V.cleanName(s.name, used)
@@ -17916,11 +17947,11 @@ end)()
                 return KSP:RegisterKeyframeSequence(seq)
             end)
             if okR and type(cid) == "string" and cid ~= "" then e.localId = cid end
-            if e.path or e.localId then pack[#pack + 1] = e; names[#names + 1] = name end
+            if e.path or e.localId then pack[#pack + 1] = e; names[#names + 1] = name; origs[#origs + 1] = s.name end
         end
         if #pack == 0 then return false, "Found " .. #seqs .. " animations but could not convert any" end
         V.pack = pack
-        V.autoMap(V.map(), names)
+        V.autoMap(V.map(), names, origs)
         cfgSave()
         V.animEnsure()
         if V.folded > 0 then
@@ -17976,14 +18007,14 @@ end)()
         return r15 and "R15" or "R6"
     end
     -- plays the slot's animation; V.animWhy always says what is happening or why nothing is
-    function V.animTick(c, hum, onGround, vy, speed, crouch, sliding, sprint)
+    function V.animTick(c, hum, onGround, vy, speed, crouch, sliding, sprint, side)
         local A = V.anim
         if #V.pack == 0 then
             if A.cur or A.track then V.animStop() end
             V.animWhy = "Pack not loaded yet (Load pack)."
             return
         end
-        local slot = V.animSlot(onGround, vy, speed, crouch, sliding, sprint and not crouch)
+        local slot = V.animSlot(onGround, vy, speed, crouch, sliding, sprint and not crouch, side)
         V.animSlotNow = slot
         local e = V.slotEntry(V.map(), V.pack, slot)
         local mode = reanimOn() and "reanim" or "local"
@@ -18088,7 +18119,12 @@ end)()
             crouch, sliding = false, false
             pcall(function() sprint = UserInputService:IsKeyDown(Enum.KeyCode[c.sprintKey]) end)
         end
-        V.animTick(c, hum, onGround, v.Y, speed, crouch, sliding, sprint)
+        -- which way the body moves relative to where it faces (the directional slots)
+        pcall(function()
+            local cf, h = root.CFrame, Vector3.new(v.X, 0, v.Z)
+            if h.Magnitude > 2 then V.side = V.moveSide(h:Dot(cf.RightVector), h:Dot(cf.LookVector), V.side) end
+        end)
+        V.animTick(c, hum, onGround, v.Y, speed, crouch, sliding, sprint, V.side)
     end
     function V.animEnsure()
         local want = V.cfg().animOn
