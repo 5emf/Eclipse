@@ -13,7 +13,10 @@ local function near(x, y, e) return math.abs(x - y) <= (e or 1e-6) end
 
 local V3mt = {}
 local function V3(x, y, z) return setmetatable({ X = x, Y = y, Z = z }, V3mt) end
-V3mt.__index = function(v, k) if k == "Magnitude" then return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end end
+V3mt.__index = function(v, k)
+    if k == "Magnitude" then return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end
+    if k == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+end
 local function signal() local s = { fns = {} }
     function s:Connect(fn) local c = { fn = fn }; table.insert(s.fns, c); function c:Disconnect() c.dead = true end; return c end
     function s:Fire(...) for _, c in ipairs(s.fns) do if not c.dead then c.fn(...) end end end
@@ -202,6 +205,29 @@ check(V.cleanName("a/b:c", {}) == "abc" and V.cleanName("", {}) == "Animation", 
 local used = {}; V.cleanName("Walk", used); check(V.cleanName("Walk", used) == "Walk 2", "duplicate names get a number")
 local used2 = {}; V.cleanName("forward", used2)
 check(V.cleanName("Forward", used2) == "Forward 2", "names differing only in case get a number (Windows files ignore case)")
+-- directional slots (the Evade pack: walk forward / back / left / right, run forward / left / right)
+check(V.moveSide(0, 1) == "f" and V.moveSide(1, 0) == "r" and V.moveSide(-1, 0) == "l" and V.moveSide(0, -1) == "b"
+    and V.moveSide(0.1, -1) == "b" and V.moveSide(0, 0, "l") == "l", "move side: forward / right / left / back, standing keeps the last")
+check(V.moveSide(1, 0.9) == "r" and V.moveSide(1, 1.1, "r") == "r" and V.moveSide(1, 1.1, "f") == "f" and V.moveSide(1, 1.5, "r") == "f",
+    "diagonals: 90-degree sectors with hysteresis around the last side")
+check(V.animSlot(true, 0, 10, false, false, false, "b") == "walkback" and V.animSlot(true, 0, 10, false, false, true, "l") == "sprintleft"
+    and V.animSlot(true, 0, 10, false, false, false, "f") == "walk" and V.animSlot(true, 0, 0, false, false, false, "r") == "idle"
+    and V.animSlot(true, 0, 10, true, false, false, "r") == "crouchwalk" and V.animSlot(false, 10, 10, false, false, false, "b") == "jump",
+    "directional slots only for walk / sprint")
+check(V.guessSlot("Walk Back") == "walkback" and V.guessSlot("LEFT RUN") == "sprintleft" and V.guessSlot("EVADE RIGHT WALK") == "walkright"
+    and V.guessSlot("forward") == "walk" and V.guessSlot("FRight") == "walkright" and V.guessSlot("EVADE RUN") == "sprint"
+    and V.guessSlot("Slide Left") == "slide" and V.guessSlot("Jump") == "jump", "directions guessed from names")
+local em = V.autoMap({}, { "idle", "forward", "Forward 2", "FRight", "FLeft", "back", "left", "right" },
+    { "idle", "forward", "Forward", "FRight", "FLeft", "back", "left", "right" })
+check(em.idle == "idle" and em.walk == "forward" and em.sprint == "Forward 2" and em.sprintright == "FRight" and em.sprintleft == "FLeft"
+    and em.walkback == "back" and em.walkleft == "left" and em.walkright == "right" and em.sprintback == nil,
+    "the Evade pack's own names: forward = walk, Forward = run, F* = run sides")
+local dp = { { name = "W" }, { name = "WB" }, { name = "R" } }
+check(V.slotEntry({ walk = "W", sprint = "R", walkback = "WB" }, dp, "sprintback").name == "WB"
+    and V.slotEntry({ walk = "W" }, dp, "walkleft").name == "W" and V.slotEntry({ sprint = "R" }, dp, "sprintright").name == "R",
+    "directional fallbacks: run back -> walk back, sides -> forward")
+check(V.animRate(c, "walkleft", 25) == 0.5 and V.animRate(c, "sprintback", 500) == 3, "directional slots follow speed too")
+for _, s in ipairs(V.SLOTS) do if not V.SLOT_LABEL[s] then check(false, "label for slot " .. s) end end
 -- movers on the root: rotation-only and idle ones are not fly (reanim's ShiftLockGyro on the clone)
 local function mover(cls, props) local o = props or {}; o.ClassName = cls; o.Name = o.Name or cls
     o.IsA = function(_, c) return c == cls or (c == "BodyMover" and cls:sub(1, 4) == "Body") end; return o end
@@ -277,6 +303,12 @@ root.AssemblyLinearVelocity = V3(0, 0, 0); hb:Fire(1 / 60)
 check(V.anim.mode == "local" and V.anim.cur == "Idle", "Evade off, standing: Idle plays")
 root.AssemblyLinearVelocity = V3(0, 0, -20); hb:Fire(1 / 60)
 check(V.anim.cur == "Walk", "Evade off, moving: Walk from the root's speed")
+Cfg.evade.animMap.walkright = "Jump"
+root.AssemblyLinearVelocity = V3(20, 0, 0); hb:Fire(1 / 60)
+check(V.side == "r" and V.anim.cur == "Jump", "moving to your right (shift lock): the Walk right slot plays")
+root.AssemblyLinearVelocity = V3(0, 0, -20); hb:Fire(1 / 60)
+check(V.side == "f" and V.anim.cur == "Walk", "forward again: back to Walk")
+Cfg.evade.animMap.walkright = nil
 -- why nothing plays
 Cfg.evade.animMap.walk = false; Cfg.evade.animMap.sprint = false; hb:Fire(1 / 60)
 check(V.anim.cur == nil and V.animWhy:find("no animation chosen") ~= nil, "a slot without an animation says so")
