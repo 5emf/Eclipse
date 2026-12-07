@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-123" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-124" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6778,15 +6778,37 @@ local function makeDraggable(handle, target)
     end))
 end
 
--- the window you click (or open) comes to the front: ZIndex 2 for it, 1 for the others (ScreenGuis
--- stack siblings by ZIndex, then by order)
+-- the window you click (or open) comes to the front -- ONLY where that is safe. Puppy Admin's own
+-- ScreenGui keeps Roblox's Global ZIndex order (dropdowns and overlays rely on it). Under Global
+-- order a frame's ZIndex places its BACKGROUND among everything on screen, so raising a window to
+-- ZIndex 2 drew its panel over its own children (all at 1): every window turned into a blank sheet
+-- with its contents showing faintly through (owner's screenshot, every window / style / colour,
+-- build 120). Under Global order a window's ZIndex is therefore left alone (and put back if an
+-- older build raised it); only a window in a Sibling-ordered ScreenGui is brought forward.
 do
     local focused
+    function UIAPI.windowOrder(f)
+        local gui = f and f:FindFirstAncestorWhichIsA("LayerCollector")
+        local ok, zb = pcall(function() return gui.ZIndexBehavior end)
+        if ok and zb == Enum.ZIndexBehavior.Sibling then return "sibling" end
+        return "global"
+    end
     function UIAPI.focusWindow(f)
-        if focused == f or not f then return end
-        if focused and focused.Parent then pcall(function() focused.ZIndex = 1 end) end
+        if not f then return end
+        if UIAPI.windowOrder(f) ~= "sibling" then
+            -- a window an older build raised: its panel would hide its own contents
+            local base = f:GetAttribute("PuppyAdminBaseZ")
+            if type(base) == "number" and f.ZIndex ~= base then pcall(function() f.ZIndex = base end) end
+            return
+        end
+        if focused == f then return end
+        if focused and focused.Parent then
+            local b = focused:GetAttribute("PuppyAdminBaseZ")
+            pcall(function() focused.ZIndex = type(b) == "number" and b or 1 end)
+        end
         focused = f
-        pcall(function() f.ZIndex = 2 end)
+        if f:GetAttribute("PuppyAdminBaseZ") == nil then pcall(function() f:SetAttribute("PuppyAdminBaseZ", f.ZIndex) end) end
+        pcall(function() f.ZIndex = (f:GetAttribute("PuppyAdminBaseZ") or 1) + 1 end)
     end
     local function topWindowAt(pos)
         local best, bestZ, bestI
@@ -7097,6 +7119,7 @@ local function uiWindow(screenGui, key, title, size, pos)
     local bar = make("Frame", { Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1, Active = true }, f)
     local titleLbl = label(bar, { Size = UDim2.new(1, -56, 1, 0), Position = UDim2.fromOffset(16, 0), Text = title, Font = Enum.Font.GothamBold, TextSize = 14 })
     f:SetAttribute("PuppyAdminWindow", true) -- the Kingdom Hearts style frames these
+    f:SetAttribute("PuppyAdminBaseZ", f.ZIndex) -- UIAPI.focusWindow never leaves it raised under Global order
     titleLbl:SetAttribute("PuppyAdminTitle", true)
     local x = make("TextButton", {
         Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -36, 0, 6), BackgroundTransparency = 1,
