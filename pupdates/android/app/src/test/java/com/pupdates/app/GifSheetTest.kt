@@ -1,8 +1,8 @@
 package com.pupdates.app
 
-import java.io.ByteArrayInputStream
 import java.util.Base64
-import javax.imageio.ImageIO
+import java.util.zip.CRC32
+import java.util.zip.Inflater
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -20,6 +20,47 @@ class GifSheetTest {
     private val hashA = longArrayOf(4174420352L, 3649749888L, 1731343232L, 2957932416L, 951314304L, 3090409174L)
     private val gifB = Base64.getDecoder().decode("R0lGODlhDAAKAIEAAAAAAP//AAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJDAAAACwAAAAADAAKAAAIHgABCBxIsKDBgQESBjgIQOHCgw4ZRmRIsaLFiwUDAgAh+QQJDAAAACwCAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAAh+QQJDAAAACwEAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAAh+QQJDAAAACwGAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAA7")
     private val hashB = longArrayOf(1130299392L, 2401173504L, 3403612160L, 4137615360L)
+
+    /** a minimal PNG reader for the RGBA 8-bit files GifSheet writes (Android's test classpath has no javax.imageio) */
+    private class Png(val width: Int, val height: Int, val px: IntArray) { fun getRGB(x: Int, y: Int) = px[y * width + x] }
+
+    private fun readPng(d: ByteArray): Png {
+        fun u32(i: Int) = ((d[i].toInt() and 0xFF) shl 24) or ((d[i + 1].toInt() and 0xFF) shl 16) or ((d[i + 2].toInt() and 0xFF) shl 8) or (d[i + 3].toInt() and 0xFF)
+        assertArrayEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A), d.copyOf(8))
+        var p = 8
+        var w = 0; var h = 0
+        val idat = java.io.ByteArrayOutputStream()
+        while (p < d.size) {
+            val len = u32(p); val type = String(d, p + 4, 4, Charsets.US_ASCII)
+            val crc = CRC32(); crc.update(d, p + 4, len + 4)
+            assertEquals("CRC of $type", crc.value.toInt(), u32(p + 8 + len))
+            when (type) {
+                "IHDR" -> { w = u32(p + 8); h = u32(p + 12); assertEquals(8, d[p + 16].toInt()); assertEquals(6, d[p + 17].toInt()) }
+                "IDAT" -> idat.write(d, p + 8, len)
+            }
+            p += 12 + len
+        }
+        val inf = Inflater(); inf.setInput(idat.toByteArray())
+        val raw = ByteArray(h * (w * 4 + 1)); var n = 0
+        while (n < raw.size && !inf.finished()) n += inf.inflate(raw, n, raw.size - n)
+        assertEquals(raw.size, n)
+        val px = IntArray(w * h); val stride = w * 4
+        val prev = ByteArray(stride); val cur = ByteArray(stride)
+        for (y in 0 until h) {
+            val f = raw[y * (stride + 1)].toInt()
+            for (i in 0 until stride) {
+                val v = raw[y * (stride + 1) + 1 + i].toInt() and 0xFF
+                val a = if (i >= 4) cur[i - 4].toInt() and 0xFF else 0
+                val b = prev[i].toInt() and 0xFF
+                val c = if (i >= 4) prev[i - 4].toInt() and 0xFF else 0
+                val pr = when (f) { 0 -> 0; 1 -> a; 2 -> b; 3 -> (a + b) / 2; 4 -> { val q = a + b - c; val pa = Math.abs(q - a); val pb = Math.abs(q - b); val pc = Math.abs(q - c); if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c }; else -> error("filter $f") }
+                cur[i] = (v + pr).toByte()
+            }
+            for (x in 0 until w) px[y * w + x] = ((cur[x * 4 + 3].toInt() and 0xFF) shl 24) or ((cur[x * 4].toInt() and 0xFF) shl 16) or ((cur[x * 4 + 1].toInt() and 0xFF) shl 8) or (cur[x * 4 + 2].toInt() and 0xFF)
+            cur.copyInto(prev)
+        }
+        return Png(w, h, px)
+    }
 
     private fun hash(px: IntArray): Long {
         var s = 0L
@@ -63,7 +104,7 @@ class GifSheetTest {
 
     @Test fun pngRoundTrip() {
         val px = IntArray(7 * 5) { i -> if (i % 3 == 0) 0 else (0xFF shl 24) or (i * 7 shl 16) or (255 - i shl 8) or (i * 3) }
-        val img = ImageIO.read(ByteArrayInputStream(GifSheet.png(px, 7, 5)))
+        val img = readPng(GifSheet.png(px, 7, 5))
         assertEquals(7, img.width)
         for (i in px.indices) {
             val got = img.getRGB(i % 7, i / 7)
@@ -75,13 +116,13 @@ class GifSheetTest {
         val s = GifSheet.make(gifA)
         assertEquals(6, s.frames)
         assertEquals(listOf(50, 50, 60, 70, 80, 90), s.delays)
-        val sheet = ImageIO.read(ByteArrayInputStream(s.png))
+        val sheet = readPng(s.png)
         assertEquals(s.cols * s.w, sheet.width)
         assertEquals(s.rows * s.h, sheet.height)
         val frames = GifSheet.decode(gifA).frames
         val box = GifSheet.frameBox(s.cols, s.w, s.h, 2)
         assertEquals("frame 3's red square where frameBox says", frames[2][13 * 40 + 13], sheet.getRGB(box[0] + 13, box[1] + 13))
-        val still = ImageIO.read(ByteArrayInputStream(s.still))
+        val still = readPng(s.still)
         assertEquals(40, still.width)
         val (sheetPath, stillPath) = s.names()
         assertTrue(sheetPath.startsWith("tags/anim/") && stillPath.endsWith("_still.png"))
