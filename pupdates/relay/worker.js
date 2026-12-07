@@ -19,7 +19,10 @@
 //   GET    /me                      Authorization: Bearer <access key>  -> { name, canPing }
 //   POST   /post                    Authorization: Bearer <access key>, multipart form:
 //                                     payload = JSON { title, message, color, ping, roleId, embed, loadstring, username, avatarUrl }
-//                                     image   = optional picture (png / jpg / gif / webp, up to 8 MB)
+//                                     image   = optional picture (png / jpg / gif / webp, up to 8 MB) or video
+//                                               (mp4 / mov / 3gp / webm, up to 50 MB; Discord itself takes 10 MB
+//                                               unless the server's boosts raise it). A video is attached, not
+//                                               put in the embed (Discord cannot show a video inside an embed).
 //   GET    /admin/users             X-Admin-Key: <admin key>   -> [ { name, canPing, added } ]
 //   POST   /admin/users             X-Admin-Key, JSON { name, canPing } -> { name, key }  (the key is shown once)
 //   DELETE /admin/users/<name>      X-Admin-Key               -> { ok: true }
@@ -35,8 +38,10 @@ import { adminMod, installCommands, interactionsRoute } from "./mod.js";
 
 export const LOADSTRING = 'local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet("https://api.github.com/repos/5emf/PuppyAdmin/commits/ccr-3b4dfcff-nyfy0w")).sha end) loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/PuppyAdmin/"..(ok and sha or "ccr-3b4dfcff-nyfy0w").."/PuppyAdmin.lua"))()';
 export const MAX_IMAGE = 8 * 1024 * 1024;
+export const MAX_VIDEO = 50 * 1024 * 1024;
 export const RATE_PER_MINUTE = 10;
 const IMAGE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const VIDEO_TYPES = { "video/mp4": "mp4", "video/quicktime": "mov", "video/3gpp": "3gp", "video/webm": "webm" };
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
@@ -143,19 +148,22 @@ async function handlePost(request, env) {
   let p;
   try { p = JSON.parse(form.get("payload") || "{}"); } catch { return json({ error: "The payload is not JSON" }, 400); }
   if (!String(p.message || "").trim() && !String(p.title || "").trim() && !form.get("image")) {
-    return json({ error: "Write something or add a picture" }, 400);
+    return json({ error: "Write something or add a picture or video" }, 400);
   }
   const out = new FormData();
   let fileName = null;
   const image = form.get("image");
+  let embedFile = null;
   if (image && typeof image === "object" && image.size) {
-    const ext = IMAGE_TYPES[image.type];
-    if (!ext) return json({ error: "Pictures must be PNG, JPG, GIF or WEBP" }, 400);
-    if (image.size > MAX_IMAGE) return json({ error: "The picture is bigger than 8 MB" }, 400);
-    fileName = "pupdates." + ext;
+    const pic = IMAGE_TYPES[image.type], vid = VIDEO_TYPES[image.type];
+    if (!pic && !vid) return json({ error: "Attach a picture (PNG, JPG, GIF, WEBP) or a video (MP4, MOV, WEBM)" }, 400);
+    if (pic && image.size > MAX_IMAGE) return json({ error: "The picture is bigger than 8 MB" }, 400);
+    if (vid && image.size > MAX_VIDEO) return json({ error: "The video is bigger than 50 MB" }, 400);
+    fileName = "pupdates." + (pic || vid);
+    if (pic) embedFile = fileName;   // only a picture goes inside the embed; a video plays under the post
     out.append("files[0]", new Blob([await image.arrayBuffer()], { type: image.type }), fileName);
   }
-  const payload = discordPayload(p, user, fileName);
+  const payload = discordPayload(p, user, embedFile);
   let res;
   if (usesBot(env)) {
     delete payload.username;          // a bot posts with its own name and picture

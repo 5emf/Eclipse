@@ -102,6 +102,26 @@ test("bot mode: posts through the bot into its channel", async () => {
   assert.deepEqual(JSON.parse(sent[1].init.body), { avatar: null, username: "Pup News" });
 });
 
+test("a video is forwarded as an attachment, not put in the embed", async () => {
+  const { env, sent } = setup();
+  const add = await (await admin(env, "/admin/users", { method: "POST", body: JSON.stringify({ name: "Clipper" }) })).json();
+  const form = new FormData();
+  form.append("payload", JSON.stringify({ title: "Clip", message: "Watch" }));
+  form.append("image", new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: "video/mp4" }), "clip.mp4");
+  const res = await call(env, "/post", { method: "POST", body: form, headers: { authorization: "Bearer " + add.key } });
+  assert.equal(res.status, 200);
+  const file = sent[0].form.get("files[0]");
+  assert.ok(file && file.name === "pupdates.mp4", "the video goes as files[0] named pupdates.mp4");
+  const payload = JSON.parse(sent[0].form.get("payload_json"));
+  assert.equal(payload.embeds[0].title, "Clip");
+  assert.equal(payload.embeds[0].image, undefined, "no embed image for a video (it plays under the post)");
+  const big = new FormData();
+  big.append("payload", JSON.stringify({ message: "too big" }));
+  big.append("image", new Blob([new Uint8Array(50 * 1024 * 1024 + 1)], { type: "video/mp4" }), "big.mp4");
+  const r2 = await call(env, "/post", { method: "POST", body: big, headers: { authorization: "Bearer " + add.key } });
+  assert.equal(r2.status, 400, "videos over 50 MB are refused");
+});
+
 test("limits", async () => {
   const { env } = setup();
   const add = await (await admin(env, "/admin/users", { method: "POST", body: JSON.stringify({ name: "Spammer" }) })).json();
@@ -111,7 +131,7 @@ test("limits", async () => {
     if (extra) f.append("image", extra, "f.bin");
     return call(env, "/post", { method: "POST", body: f, headers: { authorization: "Bearer " + add.key } });
   };
-  assert.equal((await send(new Blob(["x"], { type: "text/plain" }))).status, 400, "only pictures");
+  assert.equal((await send(new Blob(["x"], { type: "text/plain" }))).status, 400, "only pictures and videos");
   let last;
   for (let i = 0; i < 11; i++) last = await send();
   assert.equal(last.status, 429, "rate limited after 10 a minute");

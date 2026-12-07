@@ -24,11 +24,15 @@ object Core {
     const val MAX_TITLE = 256
     const val MAX_CONTENT = 2000
     const val MAX_IMAGE = 8 * 1024 * 1024
+    /** videos: Discord's normal upload limit for webhooks and bots is 10 MB; boosted servers allow more */
+    const val MAX_VIDEO = 50 * 1024 * 1024
+    const val DISCORD_FREE_LIMIT = 10 * 1024 * 1024
     private val WEBHOOK_RE = Regex("^https://(?:ptb\\.|canary\\.)?discord(?:app)?\\.com/api/webhooks/\\d+/[\\w-]+$")
 
     class PupError(message: String) : Exception(message)
 
-    data class Picture(val data: ByteArray, val mime: String, val name: String, val label: String)
+    /** a picture or (video = true) a video to attach to a post */
+    data class Picture(val data: ByteArray, val mime: String, val name: String, val label: String, val video: Boolean = false)
 
     // ------------------------------------------------------------------ text helpers
     fun validWebhook(url: String?) = WEBHOOK_RE.matches((url ?: "").trim())
@@ -82,6 +86,39 @@ object Core {
         }
     }
 
+    /** MP4 / MOV / 3GP (an ISO media file: "ftyp" at byte 4) or WebM (EBML header); null for anything else */
+    fun videoKind(d: ByteArray): Pair<String, String>? {
+        fun starts(vararg b: Int) = d.size >= b.size && b.indices.all { (d[it].toInt() and 0xFF) == b[it] }
+        if (starts(0x1A, 0x45, 0xDF, 0xA3)) return "video/webm" to "webm"
+        if (d.size >= 12 && String(d, 4, 4, Charsets.US_ASCII) == "ftyp") {
+            val brand = String(d, 8, 4, Charsets.US_ASCII)
+            return when {
+                brand == "qt  " -> "video/quicktime" to "mov"
+                brand.startsWith("3g") -> "video/3gpp" to "3gp"
+                brand.startsWith("hei") || brand.startsWith("mif1") || brand.startsWith("avif") -> null // HEIC / AVIF stills
+                else -> "video/mp4" to "mp4"
+            }
+        }
+        return null
+    }
+
+    /** a picture (PNG / JPG / GIF / WEBP up to 8 MB) or a video (MP4 / MOV / 3GP / WEBM up to 50 MB) */
+    fun media(data: ByteArray, label: String): Picture {
+        if (imageKind(data) != null) return picture(data, label)
+        val v = videoKind(data) ?: throw PupError("Attach a picture (PNG, JPG, GIF, WEBP) or a video (MP4, MOV, WEBM)")
+        if (data.size > MAX_VIDEO) throw PupError("That video is bigger than 50 MB")
+        return Picture(data, v.first, "pupdates.${v.second}", label, video = true)
+    }
+
+    /** the file name an embed shows as its picture: only pictures (Discord cannot put a video inside an embed;
+     *  a video goes as a plain attachment and plays under the post) */
+    fun embedName(p: Picture?): String? = if (p != null && !p.video) p.name else null
+
+    /** a note for a video Discord may refuse on a server without boosts */
+    fun sizeNote(p: Picture?): String? =
+        if (p != null && p.video && p.data.size > DISCORD_FREE_LIMIT)
+            "This video is over 10 MB: Discord only takes it if the server's boosts raise the upload limit." else null
+
     fun picture(data: ByteArray, label: String): Picture {
         if (data.size > MAX_IMAGE) throw PupError("That picture is bigger than 8 MB")
         val kind = imageKind(data) ?: throw PupError("Pictures must be PNG, JPG, GIF or WEBP")
@@ -117,7 +154,7 @@ object Core {
         return u.startsWith("https://") && !u.contains(" ") && u.length <= 2000
     }
 
-    fun buildPayload(p: Post, imageName: String? = null): JSONObject {
+    fun buildPayload(p: Post, imageName: String? = null, hasFile: Boolean = imageName != null): JSONObject {
         val body = JSONObject().put("username", p.username.ifBlank { APP }.take(80))
             .put("allowed_mentions", JSONObject().put("parse", JSONArray()))
         if (p.avatarUrl.isNotBlank()) {
@@ -142,7 +179,7 @@ object Core {
         if (!p.embed) {
             var text = listOf(mention, if (title.isNotEmpty()) "**$title**" else "", message).filter { it.isNotEmpty() }.joinToString("\n")
             if (p.loadstring) text += "\n```lua\n$LOADSTRING\n```"
-            if (text.isEmpty() && imageName == null) throw PupError("Write a message or add a picture")
+            if (text.isEmpty() && !hasFile) throw PupError("Write a message or add a picture or video")
             return body.put("content", text.take(MAX_CONTENT))
         }
         val e = JSONObject().put("title", title.ifEmpty { APP }.take(MAX_TITLE))
@@ -173,7 +210,7 @@ object Core {
                 lines += listOf("", f.getString("name") + ":", f.getString("value"))
             }
         } else lines.add(body.optString("content"))
-        if (picture != null) lines += listOf("", "[picture: ${picture.label}]")
+        if (picture != null) lines += listOf("", if (picture.video) "[video: ${picture.label}, plays under the post]" else "[picture: ${picture.label}]")
         return lines.joinToString("\n")
     }
 
@@ -227,6 +264,7 @@ object Core {
             404 -> "it no longer exists"
             400 -> "the message was not accepted (too long, or empty)"
             429 -> "too many posts: wait a minute"
+            413 -> "the file is too big for this server (Discord takes 10 MB unless boosts raise the limit)"
             else -> "HTTP ${r.code}"
         }
     }

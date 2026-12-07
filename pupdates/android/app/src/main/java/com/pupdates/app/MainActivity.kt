@@ -610,7 +610,7 @@ class MainActivity : Activity() {
         pingSpin = spinner(Core.PINGS, store.get("ping", "none"))
         roleIn = field("role id").apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(store.get("role_id")) }
         loadstringChk = check("Loadstring", false)
-        pictureLbl = label("No picture (PNG, JPG, GIF or WEBP up to 8 MB)", dim = true, size = 13f)
+        pictureLbl = label("No picture or video (PNG, JPG, GIF, WEBP up to 8 MB; MP4, MOV, WEBM up to 50 MB)", dim = true, size = 13f)
         thumb = ImageView(this).apply { adjustViewBounds = true; maxHeight = dp(90); maxWidth = dp(120) }
         removePic = button("Remove") { clearPicture() }.apply { isEnabled = false }
         postBtn = button("Post to Discord", accent = true) { post() }
@@ -622,7 +622,7 @@ class MainActivity : Activity() {
         val picBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(pictureLbl)
-            addView(row(button("Add picture") { pickPicture() }, gap(removePic), top = 4))
+            addView(row(button("Add picture / video") { pickPicture() }, gap(removePic), top = 4))
         }
         return page(
             row(grow(whereLbl), gap(stopEditBtn), gap(button("Change") { show(if (mode() == "bot") "bot" else "settings") }), top = 0),
@@ -641,9 +641,10 @@ class MainActivity : Activity() {
         store.get("avatar_url"))
 
     private fun pickPicture() {
-        val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
         @Suppress("DEPRECATION")
-        startActivityForResult(Intent.createChooser(i, "Pick a picture"), REQ_PICTURE)
+        startActivityForResult(Intent.createChooser(i, "Pick a picture or video"), REQ_PICTURE)
     }
 
     @Deprecated("Deprecated in Java")
@@ -680,16 +681,21 @@ class MainActivity : Activity() {
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (out.size() > Core.MAX_IMAGE) throw Core.PupError("That picture is bigger than 8 MB")
+                    if (out.size() > Core.MAX_VIDEO) throw Core.PupError("That file is bigger than 50 MB")
                 }
-            } ?: throw Core.PupError("That picture could not be opened")
-            Core.picture(out.toByteArray(), name)
-        }) { pic, err ->
-            if (pic == null) { say(err ?: "That picture could not be opened", BAD); return@bg }
+            } ?: throw Core.PupError("That file could not be opened")
+            val m = Core.media(out.toByteArray(), name)
+            m to (if (m.video) videoThumb(m) else null)
+        }) { res, err ->
+            val pic = res?.first
+            if (pic == null) { say(err ?: "That file could not be opened", BAD); return@bg }
             picture = pic
-            pictureLbl.text = "$name (${pic.data.size / 1024} KB)"
+            val size = if (pic.data.size >= 1024 * 1024) String.format("%.1f MB", pic.data.size / 1048576.0) else "${pic.data.size / 1024} KB"
+            pictureLbl.text = (if (pic.video) "Video: " else "") + "$name ($size)"
             pictureLbl.setTextColor(INK)
             removePic.isEnabled = true
+            Core.sizeNote(pic)?.let { say(it) }
+            if (pic.video) { thumb.setImageBitmap(res.second); return@bg }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(pic.data, 0, pic.data.size, bounds)
             var sample = 1
@@ -698,10 +704,27 @@ class MainActivity : Activity() {
         }
     }
 
+    /** the first frame of a video, for the thumbnail (the bytes go to a cache file: MediaMetadataRetriever reads files) */
+    private fun videoThumb(v: Core.Picture): android.graphics.Bitmap? = try {
+        val f = java.io.File(cacheDir, "thumb_" + v.name)
+        f.writeBytes(v.data)
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(f.absolutePath)
+            r.getFrameAtTime(0)?.let { frame ->
+                val scale = minOf(dp(120).toFloat() / frame.width, dp(90).toFloat() / frame.height, 1f)
+                android.graphics.Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)
+            }
+        } finally {
+            r.release()
+            f.delete()
+        }
+    } catch (e: Exception) { null }
+
     private fun clearPicture() {
         picture = null
         thumb.setImageDrawable(null)
-        pictureLbl.text = "No picture (PNG, JPG, GIF or WEBP up to 8 MB)"
+        pictureLbl.text = "No picture or video (PNG, JPG, GIF, WEBP up to 8 MB; MP4, MOV, WEBM up to 50 MB)"
         pictureLbl.setTextColor(DIM)
         removePic.isEnabled = false
     }
@@ -725,7 +748,7 @@ class MainActivity : Activity() {
     }
 
     private fun preview() {
-        val text = try { Core.previewText(Core.buildPayload(currentPost(), picture?.name), picture) } catch (e: Core.PupError) {
+        val text = try { Core.previewText(Core.buildPayload(currentPost(), Core.embedName(picture), picture != null), picture) } catch (e: Core.PupError) {
             say(e.message ?: "", BAD); return
         }
         AlertDialog.Builder(this).setTitle("Preview").setMessage(text).setPositiveButton("OK", null).show()
@@ -740,8 +763,8 @@ class MainActivity : Activity() {
         val key = store.secret("relay_key")
         if (relay && (relayUrl.isEmpty() || key.isEmpty())) { say("Enter the relay address and your access key in Settings first.", BAD); return }
         if (!relay && url.isEmpty()) { say("Save your webhook in Settings first.", BAD); return }
-        if (p.title.isBlank() && p.message.isBlank() && picture == null) { say("Write a title or a message, or add a picture.", BAD); return }
-        val body = try { Core.buildPayload(p, picture?.name) } catch (e: Core.PupError) { say(e.message ?: "", BAD); return }
+        if (p.title.isBlank() && p.message.isBlank() && picture == null) { say("Write a title or a message, or add a picture or video.", BAD); return }
+        val body = try { Core.buildPayload(p, Core.embedName(picture), picture != null) } catch (e: Core.PupError) { say(e.message ?: "", BAD); return }
         val go = {
             store.set("color", p.color); store.set("ping", p.ping); store.set("role_id", p.roleId); store.set("username", p.username)
             store.setBool("embed", p.embed)
@@ -985,9 +1008,9 @@ class MainActivity : Activity() {
         val channel = e?.optString("channel") ?: store.get("bot_channel")
         if (store.secret("bot_token").isEmpty()) { say("Save your bot's token in Bot first.", BAD); return }
         if (channel.isEmpty()) { say("Pick the channel in Bot first.", BAD); return }
-        if (p.title.isBlank() && p.message.isBlank() && picture == null) { say("Write a title or a message, or add a picture.", BAD); return }
-        if (e != null && picture != null) { say("A picture cannot be swapped on an existing post: delete it and post again.", BAD); return }
-        val body = try { Core.buildPayload(p, picture?.name) } catch (x: Core.PupError) { say(x.message ?: "", BAD); return }
+        if (p.title.isBlank() && p.message.isBlank() && picture == null) { say("Write a title or a message, or add a picture or video.", BAD); return }
+        if (e != null && picture != null) { say("A picture or video cannot be swapped on an existing post: delete it and post again.", BAD); return }
+        val body = try { Core.buildPayload(p, Core.embedName(picture), picture != null) } catch (x: Core.PupError) { say(x.message ?: "", BAD); return }
         if (e != null) body.put("allowed_mentions", org.json.JSONObject().put("parse", org.json.JSONArray()))   // an edit never pings again
         val go = {
             store.set("color", p.color); store.set("ping", p.ping); store.set("role_id", p.roleId); store.setBool("embed", p.embed)

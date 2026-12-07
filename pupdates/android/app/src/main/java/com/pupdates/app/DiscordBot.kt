@@ -25,7 +25,7 @@ object DiscordBot {
         50001 to "The bot cannot see that channel (give its role View Channel there)",
         50013 to "The bot is missing a permission in that channel: it needs View Channel, Send Messages, Embed Links and Attach Files (and Mention Everyone for @here / @everyone)",
         50035 to "Discord did not accept the message (too long or empty)",
-        40005 to "The picture is too big for Discord")
+        40005 to "The picture or video is too big for this server (10 MB unless boosts raise the limit)")
 
     fun validToken(t: String?) = TOKEN_RE.matches((t ?: "").trim())
 

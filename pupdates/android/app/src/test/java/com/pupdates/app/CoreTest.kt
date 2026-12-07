@@ -77,6 +77,27 @@ class CoreTest {
         assertTrue(text.endsWith(type.substringAfter("boundary=") + "--\r\n"))
     }
 
+    @Test fun videos() {
+        fun ftyp(brand: String) = byteArrayOf(0, 0, 0, 24) + ("ftyp" + brand).toByteArray(Charsets.ISO_8859_1) + ByteArray(16)
+        assertEquals("video/mp4" to "mp4", Core.videoKind(ftyp("isom")))
+        assertEquals("video/quicktime" to "mov", Core.videoKind(ftyp("qt  ")))
+        assertEquals("video/3gpp" to "3gp", Core.videoKind(ftyp("3gp5")))
+        assertEquals("video/webm" to "webm", Core.videoKind(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0, 0, 0, 0, 0, 0, 0, 0)))
+        assertNull("HEIC photos are not videos", Core.videoKind(ftyp("heic")))
+        assertNull(Core.videoKind("hello world!".toByteArray()))
+        val v = Core.media(ftyp("isom"), "clip.mp4")
+        assertTrue(v.video)
+        assertEquals("pupdates.mp4", v.name)
+        assertNull("a video never goes in the embed", Core.embedName(v))
+        assertEquals("pupdates.png", Core.embedName(Core.media(png, "cat.png")))
+        assertNull(Core.sizeNote(v))
+        assertTrue(Core.sizeNote(v.copy(data = ByteArray(Core.DISCORD_FREE_LIMIT + 1)))!!.contains("10 MB"))
+        assertEquals("", Core.buildPayload(Core.Post("", "", embed = false), null, true).getString("content"))
+        val e = Core.buildPayload(Core.Post("Clip", "watch"), Core.embedName(v), true)
+        assertFalse(e.getJSONArray("embeds").getJSONObject(0).has("image"))
+        fails<Core.PupError> { Core.media("text".toByteArray(), "x.txt") }
+    }
+
     @Test fun postWebhookRetriesAndHidesTheSecret() {
         val fake = Fake(mutableListOf(Core.Response(429, "{\"retry_after\":0.01}"), Core.Response(200, "{\"id\":\"999\"}")))
         assertEquals("999", Core.postWebhook(fake, hook, Core.buildPayload(Core.Post("a", "b")), null) { })
