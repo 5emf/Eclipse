@@ -391,6 +391,21 @@ check(near(sh, 0.5) and rd > 0.9, "on the horizon: half shown and red (sunrise /
 check(RSun.horizon(-0.2) == 0 and RSun.phase(0.6) == "day" and RSun.phase(-0.5) == "night", "below the horizon: hidden; day / night from the sun's height")
 check(RSun.distFor(1e5) == 320 and RSun.distFor(300) == 150 and RSun.distFor(20) == 60, "the sky sun stays inside the game's fog")
 check(#RSun.LAYERS == 4 and RSun.LAYERS[1].tex == "rbxassetid://15574819697" and RSun.LAYERS[3].tex == "rbxassetid://1847258023", "the model's four particle layers (photosphere, heat wave, two flares)")
+-- VFX framing: every layer in front of the near surface, sized to a share of the ball on screen
+local function onScreen(size, dist) return math.atan(size / 2 / dist) end
+local allRight = true
+for _, V in ipairs({ 1200, 2500, 4000, 20000 }) do
+    local r = 1000
+    local z, sz = RSun.frameSizes(V, r)
+    local ballAng = math.asin(r / V)
+    if not (z and z > r and z < V) then allRight = false end
+    if not near(onScreen(sz.Photosphere, V - z), ballAng, 1e-6) then allRight = false end
+    if not near(onScreen(sz.Flare, V - z), math.min(1.45, 1.9 * ballAng), 1e-6) then allRight = false end
+end
+check(allRight, "space Sun from 1,200 to 20,000 studs: the photosphere covers exactly the disc, the flares twice it, all in front of the surface")
+check(RSun.frameSizes(1040, 1000) == nil and RSun.frameSizes(900, 1000) == nil, "on (or in) the Sun: the layers are off, nothing blankets the screen")
+local zs, ss = RSun.frameSizes(320, 11.15)
+check(zs > 11.15 and near(onScreen(ss.Photosphere, 320 - zs), math.asin(11.15 / 320), 1e-6), "the sky sun is framed the same way")
 gameSky.SunAngularSize = 21
 for _, c in ipairs(cam._kids) do if c.Name == "PuppyRealSunSky" then c.Parent = nil end end
 RSun.skyOff()

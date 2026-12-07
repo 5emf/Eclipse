@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-126" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-127" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20328,16 +20328,10 @@ end)()
             local e = Instance.new("ParticleEmitter")
             e.Name = L.name
             e.Texture = L.tex
-            -- far (the sky sun, seen from hundreds of studs): the model was made to be looked at from
-            -- about 40 studs, where its photosphere (15 studs in front of the ball) shows 1.6x larger
-            -- and covers the ball; far away that does not happen, so it is made 1.6x and put just in
-            -- front of the ball, and the faint flares are made a little stronger for a daytime sky
+            -- sizes and offsets are set every frame by RS.frame from the camera's distance; far = the sky
+            -- sun, whose faint flares are made a little stronger to show in a daytime sky
             local size, z, transp = L.size, L.z * k, L.transp
-            if opts.far then
-                if L.name == "Photosphere" then size, z = { { 0, 11.2 }, { 1, 11.2 } }, diameter * 0.6
-                elseif L.name == "Heatwave" then z = diameter * 0.55
-                else z, transp = diameter * 0.6, { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
-            end
+            if opts.far and (L.name == "Flare" or L.name == "Flare2") then transp = { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
             e.Size = ns(size, k)
             e.Color = ColorSequence.new(L.color)
             e.Transparency = ns(transp)
@@ -20354,7 +20348,7 @@ end)()
             if L.squash then e.Squash = ns({ { 0, L.squash }, { 1, L.squash } }) end
             if L.spread then e.SpreadAngle = Vector2.new(L.spread, L.spread) end
             e.Parent = att
-            sun.emitters[#sun.emitters + 1] = { e = e, base = L.color }
+            sun.emitters[#sun.emitters + 1] = { e = e, base = L.color, layer = L }
         end
         if opts.lights ~= false then
             for _, l in ipairs(RS.LIGHTS) do
@@ -20376,12 +20370,53 @@ end)()
         RS.parts[#RS.parts + 1] = sun
         return sun
     end
-    -- the model's own script: a slow spin about its up axis (0.001 rad every 0.05 s)
+    -- VFX framing (owner: "fix vfx framing"). The model places its layers with fixed ZOffsets made
+    -- for looking at it from about 40 studs; scaled to 2000 studs those became 2380-stud offsets and
+    -- 4000-stud flares, so depending on where you were the photosphere filled the screen, vanished
+    -- behind the camera or sat smaller than the ball. Now every layer is put just in front of the
+    -- ball's near surface and sized to a share of the ball's size on screen (as the model looks from
+    -- 40 studs: the photosphere covers the disc, the heat wave is a corona round it, the flares about
+    -- twice its width). On or inside the surface the layers are off (only the glowing ball shows).
+    RS.ANG = { Photosphere = 1.0, Heatwave = 1.35, Flare = 1.9, Flare2 = 1.9 }
+    -- pure: (camera distance from the centre, radius) -> ZOffset, { layer = size in studs }; nil on / in the ball
+    function RS.frameSizes(V, r)
+        if not (V and r) or V <= r * 1.05 then return nil end
+        local z = math.min(r * 1.02, V - 0.5)
+        local D = V - z
+        local ang = math.asin(math.min(1, r / V))
+        local out = {}
+        for name, a in pairs(RS.ANG) do out[name] = 2 * D * math.tan(math.min(1.45, a * ang)) end
+        return z, out
+    end
+    local function maxOf(points) local m = 0; for _, p in ipairs(points) do if p[2] > m then m = p[2] end end; return m end
+    function RS.frame(sun, camPos)
+        local V = (sun.ball.Position - camPos).Magnitude
+        local z, sizes = RS.frameSizes(V, sun.ball.Size.X / 2)
+        sun.inside = z == nil
+        for _, em in ipairs(sun.emitters) do
+            local on = not sun.inside and not sun.dim
+            if em.e.Enabled ~= on then em.e.Enabled = on end
+            if not sun.inside then
+                local want = sizes[em.layer.name] or 0
+                if not em.size or math.abs(want - em.size) > em.size * 0.03 or math.abs(z - (em.z or 0)) > math.max(1, z * 0.03) then
+                    em.size, em.z = want, z
+                    em.e.Size = ns(em.layer.size, want / maxOf(em.layer.size))
+                    em.e.ZOffset = z
+                end
+            end
+        end
+    end
+    -- the model's own script: a slow spin about its up axis (0.001 rad every 0.05 s), plus the framing
     function RS.spin(dt)
+        local cam = workspace.CurrentCamera
+        local cp = cam and cam.CFrame.Position
         for i = #RS.parts, 1, -1 do
             local s = RS.parts[i]
-            if not s.ball.Parent then table.remove(RS.parts, i)
-            else s.ball.CFrame = s.ball.CFrame * CFrame.Angles(0, 0.02 * dt, 0) end
+            if not s.model.Parent then table.remove(RS.parts, i)
+            elseif s.ball.Parent then
+                s.ball.CFrame = s.ball.CFrame * CFrame.Angles(0, 0.02 * dt, 0)
+                if cp then pcall(RS.frame, s, cp) end
+            end
         end
     end
 
@@ -20492,7 +20527,8 @@ end)()
         local rot = s.ball.CFrame - s.ball.Position
         s.ball.CFrame = CFrame.new(cam.CFrame.Position + dir * (RS.skyDist or RS.DIST)) * rot
         s.ball.Transparency = 1 - show
-        for _, e in ipairs(s.emitters) do e.e.Enabled = show > 0.5 end
+        s.dim = show <= 0.5
+        pcall(RS.frame, s, cam.CFrame.Position)
         RS.tint(s, red)
     end
     table.insert(conns, RunService.RenderStepped:Connect(function(dt) pcall(RS.step, dt) end))
