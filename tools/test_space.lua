@@ -24,10 +24,11 @@ end
 local CFmt = {}
 local function CF(t) return setmetatable(t or {}, CFmt) end
 CFmt.__mul = function(p) return p end
+CFmt.Lerp = function(a, b, k) if k >= 1 then return b end return a end
 CFmt.__add = function() return CF({ moved = true }) end
 CFmt.__index = function(_, k)
     if k == "LookVector" then return V3(0, 0, -1) elseif k == "RightVector" then return V3(1, 0, 0) elseif k == "UpVector" then return V3(0, 1, 0)
-    elseif k == "Rotation" then return CF() end
+    elseif k == "Rotation" then return CF() elseif k == "Lerp" then return CFmt.Lerp end
 end
 
 local function signal() local s = { fns = {} }
@@ -93,11 +94,17 @@ root.Position, root.AssemblyLinearVelocity, root.AssemblyMass, root.CFrame = V3(
 local hum = new("Humanoid", "Humanoid", char); hum.Health, hum.PlatformStand, hum.FloorMaterial = 100, false, "Plastic"
 hum.RigType = "R6"
 local animator = new("Animator", "Animator", hum)
+local torso = new("Part", "Torso", char)
+local rootJoint = new("Motor6D", "RootJoint", root); rootJoint.Part1 = torso; rootJoint.Transform = "rest"
+local leftArm = new("Part", "Left Arm", char)
+local shoulder = new("Motor6D", "Left Shoulder", torso); shoulder.Part1 = leftArm; shoulder.Transform = "rest"
 animator.LoadAnimation = function(_, an) local tr = { id = an.AnimationId }; function tr.Play() PLAYED = tr.id end; function tr.Stop() end; return tr end
 hum.Sit = false; root.Anchored = false
 local plr = { Character = char, CharacterAdded = signal(), PlayerScripts = new("PlayerScripts") }
 
 local keys, hb, notes = {}, signal(), {}
+local stepped = signal()
+local CFrame_identity = "identity"
 local Cfg = {}
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
@@ -105,12 +112,12 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Retarget = { buildSequence = function(fr, n) return new("KeyframeSequence", n) end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
     plr = plr, workspace = workspace, note = function(t, m) notes[#notes + 1] = t .. ": " .. m end, LIGHT = 1, RED = 2, pupApi = function() return nil end,
-    RunService = { Heartbeat = hb },
+    RunService = { Heartbeat = hb, Stepped = stepped },
     UserInputService = { IsKeyDown = function(_, kc) return keys[kc] == true end, GetFocusedTextBox = function() return nil end, InputBegan = signal() },
     TweenService = { Create = function(_, o, _, props) return { Play = function() for k, v in pairs(props) do o[k] = v end end } end },
     TweenInfo = { new = function() return {} end },
     Vector3 = { new = V3, zero = V3(0, 0, 0) }, Vector2 = { new = function() return {} end },
-    CFrame = { new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end },
+    CFrame = { identity = CFrame_identity, new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end },
     Color3 = { new = function() return "colour" end, fromRGB = function() return "colour" end },
     NumberRange = { new = function() return {} end }, NumberSequence = { new = function() return {} end }, ColorSequence = { new = function() return {} end },
     RaycastParams = { new = function() return {} end },
@@ -338,10 +345,26 @@ root.AssemblyLinearVelocity = V3(0, 0, 0); hum.FloorMaterial = "Plastic"
 hb:Fire(0.05)
 check(not S.crashArmed and cam:FindFirstChild("PuppyIFlyCrash") ~= nil, "hitting the ground: a crash (dust ring, boom, camera shake)")
 
--- animations play like UGC emotes, on the Animator of your character
+-- animations: the poses are written straight onto the joints every frame (a temporary
+-- RegisterKeyframeSequence id does not load in live games, and nobody else could resolve it)
+local N = {}
+N.__index = N
+local function num(v) return setmetatable({ v = v }, N) end
+function N.Lerp(a, b, k) return num(a.v + (b.v - a.v) * k) end
+local frames = { { Time = 0, Data = { Torso = num(0) } }, { Time = 1, Data = { Torso = num(10) } }, { Time = 2, Data = { Torso = num(0) } } }
+check(I.sample(frames, 0.5, true).Torso.v == 5 and I.sample(frames, 1.5, true).Torso.v == 5, "sample: blends between keyframes")
+check(I.sample(frames, 2.5, true).Torso.v == 5, "sample: loops")
+check(I.sample(frames, 9, false).Torso.v == 0, "sample: a one-shot holds its last frame")
+PLAYED = nil
 H.ifly({ "on" })
 hb:Fire(0.05)
-check(PLAYED and PLAYED:find("local-PuppyIFly", 1, true) and I.animWhy:find("like an emote", 1, true), "ifly animations play on your Animator like an emote (no reanim engine)")
+stepped:Fire(0, 1 / 60)
+check(I.anim.cur == "Floating" and rootJoint.Transform ~= "rest" and shoulder.Transform ~= "rest", "the Floating pose is written onto your joints (RootJoint, shoulder)")
+check(PLAYED == nil and I.animWhy:find("posed directly", 1, true), "no temporary animation id is played; the window says it is posed directly")
+env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
+check(not I.flying and I.anim.cur == "Land", "landing with F plays Land once")
+for _ = 1, 40 do stepped:Fire(0, 1 / 60) end
+check(I.anim.cur == nil and I.pose.frames == nil and rootJoint.Transform == CFrame_identity, "Land ends and lets go of the joints")
 H.unifly()
 
 -- commands and shutdown

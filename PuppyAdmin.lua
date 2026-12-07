@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-124" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-125" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19671,37 +19671,106 @@ end)()
         A.tracks[key] = t
         return t
     end
+    -- Why not the Emotes window's way any more (owner: "check why ifly anims dont show using the
+    -- emote method"): emotes are uploaded catalog animations, which Roblox loads and replicates. ifly
+    -- has no uploaded animation, only poses in code; RegisterKeyframeSequence gives a TEMPORARY local
+    -- id meant for testing in Studio (where it was checked), which a live game may never load (or
+    -- loads as an empty track), and which other players can never resolve anyway. So the poses are
+    -- applied directly: every frame, right after Roblox's animation pass (PreSimulation / Stepped),
+    -- each joint's Motor6D.Transform is set from the keyframes (blended between frames, looping,
+    -- 0.2 s cross-fades). That works in live games; only you see it, except while reanimated, where
+    -- plr.Character is the reanim clone and the engine copies its parts onto your real body.
+    I.pose = { cur = nil, frames = nil, t = 0, loop = true, from = nil, fade = 0, motors = nil, char = nil, touched = {} }
+    -- pure: the pose table at time t (linear blend between keyframes; loops or holds the last)
+    function I.sample(frames, t, loop)
+        local n = #frames
+        if n == 0 then return {} end
+        local len = frames[n].Time
+        if loop and len > 0 then t = t % len else t = math.min(math.max(t, 0), len) end
+        local a, b = frames[1], frames[n]
+        for i = 1, n - 1 do
+            if t <= frames[i + 1].Time then a, b = frames[i], frames[i + 1]; break end
+        end
+        local span = b.Time - a.Time
+        local k = span > 0 and (t - a.Time) / span or 0
+        local out = {}
+        for part, ca in pairs(a.Data) do out[part] = ca:Lerp(b.Data[part] or ca, k) end
+        for part, cb in pairs(b.Data) do if not out[part] then out[part] = cb end end
+        return out
+    end
+    -- the frames for this rig (R15 avatars get the converted poses), cached per name
+    I.rigFrames = {}
+    function I.framesFor(name, r6)
+        local key = r6 and name or (name .. "#R15")
+        if not I.rigFrames[key] then
+            local f = I.frames(name)
+            I.rigFrames[key] = r6 and f or I.toR15(f)
+        end
+        return I.rigFrames[key]
+    end
+    local function motorsOf(ch)
+        local m = {}
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = d end
+        end
+        return m
+    end
+    function I.poseStep(dt)
+        local P = I.pose
+        if not P.frames then return end
+        local _, _, ch = myRoot()
+        if not ch then return end
+        if P.char ~= ch or not P.motors then P.char, P.motors, P.touched = ch, motorsOf(ch), {} end
+        P.t = P.t + dt
+        local data = I.sample(P.frames, P.t, P.loop)
+        local k = 1
+        if P.from and P.fade > 0 then k = math.min(1, P.t / P.fade) end
+        for part, cf in pairs(data) do
+            local m = P.motors[part]
+            if m and m.Parent then
+                local v = cf
+                if k < 1 and P.from[part] then v = P.from[part]:Lerp(cf, k) end
+                pcall(function() m.Transform = v end)
+                P.touched[m] = true
+            end
+        end
+        P.last = data
+        -- a one-shot (Land) ends: let go of the joints
+        if not P.loop and P.t >= P.frames[#P.frames].Time + 0.15 then I.animStop() end
+    end
+    do
+        local ev = RunService.PreSimulation or RunService.Stepped
+        if ev then table.insert(conns, ev:Connect(function(_, dt) pcall(I.poseStep, tonumber(dt) or tonumber(_) or 1 / 60) end)) end
+    end
     function I.animStop()
-        local A = I.anim
-        if A.track then pcall(function() A.track:Stop(0.2) end) end
+        local A, P = I.anim, I.pose
+        for m in pairs(P.touched or {}) do pcall(function() m.Transform = CFrame.identity end) end
+        P.cur, P.frames, P.from, P.last, P.touched = nil, nil, nil, nil, {}
         A.track, A.cur = nil, nil
     end
-    -- played like the Emotes window plays UGC emotes: a track on the Animator of plr.Character (the
-    -- reanim clone while reanimated, which the engine copies onto your real body), never through the
-    -- reanim engine's own player (owner: "make it so ifly animations run like ugc emotes do")
+    function I.poseSet(name, hum, loop)
+        local P = I.pose
+        local frames = I.framesFor(name, isR6(hum))
+        P.from = P.last -- cross-fade from what was showing
+        P.cur, P.frames, P.t, P.loop, P.fade = name, frames, 0, loop, P.last and 0.2 or 0
+    end
     function I.animSet(name)
         local A = I.anim
-        local _, hum = myRoot()
+        local _, hum, ch = myRoot()
         if not hum then return end
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if A.cur == name and A.animator == animator then return end
+        if A.cur == name and I.pose.char == ch and I.pose.frames then return end
         if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
-        I.failed = I.failed or {}
-        if I.failed[name] and os.clock() - I.failed[name] < 2 then return end
-        local t, why = I.localTrack(name, hum)
-        if not t then A.cur = nil; I.failed[name] = os.clock(); I.animWhy = name .. ": " .. tostring(why); return end
-        I.failed[name] = nil
+        local ok, err = pcall(I.poseSet, name, hum, I.ANIMS[name].loop ~= false)
+        if not ok then A.cur = nil; I.animWhy = name .. ": " .. tostring(err); return end
         A.cur = name
-        if A.track and A.track ~= t then pcall(function() A.track:Stop(0.2) end) end
-        pcall(function() t:Play(0.2) end)
-        A.track = t
-        I.animWhy = name .. (isR6(hum) and "" or " (converted to R15)") .. (reanimOn() and " on your reanim body (played like an emote)." or " on your Animator (played like an emote).")
+        I.animWhy = name .. (isR6(hum) and "" or " (converted to R15)")
+            .. (reanimOn() and ": posed on your reanim body (others see it where reanim works)." or ": posed directly (only you see it).")
     end
     function I.playOnce(name)
         local _, hum = myRoot()
         if not hum or not I.cfg().anims then return end
-        local t = I.localTrack(name, hum)
-        if t then pcall(function() t:Play(0.1) end) end
+        pcall(I.poseSet, name, hum, false)
+        I.anim.cur = name
     end
 
     ------------------------------------------------------------ effects (only you see them)
