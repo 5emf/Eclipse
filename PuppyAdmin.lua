@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-122" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-123" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6479,6 +6479,7 @@ do
     -- anything with the PuppyNoContrast attribute.
     Theme.CONTRAST_MIN, Theme.CONTRAST_GOAL = 2.6, 4.5
     Theme.ORIG = "PuppyContrastOrig"
+    Theme.ORIG_PH, Theme.PLACEHOLDER_MIN, Theme.PLACEHOLDER_GOAL = "PuppyContrastPh", 2.2, 3.2
     local function chan(v) return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
     function Theme.luminance(c) return 0.2126 * chan(c.R) + 0.7152 * chan(c.G) + 0.0722 * chan(c.B) end
     function Theme.contrast(a, b)
@@ -6500,17 +6501,106 @@ do
         return Theme.contrast(white, bg) >= Theme.contrast(black, bg) and white or black
     end
     local function isText(o) return o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") end
-    -- the colour behind a text object, or nil when it cannot be known
-    function Theme.backOf(inst)
-        local o = inst
-        for _ = 1, 40 do
-            if not (o and o:IsA("GuiObject")) then return nil end
-            if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and o.Image ~= "" and o.ImageTransparency < 0.5 then return nil end
-            if o:IsA("ViewportFrame") then return nil end
-            if o.BackgroundTransparency < 0.6 then return o.BackgroundColor3 end
-            o = o.Parent
+    -- The colour behind a text object, or nil when it cannot be known. Layers, nearest first: each
+    -- object's own background, then full-size tinted art BESIDE it in its parent (the KH style draws
+    -- a button's face as a sibling image under a copy of its text, and the button itself turns
+    -- see-through, so walking up through parents alone measured the window behind instead of the
+    -- face and could push the text the wrong way), then the parent. Semi-transparent layers are
+    -- blended in order; an enabled UIGradient multiplies its object's colour (the KH shading); tinted
+    -- art counts as tint * the art's average brightness (`PuppyArtTone` attribute, or
+    -- UIAPI.artTone for the KH art). An untinted picture, a ViewportFrame or too little cover
+    -- (the game world behind) gives nil, and the text is left alone.
+    local function prop(o, k) local ok, v = pcall(function() return o[k] end); if ok then return v end end
+    local function mul(c, m) if not m then return c end return Color3.new(c.R * m.R, c.G * m.G, c.B * m.B) end
+    function Theme.gradientOf(o)
+        local okG, g = pcall(function() return o:FindFirstChildOfClass("UIGradient") end)
+        if not (okG and g) or prop(g, "Enabled") == false then return nil end
+        local okK, kps = pcall(function() return g.Color.Keypoints end)
+        if not okK or type(kps) ~= "table" or #kps == 0 then return nil end
+        local r, gg, b = 0, 0, 0
+        for _, k in ipairs(kps) do r = r + k.Value.R; gg = gg + k.Value.G; b = b + k.Value.B end
+        return Color3.new(r / #kps, gg / #kps, b / #kps)
+    end
+    function Theme.toneOf(img)
+        local t = prop(img, "GetAttribute") and img:GetAttribute("PuppyArtTone")
+        if type(t) ~= "number" and UIAPI and UIAPI.artTone then local okT, v = pcall(UIAPI.artTone, img); if okT then t = v end end
+        return type(t) == "number" and t or nil
+    end
+    local function isImage(o) return o:IsA("ImageLabel") or o:IsA("ImageButton") end
+    -- does sibling art `o` lie under the middle of `t`? (on-screen rectangles; else a full-size layer)
+    local function covers(o, t)
+        local op, os_, tp, ts = prop(o, "AbsolutePosition"), prop(o, "AbsoluteSize"), prop(t, "AbsolutePosition"), prop(t, "AbsoluteSize")
+        if op and os_ and tp and ts and os_.X > 0 and os_.Y > 0 then
+            local cx, cy = tp.X + ts.X / 2, tp.Y + ts.Y / 2
+            return cx >= op.X and cx <= op.X + os_.X and cy >= op.Y and cy <= op.Y + os_.Y
         end
-        return nil
+        local sz = prop(o, "Size")
+        return sz == nil or (sz.X.Scale >= 0.99 and sz.Y.Scale >= 0.99)
+    end
+    -- tinted art as a layer: colour, alpha; nil = not tinted art / not showing
+    local function artLayer(img)
+        if prop(img, "Visible") == false then return nil end
+        local tr = prop(img, "ImageTransparency") or 0
+        if (prop(img, "Image") or "") == "" or tr >= 0.95 then return nil end
+        local tone = Theme.toneOf(img)
+        if not tone then return nil end
+        local c = mul(img.ImageColor3 or Color3.new(1, 1, 1), Theme.gradientOf(img))
+        return Color3.new(c.R * tone, c.G * tone, c.B * tone), 1 - tr
+    end
+    -- nearest-first layers behind `inst`; false when an unknown picture covers it
+    function Theme.layersOf(inst)
+        local layers = {}
+        local cur = inst
+        for _ = 1, 40 do
+            if not (cur and cur:IsA("GuiObject")) then break end
+            if cur:IsA("ViewportFrame") then return false end
+            if isImage(cur) and (prop(cur, "Image") or "") ~= "" and (prop(cur, "ImageTransparency") or 0) < 0.5 then
+                local c, a = artLayer(cur)
+                if not c then return false end
+                layers[#layers + 1] = { c, a }
+            end
+            local bt = prop(cur, "BackgroundTransparency") or 1
+            if bt < 0.98 then layers[#layers + 1] = { mul(cur.BackgroundColor3, Theme.gradientOf(cur)), 1 - bt } end
+            local par = cur.Parent
+            if par and par:IsA("GuiObject") then
+                local okC, kids = pcall(function() return par:GetChildren() end)
+                if okC and type(kids) == "table" then
+                    local z = prop(cur, "ZIndex") or 1
+                    local best, bestZ
+                    for _, sib in ipairs(kids) do
+                        if sib ~= cur and isImage(sib) and covers(sib, inst) and (prop(sib, "ZIndex") or 1) <= z then
+                            local c, a = artLayer(sib)
+                            if c and (not bestZ or (prop(sib, "ZIndex") or 1) > bestZ) then best, bestZ = { c, a }, prop(sib, "ZIndex") or 1 end
+                        end
+                    end
+                    if best then layers[#layers + 1] = best end
+                end
+            end
+            local cover = 1
+            for _, l in ipairs(layers) do cover = cover * (1 - l[2]) end
+            if cover < 0.05 then break end
+            cur = par
+        end
+        return layers
+    end
+    -- pure: blend nearest-first layers; nil when they cover less than 60 %
+    function Theme.blend(layers)
+        if not layers then return nil end
+        local remaining, r, g, b = 1, 0, 0, 0
+        for _, l in ipairs(layers) do
+            local w = remaining * l[2]
+            r, g, b = r + w * l[1].R, g + w * l[1].G, b + w * l[1].B
+            remaining = remaining * (1 - l[2])
+            if remaining < 0.05 then break end
+        end
+        local cover = 1 - remaining
+        if cover < 0.6 then return nil end
+        return Color3.new(r / cover, g / cover, b / cover)
+    end
+    function Theme.backOf(inst)
+        local okL, layers = pcall(Theme.layersOf, inst)
+        if not okL or not layers then return nil end
+        return Theme.blend(layers)
     end
     local busy = setmetatable({}, { __mode = "k" })
     local function skip(t)
@@ -6538,6 +6628,17 @@ do
         end
         if target ~= want then t:SetAttribute(Theme.ORIG, want)
         elseif orig ~= nil then t:SetAttribute(Theme.ORIG, nil) end
+        -- a text box's placeholder (hint) text: readable too, a little softer than real text
+        if t:IsA("TextBox") then
+            local pOrig = t:GetAttribute(Theme.ORIG_PH)
+            local pWant = typeof(pOrig) == "Color3" and pOrig or t.PlaceholderColor3
+            local pBg = bg or Theme.backOf(t)
+            local pTarget = pWant
+            if pBg and Theme.contrast(pWant, pBg) < Theme.PLACEHOLDER_MIN then pTarget = Theme.readable(pWant, pBg, Theme.PLACEHOLDER_GOAL) end
+            if pTarget ~= t.PlaceholderColor3 then busy[t] = true; t.PlaceholderColor3 = pTarget; busy[t] = nil end
+            if pTarget ~= pWant then t:SetAttribute(Theme.ORIG_PH, pWant)
+            elseif pOrig ~= nil then t:SetAttribute(Theme.ORIG_PH, nil) end
+        end
     end
     local queued = setmetatable({}, { __mode = "k" })
     function Theme.queueFix(t)
@@ -6556,6 +6657,13 @@ do
             pcall(function() t:SetAttribute(Theme.ORIG, nil) end) -- the code chose a new colour
             Theme.queueFix(t)
         end)
+        if t:IsA("TextBox") then
+            t:GetPropertyChangedSignal("PlaceholderColor3"):Connect(function()
+                if busy[t] then return end
+                pcall(function() t:SetAttribute(Theme.ORIG_PH, nil) end)
+                Theme.queueFix(t)
+            end)
+        end
         for _, p in ipairs({ "BackgroundColor3", "BackgroundTransparency", "TextTransparency" }) do
             t:GetPropertyChangedSignal(p):Connect(function() Theme.queueFix(t) end)
         end
@@ -6563,6 +6671,15 @@ do
         if par and par:IsA("GuiObject") then
             par:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() Theme.queueFix(t) end)
             par:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function() Theme.queueFix(t) end)
+            -- art beside the text (a KH face recoloured on hover / selection) and art added later
+            local function watchArt(sib)
+                if sib == t or not isImage(sib) then return end
+                for _, p in ipairs({ "ImageColor3", "ImageTransparency", "Image", "Visible" }) do
+                    pcall(function() sib:GetPropertyChangedSignal(p):Connect(function() Theme.queueFix(t) end) end)
+                end
+            end
+            pcall(function() for _, sib in ipairs(par:GetChildren()) do watchArt(sib) end end)
+            pcall(function() par.ChildAdded:Connect(function(sib) watchArt(sib); Theme.queueFix(t) end) end)
         end
         Theme.queueFix(t)
     end
@@ -20209,6 +20326,16 @@ do
     K.SELECT_EDGE = Color3.fromRGB(255, 60, 60)
     K.PILL_SLICE = Rect.new(24, 24, 232, 24)
     K.img = {}
+    -- average brightness of each tinted art piece (alpha-weighted, measured from assets/hud/*_v1.png)
+    -- so the readable-text guard knows the colour a tinted face really shows; rims / lines are left out
+    K.TONE = { panelFill = 0.82, header = 0.335, pill = 0.827, slab = 0.189, slabHover = 0.256, slabSel = 0.192,
+        cardHead = 0.209, boxFill = 1.0, button = 0.772 }
+    function UIAPI.artTone(img)
+        local id = img.Image
+        if id == "" then return nil end
+        for key, tone in pairs(K.TONE) do if K.img[key] == id then return tone end end
+        return nil
+    end
     function K.loadArt()
         for key, file in pairs(K.ART) do
             if not K.img[key] then K.img[key] = urlImageAsset(SETTINGS.Auras.assetBase .. "assets/hud/" .. file, "hud") end

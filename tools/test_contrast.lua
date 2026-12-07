@@ -25,6 +25,11 @@ local function new(class, name, parent, props)
         BackgroundTransparency = 0, BackgroundColor3 = col(1, 1, 1), TextTransparency = 0, TextColor3 = col(0, 0, 0) }
     for k, v in pairs(props or {}) do o[k] = v end
     o.DescendantAdded = signal()
+    o.ChildAdded = signal()
+    o.ZIndex = o.ZIndex or 1
+    o.ImageColor3 = o.ImageColor3 or col(1, 1, 1)
+    function o:GetChildren() return self.kids end
+    function o:FindFirstChildOfClass(c) for _, k in ipairs(self.kids) do if k.ClassName == c then return k end end end
     local mt = {}
     function o:IsA(c)
         if c == "GuiObject" then return class ~= "ScreenGui" end
@@ -40,14 +45,16 @@ local function new(class, name, parent, props)
         walk(self)
         return out
     end
-    if parent then o.Parent = parent; table.insert(parent.kids, o) end
+    if parent then o.Parent = parent; table.insert(parent.kids, o); parent.ChildAdded:Fire(o) end
     return setmetatable(o, mt)
 end
 local function set(o, k, v) o[k] = v; if o.sig[k] then o.sig[k]:Fire() end end
 
 local deferred = {}
 local Theme = {}
+local TONES = { ["kh-button"] = 0.772, ["kh-pill"] = 0.827 }
 local env = setmetatable({
+    UIAPI = { artTone = function(img) return TONES[img.Image] end },
     Theme = Theme, UIFont = {}, Color3 = Color3, conns = {},
     typeof = function(v) return getmetatable(v) == C3 and "Color3" or type(v) end,
     task = { defer = function(f) table.insert(deferred, f) end },
@@ -104,6 +111,49 @@ local raw = new("TextLabel", "Raw", body, { BackgroundTransparency = 1, TextColo
 raw:SetAttribute("PuppyNoContrast", true)
 gui.DescendantAdded:Fire(raw); flush()
 check(raw.TextColor3 == Color3.fromRGB(25, 25, 25), "PuppyNoContrast opts out")
+
+-- what the first guard could not see ---------------------------------------------------------
+-- blending semi-transparent layers (pure)
+local mid = Theme.blend({ { col(1, 1, 1), 0.5 }, { col(0, 0, 0), 1 } })
+check(mid and math.abs(mid.R - 0.5) < 1e-9, "a 50 % white card over a black window reads as grey, not white")
+check(Theme.blend({ { col(1, 1, 1), 0.3 } }) == nil, "too little cover (the game world behind) = unknown")
+-- KH faces: the button is see-through, its face is a tinted image BESIDE a copy of its text
+local gui2 = new("ScreenGui", "PuppyAdminGui")
+local dark = Color3.fromRGB(23, 23, 23)
+local win2 = new("Frame", "Window", gui2, { BackgroundColor3 = dark })
+local khBtn = new("TextButton", "Btn", win2, { BackgroundTransparency = 1, TextTransparency = 1 })
+local face = new("ImageLabel", "PuppyKHFace", khBtn, { Image = "kh-button", ImageColor3 = col(0.9, 0.9, 1), BackgroundTransparency = 1, ZIndex = 1 })
+local rimImg = new("ImageLabel", "PuppyKHButtonRim", khBtn, { Image = "kh-rim", BackgroundTransparency = 1, ZIndex = 1 })
+local khText = new("TextLabel", "PuppyKHText", khBtn, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 2 })
+Theme.watchContrast(gui2); flush()
+local faceShows = col(0.9 * 0.772, 0.9 * 0.772, 0.772)
+check(Theme.backOf(khText) == faceShows, "the text's background is the tinted face (tint x the art's brightness), not the dark window")
+check(Theme.contrast(khText.TextColor3, faceShows) >= 4.5, "white text on a light KH face is made readable (it used to be judged against the window and kept)")
+set(face, "ImageColor3", Color3.fromRGB(150, 18, 28)); flush()
+check(khText.TextColor3 == col(1, 1, 1), "the face turns deep red on hover: the white comes back")
+-- an untinted picture beside the text is still unknown
+local photo = new("ImageLabel", "Photo", win2, { Image = "rbxassetid://9", BackgroundTransparency = 1, ZIndex = 1 })
+local overPhoto = new("TextLabel", "Caption", win2, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 2 })
+check(Theme.backOf(overPhoto) == dark, "an untinted picture is not taken as the background (falls through to the window)")
+-- the KH shading: a UIGradient multiplies what its object draws
+local shaded = new("TextButton", "Shaded", win2, { BackgroundColor3 = col(1, 1, 1), TextColor3 = col(0.5, 0.5, 0.5) })
+new("UIGradient", "UIGradient", shaded, { Enabled = true, Color = { Keypoints = { { Value = col(1, 1, 1) }, { Value = Color3.fromRGB(160, 175, 225) } } } })
+local g = Theme.backOf(shaded)
+check(g and g.R < 0.9 and g.B > g.R, "a gradient-shaded button counts as its shaded colour")
+-- a title over a capsule that only covers part of the window
+local title = new("TextLabel", "Title", win2, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 3,
+    AbsolutePosition = { X = 20, Y = 10 }, AbsoluteSize = { X = 100, Y = 20 } })
+local pill = new("ImageLabel", "PuppyKHPill", win2, { Image = "kh-pill", ImageColor3 = col(0.95, 0.95, 0.95), BackgroundTransparency = 1, ZIndex = 2,
+    AbsolutePosition = { X = 10, Y = 5 }, AbsoluteSize = { X = 140, Y = 30 } })
+check(Theme.backOf(title).R > 0.7, "a title over the capsule is judged against the capsule")
+local aside = new("TextLabel", "Aside", win2, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 3,
+    AbsolutePosition = { X = 300, Y = 200 }, AbsoluteSize = { X = 50, Y = 20 } })
+check(Theme.backOf(aside) == dark, "text elsewhere in the window is not")
+-- placeholder (hint) text in a text box
+local box = new("TextBox", "Box", win, { BackgroundColor3 = light, TextColor3 = Color3.fromRGB(30, 30, 30), PlaceholderColor3 = Color3.fromRGB(225, 225, 228) })
+gui.DescendantAdded:Fire(box); flush()
+check(Theme.contrast(box.PlaceholderColor3, light) >= 3.2 and box:GetAttribute(Theme.ORIG_PH) == Color3.fromRGB(225, 225, 228),
+    "a near-invisible placeholder on a light box is made readable, its colour remembered")
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
