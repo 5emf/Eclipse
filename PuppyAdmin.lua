@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-127" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-128" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -18962,7 +18962,7 @@ end)()
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
 
-    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true }
+    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19045,7 +19045,7 @@ end)()
 
     ------------------------------------------------------------ space look
     S.LIT = { "Brightness", "ClockTime", "Ambient", "OutdoorAmbient", "FogEnd", "FogStart", "FogColor", "ExposureCompensation",
-        "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ColorShift_Top", "ColorShift_Bottom" }
+        "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ColorShift_Top", "ColorShift_Bottom", "GeographicLatitude" }
     S.SPACE_LIGHT = { Brightness = 2, Ambient = Color3.fromRGB(18, 18, 26), OutdoorAmbient = Color3.fromRGB(30, 30, 42),
         FogEnd = 1e6, FogStart = 1e6, ExposureCompensation = 0, EnvironmentDiffuseScale = 0, EnvironmentSpecularScale = 0.3,
         ColorShift_Top = Color3.new(0, 0, 0), ColorShift_Bottom = Color3.new(0, 0, 0) }
@@ -19075,7 +19075,9 @@ end)()
             sky.Parent = Lighting
             S.sky = sky
         end
-        for k, v in pairs(S.SPACE_LIGHT) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+        -- the atmospheres block (UIAPI.SpaceAir) works out the light where you are; plain space light otherwise
+        local light = (UIAPI.SpaceAir and UIAPI.SpaceAir.light) or S.SPACE_LIGHT
+        for k, v in pairs(light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
     end
     -- the air thins on the way up: the game's Atmosphere fades out and colours dim a little
     function S.thin(t)
@@ -19381,6 +19383,7 @@ end)()
     -- nothing holds you up, so without Invincible fly you come crashing down. Off whenever ifly, a
     -- seat, an anchor or any other mover (fly commands, tweens) is moving you.
     function S.gravityOff()
+        if UIAPI.PlanetWalk then pcall(UIAPI.PlanetWalk.stop) end
         if S.gravAtt then pcall(function() S.gravAtt:Destroy() end) end
         S.gravAtt, S.gravForce = nil, nil
     end
@@ -19419,8 +19422,16 @@ end)()
             if dist < 8 then S.wayOut("Earth pulled you back down to the map"); return end
         end
         if I.flying or not body or otherMover(root, hum) then S.gravityOff(); return end
+        -- close to a planet or the Sun: walk all the way round it (UIAPI.PlanetWalk)
+        local W = UIAPI.PlanetWalk
+        local walkF, walkUp
+        if W and not reanimOn() then walkF, walkUp = W.step(root, hum, plr.Character, body, dist)
+        elseif W then W.stop() end
         local ax, ay, az
-        if body.home then -- straight toward its centre, twice as hard: no standing on it
+        if walkUp then -- pulled to its centre, whichever side you stand on
+            local g = body.g * 196.2
+            ax, ay, az = -walkUp.X * g, -walkUp.Y * g, -walkUp.Z * g
+        elseif body.home then -- straight toward its centre, twice as hard: no standing on it
             local dx, dy, dz = body.x - p.X, body.y - p.Y, body.z - p.Z
             local m = math.max(1e-6, math.sqrt(dx * dx + dy * dy + dz * dz))
             ax, ay, az = dx / m * 392.4, dy / m * 392.4, dz / m * 392.4
@@ -19443,7 +19454,7 @@ end)()
         end
         local mass = root.AssemblyMass
         -- cancels the game's gravity and applies the body's
-        S.gravForce.Force = Vector3.new(ax, ay + workspace.Gravity, az) * mass
+        S.gravForce.Force = Vector3.new(ax, ay + workspace.Gravity, az) * mass + (walkF or Vector3.zero)
         -- the way-out ring over this body
         for _, w in ipairs(S.portals or {}) do
             if w.body == body and (w.pos - p).Magnitude < 20 then S.wayOut(); return end
@@ -19453,19 +19464,23 @@ end)()
 
     ------------------------------------------------------------ space HUD (name of the body you are near + WAY OUT)
     function S.hud(on)
-        if S.hudGui then pcall(function() S.hudGui:Destroy() end); S.hudGui, S.hudText = nil, nil end
+        if S.hudGui then pcall(function() S.hudGui:Destroy() end); S.hudGui, S.hudText, S.hudAir = nil, nil, nil end
         if not on then return end
         local g = Instance.new("ScreenGui")
         g.Name = "PuppySpaceHud"; g.ResetOnSpawn = false; g.DisplayOrder = 50
         local ok, host = pcall(function() return gethui and gethui() end)
         g.Parent = (ok and host) or CoreGui
         if Theme and Theme.watchContrast then pcall(Theme.watchContrast, g) end
-        local box = make("Frame", { Size = UDim2.fromOffset(300, 34), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
+        local box = make("Frame", { Size = UDim2.fromOffset(440, 52), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
             BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0 }, g)
         corner(box, 10)
-        S.hudText = make("TextLabel", { Size = UDim2.new(1, -96, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1, Text = "Space",
+        S.hudText = make("TextLabel", { Size = UDim2.new(1, -96, 0, 26), Position = UDim2.fromOffset(12, 2), BackgroundTransparency = 1, Text = "Space",
             TextColor3 = Color3.new(1, 1, 1), TextSize = 13, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left }, box)
-        local b = make("TextButton", { Size = UDim2.fromOffset(80, 26), Position = UDim2.new(1, -84, 0, 4), BackgroundColor3 = Color3.fromRGB(60, 150, 200),
+        -- air pressure, temperature, sky, speed (UIAPI.SpaceAir.readout)
+        S.hudAir = make("TextLabel", { Size = UDim2.new(1, -96, 0, 20), Position = UDim2.fromOffset(12, 27), BackgroundTransparency = 1, Text = "",
+            TextColor3 = Color3.fromRGB(190, 215, 255), TextSize = 12, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd }, box)
+        local b = make("TextButton", { Size = UDim2.fromOffset(80, 30), Position = UDim2.new(1, -84, 0, 11), BackgroundColor3 = Color3.fromRGB(60, 150, 200),
             Text = "WAY OUT", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
         corner(b, 8)
         b.MouseButton1Click:Connect(function() S.wayOut() end)
@@ -19474,7 +19489,10 @@ end)()
     function S.hudUpdate()
         if not S.hudText then return end
         local s
-        if S.well then
+        local W = UIAPI.PlanetWalk
+        if S.well and W and W.on then
+            s = string.format("Walking on %s (%.2fg): go all the way round", S.well.name, S.well.g)
+        elseif S.well then
             s = string.format("%s's gravity (%.2fg), %s studs up", S.well.name, S.well.g, S.commas(math.max(0, math.floor((S.wellDist or 0) + 0.5))))
         elseif I.flying then
             s = "Open space: no gravity while you fly"
@@ -19482,6 +19500,10 @@ end)()
             s = "Open space: falling!"
         end
         S.hudText.Text = s
+        if S.hudAir and UIAPI.SpaceAir then
+            local ok, r = pcall(UIAPI.SpaceAir.readout)
+            S.hudAir.Text = ok and r or ""
+        end
     end
 
     ------------------------------------------------------------ entering / leaving
@@ -20255,6 +20277,689 @@ end)()
     ALIASES.invinciblefly = "ifly"
     cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"
     ALIASES.wayout = "spaceout"
+end)()
+
+-- Space atmospheres (`UIAPI.SpaceAir` = A; owner: "i dropped in studio a thing called open me, it is an
+-- atmosphere system i want you to use to improve how my character interacts with the planets and the
+-- sun"). The owner's Studio model "Open Me!" is Pulsarnova's "3D Atmosphere" (v64; "feel free to use
+-- it in your game", no licence for a public repo, so nothing of it is copied): it judges the sky from
+-- the sun's height over YOUR horizon (horizon dip acos(R / (R + h)); day, pre-sunset 0-3.75 deg, civil
+-- to -7, nautical to -14, then night), gives the planet a glowing ForceField rim, and reads out
+-- altitude / pressure / temperature / speed / Mach. The same ideas, written here for Puppy Admin's own
+-- solar system:
+--  * sunlight comes from the Sun model: Roblox's sun direction is aimed at it every frame (A.sunAim,
+--    the exact inverse of Lighting:GetSunDirection, measured in Studio), so you, the planets' day and
+--    night sides and every shadow are lit from where the Sun really is;
+--  * planets cast shadows: between you and the Sun, a planet dims the light (A.shadow, soft edge
+--    from the Sun's size);
+--  * every planet with air has a glowing rim (ForceField shell in its own colour) and a sky inside it:
+--    day / sunset / twilight / night from the Sun's height over the horizon where you are, fading into
+--    black space as you climb (a local Atmosphere `PuppySpaceAir`, stars only where it is dark);
+--  * near the Sun the heat rises: warmer light, glare, a heat tint;
+--  * the space HUD reads out the air pressure, temperature, height, speed and Mach where you are.
+-- Everything is local (your screen) and only while in space; leaving space puts the lighting back.
+;(function()
+    local A = { shells = {}, light = nil }
+    UIAPI.SpaceAir = A
+    local Lighting = game:GetService("Lighting")
+
+    -- per body: air colour, sunset colour (Mars sunsets are blue), shell height as a share of the
+    -- radius, surface pressure (Earth = 1 atm), surface temperature (C; airless bodies: day / night)
+    A.AIR = {
+        Mercury = { day = 430, night = -180 },
+        Venus = { color = Color3.fromRGB(235, 205, 140), sunset = Color3.fromRGB(255, 150, 60), thick = 0.14, p0 = 92, t0 = 464, haze = 2.6 },
+        Earth = { color = Color3.fromRGB(115, 180, 255), sunset = Color3.fromRGB(255, 120, 40), thick = 0.09, p0 = 1, t0 = 15, haze = 1.2 },
+        Moon = { day = 120, night = -170 },
+        Mars = { color = Color3.fromRGB(215, 160, 115), sunset = Color3.fromRGB(110, 150, 230), thick = 0.06, p0 = 0.006, t0 = -63, haze = 0.6 },
+        Jupiter = { color = Color3.fromRGB(225, 195, 150), sunset = Color3.fromRGB(255, 160, 90), thick = 0.06, p0 = 1, t0 = -110, haze = 1.6 },
+        Saturn = { color = Color3.fromRGB(235, 215, 165), sunset = Color3.fromRGB(255, 175, 100), thick = 0.06, p0 = 1, t0 = -140, haze = 1.6 },
+        Uranus = { color = Color3.fromRGB(165, 230, 240), sunset = Color3.fromRGB(120, 200, 255), thick = 0.07, p0 = 1, t0 = -195, haze = 1.4 },
+        Neptune = { color = Color3.fromRGB(90, 140, 255), sunset = Color3.fromRGB(150, 110, 255), thick = 0.07, p0 = 1, t0 = -200, haze = 1.4 },
+        Sun = { surface = 5505 },
+    }
+    A.MIN_TOP = 40 -- small planets (Earth is 128 studs across) still get air you can fly through
+    function A.topOf(size, thick) return math.max(size / 2 * thick, A.MIN_TOP) end
+    A.TOP_T = -90 -- the top of an atmosphere is about this cold (unless it is colder below)
+    A.SOUND = 1225 -- studs/s for the speed of sound at 15 C (343 m/s at about 0.28 m a stud)
+
+    ---------------------------------------------------------------- pure (tested)
+    -- Roblox's sun: dir = (cos d sin h, -cos d cos h, sin d) with d = latitude - 23.5 deg and
+    -- h = ClockTime / 24 turns (measured in Studio); returns the latitude and clock that aim it at `dir`
+    function A.sunAim(x, y, z)
+        local m = math.sqrt(x * x + y * y + z * z)
+        if m < 1e-9 then return nil end
+        x, y, z = x / m, y / m, z / m
+        local lat = math.deg(math.asin(math.clamp(z, -1, 1))) + 23.5
+        local clock = ((math.atan2 or math.atan)(x, -y) / (2 * math.pi) * 24) % 24
+        return lat, clock
+    end
+    -- how far below level the horizon lies at height h over a ball of radius r (degrees)
+    function A.horizonDip(r, h)
+        if h <= 0 then return 0 end
+        return math.deg(math.acos(math.clamp(r / (r + h), -1, 1)))
+    end
+    -- the Sun's height over your horizon (degrees): up = away from the planet's centre
+    function A.sunHeight(ux, uy, uz, sx, sy, sz, r, h)
+        local um = math.sqrt(ux * ux + uy * uy + uz * uz)
+        local sm = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if um < 1e-9 or sm < 1e-9 then return 90 end
+        local c = (ux * sx + uy * sy + uz * sz) / (um * sm)
+        return 90 - math.deg(math.acos(math.clamp(c, -1, 1))) + A.horizonDip(r, h)
+    end
+    function A.phase(e)
+        if e >= 3.75 then return "day" elseif e >= 0 then return "sunset" elseif e >= -7 then return "civil twilight"
+        elseif e >= -14 then return "nautical twilight" end
+        return "night"
+    end
+    -- daylight 0..1 (0 from 14 deg under the horizon, full 3.75 deg over it) and how much of the sunset colour shows
+    function A.daylight(e) return math.clamp((e + 14) / 17.75, 0, 1) end
+    function A.sunsetMix(e) return math.clamp(1 - math.abs(e - 1) / 7, 0, 1) end
+    -- air at height h under a shell `top` studs thick: pressure falls e-fold every top / 6 studs, none above the top
+    function A.airShare(h, top)
+        if not top or top <= 0 or h >= top then return 0 end
+        return math.exp(-math.max(0, h) / (top / 6))
+    end
+    function A.airTemp(t0, h, top)
+        local k = math.clamp(math.max(0, h) / top, 0, 1)
+        return t0 + (math.min(t0, A.TOP_T) - t0) * k
+    end
+    -- open space: hotter close to the Sun (in K from its 5778 K surface, falling with (radius / distance)^2.7;
+    -- tuned so Earth's orbit is about 0 C and Neptune's about -260 C on this compressed map)
+    function A.spaceTemp(dist, sunR)
+        local k = 5778 * (sunR / math.max(sunR, dist)) ^ 2.7
+        return k - 273.15
+    end
+    function A.mach(speed, tempC)
+        local c = A.SOUND * math.sqrt(math.max(1, tempC + 273.15) / 288.15)
+        return speed / c
+    end
+    -- sunlight reaching a point 0..1: a body between the point and the Sun dims it, with a soft edge
+    -- as wide as the Sun looks from there (bodies = { {x, y, z, r} })
+    function A.shadow(px, py, pz, sx, sy, sz, sunR, bodies)
+        local dx, dy, dz = sx - px, sy - py, sz - pz
+        local L = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if L < 1e-6 then return 1 end
+        dx, dy, dz = dx / L, dy / L, dz / L
+        local light = 1
+        for _, b in ipairs(bodies) do
+            local bx, by, bz = b[1] - px, b[2] - py, b[3] - pz
+            local t = bx * dx + by * dy + bz * dz -- along the line to the Sun
+            if t > 0 and t < L then
+                local cx, cy, cz = bx - dx * t, by - dy * t, bz - dz * t
+                local miss = math.sqrt(cx * cx + cy * cy + cz * cz)
+                local soft = math.max(1, t * sunR / L)
+                local f = math.clamp((miss - (b[4] - soft)) / (2 * soft), 0, 1)
+                light = math.min(light, f)
+            end
+        end
+        return light
+    end
+    function A.fmtTemp(c) return string.format("%s%dC", c < 0 and "-" or "", math.floor(math.abs(c) + 0.5)) end
+    function A.fmtPressure(p)
+        if p <= 0 then return "vacuum" end
+        if p >= 10 then return string.format("%.0f atm", p) elseif p >= 0.1 then return string.format("%.2f atm", p) end
+        return string.format("%.4f atm", p)
+    end
+
+    ---------------------------------------------------------------- shells (the glowing rims)
+    function A.buildShells()
+        local S = UIAPI.Space
+        if not (S and S.folder and S.bodies) then return end
+        if A.shellFolder == S.folder then return end
+        A.shellFolder, A.shells = S.folder, {}
+        for _, b in ipairs(S.bodies) do
+            local air = A.AIR[b.name]
+            if air and air.thick then
+                local d = b.size + 2 * A.topOf(b.size, air.thick)
+                local p = Instance.new("Part")
+                p.Name = "PuppySpaceAir" .. b.name
+                p.Shape = Enum.PartType.Ball
+                p.Size = Vector3.new(d, d, d)
+                p.CFrame = CFrame.new(b.center)
+                p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+                p.Material = Enum.Material.ForceField
+                p.Color = air.color
+                p.Transparency = 0.15
+                p.Parent = S.folder
+                A.shells[b.name] = p
+            end
+        end
+    end
+
+    ---------------------------------------------------------------- where you are
+    local function sunBody(S)
+        for _, b in ipairs(S.bodies or {}) do if b.sun then return b end end
+    end
+    -- what the air, light and readout are at your position (works out everything once, 10 times a second)
+    function A.sample()
+        local S = UIAPI.Space
+        local root = S and S.myRoot and S.myRoot()
+        if not (S and S.inSpace and S.bodies and root) then return nil end
+        local cam = workspace.CurrentCamera
+        local p = root.Position
+        local sun = sunBody(S)
+        local out = { pos = p, speed = root.AssemblyLinearVelocity.Magnitude }
+        if sun then
+            out.sun = sun
+            out.sunDist = (sun.center - p).Magnitude
+            local occluders = {}
+            for _, b in ipairs(S.bodies) do
+                if not b.sun then occluders[#occluders + 1] = { b.center.X, b.center.Y, b.center.Z, b.size / 2 } end
+            end
+            out.light = A.shadow(p.X, p.Y, p.Z, sun.center.X, sun.center.Y, sun.center.Z, sun.size / 2, occluders)
+            local from = cam and cam.CFrame.Position or p
+            out.toSun = sun.center - from
+        end
+        -- the body whose air (or surface) you are nearest to
+        local best, bestH
+        for _, b in ipairs(S.bodies) do
+            local h = (b.center - p).Magnitude - b.size / 2
+            local air = A.AIR[b.name]
+            local reach = air and air.thick and A.topOf(b.size, air.thick) or math.max(b.size / 2 * 0.25, 20)
+            if h <= reach * 1.5 and (not bestH or h < bestH) then best, bestH = b, h end
+        end
+        if best then
+            local air = A.AIR[best.name] or {}
+            local r = best.size / 2
+            out.body, out.height = best, math.max(0, bestH)
+            if sun and not best.sun then
+                local up = p - best.center
+                out.sunHeight = A.sunHeight(up.X, up.Y, up.Z, sun.center.X - p.X, sun.center.Y - p.Y, sun.center.Z - p.Z, r, out.height)
+            end
+            if air.thick then
+                local top = A.topOf(best.size, air.thick)
+                out.air = A.airShare(out.height, top)
+                out.pressure = air.p0 * out.air
+                out.temp = out.air > 0 and A.airTemp(air.t0, out.height, top) or nil
+                out.top = top
+            elseif air.day then
+                local e = out.sunHeight or 0
+                out.temp = air.night + (air.day - air.night) * math.clamp((e + 5) / 25, 0, 1)
+            elseif air.surface then
+                out.temp = air.surface
+            end
+        end
+        if not out.temp and sun then
+            out.temp = A.spaceTemp(out.sunDist, sun.size / 2)
+            if (out.light or 1) < 0.5 then out.temp = math.min(out.temp, -150) end
+        end
+        out.air = out.air or 0
+        return out
+    end
+
+    ---------------------------------------------------------------- light + sky from a sample
+    local function mix(a, b, k) return a:Lerp(b, math.clamp(k, 0, 1)) end
+    A.SPACE_AMBIENT = Color3.fromRGB(18, 18, 26)
+    A.SPACE_OUTDOOR = Color3.fromRGB(30, 30, 42)
+    function A.lightFor(s)
+        local light = { EnvironmentDiffuseScale = 0, EnvironmentSpecularScale = 0.3, FogEnd = 1e6, FogStart = 1e6, ExposureCompensation = 0,
+            ColorShift_Bottom = Color3.new(0, 0, 0) }
+        local lit = s.light or 1
+        local air = A.AIR[s.body and s.body.name or ""] or {}
+        local a = s.air or 0
+        local day, sunset = 1, 0
+        if s.sunHeight and a > 0 then day, sunset = A.daylight(s.sunHeight), A.sunsetMix(s.sunHeight) end
+        local inAir = a * (air.haze and 1 or 0)
+        -- Brightness: full sun in space, less at night inside air, almost nothing in a planet's shadow
+        light.Brightness = 2.2 * (0.06 + 0.94 * lit) * (1 - inAir + inAir * (0.1 + 0.9 * day))
+        local skyCol = air.color and mix(air.color, air.sunset, sunset * 0.8) or Color3.new(0, 0, 0)
+        light.OutdoorAmbient = mix(A.SPACE_OUTDOOR, mix(Color3.fromRGB(14, 14, 22), skyCol:Lerp(Color3.new(1, 1, 1), 0.2), day), inAir)
+        light.Ambient = mix(A.SPACE_AMBIENT, mix(Color3.fromRGB(8, 8, 14), skyCol:Lerp(Color3.new(0, 0, 0), 0.55), day), inAir)
+        light.ColorShift_Top = air.sunset and mix(Color3.new(0, 0, 0), air.sunset, sunset * inAir * lit) or Color3.new(0, 0, 0)
+        -- near the Sun: hotter, warmer light
+        local heat = 0
+        if s.sun then heat = math.clamp((s.sun.size * 1.25 - s.sunDist) / (s.sun.size * 0.75), 0, 1) end
+        if heat > 0 then
+            light.Brightness = light.Brightness + 2.5 * heat * lit
+            light.ColorShift_Top = mix(light.ColorShift_Top, Color3.fromRGB(255, 150, 60), heat * lit)
+        end
+        return light, { day = day, sunset = sunset, air = inAir, sky = skyCol, heat = heat, lit = lit, haze = air.haze or 0 }
+    end
+
+    function A.applySky(k)
+        local S = UIAPI.Space
+        -- the local sky: a Roblox Atmosphere in the planet's colours, only while inside its air
+        if k.air > 0.01 then
+            if not (A.atmo and A.atmo.Parent) then
+                local at = Instance.new("Atmosphere")
+                at.Name = "PuppySpaceAirSky"
+                at.Parent = Lighting
+                A.atmo = at
+            end
+            local col = k.sky:Lerp(Color3.new(0, 0, 0), 1 - k.day)
+            pcall(function()
+                A.atmo.Density = math.clamp(0.12 + 0.25 * k.air * (k.haze / 1.5), 0, 0.6)
+                A.atmo.Offset = 0.2
+                A.atmo.Color = col
+                A.atmo.Decay = col:Lerp(Color3.new(0, 0, 0), 0.45)
+                A.atmo.Haze = math.clamp(k.haze * k.air * k.day, 0, 3)
+                A.atmo.Glare = math.clamp(2.5 * k.sunset * k.air, 0, 3)
+            end)
+        elseif A.atmo then
+            pcall(function() A.atmo:Destroy() end); A.atmo = nil
+        end
+        -- stars only where the sky is dark
+        if S and S.sky then pcall(function() S.sky.StarCount = math.floor(3000 * (1 - k.air * k.day) + 0.5) end) end
+        -- heat tint near the Sun
+        if k.heat > 0.02 then
+            if not (A.heatCC and A.heatCC.Parent) then
+                local cc = Instance.new("ColorCorrectionEffect")
+                cc.Name = "PuppySpaceHeat"
+                cc.Parent = Lighting
+                A.heatCC = cc
+            end
+            pcall(function()
+                A.heatCC.TintColor = Color3.new(1, 1, 1):Lerp(Color3.fromRGB(255, 205, 160), k.heat * k.lit)
+                A.heatCC.Brightness = 0.08 * k.heat * k.lit
+                A.heatCC.Contrast = 0.1 * k.heat * k.lit
+            end)
+        elseif A.heatCC then
+            pcall(function() A.heatCC:Destroy() end); A.heatCC = nil
+        end
+    end
+
+    function A.clear()
+        A.light, A.sampleNow, A.sky = nil, nil, nil
+        if A.atmo then pcall(function() A.atmo:Destroy() end); A.atmo = nil end
+        if A.heatCC then pcall(function() A.heatCC:Destroy() end); A.heatCC = nil end
+        A.shellFolder, A.shells = nil, {}
+    end
+
+    -- the HUD's second line
+    function A.readout()
+        local s = A.sampleNow
+        if not s then return "" end
+        local parts = {}
+        if s.body and s.air > 0 then
+            parts[#parts + 1] = string.format("%s air %s, %s", s.body.name, A.fmtPressure(s.pressure or 0), A.fmtTemp(s.temp or 0))
+            if s.sunHeight then parts[#parts + 1] = A.phase(s.sunHeight) end
+        elseif s.body and s.body.sun then
+            parts[#parts + 1] = "Sun surface " .. A.fmtTemp(s.temp or 5505)
+        elseif s.body then
+            parts[#parts + 1] = string.format("%s, no air, %s", s.body.name, A.fmtTemp(s.temp or 0))
+        else
+            parts[#parts + 1] = string.format("Vacuum, %s%s", A.fmtTemp(s.temp or 0), (s.light or 1) < 0.5 and " in shadow" or " in sunlight")
+        end
+        if (s.light or 1) < 0.5 and s.body and not s.body.sun then parts[#parts + 1] = "in its shadow" end
+        local sp = math.floor(s.speed + 0.5)
+        if s.air > 0.02 and s.temp then
+            parts[#parts + 1] = string.format("%d studs/s (Mach %.2f)", sp, A.mach(s.speed, s.temp))
+        else
+            parts[#parts + 1] = sp .. " studs/s"
+        end
+        return table.concat(parts, "  |  ")
+    end
+
+    ---------------------------------------------------------------- loop
+    local acc = 0
+    function A.step(dt)
+        local S = UIAPI.Space
+        if not (S and S.inSpace) then
+            if A.light or A.atmo or A.heatCC then A.clear() end
+            return
+        end
+        pcall(A.buildShells)
+        acc = acc + dt
+        if acc >= 0.1 or not A.sampleNow then
+            acc = 0
+            local s = A.sample()
+            A.sampleNow = s
+            if s then
+                local light, k = A.lightFor(s)
+                A.light, A.sky = light, k
+                pcall(A.applySky, k)
+            end
+        end
+        -- every frame: aim Roblox's sun at the Sun model (wins against day / night scripts) and hold the light
+        local s = A.sampleNow
+        if s and s.toSun then
+            local lat, clock = A.sunAim(s.toSun.X, s.toSun.Y, s.toSun.Z)
+            if lat then
+                pcall(function()
+                    if math.abs(Lighting.GeographicLatitude - lat) > 0.01 then Lighting.GeographicLatitude = lat end
+                    if math.abs(Lighting.ClockTime - clock) > 0.0005 then Lighting.ClockTime = clock end
+                end)
+            end
+        end
+        if A.light and S.cfg().holdLight then
+            for k, v in pairs(A.light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+        end
+    end
+    table.insert(conns, RunService.RenderStepped:Connect(function(dt) pcall(A.step, dt) end))
+    table.insert(cleanups, function() pcall(A.clear) end)
+end)()
+
+-- Planet walk (`UIAPI.PlanetWalk` = W; owner: "added a gravity system in studio try to use to see if we can
+-- add a way to walk upside down on a planet as well"). The owner's Studio "Planet Gravity System" is
+-- EgoMoose's GravityController (MIT, (c) 2020 EgoMoose; edited by Venonum, planet version by aleserver).
+-- Its method, rewritten here for Puppy Admin's round planets: the Humanoid is put in PlatformStand, a
+-- small ball welded under the root is what you stand on, one force cancels world gravity, pulls you to
+-- the planet and walks you along its surface (force = mass * the velocity still missing * a gain, capped),
+-- an orientation constraint keeps your feet toward the planet and turns you the way you walk, and the
+-- camera's "up" follows gravity. Their ray fan for finding "up" is not needed: our planets are balls,
+-- so up = from the centre to you. Their camera is a patched PlayerModule; an executor cannot swap the
+-- game's PlayerModule, so this uses its own orbit camera (right-drag / finger drag, wheel zooms, Puppy
+-- Admin's shift lock faces the camera) while you walk on a planet. Within W.ENTER studs of any planet
+-- or the Sun (not Earth: it sends you home), not while Invincible fly flies or reanim runs. Others see
+-- you walking upside down (your own root's physics replicates); animations are the game's own walk /
+-- idle / fall ids from your Animate script. `Cfg.space.walk` (default on).
+;(function()
+    local W = { on = false, up = nil, dx = 0, dy = 0, tracks = {} }
+    UIAPI.PlanetWalk = W
+    W.ENTER, W.LEAVE = 40, 70 -- studs above the surface: start / stop walking on it
+    -- EgoMoose's walk force is 200/3 * mass * missing velocity; at 60 fps with a one-frame-old velocity that
+    -- overshoots (measured in Studio: 1-50 studs/s swings at WalkSpeed 16); 12 holds 16.0 and stops in about 1 s
+    W.WALKF = 12
+    W.MAX_ACC = 700 -- studs/s^2 at most from the walk force
+    W.SENS, W.TOUCH_SENS = 0.005, 0.008
+    W.PITCH = 1.35
+    W.ANIM_DEFAULTS = {
+        R15 = { idle = "rbxassetid://507766388", walk = "rbxassetid://507777826", run = "rbxassetid://507767714", jump = "rbxassetid://507765000", fall = "rbxassetid://507767968" },
+        R6 = { idle = "rbxassetid://180435571", walk = "rbxassetid://180426354", run = "rbxassetid://180426354", jump = "rbxassetid://125750702", fall = "rbxassetid://180436148" },
+    }
+
+    ---------------------------------------------------------------- pure (tested)
+    function W.wants(dist, walking) return dist ~= nil and dist < (walking and W.LEAVE or W.ENTER) end
+    function W.grounded(alt, stand) return alt <= stand + 0.35 end
+    local function dot(ax, ay, az, bx, by, bz) return ax * bx + ay * by + az * bz end
+    local function norm(x, y, z)
+        local m = math.sqrt(x * x + y * y + z * z)
+        if m < 1e-9 then return 0, 0, 0, 0 end
+        return x / m, y / m, z / m, m
+    end
+    -- v without its part along up
+    function W.tangent(vx, vy, vz, ux, uy, uz)
+        local d = dot(vx, vy, vz, ux, uy, uz)
+        return vx - ux * d, vy - uy * d, vz - uz * d
+    end
+    -- the move stick (x right, z back as Roblox gives it) on the planet's surface, camera-relative
+    function W.moveDir(mx, mz, lx, ly, lz, cux, cuy, cuz, ux, uy, uz)
+        local d = dot(lx, ly, lz, ux, uy, uz)
+        local fx, fy, fz
+        if math.abs(d) > 0.5 then -- looking almost straight down / up: forward is the camera's top / bottom
+            local s = d > 0 and -1 or 1
+            fx, fy, fz = W.tangent(cux * s, cuy * s, cuz * s, ux, uy, uz)
+        else
+            fx, fy, fz = W.tangent(lx, ly, lz, ux, uy, uz)
+        end
+        local m
+        fx, fy, fz, m = norm(fx, fy, fz)
+        if m == 0 then return 0, 0, 0 end
+        local rx, ry, rz = fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux -- forward x up = right
+        local wx, wy, wz = rx * mx - fx * mz, ry * mx - fy * mz, rz * mx - fz * mz
+        local wm = math.sqrt(wx * wx + wy * wy + wz * wz)
+        if wm > 1 then wx, wy, wz = wx / wm, wy / wm, wz / wm end
+        return wx, wy, wz
+    end
+    -- the force that brings the velocity along the surface to the target (EgoMoose's walk force)
+    function W.walkForce(vx, vy, vz, ux, uy, uz, tx, ty, tz, mass)
+        local hx, hy, hz = W.tangent(vx, vy, vz, ux, uy, uz)
+        if hx * hx + hy * hy + hz * hz < 1 then hx, hy, hz = 0, 0, 0 end
+        local dx, dy, dz, m = norm(tx - hx, ty - hy, tz - hz)
+        if m == 0 then return 0, 0, 0 end
+        local f = math.min(mass * W.MAX_ACC, W.WALKF * mass * m)
+        return dx * f, dy * f, dz * f
+    end
+    -- where the camera looks: forward along the surface, pitched down by `pitch` radians
+    function W.camLook(fx, fy, fz, ux, uy, uz, pitch)
+        local c, s = math.cos(pitch), math.sin(pitch)
+        return fx * c - ux * s, fy * c - uy * s, fz * c - uz * s
+    end
+    function W.jumpSpeed(useJumpPower, jumpPower, jumpHeight)
+        if useJumpPower then return jumpPower end
+        return math.sqrt(2 * 196.2 * math.max(0, jumpHeight))
+    end
+
+    ---------------------------------------------------------------- Roblox side
+    local function V3(x, y, z) return Vector3.new(x, y, z) end
+    function W.standHeight(root, hum)
+        if hum.RigType == Enum.HumanoidRigType.R15 then return hum.HipHeight + root.Size.Y / 2 end
+        return 3
+    end
+    function W.moveVector()
+        if not W.controls then
+            pcall(function() W.controls = require(plr.PlayerScripts:FindFirstChild("PlayerModule")):GetControls() end)
+        end
+        local mv
+        if W.controls then pcall(function() mv = W.controls:GetMoveVector() end) end
+        if typeof(mv) == "Vector3" then return mv end
+        if UserInputService:GetFocusedTextBox() then return Vector3.zero end
+        local function k(n) return UserInputService:IsKeyDown(Enum.KeyCode[n]) and 1 or 0 end
+        return V3(k("D") - k("A"), 0, k("S") - k("W"))
+    end
+    local function animId(ch, slot)
+        local a = ch:FindFirstChild("Animate")
+        local sv = a and a:FindFirstChild(slot)
+        local an = sv and sv:FindFirstChildWhichIsA("Animation", true)
+        local id = an and an.AnimationId
+        if type(id) == "string" and id ~= "" then return id end
+    end
+    function W.loadTracks(hum, ch)
+        W.tracks = {}
+        local animator = hum:FindFirstChildOfClass("Animator") or hum
+        local rig = hum.RigType == Enum.HumanoidRigType.R15 and "R15" or "R6"
+        for _, slot in ipairs({ "idle", "walk", "run", "jump", "fall" }) do
+            local id = animId(ch, slot) or W.ANIM_DEFAULTS[rig][slot]
+            local a = Instance.new("Animation")
+            a.AnimationId = id
+            local ok, tr = pcall(function() return animator:LoadAnimation(a) end)
+            if ok and tr then
+                tr.Priority = slot == "idle" and Enum.AnimationPriority.Idle or Enum.AnimationPriority.Movement
+                tr.Looped = slot ~= "jump"
+                W.tracks[slot] = tr
+            end
+        end
+    end
+    function W.play(slot, speed)
+        if W.slot ~= slot then
+            for s, tr in pairs(W.tracks) do if s ~= slot then pcall(function() tr:Stop(0.2) end) end end
+            local tr = W.tracks[slot]
+            if tr then pcall(function() tr:Play(0.2) end) end
+            W.slot = slot
+        end
+        local tr = W.tracks[slot]
+        if tr and speed then pcall(function() tr:AdjustSpeed(speed) end) end
+    end
+
+    function W.start(root, hum, ch)
+        W.stop()
+        W.on, W.root, W.hum, W.ch = true, root, hum, ch
+        W.prevPS = hum.PlatformStand
+        W.stand = W.standHeight(root, hum)
+        -- the ball you stand on (no friction: the walk force does the stopping)
+        local feet = Instance.new("Part")
+        feet.Name = "PuppyPlanetFeet"
+        feet.Shape = Enum.PartType.Ball
+        feet.Size = V3(2, 2, 2)
+        feet.Transparency, feet.CanQuery, feet.CanTouch, feet.Massless, feet.CastShadow = 1, false, false, true, false
+        feet.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0, 100, 100)
+        feet.CFrame = root.CFrame * CFrame.new(0, -(W.stand - 1), 0)
+        local weld = Instance.new("Weld")
+        weld.Part0, weld.Part1, weld.C0 = root, feet, CFrame.new(0, -(W.stand - 1), 0)
+        weld.Parent = feet
+        feet.Parent = ch
+        W.feet = feet
+        local att = Instance.new("Attachment")
+        att.Name = "PuppyPlanetWalkAtt"
+        local al = Instance.new("AlignOrientation")
+        al.Name = "PuppyPlanetWalkGyro"
+        al.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        al.Attachment0 = att
+        al.RigidityEnabled = false
+        al.MaxTorque = 1e9
+        al.Responsiveness = 40
+        al.CFrame = root.CFrame - root.Position
+        al.Parent = att
+        att.Parent = root
+        W.att, W.align = att, al
+        hum.PlatformStand = true
+        pcall(W.loadTracks, hum, ch)
+        -- camera
+        local cam = workspace.CurrentCamera
+        W.camType = cam.CameraType
+        local look = cam.CFrame.LookVector
+        W.camFwd, W.pitch = nil, math.clamp(-math.asin(math.clamp(look.Y, -1, 1)), -W.PITCH, W.PITCH)
+        W.zoom = math.clamp((cam.CFrame.Position - cam.Focus.Position).Magnitude, math.max(2, plr.CameraMinZoomDistance), plr.CameraMaxZoomDistance)
+        W.camLookNow = look
+        cam.CameraType = Enum.CameraType.Scriptable
+        pcall(function() RunService:BindToRenderStep("PuppyPlanetCam", Enum.RenderPriority.Camera.Value + 1, W.camStep) end)
+        local function add(c) table.insert(W.conns, c) end
+        W.conns = {}
+        add(UserInputService.InputBegan:Connect(function(input, gp)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 and not gp then W.rmb = true
+            elseif input.UserInputType == Enum.UserInputType.Touch and not gp and not W.panTouch then W.panTouch = input end
+        end))
+        add(UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then W.rmb = false end
+            if input == W.panTouch then W.panTouch = nil end
+        end))
+        add(UserInputService.InputChanged:Connect(function(input, gp)
+            local t = input.UserInputType
+            if t == Enum.UserInputType.MouseMovement then
+                if W.rmb or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+                    W.dx, W.dy = W.dx + input.Delta.X * W.SENS, W.dy + input.Delta.Y * W.SENS
+                end
+            elseif t == Enum.UserInputType.MouseWheel and not gp then
+                W.zoom = math.clamp(W.zoom * (1 - input.Position.Z * 0.12), math.max(2, plr.CameraMinZoomDistance), plr.CameraMaxZoomDistance)
+            elseif t == Enum.UserInputType.Touch and input == W.panTouch then
+                W.dx, W.dy = W.dx + input.Delta.X * W.TOUCH_SENS, W.dy + input.Delta.Y * W.TOUCH_SENS
+            end
+        end))
+        add(UserInputService.JumpRequest:Connect(function()
+            if not (W.on and W.groundedNow and W.root) then return end
+            if os.clock() - (W.lastJump or 0) < 0.3 then return end
+            W.lastJump = os.clock()
+            local h = W.hum
+            local v = W.jumpSpeed(h.UseJumpPower, h.JumpPower, h.JumpHeight)
+            pcall(function() W.root.AssemblyLinearVelocity = W.root.AssemblyLinearVelocity + W.up * v end)
+            W.play("jump")
+            W.slot = "jump"
+        end))
+        note("Space", "Walking on the planet: walk all the way round it (right-drag or drag to look)", LIGHT)
+    end
+
+    function W.stop()
+        if not W.on and not W.feet and not W.att then return end
+        W.on = false
+        for _, c in ipairs(W.conns or {}) do pcall(function() c:Disconnect() end) end
+        W.conns = {}
+        pcall(function() RunService:UnbindFromRenderStep("PuppyPlanetCam") end)
+        if W.feet then pcall(function() W.feet:Destroy() end) end
+        if W.att then pcall(function() W.att:Destroy() end) end
+        W.feet, W.att, W.align = nil, nil, nil
+        for _, tr in pairs(W.tracks) do pcall(function() tr:Stop(0.2) end) end
+        W.tracks, W.slot = {}, nil
+        local I = UIAPI.IFly
+        if W.hum and W.hum.Parent and not (I and I.flying) then pcall(function() W.hum.PlatformStand = W.prevPS == true end) end
+        local cam = workspace.CurrentCamera
+        pcall(function()
+            if cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = W.camType or Enum.CameraType.Custom end
+            if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then UserInputService.MouseBehavior = Enum.MouseBehavior.Default end
+        end)
+        W.root, W.hum, W.ch, W.up, W.rmb, W.panTouch, W.groundedNow = nil, nil, nil, nil, false, nil, false
+    end
+
+    local function shiftLocked()
+        local X = UIAPI.Extra
+        local ok, on = pcall(function() return X and X.isOn and X.isOn("shiftlock") end)
+        return ok and on == true
+    end
+
+    function W.camStep()
+        local root, up = W.root, W.up
+        if not (W.on and root and root.Parent and up) then return end
+        local cam = workspace.CurrentCamera
+        if cam.CameraType ~= Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Scriptable end
+        local locked = shiftLocked()
+        local want = locked and Enum.MouseBehavior.LockCenter or (W.rmb and Enum.MouseBehavior.LockCurrentPosition or Enum.MouseBehavior.Default)
+        if UserInputService.MouseBehavior ~= want then pcall(function() UserInputService.MouseBehavior = want end) end
+        local f = W.camFwd or root.CFrame.LookVector
+        local fx, fy, fz = W.tangent(f.X, f.Y, f.Z, up.X, up.Y, up.Z)
+        local m
+        fx, fy, fz, m = norm(fx, fy, fz)
+        if m < 0.05 then
+            local l = root.CFrame.LookVector
+            fx, fy, fz = norm(W.tangent(l.X, l.Y, l.Z, up.X, up.Y, up.Z))
+        end
+        f = V3(fx, fy, fz)
+        if W.dx ~= 0 then f = CFrame.fromAxisAngle(up, -W.dx) * f end
+        W.pitch = math.clamp(W.pitch + W.dy, -W.PITCH, W.PITCH)
+        W.dx, W.dy = 0, 0
+        W.camFwd = f
+        local look = V3(W.camLook(f.X, f.Y, f.Z, up.X, up.Y, up.Z, W.pitch))
+        local focus = root.Position + up * 1.5
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { W.ch }
+        local d = W.zoom
+        local hit = workspace:Raycast(focus, -look * d, params)
+        if hit then d = math.max(0.5, (hit.Position - focus).Magnitude - 0.5) end
+        cam.CFrame = CFrame.lookAt(focus - look * d, focus, up)
+        cam.Focus = CFrame.new(focus)
+        W.camLookNow = look
+        W.locked = locked
+    end
+
+    -- called by the space gravity every Heartbeat while you are near a body; returns the walk force
+    -- (Vector3) and the up vector, or nil when you are not walking on it
+    function W.step(root, hum, ch, body, dist)
+        local S = UIAPI.Space
+        if not (S and S.cfg().walk ~= false) or body.home or not W.wants(dist, W.on and W.root == root) then
+            W.stop(); return nil
+        end
+        if not (W.on and W.root == root) then W.start(root, hum, ch) end
+        local now = os.clock()
+        local dt = math.clamp(now - (W.t or now), 0, 0.1)
+        W.t = now
+        local p = root.Position
+        local tx, ty, tz = norm(p.X - body.center.X, p.Y - body.center.Y, p.Z - body.center.Z)
+        local up = W.up
+        if not up then up = V3(tx, ty, tz)
+        else
+            local k = 1 - math.exp(-dt * 10)
+            local nx, ny, nz, m = norm(up.X + (tx - up.X) * k, up.Y + (ty - up.Y) * k, up.Z + (tz - up.Z) * k)
+            up = m > 0 and V3(nx, ny, nz) or V3(tx, ty, tz)
+        end
+        W.up = up
+        if not hum.PlatformStand then hum.PlatformStand = true end
+        -- walking
+        local mv = W.moveVector()
+        local look = W.camLookNow or workspace.CurrentCamera.CFrame.LookVector
+        local wx, wy, wz = W.moveDir(mv.X, mv.Z, look.X, look.Y, look.Z, up.X, up.Y, up.Z, up.X, up.Y, up.Z)
+        local moving = wx * wx + wy * wy + wz * wz > 0.0001
+        local speed = hum.WalkSpeed
+        local v = root.AssemblyLinearVelocity
+        local fx, fy, fz = W.walkForce(v.X, v.Y, v.Z, up.X, up.Y, up.Z, wx * speed, wy * speed, wz * speed, root.AssemblyMass)
+        -- facing: the way you walk, or the camera in shift lock
+        local h = root.CFrame.LookVector
+        local hx, hy, hz = norm(W.tangent(h.X, h.Y, h.Z, up.X, up.Y, up.Z))
+        if W.locked and W.camFwd then
+            hx, hy, hz = W.camFwd.X, W.camFwd.Y, W.camFwd.Z
+        elseif moving then
+            local k = math.min(1, dt * 12)
+            local nx, ny, nz, m = norm(hx + (wx - hx) * k, hy + (wy - hy) * k, hz + (wz - hz) * k)
+            if m > 0.01 then hx, hy, hz = nx, ny, nz else hx, hy, hz = norm(wx, wy, wz) end
+        end
+        local fwd = V3(hx, hy, hz)
+        if fwd.Magnitude > 0.5 and W.align then
+            W.align.CFrame = CFrame.fromMatrix(Vector3.zero, fwd:Cross(up), up, -fwd)
+        end
+        -- animations
+        local grounded = W.grounded(dist, W.stand or 3)
+        W.groundedNow = grounded
+        local hs = Vector3.new(W.tangent(v.X, v.Y, v.Z, up.X, up.Y, up.Z)).Magnitude
+        if grounded and W.slot == "jump" and now - (W.lastJump or 0) < 0.25 then
+            -- still leaving the ground
+        elseif not grounded then
+            if W.slot ~= "jump" or now - (W.lastJump or 0) > 0.4 then W.play("fall") end
+        elseif moving and hs > 1 then
+            W.play("walk", math.clamp(hs / 14.5, 0.3, 3))
+        else
+            W.play("idle")
+        end
+        return V3(fx, fy, fz), up
+    end
+    table.insert(cleanups, function() pcall(W.stop) end)
 end)()
 
 -- Realistic sun (`UIAPI.RealSun` = RS; owner: "transport realistic sun, use it to replace the sun in

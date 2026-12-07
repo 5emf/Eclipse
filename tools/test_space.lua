@@ -305,6 +305,7 @@ hb:Fire(0.05)
 check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "no planet gravity while Invincible fly flies you")
 H.unifly()
 check(not S.crashArmed, "landing ifly inside a planet's gravity does not arm a crash")
+S.setKey("walk", false) -- the plain pull first; planet walk is checked further down
 hb:Fire(0.05)
 local att = root:FindFirstChild("PuppySpaceGravAtt")
 local vf = att and att:FindFirstChild("PuppySpaceGravity")
@@ -317,6 +318,26 @@ hb:Fire(0.05)
 check(vf.Force.Y > 0 and near(vf.Force.Y, (196.2 - 0.165 * 196.2) * 20, 1e-3), "on the Moon you weigh less")
 hb:Fire(0.25)
 check(S.hudText.Text:find("Moon", 1, true) ~= nil, "the HUD names the body you are on")
+do
+    local SA = env.UIAPI.SpaceAir
+    local okS, smp = pcall(SA.sample)
+    check(okS and smp and smp.body and smp.body.name == "Moon" and smp.air == 0 and smp.temp and smp.sunHeight, "atmospheres: on the Moon, no air, a day / night temperature from the Sun's height" .. (okS and "" or (": " .. tostring(smp))))
+    local okL, light, k = pcall(SA.lightFor, smp)
+    check(okL and type(light.Brightness) == "number" and light.Brightness > 0 and k.air == 0, "atmospheres: sunlight worked out where you stand" .. (okL and "" or (": " .. tostring(light))))
+    SA.sampleNow = smp
+    local okR, txt = pcall(SA.readout)
+    check(okR and txt:find("Moon, no air", 1, true), "atmospheres: the HUD readout" .. (okR and (" (" .. txt .. ")") or (": " .. tostring(txt))))
+    root.Position = E.center + V3(0, E.size / 2 + 10, 0) -- inside Mars' thin air
+    local okM, m = pcall(SA.sample)
+    check(okM and m and m.body and m.body.name == "Mars" and m.air > 0 and m.pressure < 0.006 and m.pressure > 0, "atmospheres: Mars has thin air (under 0.006 atm)")
+    local okA, _, mk = pcall(SA.lightFor, m)
+    check(okA and mk.air > 0, "atmospheres: inside Mars' air the sky turns its colour")
+    local okSky = pcall(SA.applySky, mk)
+    check(okSky and Lighting:FindFirstChild("PuppySpaceAirSky") ~= nil, "atmospheres: a local Atmosphere for the planet's sky")
+    pcall(SA.clear)
+    check(Lighting:FindFirstChild("PuppySpaceAirSky") == nil, "atmospheres: cleared again")
+    root.Position = M.center + V3(0, M.size / 2 + 5, 0)
+end
 -- Earth is not landed on: it pulls you in and puts you back on the map
 local EH
 for _, b in ipairs(S.bodies) do if b.name == "Earth" then EH = b end end
@@ -435,6 +456,58 @@ check(own and own.SunAngularSize == 0, "a game with no Sky (Roblox's default, su
 H.realsun({ "off" })
 check(Lighting:FindFirstChild("PuppyRealSunSky") == nil, "and it goes when the sun is turned off")
 for _, c in ipairs(parked) do c.Parent = Lighting end
+
+-- atmospheres (UIAPI.SpaceAir): pure maths
+local A, W = env.UIAPI.SpaceAir, env.UIAPI.PlanetWalk
+check(A and W, "the atmospheres and planet walk blocks load")
+-- Roblox: dir = (cos d sin h, -cos d cos h, sin d), d = latitude - 23.5, h = clock / 24 turns (measured in Studio)
+local function robloxSun(lat, clock)
+    local d, h = math.rad(lat - 23.5), clock / 24 * 2 * math.pi
+    return math.cos(d) * math.sin(h), -math.cos(d) * math.cos(h), math.sin(d)
+end
+local okAim = true
+for _, v in ipairs({ { 0.3, -0.5, 0.81 }, { 0, 1, 0 }, { -0.7, 0.1, -0.7 }, { 0.2, -0.9, 0.1 } }) do
+    local lat, clock = A.sunAim(v[1], v[2], v[3])
+    local x, y, z = robloxSun(lat, clock)
+    local m = math.sqrt(v[1] ^ 2 + v[2] ^ 2 + v[3] ^ 2)
+    if not (near(x, v[1] / m, 1e-6) and near(y, v[2] / m, 1e-6) and near(z, v[3] / m, 1e-6)) then okAim = false end
+end
+check(okAim, "Roblox's sun is aimed exactly at the Sun model (latitude + clock)")
+check(A.horizonDip(100, 0) == 0 and near(A.horizonDip(100, 100), 60, 1e-6), "the horizon dips as you climb")
+check(near(A.sunHeight(0, 1, 0, 0, 1, 0, 100, 0), 90) and near(A.sunHeight(0, 1, 0, 1, 0, 0, 100, 0), 0, 1e-6) and A.sunHeight(0, 1, 0, 1, -0.05, 0, 100, 50) > 0,
+    "the Sun's height over your horizon; from high up you still see it after it set below")
+check(A.phase(10) == "day" and A.phase(2) == "sunset" and A.phase(-3) == "civil twilight" and A.phase(-10) == "nautical twilight" and A.phase(-20) == "night", "day / sunset / twilight / night like the owner's atmosphere model")
+check(A.daylight(-14) == 0 and A.daylight(3.75) == 1 and A.sunsetMix(1) == 1 and A.sunsetMix(20) == 0, "daylight and sunset colour")
+check(A.airShare(0, 60) == 1 and A.airShare(60, 60) == 0 and A.airShare(10, 60) < 1, "air thins on the way up and stops at the top")
+check(near(A.airTemp(15, 0, 60), 15) and near(A.airTemp(15, 60, 60), -90) and near(A.airTemp(464, 30, 60), (464 - 90) / 2), "air gets colder toward the top")
+check(A.spaceTemp(1000, 1000) > 5000 and A.spaceTemp(10000, 1000) < A.spaceTemp(3000, 1000), "open space: hot next to the Sun, colder further out")
+check(near(A.mach(1225, 15), 1, 1e-6) and A.mach(1225, -50) > 1, "Mach number (slower sound in cold air)")
+local full = A.shadow(0, 0, 0, 1000, 0, 0, 100, { { 500, 300, 0, 50 } })
+local dark = A.shadow(0, 0, 0, 1000, 0, 0, 100, { { 500, 0, 0, 50 } })
+local behind = A.shadow(0, 0, 0, 1000, 0, 0, 100, { { -500, 0, 0, 50 } })
+check(full == 1 and dark == 0 and behind == 1, "a planet between you and the Sun puts you in its shadow; one behind you does not")
+check(A.fmtTemp(-63.4) == "-63C" and A.fmtPressure(0) == "vacuum" and A.fmtPressure(92) == "92 atm" and A.fmtPressure(0.006) == "0.0060 atm", "readout formats")
+check(A.topOf(127.56, 0.09) == 40 and near(A.topOf(1398.2, 0.06), 41.946, 1e-3), "every planet with air gets at least 40 studs of it")
+-- planet walk (UIAPI.PlanetWalk): pure maths
+check(W.wants(30, false) and not W.wants(50, false) and W.wants(50, true) and not W.wants(80, true), "walking starts 40 studs over a surface and stops at 70")
+check(W.grounded(3.2, 3) and not W.grounded(4, 3), "standing = feet on the surface")
+local tx, ty, tz = W.tangent(3, 4, 5, 0, 1, 0)
+check(tx == 3 and ty == 0 and tz == 5, "velocity along the surface")
+-- upside down (up = -Y), camera looking along +X: W walks you along +X, D to your right
+local fx, fy, fz = W.moveDir(0, -1, 1, 0, 0, 0, -1, 0, 0, -1, 0)
+local rx, ry, rz = W.moveDir(1, 0, 1, 0, 0, 0, -1, 0, 0, -1, 0)
+check(near(fx, 1) and near(fy, 0) and near(fz, 0), "upside down: W walks where the camera looks")
+check(near(rx, 0) and near(ry, 0) and near(rz, -1), "upside down: D walks to your right (the camera's right)")
+local ux, uy, uz = W.moveDir(0, -1, 0, -1, 0, 1, 0, 0, 0, 1, 0)
+check(near(ux, 1) and near(uy, 0) and near(uz, 0), "looking straight down: forward is the top of the screen")
+local wfx, wfy, wfz = W.walkForce(0, -30, 0, 0, 1, 0, 16, 0, 0, 10)
+local bigx = W.walkForce(0, 0, 0, 0, 1, 0, 100, 0, 0, 10)
+check(wfx > 0 and wfy == 0 and near(wfx, 12 * 10 * 16) and near(bigx, 7000), "the walk force pushes along the surface only (gain 12), capped at 700 studs/s/s")
+local sx = W.walkForce(16, 0, 0, 0, 1, 0, 16, 0, 0, 10)
+check(sx == 0, "no force once you walk at your speed")
+local lx, ly, lz = W.camLook(1, 0, 0, 0, -1, 0, 0.5)
+check(ly > 0 and near(lx, math.cos(0.5)), "the camera pitches toward the planet (up = -Y: down is +Y)")
+check(W.jumpSpeed(true, 50, 7.2) == 50 and near(W.jumpSpeed(false, 0, 7.2), math.sqrt(2 * 196.2 * 7.2)), "jump speed from JumpPower or JumpHeight")
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
