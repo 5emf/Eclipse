@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-121" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-122" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -136,6 +136,7 @@ local function make(class, props, parent)
 end
 
 local function parentGui(gui)
+    if Theme and Theme.watchContrast then pcall(Theme.watchContrast, gui) end -- readable text on every GUI
     local candidates = {}
     if gethui then
         local ok, g = pcall(gethui)
@@ -6097,6 +6098,7 @@ do
     UIFont.roots = {}
     function UIFont.attach(root)
         pcall(UIFont.watchFit, root)
+        if UIFont.contrastHook then pcall(UIFont.contrastHook, root) end -- readable text (Theme.fixText)
         table.insert(UIFont.roots, root)
         table.insert(conns, root.DescendantAdded:Connect(function(d)
             if active() then task.defer(function() if d.Parent then UIFont.applyTo(d) end end) end
@@ -6247,6 +6249,10 @@ do
         if not props then return end
         for _, prop in ipairs(props) do
             local ok, cur = pcall(function() return inst[prop] end)
+            if prop == "TextColor3" then -- theme the colour the code asked for, not a contrast fix
+                local okA, o = pcall(function() return inst:GetAttribute("PuppyContrastOrig") end)
+                if okA and typeof(o) == "Color3" then cur = o end
+            end
             if ok and typeof(cur) == "Color3" then
                 local role = roleOf(prop, cur, from, true)
                 if role and to[role] then pcall(function() inst[prop] = to[role] end) end
@@ -6298,6 +6304,7 @@ do
         end
         save(presetName)
         for _, fn in ipairs(Theme.listeners) do pcall(fn) end
+        if Theme.fixTree then for _, r in ipairs(UIFont.roots) do if r.Parent then pcall(Theme.fixTree, r) end end end
         if UIAPI.sync then UIAPI.sync() end
     end
 
@@ -6460,6 +6467,117 @@ do
         if args[2] and not pct then return false, "Visibility must be a number 0-100" end
         return Theme.setImage(first, pct and pct / 100 or nil)
     end
+
+    -- Readable text everywhere (owner: "run through all uis and fix text blending with background"):
+    -- every text object of every attached GUI is checked against the colour actually behind it
+    -- (its own background, else the nearest ancestor with a solid one). If they are too close
+    -- (WCAG contrast under Theme.CONTRAST_MIN) the text is moved toward white or black, keeping
+    -- its hue, until it reads (Theme.CONTRAST_GOAL). The colour the code asked for is kept in the
+    -- PuppyContrastOrig attribute: themes recolour from that, and it comes back when the
+    -- background changes again. Skipped: text over a picture (KH faces, image panels), text with
+    -- nothing solid behind it (the game world), invisible text, game boards, colour swatches and
+    -- anything with the PuppyNoContrast attribute.
+    Theme.CONTRAST_MIN, Theme.CONTRAST_GOAL = 2.6, 4.5
+    Theme.ORIG = "PuppyContrastOrig"
+    local function chan(v) return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+    function Theme.luminance(c) return 0.2126 * chan(c.R) + 0.7152 * chan(c.G) + 0.0722 * chan(c.B) end
+    function Theme.contrast(a, b)
+        local x, y = Theme.luminance(a), Theme.luminance(b)
+        if x < y then x, y = y, x end
+        return (x + 0.05) / (y + 0.05)
+    end
+    -- pure: the readable version of `want` on `bg` (the nearer of a lighter or darker shade)
+    function Theme.readable(want, bg, goal)
+        goal = goal or Theme.CONTRAST_GOAL
+        if Theme.contrast(want, bg) >= goal then return want end
+        local white, black = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+        for i = 1, 20 do
+            local k = i / 20
+            local light, dark = want:Lerp(white, k), want:Lerp(black, k)
+            local cl, cd = Theme.contrast(light, bg), Theme.contrast(dark, bg)
+            if cl >= goal or cd >= goal then return cl >= cd and light or dark end
+        end
+        return Theme.contrast(white, bg) >= Theme.contrast(black, bg) and white or black
+    end
+    local function isText(o) return o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") end
+    -- the colour behind a text object, or nil when it cannot be known
+    function Theme.backOf(inst)
+        local o = inst
+        for _ = 1, 40 do
+            if not (o and o:IsA("GuiObject")) then return nil end
+            if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and o.Image ~= "" and o.ImageTransparency < 0.5 then return nil end
+            if o:IsA("ViewportFrame") then return nil end
+            if o.BackgroundTransparency < 0.6 then return o.BackgroundColor3 end
+            o = o.Parent
+        end
+        return nil
+    end
+    local busy = setmetatable({}, { __mode = "k" })
+    local function skip(t)
+        if t.Name == "PuppyAdminSwatch" or (t.Parent and t.Parent.Name == "PuppyAdminSwatch") then return true end
+        if t:GetAttribute("PuppyNoContrast") or t:FindFirstAncestor("PuppyAdminGameBoard") then return true end
+        local o = t
+        for _ = 1, 40 do
+            if not o then break end
+            if o:GetAttribute("PuppyNoContrast") then return true end
+            o = o.Parent
+        end
+        return false
+    end
+    function Theme.fixText(t)
+        if not (t.Parent and isText(t)) or skip(t) then return end
+        local orig = t:GetAttribute(Theme.ORIG)
+        local want = typeof(orig) == "Color3" and orig or t.TextColor3
+        local bg = t.TextTransparency < 0.9 and Theme.backOf(t)
+        local target = want
+        if bg and Theme.contrast(want, bg) < Theme.CONTRAST_MIN then target = Theme.readable(want, bg) end
+        if target ~= t.TextColor3 then
+            busy[t] = true
+            t.TextColor3 = target
+            busy[t] = nil
+        end
+        if target ~= want then t:SetAttribute(Theme.ORIG, want)
+        elseif orig ~= nil then t:SetAttribute(Theme.ORIG, nil) end
+    end
+    local queued = setmetatable({}, { __mode = "k" })
+    function Theme.queueFix(t)
+        if queued[t] then return end
+        queued[t] = true
+        task.defer(function() queued[t] = nil; pcall(Theme.fixText, t) end)
+    end
+    local watched = setmetatable({}, { __mode = "k" })
+    -- every place a text object's colours can change from: its own text / background, and the
+    -- backgrounds of the parents behind it (hover tints, selection, theme changes)
+    local function watch(t)
+        if watched[t] or not isText(t) then return end
+        watched[t] = true
+        t:GetPropertyChangedSignal("TextColor3"):Connect(function()
+            if busy[t] then return end
+            pcall(function() t:SetAttribute(Theme.ORIG, nil) end) -- the code chose a new colour
+            Theme.queueFix(t)
+        end)
+        for _, p in ipairs({ "BackgroundColor3", "BackgroundTransparency", "TextTransparency" }) do
+            t:GetPropertyChangedSignal(p):Connect(function() Theme.queueFix(t) end)
+        end
+        local par = t.Parent
+        if par and par:IsA("GuiObject") then
+            par:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() Theme.queueFix(t) end)
+            par:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function() Theme.queueFix(t) end)
+        end
+        Theme.queueFix(t)
+    end
+    function Theme.watchContrast(root)
+        if isText(root) then pcall(watch, root) end
+        for _, d in ipairs(root:GetDescendants()) do pcall(watch, d) end
+        table.insert(conns, root.DescendantAdded:Connect(function(d)
+            task.defer(function() if d.Parent then pcall(watch, d) end end)
+        end))
+    end
+    function Theme.fixTree(root)
+        if isText(root) then Theme.queueFix(root) end
+        for _, d in ipairs(root:GetDescendants()) do if isText(d) then Theme.queueFix(d) end end
+    end
+    UIFont.contrastHook = Theme.watchContrast
 
     Theme.load()
     Theme.applyPAL()
@@ -17634,6 +17752,7 @@ end)()
         g.Name = "PuppyEvadeHud"; g.ResetOnSpawn = false; g.IgnoreGuiInset = true; g.DisplayOrder = 50
         local ok, host = pcall(function() return gethui and gethui() end)
         g.Parent = (ok and host) or CoreGui
+        if Theme and Theme.watchContrast then pcall(Theme.watchContrast, g) end
         local box = make("Frame", { Size = UDim2.fromOffset(150, 30), Position = UDim2.new(0, 16, 1, -120), BackgroundColor3 = Color3.new(0, 0, 0),
             BackgroundTransparency = 0.35, BorderSizePixel = 0 }, g)
         corner(box, 8)
@@ -18113,6 +18232,13 @@ end)()
         end
         local _, hum, root = myChar()
         if not (hum and root) then V.animWhy = "No character."; return end
+        -- Invincible fly plays its own animations on the same Animator: step aside while it flies
+        local IF = UIAPI.IFly
+        if IF and IF.flying then
+            if V.anim.cur or V.anim.track then V.animStop() end
+            V.animWhy = "Invincible fly is flying: its own animations play."
+            return
+        end
         if reanimOn() and not c.reanim then
             if V.anim.cur or V.anim.track then V.animStop() end
             V.animWhy = "Reanimated: turn on Keep running while reanimated."
@@ -19191,6 +19317,7 @@ end)()
         g.Name = "PuppySpaceHud"; g.ResetOnSpawn = false; g.DisplayOrder = 50
         local ok, host = pcall(function() return gethui and gethui() end)
         g.Parent = (ok and host) or CoreGui
+        if Theme and Theme.watchContrast then pcall(Theme.watchContrast, g) end
         local box = make("Frame", { Size = UDim2.fromOffset(300, 34), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
             BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0 }, g)
         corner(box, 10)
@@ -19320,31 +19447,88 @@ end)()
         pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
         return not r15
     end
+    -- R15 avatars (owner: "ifly animations do not play"; Roblox's default rig is R15): the R6
+    -- poses are turned into R15 ones. An R6 joint's pose is in its own rotated joint frame
+    -- (shoulders / hips / neck / root have rotated rest C0s); R15 joints rest unrotated, so
+    -- pose15 = Q * pose6 * Q^-1 with Q = the R6 joint's rest rotation, the translation turned into
+    -- the parent's axes. R6 limbs -> R15 upper limbs (elbows / knees stay straight), Torso ->
+    -- LowerTorso (UpperTorso follows it, as the R6 legs and arms follow the R6 Torso).
+    I.R15_OF = { Torso = "LowerTorso", Head = "Head", ["Left Arm"] = "LeftUpperArm", ["Right Arm"] = "RightUpperArm",
+        ["Left Leg"] = "LeftUpperLeg", ["Right Leg"] = "RightUpperLeg" }
+    I.R15_PARENT = { LowerTorso = "HumanoidRootPart", UpperTorso = "LowerTorso", Head = "UpperTorso", LeftUpperArm = "UpperTorso",
+        RightUpperArm = "UpperTorso", LeftUpperLeg = "LowerTorso", RightUpperLeg = "LowerTorso" }
+    function I.toR15(frames)
+        local R = UIAPI.Retarget
+        local C0 = R.r6C0()
+        local out = {}
+        for _, f in ipairs(frames) do
+            local data = {}
+            for part, cf in pairs(f.Data) do
+                local to, rest = I.R15_OF[part], C0[part]
+                if to and rest then
+                    local q = rest - rest.Position
+                    local rot = q * (cf - cf.Position) * q:Inverse()
+                    data[to] = CFrame.new(q:VectorToWorldSpace(cf.Position)) * rot
+                end
+            end
+            out[#out + 1] = { Time = f.Time, Data = data }
+        end
+        return out
+    end
+    function I.buildR15(frames, name)
+        local ks = Instance.new("KeyframeSequence")
+        ks.Name = tostring(name)
+        for _, f in ipairs(frames) do
+            local kf = Instance.new("Keyframe")
+            kf.Time = f.Time
+            local poses = {}
+            local function pose(n)
+                if poses[n] then return poses[n] end
+                local p = Instance.new("Pose")
+                p.Name = n
+                if n == "HumanoidRootPart" then
+                    p.Weight = 0
+                    p.Parent = kf
+                else
+                    p.CFrame = f.Data[n] or CFrame.identity
+                    p.Parent = pose(I.R15_PARENT[n])
+                end
+                poses[n] = p
+                return p
+            end
+            for n in pairs(I.R15_PARENT) do pose(n) end
+            kf.Parent = ks
+        end
+        return ks
+    end
     function I.localTrack(name, hum)
         local animator = hum:FindFirstChildOfClass("Animator")
         if not animator then return nil, "your Humanoid has no Animator" end
         local A = I.anim
         if A.animator ~= animator then A.animator, A.tracks, A.track = animator, {}, nil end
-        if A.tracks[name] then return A.tracks[name] end
-        if not I.ids[name] then
+        local r6 = isR6(hum)
+        local key = r6 and name or (name .. "#R15")
+        if A.tracks[key] then return A.tracks[key] end
+        if not I.ids[key] then
             local R = UIAPI.Retarget
             if not (R and R.buildSequence) then return nil, "the R6 sequence builder is missing" end
             local ok, id = pcall(function()
-                local ks = R.buildSequence(I.frames(name), "PuppyIFly " .. name)
+                local ks = r6 and R.buildSequence(I.frames(name), "PuppyIFly " .. name)
+                    or I.buildR15(I.toR15(I.frames(name)), "PuppyIFly " .. name .. " R15")
                 ks.Loop = I.ANIMS[name].loop ~= false
                 pcall(function() ks.Priority = Enum.AnimationPriority.Action4 end)
                 return game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
             end)
             if not ok or type(id) ~= "string" or id == "" then return nil, "Roblox would not register the animation (" .. tostring(id) .. ")" end
-            I.ids[name] = id
+            I.ids[key] = id
         end
         local an = Instance.new("Animation")
-        an.AnimationId = I.ids[name]
+        an.AnimationId = I.ids[key]
         local ok, t = pcall(function() return animator:LoadAnimation(an) end)
         pcall(function() an:Destroy() end)
         if not ok or not t then return nil, "the Animator refused it (" .. tostring(t) .. ")" end
         pcall(function() t.Priority = Enum.AnimationPriority.Action4; t.Looped = I.ANIMS[name].loop ~= false end)
-        A.tracks[name] = t
+        A.tracks[key] = t
         return t
     end
     function I.animStop()
@@ -19362,18 +19546,20 @@ end)()
         local animator = hum:FindFirstChildOfClass("Animator")
         if A.cur == name and A.animator == animator then return end
         if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
-        A.cur = name
-        if not isR6(hum) then I.animWhy = "Your avatar is R15 and the flying animations are R6, so they do not move it."; return end
+        I.failed = I.failed or {}
+        if I.failed[name] and os.clock() - I.failed[name] < 2 then return end
         local t, why = I.localTrack(name, hum)
-        if not t then I.animWhy = name .. ": " .. tostring(why); return end
+        if not t then A.cur = nil; I.failed[name] = os.clock(); I.animWhy = name .. ": " .. tostring(why); return end
+        I.failed[name] = nil
+        A.cur = name
         if A.track and A.track ~= t then pcall(function() A.track:Stop(0.2) end) end
         pcall(function() t:Play(0.2) end)
         A.track = t
-        I.animWhy = name .. (reanimOn() and " on your reanim body (played like an emote)." or " on your Animator (played like an emote).")
+        I.animWhy = name .. (isR6(hum) and "" or " (converted to R15)") .. (reanimOn() and " on your reanim body (played like an emote)." or " on your Animator (played like an emote).")
     end
     function I.playOnce(name)
         local _, hum = myRoot()
-        if not hum or not isR6(hum) then return end
+        if not hum or not I.cfg().anims then return end
         local t = I.localTrack(name, hum)
         if t then pcall(function() t:Play(0.1) end) end
     end
@@ -19676,6 +19862,7 @@ end)()
         g.Name = "PuppyIFlyPad"; g.ResetOnSpawn = false; g.IgnoreGuiInset = true; g.DisplayOrder = 50
         local ok, host = pcall(function() return gethui and gethui() end)
         g.Parent = (ok and host) or CoreGui
+        if Theme and Theme.watchContrast then pcall(Theme.watchContrast, g) end
         local function btn(text, size, pos)
             local b = make("TextButton", { Size = size, Position = pos, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.6,
                 Text = text, TextColor3 = Color3.new(1, 1, 1), TextSize = 15, Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
