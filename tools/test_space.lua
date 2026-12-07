@@ -26,9 +26,10 @@ local function CF(t) return setmetatable(t or {}, CFmt) end
 CFmt.__mul = function(p) return p end
 CFmt.Lerp = function(a, b, k) if k >= 1 then return b end return a end
 CFmt.__add = function() return CF({ moved = true }) end
+CFmt.__sub = function() return CF() end
 CFmt.__index = function(_, k)
     if k == "LookVector" then return V3(0, 0, -1) elseif k == "RightVector" then return V3(1, 0, 0) elseif k == "UpVector" then return V3(0, 1, 0)
-    elseif k == "Rotation" then return CF() elseif k == "Lerp" then return CFmt.Lerp end
+    elseif k == "Rotation" then return CF() elseif k == "Lerp" then return CFmt.Lerp elseif k == "Position" then return V3(0, 0, 0) end
 end
 
 local function signal() local s = { fns = {} }
@@ -105,6 +106,12 @@ local plr = { Character = char, CharacterAdded = signal(), PlayerScripts = new("
 local keys, hb, notes = {}, signal(), {}
 local stepped = signal()
 local CFrame_identity = "identity"
+local rstep = signal()
+local SUN = V3(0, 0.7, -0.7)
+Lighting.GetSunDirection = function() return SUN end
+local COLmt = {}
+COLmt.__index = { Lerp = function(a, b, k) return setmetatable({ lerp = k, to = b }, COLmt) end }
+local function colour() return setmetatable({}, COLmt) end
 local Cfg = {}
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
@@ -112,13 +119,14 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Retarget = { buildSequence = function(fr, n) return new("KeyframeSequence", n) end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
     plr = plr, workspace = workspace, note = function(t, m) notes[#notes + 1] = t .. ": " .. m end, LIGHT = 1, RED = 2, pupApi = function() return nil end,
-    RunService = { Heartbeat = hb, Stepped = stepped },
+    RunService = { Heartbeat = hb, Stepped = stepped, RenderStepped = rstep },
+    NumberSequenceKeypoint = { new = function(t, v) return { t, v } end },
     UserInputService = { IsKeyDown = function(_, kc) return keys[kc] == true end, GetFocusedTextBox = function() return nil end, InputBegan = signal() },
     TweenService = { Create = function(_, o, _, props) return { Play = function() for k, v in pairs(props) do o[k] = v end end } end },
     TweenInfo = { new = function() return {} end },
     Vector3 = { new = V3, zero = V3(0, 0, 0) }, Vector2 = { new = function() return {} end },
     CFrame = { identity = CFrame_identity, new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end },
-    Color3 = { new = function() return "colour" end, fromRGB = function() return "colour" end },
+    Color3 = { new = colour, fromRGB = colour },
     NumberRange = { new = function() return {} end }, NumberSequence = { new = function() return {} end }, ColorSequence = { new = function() return {} end },
     RaycastParams = { new = function() return {} end },
     Enum = setmetatable({ Material = { Air = "Air" }, HumanoidRigType = { R15 = "R15" } },
@@ -284,7 +292,7 @@ check(S.inSpace, "back in space with Invincible fly")
 local objs = workspace:FindFirstChild("PuppySpaceObjects")
 local earth = objs and objs:FindFirstChild("PuppySpaceEarth")
 local mesh = earth and earth:FindFirstChildOfClass("SpecialMesh")
-check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunGlow") and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "Sun, glow, planets and way-out rings are built")
+check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunVisual") and objs:FindFirstChild("PuppySpaceSun").Transparency == 1 and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "the realistic sun (visual) over an invisible ball you stand on, planets and way-out rings are built")
 check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 127.56 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size")
 local labels = 0
 for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
@@ -372,6 +380,46 @@ check(cmdDocs.ifly and cmdDocs.space and cmdDocs.tospace and cmdDocs.unifly and 
 H.space({}); check(TOGGLED == "ifly", "space with no word opens the window")
 for i = #cleanups, 1, -1 do cleanups[i]() end
 check(not S.inSpace and not I.flying and gameSky.Parent == Lighting and wall.LocalTransparencyModifier == 0, "shutdown lands you and puts the place back")
+
+-- the realistic sun (owner's Studio model) in place of Roblox's sun
+local RSun = env.UIAPI.RealSun
+check(RSun.clockText(14.5) == "14:30" and RSun.clockText(23.9999) == "00:00" and RSun.clockText(-1) == "23:00", "game clock as text")
+local sh, rd = RSun.horizon(0.5)
+check(sh == 1 and rd == 0, "high sun: fully shown, its own colour")
+sh, rd = RSun.horizon(0)
+check(near(sh, 0.5) and rd > 0.9, "on the horizon: half shown and red (sunrise / sunset)")
+check(RSun.horizon(-0.2) == 0 and RSun.phase(0.6) == "day" and RSun.phase(-0.5) == "night", "below the horizon: hidden; day / night from the sun's height")
+check(RSun.distFor(1e5) == 320 and RSun.distFor(300) == 150 and RSun.distFor(20) == 60, "the sky sun stays inside the game's fog")
+check(#RSun.LAYERS == 4 and RSun.LAYERS[1].tex == "rbxassetid://15574819697" and RSun.LAYERS[3].tex == "rbxassetid://1847258023", "the model's four particle layers (photosphere, heat wave, two flares)")
+gameSky.SunAngularSize = 21
+for _, c in ipairs(cam._kids) do if c.Name == "PuppyRealSunSky" then c.Parent = nil end end
+RSun.skyOff()
+SUN = V3(0, 0.6, -0.8)
+rstep:Fire(1 / 60)
+local skySun = cam:FindFirstChild("PuppyRealSunSky")
+check(skySun and skySun:FindFirstChild("Star") and gameSky.SunAngularSize == 0, "the realistic sun goes up under the camera and Roblox's sun sprite is hidden")
+local star = skySun:FindFirstChild("Star")
+check(star.CanCollide == false and star.CanQuery == false and star.CastShadow == false, "the sky sun cannot be touched, hit or cast shadows")
+local att = star:FindFirstChild("Particles")
+check(att and #att:GetChildren() == 4, "with all four particle layers")
+SUN = V3(0, -0.5, -0.8)
+rstep:Fire(1 / 60)
+check(star.Parent == nil, "night (the game's sun under the horizon): the sun is down")
+SUN = V3(0, 0.6, -0.8)
+rstep:Fire(1 / 60)
+check(star.Parent == skySun, "and back up in the morning")
+H.realsun({ "off" })
+rstep:Fire(1 / 60)
+check(gameSky.SunAngularSize == 21 and cam:FindFirstChild("PuppyRealSunSky") == nil, "realsun off: Roblox's own sun is back")
+local parked = {}
+for _, c in ipairs(Lighting:GetChildren()) do if c.ClassName == "Sky" then parked[#parked + 1] = c; c.Parent = nil end end
+H.realsun({ "on" })
+rstep:Fire(1 / 60)
+local own = Lighting:FindFirstChild("PuppyRealSunSky")
+check(own and own.SunAngularSize == 0, "a game with no Sky (Roblox's default, sun included): a default Sky without the sun")
+H.realsun({ "off" })
+check(Lighting:FindFirstChild("PuppyRealSunSky") == nil, "and it goes when the sun is turned off")
+for _, c in ipairs(parked) do c.Parent = Lighting end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

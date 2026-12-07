@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-125" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-126" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -409,7 +409,7 @@ local Cfg = {
     rewindKey = "R",    -- rewind: hold this key to go back in time
     rewindSeconds = 60, -- rewind: how far back (5 - 180 s)
     animBundle = "",    -- animation bundle worn ("" = your own, "custom" = animCustom)
-    animCustom = {}, animBundleIds = {}, scriptUsers = {}, evade = {}, space = {}, ifly = {},    -- custom bundle: state -> animation id
+    animCustom = {}, animBundleIds = {}, scriptUsers = {}, evade = {}, space = {}, ifly = {}, realSun = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     allowBring = true,  -- Puppy Admin owners may bring you to them (same server; Settings > General)
@@ -19289,12 +19289,14 @@ end)()
             local center = Vector3.new(b.x, b.y, b.z)
             local ball = part({ Name = "PuppySpace" .. b.name, Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center) }, folder)
             if b.sun then
-                ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
-                part({ Name = "PuppySpaceSunGlow", Shape = Enum.PartType.Ball, Size = Vector3.new(2048, 2048, 2048), CFrame = CFrame.new(center),
-                    Material = Enum.Material.Neon, Color = Color3.fromRGB(255, 120, 30), Transparency = 0.82, CanCollide = false, CanQuery = false }, folder)
-                local light = Instance.new("PointLight")
-                light.Range, light.Brightness, light.Color = 60, 4, Color3.fromRGB(255, 210, 150)
-                light.Parent = ball
+                -- the owner's realistic sun (UIAPI.RealSun) at full size; this ball is only what you stand on
+                local RSun = UIAPI.RealSun
+                if RSun and RSun.build then
+                    ball.Transparency = 1
+                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true })
+                else
+                    ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
+                end
             else
                 local m = Instance.new("SpecialMesh")
                 m.MeshType = Enum.MeshType.FileMesh
@@ -20179,12 +20181,26 @@ end)()
         label(body, { Position = UDim2.fromOffset(12, add(96)), Size = UDim2.fromOffset(IW, 92), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
             Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky, planets and hidden world are your screen only; your flight is seen by everyone." })
+        header("Sun")
+        local RSun = UIAPI.RealSun
+        local sunSw = uiSwitch(body, "Realistic sun (replaces Roblox's sun, follows the game's time)", UDim2.fromOffset(12, add(32)), IW,
+            RSun and RSun.cfg().on or false, function(v) if RSun then RSun.setOn(v) end end)
+        uiSlider(body, "Sun size (degrees across the sky)", UDim2.fromOffset(12, add(48)), IW, { min = 1, max = 20, step = 0.5,
+            value = RSun and RSun.cfg().size or 4, format = function(v) return string.format("%.1f", v) end,
+            onChange = function(v) if RSun then RSun.setKey("size", v) end end })
+        local sunStatus = label(body, { Position = UDim2.fromOffset(12, add(36)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
+            TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
         local t = 0
         table.insert(conns, RunService.Heartbeat:Connect(function(dt)
             t = t + dt
             if t < 0.25 or not f.Visible then return end
             t = 0
             local cc, ssc = I.cfg(), S.cfg()
+            if RSun then
+                local rc = RSun.cfg()
+                sunSw.set(rc.on)
+                sunStatus.Text = RSun.status() .. (not rc.on and ". Roblox's own sun." or S.inSpace and ". In space: the space Sun." or (RSun.show or 1) <= 0 and ". The sun is down." or ".")
+            end
             onSw.set(I.mode)
             spSw.set(ssc.on)
             local s
@@ -20239,6 +20255,275 @@ end)()
     ALIASES.invinciblefly = "ifly"
     cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"
     ALIASES.wayout = "spaceout"
+end)()
+
+-- Realistic sun (`UIAPI.RealSun` = RS; owner: "transport realistic sun, use it to replace the sun in
+-- basic time of day system and detect games time of day, also replace in script sun"). The owner's
+-- Studio model "Realistic Sun" (a Toolbox sun: neon ball, four point lights, photosphere / heat wave /
+-- two flare particle layers, a slow spin, a quiet hum; its one script only spins it) rebuilt in code
+-- at any size (`RS.build`). In the sky it replaces Roblox's own sun: the game's Sky keeps its faces but
+-- its sun sprite is hidden (SunAngularSize 0, saved and put back), and the realistic sun sits
+-- `RS.DIST` studs out along Lighting:GetSunDirection(), so it follows the game's own clock / day-night
+-- script (and Puppy Admin's time commands); redder near the horizon, gone below it. Local only, under
+-- the camera (no collision, no queries). In space the space Sun (S.spawnPlanets) is the same model.
+;(function()
+    local RS = { parts = {}, skies = {} }
+    local Lighting = game:GetService("Lighting")
+    UIAPI.RealSun = RS
+    RS.NATIVE = 12.6036 -- the model's ball
+    RS.DEFAULTS = { on = true, size = 4 } -- size = degrees across the sky (the ball; the flares reach about twice that)
+    RS.DIST = 320
+    function RS.cfg()
+        local c = type(Cfg.realSun) == "table" and Cfg.realSun or {}
+        local out = {}
+        for k, v in pairs(RS.DEFAULTS) do if type(c[k]) == type(v) then out[k] = c[k] else out[k] = v end end
+        return out
+    end
+    function RS.setKey(k, v) if type(Cfg.realSun) ~= "table" then Cfg.realSun = {} end; Cfg.realSun[k] = v; cfgSave() end
+
+    local function ns(points, k)
+        local kp = {}
+        for _, p in ipairs(points) do kp[#kp + 1] = NumberSequenceKeypoint.new(p[1], p[2] * (k or 1)) end
+        return NumberSequence.new(kp)
+    end
+    local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
+    -- the model's particle layers, as in Studio (sizes / offsets at the native 12.6-stud ball)
+    RS.LAYERS = {
+        { name = "Photosphere", tex = "rbxassetid://15574819697", size = { { 0, 7 }, { 1, 7 } }, color = rgb(255, 145, 49),
+          transp = { { 0, 0 }, { 1, 0 } }, bright = 1, emit = 1, rate = 0.8, life = 5, speed = 0, rot = { -360, 360 }, z = 15 },
+        { name = "Heatwave", tex = "rbxassetid://12397450795", size = { { 0, 6.688 }, { 0.76, 10 }, { 1, 10 } }, color = rgb(255, 224, 130),
+          transp = { { 0, 1 }, { 0.2, 0.737 }, { 1, 1 } }, bright = 5, emit = 0, rate = 12, life = 2.5, speed = 0.0032, rot = { -360, 360 }, z = -5 },
+        { name = "Flare", tex = "rbxassetid://1847258023", size = { { 0, 25 }, { 1, 25 } }, color = rgb(255, 166, 65),
+          transp = { { 0, 1 }, { 0.5, 0.962 }, { 1, 1 } }, bright = 3, emit = 1, rate = 16, life = 1, speed = 0.005, rot = { 0, 0 }, z = 0, squash = -0.1 },
+        { name = "Flare2", tex = "rbxassetid://1075864321", size = { { 0, 25 }, { 1, 25 } }, color = rgb(255, 166, 65),
+          transp = { { 0, 1 }, { 0.3, 0.95 }, { 1, 1 } }, bright = 5, emit = 1, rate = 10, life = 1, speed = 0.0005, rot = { 90, 90 }, z = 0, spread = 360 },
+    }
+    RS.LIGHTS = { { rgb(255, 245, 219), 2.5, 60 }, { rgb(255, 226, 158), 10, 9 }, { rgb(255, 226, 158), 1.5, 21 }, { rgb(255, 226, 158), 0.5, 27 } }
+    RS.BALL = rgb(165, 109, 77)
+    RS.SOUND = "rbxassetid://303632290"
+
+    -- builds the sun at `diameter` studs; returns { model, ball, emitters, lights }
+    function RS.build(parent, center, diameter, opts)
+        opts = opts or {}
+        local k = diameter / RS.NATIVE
+        local m = Instance.new("Model")
+        m.Name = opts.name or "PuppyRealSun"
+        local ball = Instance.new("Part")
+        ball.Name = "Star"
+        ball.Shape = Enum.PartType.Ball
+        ball.Size = Vector3.new(diameter, diameter, diameter)
+        ball.CFrame = CFrame.new(center)
+        ball.Anchored, ball.CastShadow = true, false
+        ball.CanCollide = opts.solid == true
+        ball.CanQuery = opts.solid == true
+        ball.CanTouch = false
+        ball.Material, ball.Color = Enum.Material.Neon, RS.BALL
+        ball.TopSurface, ball.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+        ball.Parent = m
+        local att = Instance.new("Attachment")
+        att.Name = "Particles"
+        att.Parent = ball
+        local sun = { model = m, ball = ball, emitters = {}, lights = {} }
+        for _, L in ipairs(RS.LAYERS) do
+            local e = Instance.new("ParticleEmitter")
+            e.Name = L.name
+            e.Texture = L.tex
+            -- far (the sky sun, seen from hundreds of studs): the model was made to be looked at from
+            -- about 40 studs, where its photosphere (15 studs in front of the ball) shows 1.6x larger
+            -- and covers the ball; far away that does not happen, so it is made 1.6x and put just in
+            -- front of the ball, and the faint flares are made a little stronger for a daytime sky
+            local size, z, transp = L.size, L.z * k, L.transp
+            if opts.far then
+                if L.name == "Photosphere" then size, z = { { 0, 11.2 }, { 1, 11.2 } }, diameter * 0.6
+                elseif L.name == "Heatwave" then z = diameter * 0.55
+                else z, transp = diameter * 0.6, { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
+            end
+            e.Size = ns(size, k)
+            e.Color = ColorSequence.new(L.color)
+            e.Transparency = ns(transp)
+            e.Brightness, e.LightEmission, e.LightInfluence = L.bright, L.emit, 0
+            e.Rate = (opts.far and L.name == "Photosphere") and 2 or L.rate
+            e.Lifetime = NumberRange.new((opts.far and L.name == "Photosphere") and 3 or L.life)
+            e.Speed = NumberRange.new(L.speed * k)
+            e.Rotation = NumberRange.new(L.rot[1], L.rot[2])
+            e.RotSpeed = NumberRange.new(0)
+            e.ZOffset = z
+            e.LockedToPart = true
+            e.Shape = Enum.ParticleEmitterShape.Box
+            e.Orientation = Enum.ParticleOrientation.FacingCamera
+            if L.squash then e.Squash = ns({ { 0, L.squash }, { 1, L.squash } }) end
+            if L.spread then e.SpreadAngle = Vector2.new(L.spread, L.spread) end
+            e.Parent = att
+            sun.emitters[#sun.emitters + 1] = { e = e, base = L.color }
+        end
+        if opts.lights ~= false then
+            for _, l in ipairs(RS.LIGHTS) do
+                local p = Instance.new("PointLight")
+                p.Color, p.Brightness, p.Range, p.Shadows = l[1], l[2], math.min(120, l[3] * math.max(1, k)), false
+                p.Parent = ball
+                sun.lights[#sun.lights + 1] = p
+            end
+        end
+        if opts.sound then
+            local s = Instance.new("Sound")
+            s.Name = "Hum"
+            s.SoundId, s.Volume, s.Looped = RS.SOUND, 0.15, true
+            s.RollOffMaxDistance = math.max(250, diameter * 1.5)
+            s.Parent = ball
+            pcall(function() s:Play() end)
+        end
+        m.Parent = parent
+        RS.parts[#RS.parts + 1] = sun
+        return sun
+    end
+    -- the model's own script: a slow spin about its up axis (0.001 rad every 0.05 s)
+    function RS.spin(dt)
+        for i = #RS.parts, 1, -1 do
+            local s = RS.parts[i]
+            if not s.ball.Parent then table.remove(RS.parts, i)
+            else s.ball.CFrame = s.ball.CFrame * CFrame.Angles(0, 0.02 * dt, 0) end
+        end
+    end
+
+    -- pure: the clock as text, and whether the sun is up, from Lighting.ClockTime and the sun's height
+    function RS.clockText(clock)
+        clock = (tonumber(clock) or 0) % 24
+        local h = math.floor(clock)
+        local m = math.floor((clock - h) * 60 + 0.5)
+        if m == 60 then h, m = (h + 1) % 24, 0 end
+        return string.format("%02d:%02d", h, m)
+    end
+    -- pure: how much of the sun shows (0 under the horizon, 1 a little above) and how red it is (sunrise / sunset)
+    function RS.horizon(elev)
+        local show = math.clamp((elev + 0.04) / 0.08, 0, 1)
+        local red = math.clamp(1 - (elev - 0.02) / 0.25, 0, 1)
+        return show, red
+    end
+    function RS.phase(elev)
+        if elev > 0.25 then return "day" elseif elev > -0.04 then return elev >= 0 and "sunrise / sunset" or "twilight" end
+        return "night"
+    end
+    RS.SUNSET = rgb(255, 80, 30)
+    RS.SUNSET_BALL = rgb(190, 60, 30)
+
+    ---------------------------------------------------------------- the game's own sun sprite
+    local function isGameSky(d) return d:IsA("Sky") and d.Name:sub(1, 10) ~= "PuppySpace" end
+    function RS.hideSkySun(d)
+        if not isGameSky(d) or RS.skies[d] then return end
+        local ok, size = pcall(function() return d.SunAngularSize end)
+        if not ok then return end
+        RS.skies[d] = size
+        pcall(function() d.SunAngularSize = 0 end)
+    end
+    function RS.restoreSkies()
+        for d, size in pairs(RS.skies) do pcall(function() d.SunAngularSize = size end) end
+        RS.skies = {}
+        if RS.ownSky then pcall(function() RS.ownSky:Destroy() end); RS.ownSky = nil end
+    end
+    function RS.claimSky()
+        local any = false
+        for _, d in ipairs(Lighting:GetChildren()) do
+            if isGameSky(d) and d ~= RS.ownSky then any = true; RS.hideSkySun(d) end
+        end
+        -- no Sky = Roblox's default sky, sun included: a default Sky of our own without the sun
+        if not any and not (RS.ownSky and RS.ownSky.Parent) and not (UIAPI.Space and UIAPI.Space.inSpace) then
+            local s = Instance.new("Sky")
+            s.Name = "PuppyRealSunSky"
+            s.SunAngularSize = 0
+            s.Parent = Lighting
+            RS.ownSky = s
+        elseif any and RS.ownSky and RS.ownSky.Parent then
+            pcall(function() RS.ownSky:Destroy() end); RS.ownSky = nil
+        end
+    end
+
+    ---------------------------------------------------------------- the sky sun
+    -- pure: how far out the sky sun goes: RS.DIST, but inside the game's fog (half of FogEnd, at least 60)
+    function RS.distFor(fogEnd) return math.clamp((tonumber(fogEnd) or 1e6) * 0.5, 60, RS.DIST) end
+    function RS.skyDiameter(c, dist) return 2 * (dist or RS.DIST) * math.tan(math.rad(math.clamp(c.size, 1, 20)) / 2) end
+    function RS.skyOn()
+        if RS.sky and RS.sky.model.Parent then return end
+        local cam = workspace.CurrentCamera
+        local dist = RS.distFor(Lighting.FogEnd)
+        RS.skyDist = dist
+        RS.sky = RS.build(cam, cam.CFrame.Position + Vector3.new(0, dist, 0), RS.skyDiameter(RS.cfg(), dist), { name = "PuppyRealSunSky", lights = false, far = true })
+        RS.skySize = RS.cfg().size
+        RS.claimSky()
+        if not RS.skyConn then
+            RS.skyConn = Lighting.ChildAdded:Connect(function(d)
+                task.defer(function() if RS.sky and d.Parent == Lighting then RS.claimSky() end end)
+            end)
+        end
+    end
+    function RS.skyOff()
+        if RS.sky then pcall(function() RS.sky.model:Destroy() end); RS.sky = nil end
+        if RS.skyConn then RS.skyConn:Disconnect(); RS.skyConn = nil end
+        RS.restoreSkies()
+    end
+    function RS.tint(sun, red)
+        if math.abs((sun.red or -1) - red) < 0.02 then return end
+        sun.red = red
+        sun.ball.Color = RS.BALL:Lerp(RS.SUNSET_BALL, red)
+        for _, e in ipairs(sun.emitters) do
+            pcall(function() e.e.Color = ColorSequence.new(e.base:Lerp(RS.SUNSET, red * 0.7)) end)
+        end
+    end
+    function RS.step(dt)
+        pcall(RS.spin, dt)
+        local c = RS.cfg()
+        local inSpace = UIAPI.Space and UIAPI.Space.inSpace
+        if not c.on or inSpace then
+            if RS.sky then RS.skyOff() end
+            return
+        end
+        if not RS.sky or not RS.sky.model.Parent then RS.skyOn() end
+        local want = RS.distFor(Lighting.FogEnd)
+        if RS.skySize ~= c.size or math.abs(want - (RS.skyDist or want)) > want * 0.2 then RS.skyOff(); RS.skyOn() end
+        local cam = workspace.CurrentCamera
+        local dir = Lighting:GetSunDirection()
+        local show, red = RS.horizon(dir.Y)
+        RS.elev, RS.show = dir.Y, show
+        local s = RS.sky
+        if show <= 0 then
+            if s.ball.Parent then s.ball.Parent = nil end
+            return
+        end
+        if not s.ball.Parent then s.ball.Parent = s.model end
+        local rot = s.ball.CFrame - s.ball.Position
+        s.ball.CFrame = CFrame.new(cam.CFrame.Position + dir * (RS.skyDist or RS.DIST)) * rot
+        s.ball.Transparency = 1 - show
+        for _, e in ipairs(s.emitters) do e.e.Enabled = show > 0.5 end
+        RS.tint(s, red)
+    end
+    table.insert(conns, RunService.RenderStepped:Connect(function(dt) pcall(RS.step, dt) end))
+    table.insert(cleanups, function() pcall(RS.skyOff) end)
+
+    -- "Game time 14:30 (day)"
+    function RS.status()
+        local clock = 12
+        pcall(function() clock = Lighting.ClockTime end)
+        local elev = RS.elev
+        if not elev then pcall(function() elev = Lighting:GetSunDirection().Y end) end
+        return string.format("Game time %s (%s)", RS.clockText(clock), RS.phase(elev or 1))
+    end
+    function RS.setOn(on)
+        RS.setKey("on", on and true or false)
+        if not on then RS.skyOff() end
+    end
+
+    function H.realsun(args)
+        local a = string.lower(tostring(args and args[1] or ""))
+        local on
+        if a == "on" then on = true elseif a == "off" then on = false
+        elseif tonumber(a) then RS.setKey("size", math.clamp(tonumber(a), 1, 20)); note("Sun", string.format("Sun size %.0f degrees", RS.cfg().size), LIGHT); return
+        else on = not RS.cfg().on end
+        RS.setOn(on)
+        note("Sun", on and ("Realistic sun on. " .. RS.status()) or "Roblox's own sun is back", LIGHT)
+    end
+    function H.unrealsun() RS.setOn(false); note("Sun", "Roblox's own sun is back", LIGHT) end
+    cmdDocs.realsun = "realsun [on|off|size] - the realistic sun replaces Roblox's sun and follows the game's time of day (size = degrees across the sky, 1-20)"
+    cmdDocs.unrealsun = "unrealsun - Roblox's own sun back"
+    ALIASES.sun = "realsun"
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
@@ -21557,7 +21842,7 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },
