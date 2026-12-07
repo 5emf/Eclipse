@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-132" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-133" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2138,7 +2138,7 @@ end)
 -- Only these accounts may open the nametag editor and change tags (Player.Name,
 -- compared case-insensitively). This is a client-side gate inside the script, not
 -- real security: anyone who can edit the file can change this list.
-local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique" }
+local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup" }
 
 local function canEditTags()
     local n = plr.Name:lower()
