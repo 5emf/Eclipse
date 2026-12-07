@@ -147,6 +147,42 @@ class GifSheetTest {
         assertArrayEquals("100 ms in: the second frame", intArrayOf(256, 0, 256, 200), box)
     }
 
+    @Test fun writesGifsThatReadBack() {
+        // a noisy picture (thousands of LZW codes: code-size growth and table clears) and a flat one
+        var seed = 12345
+        fun rnd(): Int { seed = seed * 1103515245 + 12345; return (seed ushr 16) and 0x7FFF }
+        val w = 160; val h = 120
+        val pal = IntArray(200) { (0xFF shl 24) or ((it * 37 % 256) shl 16) or ((it * 91 % 256) shl 8) or (it * 53 % 256) }
+        val noisy = IntArray(w * h) { pal[rnd() % pal.size] }
+        val flat = IntArray(w * h) { if (it % w < w / 2) 0xFF2050A0.toInt() else 0xFFF0C030.toInt() }
+        val gif = GifSheet.encodeGif(listOf(noisy, flat), w, h, listOf(120, 80))
+        val back = GifSheet.decode(gif)
+        assertEquals(listOf(120, 80), back.delays)
+        assertArrayEquals("200 colours fit the palette exactly", noisy, back.frames[0])
+        assertArrayEquals(flat, back.frames[1])
+        val busy = IntArray(64 * 64) { (0xFF shl 24) or (it * 997 and 0xFFFFFF) }   // 4096 colours: mapped to the nearest of 256
+        val q = GifSheet.decode(GifSheet.encodeGif(listOf(busy, busy), 64, 64, listOf(50, 50))).frames[0]
+        var worst = 0
+        for (i in busy.indices) for (sh in intArrayOf(16, 8, 0)) worst = maxOf(worst, Math.abs(((busy[i] shr sh) and 0xFF) - ((q[i] shr sh) and 0xFF)))
+        assertTrue("nearest colours stay close (worst channel error $worst)", worst < 96)
+        assertEquals(0, GifSheet.lzwEncode(ByteArray(0), 8).size.let { if (it > 0) 0 else 1 })
+    }
+
+    @Test fun previewFramePlan() {
+        val anim = JSONObject().put("sheet", "https://x/s.png").put("src", "https://x/still.png").put("cols", 2).put("rows", 1)
+            .put("frames", 2).put("w", 10).put("h", 10).put("delays", JSONArray(listOf(120, 80)))
+        fun tag(rainbow: Boolean, withAnim: Boolean) = Tags.clean(JSONObject().put("name", "T").put("text", "Pup").put("rainbow", rainbow)
+            .put("pfp", JSONObject().put("mode", "custom").put("image", "https://x/still.png").apply { if (withAnim) put("anim", anim) }))
+        assertEquals(listOf(0L to 0L), TagLook.framePlan(tag(false, false)))
+        assertEquals("one animated picture keeps its own frame times", listOf(0L to 120L, 120L to 80L), TagLook.framePlan(tag(false, true)))
+        val rainbow = TagLook.framePlan(tag(true, false))
+        assertEquals(80, rainbow.size)
+        assertEquals(50L to 50L, rainbow[1])
+        assertEquals(4000L, TagLook.framePlan(tag(true, true)).size * 50L)
+        val avatar = tag(false, true).also { it.getJSONObject("pfp").put("mode", "avatar") }
+        assertEquals(null to null, TagLook.animations(avatar))
+    }
+
     @Test fun uploadsTheSheetAndTheStill() {
         val puts = mutableListOf<Pair<String, String?>>()
         var answer = 201

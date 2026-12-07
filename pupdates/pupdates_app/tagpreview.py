@@ -430,6 +430,61 @@ def anim_frame(sheet_img, anim, t):
     return sheet_img.crop((x, y, x + w, y + h))
 
 
+def animations(d):
+    """(picture anim, backdrop anim) that actually show: a custom picture, a backdrop that is on."""
+    pa = d["pfp"].get("anim") if d["pfp"]["mode"] == "custom" else None
+    ba = d["backdrop"].get("anim") if d["backdrop"]["on"] else None
+    return pa, ba
+
+
+GIF_STEP_MS, GIF_MAX_MS = 50, 8000
+
+
+def frame_plan(d, step=GIF_STEP_MS, cap=GIF_MAX_MS):
+    """[(time ms, duration ms)] for one loop of everything that moves (rainbow text, animated
+    pictures). One animated picture alone keeps its own frame times; anything else is sampled every
+    `step` ms over the loops' least common multiple (at most `cap`, else the longest loop).
+    Nothing moving = one frame."""
+    pa, ba = animations(d)
+    loops = [int(sum(a["delays"])) for a in (pa, ba) if a]
+    if d.get("rainbow"):
+        loops.append(int(RAINBOW_PERIOD * 1000))
+    loops = [x for x in loops if x > 0]
+    if not loops:
+        return [(0, 0)]
+    if len(loops) == 1 and not d.get("rainbow"):
+        a = pa or ba
+        out, t = [], 0
+        for dly in a["delays"]:
+            out.append((t, dly))
+            t += dly
+        return out
+    total = loops[0]
+    for x in loops[1:]:
+        total = total * x // math.gcd(total, x)
+        if total > cap:
+            total = max(loops)
+            break
+    total = min(total, cap)
+    n = max(1, -(-total // step))
+    return [(k * step, step) for k in range(n)]
+
+
+def render(d, picture_img, backdrop_img, has_picture, t, width, scale=1.0, label_scale=1.0):
+    """The preview at t seconds, animated pictures on their frame (picture_img / backdrop_img = the loaded sheet or picture)."""
+    pa, ba = animations(d)
+    return scene(d, anim_frame(picture_img, pa, t), anim_frame(backdrop_img, ba, t), has_picture, t, width, scale, label_scale)[0]
+
+
+def gif_bytes(frames):
+    """[(image, duration ms)] -> an endlessly looping GIF."""
+    imgs = [f.convert("RGB").quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f, _ in frames]
+    buf = io.BytesIO()
+    imgs[0].save(buf, "GIF", save_all=True, append_images=imgs[1:], duration=[max(20, int(ms)) for _, ms in frames] if len(frames) > 1 else 0,
+                 loop=0, optimize=False, disposal=1)
+    return buf.getvalue()
+
+
 def anim_note(what, anim):
     return ("%s: animated, %d frames, %.1f s loop (Puppy Admin build 132 or newer plays it; older builds show the still)."
             % (what, anim["frames"], sum(anim["delays"]) / 1000.0))

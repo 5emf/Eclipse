@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -663,6 +664,7 @@ class MainActivity : Activity() {
             REQ_PET_SAVE -> setPetFile(uri)
             REQ_PET_LOAD -> restorePet(uri)
             REQ_GIF -> makeGif(gifPart, uri, null)
+            REQ_SAVE_PREVIEW -> writeTagPreview(uri)
         }
     }
 
@@ -1859,6 +1861,8 @@ class MainActivity : Activity() {
         tagEditor = page(
             tagPreview.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { lp -> lp.topMargin = dp(6) } },
             tagPreviewNote,
+            row(label("Download the preview", dim = true, size = 13f), spacer(), button("PNG") { saveTagPreview("png") },
+                gap(button("GIF") { saveTagPreview("gif") }, 4)),
             row(label("Text", size = 13f), grow(tText, 6)), row(label("Under it", size = 13f), grow(tSub, 6)),
             row(label("Name", size = 13f), grow(tName, 6)),
             row(label("Colour", size = 13f), grow(tColor, 6), gap(tRainbow)),
@@ -1974,6 +1978,41 @@ class MainActivity : Activity() {
         tagEditor.visibility = View.VISIBLE
         fillTags()
         showMembers()
+    }
+
+    private var previewKind = "png"
+
+    /** asks where to save the tag preview: "png" = the preview as shown, "gif" = one loop of everything that moves */
+    private fun saveTagPreview(kind: String) {
+        if (tagIndex < 0 || !tagPreview.hasTag) { say("Pick a tag first: its preview is what gets saved.", BAD); return }
+        previewKind = kind
+        val name = tagList[tagIndex].optString("name").replace(Regex("[^\\w\\- ]+"), "").trim().ifEmpty { "tag" }
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (kind == "gif") "image/gif" else "image/png").putExtra(Intent.EXTRA_TITLE, "$name preview.$kind")
+        startActivityForResult(i, REQ_SAVE_PREVIEW)
+    }
+
+    private fun writeTagPreview(uri: Uri) {
+        val kind = previewKind
+        say("Saving the preview...")
+        // frames are drawn here (the view draws on the main thread); encoding and writing go to the background
+        val frames: List<Pair<Bitmap, Long>> = if (kind == "gif") tagPreview.loopFrames(PREVIEW_GIF_WIDTH)
+            else listOfNotNull(tagPreview.frameAt(0.0)?.let { it to 0L })
+        if (frames.isEmpty()) { say("The preview is not ready yet: try again in a moment.", BAD); return }
+        val w = frames[0].first.width
+        val h = frames[0].first.height
+        val pixels = frames.map { (b, _) -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) } }
+        val png = if (kind == "png") ByteArrayOutputStream().also { frames[0].first.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() else null
+        frames.forEach { it.first.recycle() }
+        bg({
+            val data = png ?: GifSheet.encodeGif(pixels, w, h, frames.map { it.second.toInt() })
+            contentResolver.openOutputStream(uri)?.use { it.write(data) } ?: throw Core.PupError("That file could not be written")
+            data.size
+        }) { size, err ->
+            if (size == null) { say("Could not save the preview: ${err ?: ""}", BAD); return@bg }
+            val still = if (kind == "gif" && frames.size == 1) " (nothing on this tag moves, so it is one frame)" else ""
+            say("Preview saved: ${maxOf(1, size / 1024)} KB$still.", GOOD)
+        }
     }
 
     private var gifPart = "pfp"
@@ -2168,6 +2207,8 @@ class MainActivity : Activity() {
         private const val REQ_PET_SAVE = 15
         private const val REQ_PET_LOAD = 16
         private const val REQ_GIF = 17
+        private const val REQ_SAVE_PREVIEW = 18
+        const val PREVIEW_GIF_WIDTH = 640
         // the look's colours (Looks.palette), set in onCreate before anything is built
         private var CARD = Looks.SAO.card
         private var FIELD = Looks.SAO.field

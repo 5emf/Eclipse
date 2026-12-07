@@ -125,6 +125,41 @@ object TagLook {
         "$what: animated, ${anim.optInt("frames")} frames, ${"%.1f".format(java.util.Locale.ROOT, Tags.delays(anim).sum() / 1000.0)} s loop " +
             "(Puppy Admin build 132 or newer plays it; older builds show the still)."
 
+    /** (picture anim, backdrop anim) that actually show: a custom picture, a backdrop that is on */
+    fun animations(t: JSONObject): Pair<JSONObject?, JSONObject?> {
+        val pf = t.optJSONObject("pfp") ?: JSONObject()
+        val bd = t.optJSONObject("backdrop") ?: JSONObject()
+        return (if (pf.optString("mode") == "custom") pf.optJSONObject("anim") else null) to (if (bd.optBoolean("on")) bd.optJSONObject("anim") else null)
+    }
+
+    const val GIF_STEP_MS = 50L
+    const val GIF_MAX_MS = 8000L
+
+    /** [(time ms, duration ms)] for one loop of everything that moves: the same rules as the desktop's tagpreview.frame_plan */
+    fun framePlan(t: JSONObject, step: Long = GIF_STEP_MS, cap: Long = GIF_MAX_MS): List<Pair<Long, Long>> {
+        val (pa, ba) = animations(t)
+        val loops = mutableListOf<Long>()
+        for (a in listOf(pa, ba)) if (a != null) loops.add(Tags.delays(a).sum().toLong())
+        val rainbow = t.optBoolean("rainbow")
+        if (rainbow) loops.add((RAINBOW_PERIOD * 1000).toLong())
+        loops.removeAll { it <= 0 }
+        if (loops.isEmpty()) return listOf(0L to 0L)
+        if (loops.size == 1 && !rainbow) {
+            var at = 0L
+            return Tags.delays(pa ?: ba!!).map { d -> (at to d.toLong()).also { at += d } }
+        }
+        var total = loops[0]
+        for (x in loops.drop(1)) {
+            total = total / gcd(total, x) * x
+            if (total > cap) { total = loops.max(); break }
+        }
+        total = minOf(total, cap)
+        val n = maxOf(1L, (total + step - 1) / step)
+        return (0 until n).map { it * step to step }
+    }
+
+    private fun gcd(a: Long, b: Long): Long = if (b == 0L) a else gcd(b, a % b)
+
     /** the part of an animated sheet that shows `seconds` in: (x, y, w, h) */
     fun animBox(anim: JSONObject, seconds: Double): IntArray {
         val i = GifSheet.frameAt(Tags.delays(anim), (seconds * 1000).toLong())

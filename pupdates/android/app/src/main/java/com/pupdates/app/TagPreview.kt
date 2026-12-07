@@ -35,6 +35,29 @@ class TagPreview(ctx: Context) : View(ctx) {
     private val started = System.nanoTime()
     private val density = resources.displayMetrics.density
 
+    /** set while drawing a downloaded frame: the moment (seconds) to draw instead of the clock */
+    private var fixedTime: Double? = null
+    private fun now(): Double = fixedTime ?: (System.nanoTime() - started) / 1e9
+
+    val hasTag get() = tag != null
+
+    /** the preview as shown, drawn at `seconds` into a bitmap of the view's size (scaled down to at most maxWidth px) */
+    fun frameAt(seconds: Double, maxWidth: Int = Int.MAX_VALUE): Bitmap? {
+        if (tag == null || width <= 0 || height <= 0) return null
+        val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        fixedTime = seconds
+        try { draw(Canvas(b)) } finally { fixedTime = null }
+        if (width <= maxWidth) return b
+        val k = maxWidth.toFloat() / width
+        return Bitmap.createScaledBitmap(b, maxWidth, maxOf(1, (height * k).roundToInt()), true).also { b.recycle() }
+    }
+
+    /** one loop of everything that moves (TagLook.framePlan), as (frame, duration ms) */
+    fun loopFrames(maxWidth: Int): List<Pair<Bitmap, Long>> {
+        val t = tag ?: return emptyList()
+        return TagLook.framePlan(t).mapNotNull { (at, ms) -> frameAt(at / 1000.0, maxWidth)?.let { it to ms } }
+    }
+
     fun show(tag: JSONObject?, picture: Bitmap?, backdropImage: Bitmap?, hasPicture: Boolean) {
         this.tag = tag
         this.picture = picture
@@ -68,7 +91,7 @@ class TagPreview(ctx: Context) : View(ctx) {
 
     /** ScaleType.Crop: the middle part of the bitmap (or of the animated sheet's current frame) with the box's shape */
     private fun coverSrc(b: Bitmap, w: Float, h: Float, anim: JSONObject? = null): Rect {
-        val f = anim?.let { TagLook.animBox(it, (System.nanoTime() - started) / 1e9) }
+        val f = anim?.let { TagLook.animBox(it, now()) }
         val fx = f?.get(0) ?: 0; val fy = f?.get(1) ?: 0
         val bw = (f?.get(2) ?: b.width).coerceAtMost(b.width - fx).coerceAtLeast(1)
         val bh = (f?.get(3) ?: b.height).coerceAtMost(b.height - fy).coerceAtLeast(1)
@@ -164,7 +187,7 @@ class TagPreview(ctx: Context) : View(ctx) {
             drawPicture(c, RectF(ox + pb.x * scale, oy + pb.y * scale, ox + (pb.x + pb.w) * scale, oy + (pb.y + pb.h) * scale),
                 pf.optBoolean("round", true), scale, picAnim)
         }
-        val seconds = (System.nanoTime() - started) / 1e9
+        val seconds = now()
         val (main, sub) = TagLook.textColours(t, seconds)
         val font = t.optString("font").ifEmpty { "GothamBold" }
         drawText(c, lay.mainBox, ox, oy, t.optString("text"), font, lay.size * scale, main, 0.7f, lay.alignLeft, scale)
@@ -179,6 +202,6 @@ class TagPreview(ctx: Context) : View(ctx) {
                 pf.optBoolean("round", true), scale, picAnim)
         } else c.drawText("(nothing shown)", fx, h / 2 + 6 * density, labelPaint)
         val moving = (picAnim != null && picture != null) || (bd.optBoolean("on") && bd.optJSONObject("anim") != null && backdropImage != null)
-        if (t.optBoolean("rainbow") || moving) postInvalidateOnAnimation()
+        if ((t.optBoolean("rainbow") || moving) && fixedTime == null) postInvalidateOnAnimation()
     }
 }

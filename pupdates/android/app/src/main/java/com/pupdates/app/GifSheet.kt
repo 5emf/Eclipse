@@ -345,6 +345,99 @@ object GifSheet {
 
     private fun be(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
 
+    // ------------------------------------------------------------------ GIF writing (the tag preview download)
+    /** an endlessly looping GIF of opaque ARGB frames; each frame gets its own 256-colour palette */
+    fun encodeGif(frames: List<IntArray>, w: Int, h: Int, delaysMs: List<Int>): ByteArray {
+        val out = ByteArrayOutputStream()
+        fun u16(v: Int) { out.write(v and 0xFF); out.write((v shr 8) and 0xFF) }
+        out.write("GIF89a".toByteArray(Charsets.US_ASCII)); u16(w); u16(h); out.write(0); out.write(0); out.write(0)
+        out.write(byteArrayOf(0x21, 0xFF.toByte(), 11)); out.write("NETSCAPE2.0".toByteArray(Charsets.US_ASCII))
+        out.write(byteArrayOf(3, 1, 0, 0, 0))
+        for ((i, px) in frames.withIndex()) {
+            val (pal, idx) = quantize(px)
+            out.write(byteArrayOf(0x21, 0xF9.toByte(), 4, (1 shl 2).toByte()))
+            u16(if (frames.size > 1) maxOf(2, (delaysMs.getOrElse(i) { 100 } + 5) / 10) else 0)
+            out.write(0); out.write(0)
+            out.write(0x2C); u16(0); u16(0); u16(w); u16(h); out.write(0x80 or 7)
+            for (k in 0 until 256) { val c = pal.getOrElse(k) { 0 }; out.write((c shr 16) and 0xFF); out.write((c shr 8) and 0xFF); out.write(c and 0xFF) }
+            out.write(8)
+            val data = lzwEncode(idx, 8)
+            var p = 0
+            while (p < data.size) { val n = minOf(255, data.size - p); out.write(n); out.write(data, p, n); p += n }
+            out.write(0)
+        }
+        out.write(0x3B)
+        return out.toByteArray()
+    }
+
+    /** (palette of up to 256 RGB colours, one index per pixel): the 256 most used 15-bit colours (averaged), others to the nearest */
+    fun quantize(px: IntArray): Pair<IntArray, ByteArray> {
+        val count = IntArray(32768); val sr = LongArray(32768); val sg = LongArray(32768); val sb = LongArray(32768)
+        for (c in px) {
+            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+            val k = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
+            count[k]++; sr[k] += r.toLong(); sg[k] += g.toLong(); sb[k] += b.toLong()
+        }
+        val used = (0 until 32768).filter { count[it] > 0 }.sortedByDescending { count[it] }
+        val keys = used.take(256)
+        val pal = IntArray(keys.size) { j -> val k = keys[j]; val n = count[k]; ((sr[k] / n).toInt() shl 16) or ((sg[k] / n).toInt() shl 8) or (sb[k] / n).toInt() }
+        val map = IntArray(32768) { -1 }
+        for ((j, k) in keys.withIndex()) map[k] = j
+        val idx = ByteArray(px.size)
+        for ((i, c) in px.withIndex()) {
+            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+            val k = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
+            var j = map[k]
+            if (j < 0) {
+                var best = Int.MAX_VALUE
+                for ((q, pc) in pal.withIndex()) {
+                    val dr = r - ((pc shr 16) and 0xFF); val dg = g - ((pc shr 8) and 0xFF); val db = b - (pc and 0xFF)
+                    val dist = dr * dr + dg * dg + db * db
+                    if (dist < best) { best = dist; j = q }
+                }
+                map[k] = j
+            }
+            idx[i] = j.toByte()
+        }
+        return pal to idx
+    }
+
+    /** GIF LZW (codes up to 12 bits, a clear code when the table fills), bits packed low first */
+    fun lzwEncode(idx: ByteArray, minCode: Int): ByteArray {
+        val clear = 1 shl minCode; val eoi = clear + 1
+        val out = ByteArrayOutputStream()
+        var acc = 0L; var nbits = 0
+        var size = minCode + 1
+        fun emit(code: Int) {
+            acc = acc or (code.toLong() shl nbits); nbits += size
+            while (nbits >= 8) { out.write((acc and 0xFF).toInt()); acc = acc ushr 8; nbits -= 8 }
+        }
+        val table = HashMap<Int, Int>(8192)
+        var next = clear + 2
+        emit(clear)
+        if (idx.isEmpty()) { emit(eoi); if (nbits > 0) out.write((acc and 0xFF).toInt()); return out.toByteArray() }
+        var cur = idx[0].toInt() and 0xFF
+        for (i in 1 until idx.size) {
+            val b = idx[i].toInt() and 0xFF
+            val key = (cur shl 8) or b
+            val found = table[key]
+            if (found != null) { cur = found; continue }
+            emit(cur)
+            if (next < 4096) {
+                table[key] = next
+                if (next == (1 shl size) && size < 12) size++
+                next++
+            } else {
+                emit(clear); table.clear(); next = clear + 2; size = minCode + 1
+            }
+            cur = b
+        }
+        emit(cur)
+        emit(eoi)
+        if (nbits > 0) out.write((acc and 0xFF).toInt())
+        return out.toByteArray()
+    }
+
     fun sha1(d: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(d).joinToString("") { "%02x".format(it) }
 
     /** the sheet + still from GIF bytes (redrawn smaller while the sheet is over 1 MB: every viewer downloads it) */

@@ -363,6 +363,43 @@ class GifSheetTest(unittest.TestCase):
         self.assertEqual(frame.size, (s.info["w"], s.info["h"]))
 
 
+class PreviewDownloadTest(unittest.TestCase):
+    ANIM = {"sheet": "https://x/s.png", "src": "https://x/still.png", "cols": 2, "rows": 1, "frames": 2, "w": 10, "h": 10, "delays": [120, 80]}
+
+    def tag(self, rainbow=False, anim=True):
+        return tags.clean_tag({"name": "T", "text": "Pup", "rainbow": rainbow,
+                               "pfp": {"mode": "custom", "image": "https://x/still.png", "anim": dict(self.ANIM) if anim else None}})
+
+    def test_frame_plan(self):
+        self.assertEqual(tagpreview.frame_plan(self.tag(anim=False)), [(0, 0)], "nothing moves: one frame")
+        self.assertEqual(tagpreview.frame_plan(self.tag()), [(0, 120), (120, 80)], "one animated picture keeps its own frame times")
+        plan = tagpreview.frame_plan(self.tag(rainbow=True, anim=False))
+        self.assertEqual((len(plan), plan[1]), (80, (50, 50)), "rainbow: 4 s sampled every 50 ms")
+        plan = tagpreview.frame_plan(self.tag(rainbow=True))
+        self.assertEqual(len(plan) * 50, 4000, "rainbow 4 s + a 200 ms picture loop: 4 s covers both")
+        avatar = self.tag()
+        avatar["pfp"]["mode"] = "avatar"
+        self.assertEqual(tagpreview.animations(avatar), (None, None), "an avatar picture never plays a sheet")
+
+    @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+    def test_gif_and_png(self):
+        from PIL import Image
+        sheet = Image.new("RGBA", (20, 10), (255, 0, 0, 255))
+        sheet.paste((0, 0, 255, 255), (10, 0, 20, 10))
+        d = self.tag()
+        frames = [(tagpreview.render(d, sheet, None, True, t / 1000.0, 400), ms) for t, ms in tagpreview.frame_plan(d)]
+        gif = Image.open(io.BytesIO(tagpreview.gif_bytes(frames)))
+        self.assertEqual((gif.n_frames, gif.info.get("loop"), gif.size[0]), (2, 0, 400))
+        durations = []
+        for i in range(gif.n_frames):
+            gif.seek(i)
+            durations.append(gif.info["duration"])
+        self.assertEqual(durations, [120, 80])
+        self.assertNotEqual(frames[0][0].tobytes(), frames[1][0].tobytes(), "the picture changes between frames")
+        png = tagpreview.png_bytes(frames[0][0])
+        self.assertEqual(Image.open(io.BytesIO(png)).size, frames[0][0].size)
+
+
 class TagPreviewTest(unittest.TestCase):
     def tag(self, **kw):
         d = tags.clean_tag({"name": "T", "text": "Puppy Admin", "sub": "Script Owner", "members": ["1"]})
@@ -921,6 +958,36 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(self.pump(lambda: len(self.discord.sent) == 2))
         self.assertTrue(self.discord.sent[1][1]["avatar"].startswith("data:image/png"))
         self.assertTrue(self.pump(lambda: "picture was changed" in self.app.status.cget("text")))
+
+    @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+    def test_download_the_preview(self):
+        from PIL import Image
+        repo = FakeTagRepo(TAGS)
+        self.app.opener = repo
+        self.app.tag_images.opener = FakeRoblox()
+        self.app.show("tags")
+        self.assertFalse(self.app.save_tag_preview("png"))
+        self.app.load_tags()
+        self.assertTrue(self.pump(lambda: self.app.tags_box.size() == 2))
+        self.app.tags_box.selection_set(0)
+        self.app.pick_tag()          # Owner Tag: rainbow on
+        self.assertTrue(self.pump(lambda: self.app._preview_inputs is not None, 5))
+        import pupdates_app.app as app_module
+        real = app_module.filedialog.asksaveasfilename
+        try:
+            for kind in ("png", "gif"):
+                path = os.path.join(self.folder, "preview." + kind)
+                app_module.filedialog.asksaveasfilename = lambda **kw: path
+                self.assertTrue(self.app.save_tag_preview(kind))
+                self.assertTrue(self.pump(lambda: "Preview saved" in self.app.status.cget("text"), 15))
+                with Image.open(path) as img:
+                    self.assertEqual(img.format, kind.upper())
+                    if kind == "gif":
+                        self.assertEqual(img.n_frames, 80, "the rainbow's 4 s loop at 50 ms a frame")
+            app_module.filedialog.asksaveasfilename = lambda **kw: ""
+            self.assertFalse(self.app.save_tag_preview("png"), "cancelled")
+        finally:
+            app_module.filedialog.asksaveasfilename = real
 
     def test_expired_token_still_loads_tags(self):
         repo = FakeTagRepo(TAGS)

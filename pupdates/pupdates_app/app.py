@@ -1942,6 +1942,11 @@ class PupdatesApp:
         self.tag_preview.pack(fill="x", pady=(4, 0))
         self.tag_preview_note = ttk.Label(p, style="Dim.TLabel", wraplength=470, justify="left", text="")
         self.tag_preview_note.pack(anchor="w")
+        r = self._row(p, pady=(2, 0))
+        ttk.Label(r, text="Download the preview:", style="Dim.TLabel").pack(side="left")
+        ttk.Button(r, text="Save GIF...", command=lambda: self.save_tag_preview("gif")).pack(side="right")
+        ttk.Button(r, text="Save PNG...", command=lambda: self.save_tag_preview("png")).pack(side="right", padx=(0, 4))
+        self._preview_inputs = None
         self.tag_images = tagpreview.Images(self._post)
         self._preview_job = None
         self._preview_photo = None
@@ -2191,9 +2196,10 @@ class PupdatesApp:
         except tk.TclError:
             scale = 1.0
         now = time.monotonic()
-        pic_img = tagpreview.anim_frame(pic.image, d["pfp"].get("anim"), now) if pic is not None and pic.state == "ok" else None
-        back_img = tagpreview.anim_frame(back.image, d["backdrop"].get("anim"), now) if back is not None and back.state == "ok" else None
-        img, shown = tagpreview.scene(d, pic_img, back_img, has_picture, now, width, scale, scale)
+        pic_raw = pic.image if pic is not None and pic.state == "ok" else None
+        back_raw = back.image if back is not None and back.state == "ok" else None
+        self._preview_inputs = (d, pic_raw, back_raw, has_picture, width, scale)
+        img = tagpreview.render(d, pic_raw, back_raw, has_picture, now, width, scale, scale)
         self._preview_photo = tk.PhotoImage(master=self.root, data=base64.b64encode(tagpreview.png_bytes(img)).decode("ascii"))
         self.tag_preview.configure(image=self._preview_photo, text="")
         notes.append("Height: %g studs above the head (Roblox places it in the world)." % d["offset"])
@@ -2201,6 +2207,44 @@ class PupdatesApp:
         moving = d["rainbow"] or (custom and d["pfp"].get("anim")) or (d["backdrop"]["on"] and d["backdrop"].get("anim"))
         if moving and self.section == "tags":   # rainbow / animated pictures move: keep drawing while on screen
             self._preview_job = self.root.after(50, self._render_tag_preview)
+
+    def save_tag_preview(self, kind):
+        """Saves the preview as shown: "png" = one picture, "gif" = one loop of everything that moves."""
+        if self.tag_index is None or self._preview_inputs is None:
+            self.say("Pick a tag first: its preview is what gets saved.", "Bad")
+            return False
+        if not tagpreview.available():
+            self.say("Saving the preview needs Pillow (pip install pillow); Pupdates.exe has it built in.", "Bad")
+            return False
+        d, pic, back, has_picture, width, scale = self._preview_inputs
+        name = re.sub(r"[^\w\- ]+", "", d["name"]).strip() or "tag"
+        path = filedialog.asksaveasfilename(parent=self.root, title="Save the tag preview", initialfile="%s preview.%s" % (name, kind),
+                                            defaultextension="." + kind, filetypes=[(kind.upper(), "*." + kind)])
+        if not path:
+            return False
+        self.say("Saving the preview...")
+
+        def work():
+            if kind == "png":
+                data = tagpreview.png_bytes(tagpreview.render(d, pic, back, has_picture, 0.0, width, scale, scale))
+                frames = 1
+            else:
+                plan = tagpreview.frame_plan(d)
+                imgs = [(tagpreview.render(d, pic, back, has_picture, t / 1000.0, width, scale, scale), ms) for t, ms in plan]
+                data, frames = tagpreview.gif_bytes(imgs), len(imgs)
+            with open(path, "wb") as f:
+                f.write(data)
+            return frames, len(data)
+
+        def done(res, err):
+            if err:
+                self.say("Could not save the preview: %s" % err, "Bad")
+                return
+            frames, size = res
+            still = " (nothing on this tag moves, so it is one frame)" if kind == "gif" and frames == 1 else ""
+            self.say("Preview saved: %s, %d KB%s." % (os.path.basename(path), max(1, size // 1024), still), "Good")
+        self.run_bg(work, done)
+        return True
 
     def animate_gif(self, part):
         """Makes the picture (part "pfp") or the box image ("backdrop") an animated GIF: the GIF
