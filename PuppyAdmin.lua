@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-119" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-120" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -5380,20 +5380,36 @@ end
 -- Esc cancels, Backspace clears (when allowed). onSet(name or "") saves it; label(name)
 -- gives the button's text. Returns a function that refreshes the text.
 function UIAPI.keyCapture(button, getName, onSet, labelFor, canClear)
-    local listening, conn = false, nil
+    local listening, conn, token = false, nil, 0
     local function show()
         button.Text = listening and "Press a key...  (Esc cancels" .. (canClear and ", Backspace clears)" or ")") or labelFor(getName())
     end
     local function stop()
         listening = false
-        UIAPI.capturingKey = false
+        if UIAPI.keyCaptureStop == stop then UIAPI.keyCaptureStop = nil; UIAPI.capturingKey = false end
         if conn then conn:Disconnect(); conn = nil end
-        show()
+        pcall(show)
     end
+    -- never left listening: the button's window closing, the button going away or 10 s without a
+    -- key all cancel (a stuck capture kept every keybind in Puppy Admin quiet)
+    button.AncestryChanged:Connect(function() if listening then stop() end end)
+    task.defer(function()
+        local win, steps = button.Parent, 0
+        while win and steps < 40 and not (win.GetAttribute and win:GetAttribute("PuppyAdminWindow")) do
+            local up = win.Parent
+            win, steps = (up ~= win) and up or nil, steps + 1
+        end
+        if win and steps < 40 then win:GetPropertyChangedSignal("Visible"):Connect(function() if listening and not win.Visible then stop() end end) end
+    end)
     button.MouseButton1Click:Connect(function()
         if listening then stop(); return end
+        if UIAPI.keyCaptureStop then pcall(UIAPI.keyCaptureStop) end -- one capture at a time
         listening = true
+        UIAPI.keyCaptureStop = stop
         UIAPI.capturingKey = true -- the old bindings stay quiet while you pick the new one
+        token = token + 1
+        local mine = token
+        task.delay(10, function() if listening and token == mine then stop() end end)
         show()
         task.defer(function() -- skip the click that started listening
             if not listening then return end
@@ -6501,25 +6517,60 @@ local function isPointer(input)
     return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 end
 
+-- drags follow the pointer that started them: a mouse, or that one finger (a second finger on
+-- the screen used to move the window too)
 local function makeDraggable(handle, target)
-    local dragging, dragStart, startPos = false, nil, nil
+    local dragging, dragStart, startPos, touch = false, nil, nil, nil
     handle.InputBegan:Connect(function(input)
-        if isPointer(input) then
+        if isPointer(input) and not dragging then
             dragging, dragStart, startPos = true, input.Position, target.Position
+            touch = input.UserInputType == Enum.UserInputType.Touch and input or nil
         end
     end)
     table.insert(conns, UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch) then
+        if not dragging then return end
+        local ok = (touch and input == touch) or (not touch and input.UserInputType == Enum.UserInputType.MouseMovement)
+        if ok then
             local d = input.Position - dragStart
             target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
     end))
     table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-        if isPointer(input) then
-            if dragging and target:GetAttribute("PuppyAdminWindow") and UIAPI.Mobile then pcall(UIAPI.Mobile.clamp, target) end
-            dragging = false
+        if not dragging or not isPointer(input) then return end
+        if touch and input ~= touch then return end
+        if target:GetAttribute("PuppyAdminWindow") and UIAPI.Mobile then pcall(UIAPI.Mobile.clamp, target) end
+        dragging, touch = false, nil
+    end))
+end
+
+-- the window you click (or open) comes to the front: ZIndex 2 for it, 1 for the others (ScreenGuis
+-- stack siblings by ZIndex, then by order)
+do
+    local focused
+    function UIAPI.focusWindow(f)
+        if focused == f or not f then return end
+        if focused and focused.Parent then pcall(function() focused.ZIndex = 1 end) end
+        focused = f
+        pcall(function() f.ZIndex = 2 end)
+    end
+    local function topWindowAt(pos)
+        local best, bestZ, bestI
+        for _, f in pairs(rawget(UIAPI, "panels") or {}) do
+            if typeof(f) == "Instance" and f.Visible and f.Parent and f:GetAttribute("PuppyAdminWindow") then
+                local p, s = f.AbsolutePosition, f.AbsoluteSize
+                if pos.X >= p.X and pos.X <= p.X + s.X and pos.Y >= p.Y and pos.Y <= p.Y + s.Y then
+                    local i = 0
+                    for n, c in ipairs(f.Parent:GetChildren()) do if c == f then i = n; break end end
+                    if not best or f.ZIndex > bestZ or (f.ZIndex == bestZ and i > bestI) then best, bestZ, bestI = f, f.ZIndex, i end
+                end
+            end
         end
+        return best
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input)
+        if not isPointer(input) then return end
+        local ok, f = pcall(topWindowAt, input.Position)
+        if ok and f then UIAPI.focusWindow(f) end
     end))
 end
 
@@ -6766,6 +6817,7 @@ do
                 dragging = false
                 Cfg.windowScales[key] = math.floor(uiScale.Scale / k() * 100 + 0.5) / 100
                 cfgSave()
+                if Mob then pcall(Mob.clamp, f) end -- a window scaled past the screen edge comes back
             end
         end))
         local function reset()
@@ -6816,12 +6868,16 @@ local function uiWindow(screenGui, key, title, size, pos)
         Text = "X", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 14, AutoButtonColor = false,
     }, bar)
     x.MouseButton1Click:Connect(function() f.Visible = false end)
+    x.MouseEnter:Connect(function() x.TextColor3 = Color3.fromRGB(235, 90, 90) end)
+    x.MouseLeave:Connect(function() x.TextColor3 = PAL.DIM end)
     makeDraggable(bar, f)
     UIAPI.makeResizable(f, key)
     UIAPI.markChrome(f)
     UIAPI.panels[key] = f
     f:GetPropertyChangedSignal("Visible"):Connect(function()
-        if f.Visible and UIAPI.Mobile then task.defer(function() pcall(UIAPI.Mobile.clamp, f) end) end
+        if not f.Visible then x.TextColor3 = PAL.DIM; return end
+        UIAPI.focusWindow(f) -- a window you open comes to the front
+        if UIAPI.Mobile then task.defer(function() pcall(UIAPI.Mobile.clamp, f) end) end
     end)
     return f
 end
@@ -6841,7 +6897,7 @@ end
 
 local function uiSwitch(parent, text, pos, width, value, onChange)
     local row = make("Frame", { Size = UDim2.fromOffset(width, 26), Position = pos, BackgroundTransparency = 1 }, parent)
-    label(row, { Size = UDim2.new(1, -54, 1, 0), Text = text })
+    local lbl = label(row, { Size = UDim2.new(1, -54, 1, 0), Text = text })
     local pill = make("TextButton", {
         Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
         BackgroundColor3 = PAL.ELEVATED, BorderSizePixel = 0, AutoButtonColor = false, Text = "",
@@ -6861,12 +6917,34 @@ local function uiSwitch(parent, text, pos, width, value, onChange)
             BackgroundColor3 = state and Color3.new(1, 1, 1) or PAL.DIM,
         }):Play()
     end
-    function obj.set(v) state = v and true or false; paint() end
+    -- windows re-sync their switches several times a second: only animate a real change
+    function obj.set(v)
+        v = v and true or false
+        if v == state then return end
+        state = v
+        paint()
+    end
     function obj.get() return state end
-    pill.MouseButton1Click:Connect(function()
+    local function toggle()
         state = not state
         paint()
         if onChange then onChange(state) end
+    end
+    pill.MouseButton1Click:Connect(toggle)
+    -- the label toggles too (a 44 px pill is a small target on a phone)
+    lbl.Active = true
+    lbl.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            local start = input.Position
+            local c
+            c = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    c:Disconnect()
+                    -- a tap, not the start of a scroll
+                    if (input.Position - start).Magnitude < 8 then toggle() end
+                end
+            end)
+        end
     end)
     paint()
     return obj
@@ -6896,7 +6974,7 @@ local function uiSlider(parent, text, pos, width, o)
         Text = "", AutoButtonColor = false, ZIndex = 4,
     }, holder)
 
-    local value = o.value
+    local value = tonumber(o.value) or o.min
     local obj = {}
     local function show()
         local span = o.max - o.min
@@ -6925,17 +7003,30 @@ local function uiSlider(parent, text, pos, width, o)
         local a = math.max(0, math.min(1, (x - track.AbsolutePosition.X) / w))
         setValue(o.min + (o.max - o.min) * a, true)
     end
+    -- while dragging, the scrolling window around the slider holds still (on a phone the same
+    -- finger used to scroll the window as well)
+    local lockedScroll, touch
+    local function release()
+        dragging, touch = false, nil
+        if lockedScroll then pcall(function() lockedScroll.ScrollingEnabled = true end); lockedScroll = nil end
+    end
     hit.InputBegan:Connect(function(input)
-        if isPointer(input) then dragging = true; fromX(input.Position.X) end
+        if isPointer(input) and not dragging then
+            dragging = true
+            touch = input.UserInputType == Enum.UserInputType.Touch and input or nil
+            local sc = holder:FindFirstAncestorWhichIsA("ScrollingFrame")
+            if sc and sc.ScrollingEnabled then sc.ScrollingEnabled = false; lockedScroll = sc end
+            fromX(input.Position.X)
+        end
     end)
     table.insert(conns, UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch) then
+        if not dragging then return end
+        if (touch and input == touch) or (not touch and input.UserInputType == Enum.UserInputType.MouseMovement) then
             fromX(input.Position.X)
         end
     end))
     table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-        if isPointer(input) then dragging = false end
+        if dragging and isPointer(input) and (not touch or input == touch) then release() end
     end))
     obj.isDragging = function() return dragging end
     setValue(value, false)
@@ -6945,13 +7036,17 @@ end
 local function uiBox(parent, pos, size, placeholder, text)
     local c = make("Frame", { Size = size, Position = pos, BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, BorderSizePixel = 0 }, parent)
     corner(c, 8)
-    stroke(c, PAL.DIV, 1, 0.3)
-    return make("TextBox", {
+    local st = stroke(c, PAL.DIV, 1, 0.3)
+    local box = make("TextBox", {
         Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1,
         TextColor3 = PAL.TEXT, PlaceholderText = placeholder, PlaceholderColor3 = PAL.DIM,
         Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
         Text = text or "", ClearTextOnFocus = false,
     }, c)
+    -- the box you are typing in is outlined in the accent colour
+    box.Focused:Connect(function() st.Color, st.Transparency = PAL.ACCENT, 0 end)
+    box.FocusLost:Connect(function() st.Color, st.Transparency = PAL.DIV, 0.3 end)
+    return box
 end
 
 -- Dropdown: a button showing the current choice; clicking opens a list
@@ -7008,9 +7103,12 @@ local function uiDropdown(parent, prefix, size, pos, options, index, onSelect)
             Size = UDim2.new(1, 0, 1, 120), Position = UDim2.fromOffset(0, -60), BackgroundTransparency = 1,
             Text = "", AutoButtonColor = false, ZIndex = 199,
         }, holder)
+        local listW = math.max(120, b.AbsoluteSize.X)
+        local x = math.max(4, math.min(abs.X - base.X, sg.AbsoluteSize.X - listW - 4)) -- kept on screen
+        y = math.max(4, y)
         local frame = make("ScrollingFrame", {
-            Name = "List", Size = UDim2.fromOffset(math.max(120, b.AbsoluteSize.X), h),
-            Position = UDim2.fromOffset(abs.X - base.X, y), BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.02,
+            Name = "List", Size = UDim2.fromOffset(listW, h),
+            Position = UDim2.fromOffset(x, y), BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.02,
             BorderSizePixel = 0, ZIndex = 200, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM,
             CanvasSize = UDim2.fromOffset(0, #l * rowH + 6), Active = true,
         }, holder)
@@ -7084,6 +7182,7 @@ function scrollBody(f, topY)
     local body = make("ScrollingFrame", {
         Size = UDim2.new(1, -8, 1, -(topY + 8)), Position = UDim2.fromOffset(4, topY), BackgroundTransparency = 1,
         BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollingDirection = Enum.ScrollingDirection.Y, -- no sideways wobble on touch screens
     }, f)
     local y = 4
     local function add(h)
