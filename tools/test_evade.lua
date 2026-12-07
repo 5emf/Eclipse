@@ -29,6 +29,11 @@ local root = { Anchored = false, AssemblyLinearVelocity = V3(0, 0, 0), Position 
     CFrame = { LookVector = V3(0, 0, -1), RightVector = V3(1, 0, 0) }, GetChildren = function() return {} end }
 local char = { FindFirstChildOfClass = function(_, c) if c == "Humanoid" then return hum end end,
     FindFirstChild = function(_, n) if n == "HumanoidRootPart" then return root end end }
+local torsoMotor = { Name = "RootJoint", Part1 = { Name = "Torso" }, Transform = "rest", Parent = true, IsA = function(_, c) return c == "Motor6D" end }
+char.GetDescendants = function() return { torsoMotor } end
+local stepped = { fns = {} }
+function stepped:Connect(fn) table.insert(self.fns, fn); return { Disconnect = function() end } end
+function stepped:Fire(...) for _, f in ipairs(self.fns) do f(...) end end
 local function node(name, kids) local n = { Name = name, kids = kids or {} }
     function n:FindFirstChild(k) return self.kids[k] end; function n:IsA(c) return c == self.cls end; return n end
 local boundKeys = node("BoundKeys"); boundKeys.cls = "StringValue"; boundKeys.Value = "LeftShift,RightShift"
@@ -48,11 +53,11 @@ local env = setmetatable({
         shiftlockSet = function(on) PA_SL = on end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
     plr = plr, workspace = workspace, note = function() end, LIGHT = 1, RED = 2, pupApi = function() return REANIM end,
-    RunService = { Heartbeat = hb, BindToRenderStep = function(_, n, _, fn) bound[n] = fn end, UnbindFromRenderStep = function(_, n) bound[n] = nil end },
+    RunService = { Heartbeat = hb, Stepped = stepped, BindToRenderStep = function(_, n, _, fn) bound[n] = fn end, UnbindFromRenderStep = function(_, n) bound[n] = nil end },
     UserInputService = { IsKeyDown = function(_, kc) return keys[kc] == true end, GetFocusedTextBox = function() return nil end,
         InputBegan = signal(), InputEnded = signal() },
     Vector3 = { new = V3, zero = V3(0, 0, 0) },
-    CFrame = { Angles = function() return {} end },
+    CFrame = { Angles = function() return {} end, identity = "identity" },
     RaycastParams = { new = function() return {} end },
     Enum = setmetatable({ Material = { Air = "Air" }, RenderPriority = { Camera = { Value = 200 } } }, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
     task = { defer = function(fn) fn() end, spawn = function(fn, ...) fn(...) end, delay = function(_, fn) DELAYED = fn end },
@@ -337,11 +342,24 @@ Cfg.evade.animOn = true
 V.set(true)
 root.AssemblyLinearVelocity = V3(0, 0, 0); keys["KeyCode.W"] = false
 hb:Fire(1 / 60)
-check(played[#played] == "rbxassetid://local-Idle" and V.anim.mode == "local", "standing: plays Idle on your Animator")
+check(V.anim.mode == "local" and V.anim.cur == "Idle" and V.pose.frames ~= nil and #played == 0, "standing: Idle is posed directly (no temporary animation id played)")
+hum.Parent = char
+stepped:Fire(0, 1 / 60)
 keys["KeyCode.W"] = true; root.AssemblyLinearVelocity = V3(0, 0, -30)
 hb:Fire(1 / 60)
-check(played[#played] == "rbxassetid://local-Walk" and loaded[#loaded].speed > 0.4, "moving: Walk, sped by movement")
-local before = #played; hb:Fire(1 / 60); check(#played == before, "same slot: not restarted every frame")
+check(V.anim.cur == "Walk" and V.pose.rate > 0.4 and V.pose.from ~= nil and V.pose.fade == 0.15, "moving: Walk, sped by movement, cross-faded from Idle")
+local framesBefore = V.pose.frames; hb:Fire(1 / 60); check(V.pose.frames == framesBefore, "same slot: not restarted every frame")
+-- the pose really lands on the joints (pure sampler + one frame)
+local N = {}; N.__index = N
+local function num(v) return setmetatable({ v = v }, N) end
+function N.Lerp(a, b, k) return num(a.v + (b.v - a.v) * k) end
+local fr = { { Time = 0, Data = { Torso = num(0) } }, { Time = 1, Data = { Torso = num(10) } }, { Time = 2, Data = { Torso = num(0) } } }
+check(V.sample(fr, 0.5, true).Torso.v == 5 and V.sample(fr, 2.5, true).Torso.v == 5 and V.sample(fr, 9, false).Torso.v == 0, "sample: blends, loops, a one-shot holds its last frame")
+local keepFrames = V.pose.frames
+V.pose.frames, V.pose.t, V.pose.rate, V.pose.from, V.pose.loop = fr, 0, 2, nil, true
+stepped:Fire(0, 0.25)
+check(type(torsoMotor.Transform) == "table" and torsoMotor.Transform.v == 5, "a frame writes the sampled pose onto the joint at the playback rate (0.25 s x 2 = 0.5)")
+V.pose.frames = keepFrames
 -- through reanim
 local RS = { reanimSpeed = 1, plays = {}, stops = 0 }
 function RS.playAnim(n, path) RS.plays[#RS.plays + 1] = { n, path } end
@@ -351,7 +369,7 @@ REANIM = { is_reanimated = function() return true end, get_real_character = func
 hb:Fire(1 / 60)
 check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "PuppyAdmin/custom/Evade/Walk.lua",
     "reanimated: the slot's file plays through the engine")
-check(not loaded[#loaded].playing, "the local track stops when switching to reanim")
+check(V.pose.frames == nil, "local posing stops when switching to reanim")
 check(RS.reanimSpeed ~= 1 and RS.reanimSpeed >= 0.4, "engine speed follows your speed")
 local n0 = #RS.plays; hb:Fire(1 / 60); check(#RS.plays == n0, "engine not restarted every frame")
 check(V.animWhy:find("through reanim") ~= nil, "status says it plays through reanim")
@@ -360,6 +378,7 @@ hb:Fire(1 / 60)
 check(V.anim.cur == "Walk" and V.animConn ~= nil, "Evade off: the animations keep going on their own loop")
 Cfg.evade.animOn = false; V.animEnsure()
 check(RS.reanimSpeed == 1 and RS.stops == 1 and V.anim.cur == nil and V.animConn == nil, "animations off: engine speed put back, its own animations back")
+check(torsoMotor.Transform == "identity", "and the joints posed directly are put back")
 REANIM = nil; _G._pup_reanimState = nil; keys["KeyCode.W"] = false
 -- without Evade movement at all, speed comes from the root
 Cfg.evade.animOn = true; V.animEnsure()

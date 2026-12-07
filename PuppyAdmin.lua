@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-130" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-131" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -18242,10 +18242,71 @@ end)()
     end
     V.reanimOn = reanimOn
     V.anim = { tracks = {}, cur = nil, mode = nil }
+    -- Local playback poses the joints directly (owner: "switch evade animations to direct posing
+    -- too"): the registered KeyframeSequence id the Animator played is a temporary, Studio-testing id
+    -- a live game may not load (the old "track loaded empty" case; "Animations are being read but not
+    -- applied"), and no other player can resolve it. Every frame right after Roblox's animation pass
+    -- (PreSimulation / Stepped) each joint's Motor6D.Transform is set from the slot's keyframes,
+    -- sampled at the movement-driven rate, with 0.15 s cross-fades. Only you see it; reanimate so
+    -- others do (that path is unchanged).
+    V.pose = { frames = nil, t = 0, loop = true, rate = 1, from = nil, fade = 0, motors = nil, char = nil, touched = {} }
+    -- pure: the pose table at time t (blend between keyframes; loops or holds the last)
+    function V.sample(frames, t, loop)
+        local n = #frames
+        if n == 0 then return {} end
+        local len = frames[n].Time
+        if loop and len > 0 then t = t % len else t = math.min(math.max(t, 0), len) end
+        local a, b = frames[1], frames[n]
+        for i = 1, n - 1 do
+            if t <= frames[i + 1].Time then a, b = frames[i], frames[i + 1]; break end
+        end
+        local span = b.Time - a.Time
+        local k = span > 0 and (t - a.Time) / span or 0
+        local out = {}
+        for part, ca in pairs(a.Data or {}) do out[part] = (b.Data and b.Data[part]) and ca:Lerp(b.Data[part], k) or ca end
+        for part, cb in pairs(b.Data or {}) do if not out[part] then out[part] = cb end end
+        return out
+    end
+    function V.poseStep(dt)
+        local P = V.pose
+        if not P.frames then return end
+        local _, hum = myChar()
+        local ch = hum and hum.Parent
+        if not ch then return end
+        if P.char ~= ch or not P.motors then
+            P.char, P.motors, P.touched = ch, {}, {}
+            for _, d in ipairs(ch:GetDescendants()) do
+                if d:IsA("Motor6D") and d.Part1 then P.motors[d.Part1.Name] = d end
+            end
+        end
+        P.t = P.t + dt * (P.rate or 1)
+        local data = V.sample(P.frames, P.t, P.loop)
+        local k = (P.from and P.fade > 0) and math.min(1, P.t / P.fade) or 1
+        for part, cf in pairs(data) do
+            local m = P.motors[part]
+            if m and m.Parent then
+                local v = cf
+                if k < 1 and P.from[part] then v = P.from[part]:Lerp(cf, k) end
+                pcall(function() m.Transform = v end)
+                P.touched[m] = true
+            end
+        end
+        P.last = data
+    end
+    do
+        local ev = RunService.PreSimulation or RunService.Stepped
+        if ev then table.insert(conns, ev:Connect(function(a, b) pcall(V.poseStep, tonumber(b) or tonumber(a) or 1 / 60) end)) end
+    end
+    function V.poseClear()
+        local P = V.pose
+        for m in pairs(P.touched or {}) do pcall(function() m.Transform = CFrame.identity end) end
+        P.frames, P.from, P.last, P.touched = nil, nil, nil, {}
+    end
     function V.animStop()
         local A = V.anim
         if A.track then pcall(function() A.track:Stop(0.15) end) end
         A.track, A.trackId = nil, nil
+        V.poseClear()
         if A.mode == "reanim" then
             local rs = reanimState()
             if rs then
@@ -18315,51 +18376,28 @@ end)()
             rs.reanimSpeed = rate
             V.animWhy = string.format("%s: playing %s through reanim at %.1fx.%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
         else
-            local useId = e.localId
-            if convert and e.frames then
+            local frames = e.frames
+            if convert and frames then
                 local ch = hum.Parent
                 if e.r6For ~= ch then
-                    e.r6For, e.localIdR6 = ch, nil
-                    pcall(function()
-                        local ks = R.buildSequence(R.toR6(e.frames, R.jointRotations(ch)), e.name .. " R6")
-                        e.localIdR6 = game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
-                    end)
+                    e.r6For, e.r6Frames = ch, nil
+                    pcall(function() e.r6Frames = R.toR6(e.frames, R.jointRotations(ch)) end)
                 end
-                useId = e.localIdR6 or useId
+                frames = e.r6Frames or frames
             end
-            if not useId then
-                if A.track then V.animStop() end
-                V.animWhy = "Roblox would not register " .. e.name .. " on this client (KeyframeSequenceProvider). Reanimate to play it through reanim."
+            if not frames or #frames == 0 then
+                if A.cur then V.animStop() end
+                V.animWhy = e.name .. " has no keyframes to pose."
                 return
             end
-            local animator = hum:FindFirstChildOfClass("Animator")
-            if not animator then V.animWhy = "Your Humanoid has no Animator."; return end
-            if A.animator ~= animator then A.tracks, A.animator, A.track, A.trackId = {}, animator, nil, nil end
-            if A.trackId ~= useId or not A.track then
-                local tr = A.tracks[useId]
-                if not tr then
-                    local an = Instance.new("Animation")
-                    an.AnimationId = useId
-                    local okL, t = pcall(function() return animator:LoadAnimation(an) end)
-                    pcall(function() an:Destroy() end)
-                    if not okL or not t then V.animWhy = "The Animator refused " .. e.name .. ": " .. tostring(t); return end
-                    pcall(function() t.Priority = Enum.AnimationPriority.Action4 end) -- above the game's own Animate tracks
-                    pcall(function() t.Looped = e.loop ~= false end)
-                    tr = t
-                    A.tracks[useId] = t
-                end
-                if A.track and A.track ~= tr then pcall(function() A.track:Stop(0.15) end) end
-                pcall(function() tr:Play(0.15) end)
-                A.track, A.trackId, A.cur, A.mode, A.started = tr, useId, e.name, "local", os.clock()
+            local P = V.pose
+            if A.cur ~= e.name or P.frames ~= frames then
+                P.from = P.last -- cross-fade from what was showing
+                P.frames, P.t, P.loop, P.fade = frames, 0, e.loop ~= false, P.last and 0.15 or 0
+                A.cur, A.mode = e.name, "local"
             end
-            pcall(function() A.track:AdjustSpeed(rate) end)
-            local len = 1
-            pcall(function() len = A.track.Length end)
-            if len == 0 and os.clock() - (A.started or 0) > 1.5 then
-                V.animWhy = e.name .. ": the track loaded empty (length 0), Roblox did not accept the registered animation." .. rigWarn
-            else
-                V.animWhy = string.format("%s: playing %s on your Animator at %.1fx (only you see it; reanimate so others do).%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
-            end
+            P.rate = rate
+            V.animWhy = string.format("%s: posing %s directly at %.1fx (only you see it; reanimate so others do).%s", V.SLOT_LABEL[slot], e.name, rate, rigWarn)
         end
     end
     -- its own Heartbeat: runs with or without Evade movement switched on
