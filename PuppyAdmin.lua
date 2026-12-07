@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-128" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-129" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19811,23 +19811,96 @@ end)()
         end
         return s
     end
-    function I.shockwave(root)
-        local cam = workspace.CurrentCamera
-        local look = cam.CFrame.LookVector
-        local p = Instance.new("Part")
-        p.Name = "PuppyIFlyWave"
-        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
-        p.Shape = Enum.PartType.Cylinder
-        p.Material = Enum.Material.Neon
-        p.Color = Color3.new(1, 1, 1)
-        p.Transparency = 0.35
-        p.Size = Vector3.new(0.3, 5, 5)
-        -- a cylinder's axis is its X: turned to point along the flight
-        p.CFrame = CFrame.lookAt(root.Position + look * 2, root.Position + look * 3) * CFrame.Angles(0, math.pi / 2, 0)
-        p.Parent = cam
-        TweenService:Create(p, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.1, 50, 50), Transparency = 1 }):Play()
-        task.delay(0.6, function() pcall(function() p:Destroy() end) end)
+    -- Effects, rebuilt with the roblox-vfx skill's practice (layered ParticleEmitters with real textures,
+    -- one burst per layer, staggered delays, a thin white ring instead of a filled neon disc, smoke lit by
+    -- the scene, burst-then-hang motion, rotation-only camera shake taken back off every frame). Textures
+    -- are Roblox's built-in particle textures (nothing to upload or download). Everything sits under the
+    -- camera: only you see it.
+    I.TEX = {
+        glow = "rbxasset://textures/particles/explosion01_implosion_main.dds",
+        ring = "rbxasset://textures/particles/explosion01_shockwave_main.dds",
+        smoke = "rbxasset://textures/particles/smoke_main.dds",
+    }
+    local function nseq(v)
+        if type(v) == "number" then return NumberSequence.new(v) end
+        local kp = {}
+        for _, p in ipairs(v) do kp[#kp + 1] = NumberSequenceKeypoint.new(p[1], p[2]) end
+        return NumberSequence.new(kp)
     end
+    local function nrange(v) if type(v) == "table" then return NumberRange.new(v[1], v[2]) end return NumberRange.new(v) end
+    -- one layer -> a ParticleEmitter (off; it only bursts)
+    function I.emitter(L, parent)
+        local e = Instance.new("ParticleEmitter")
+        e.Name = L.name or "Layer"
+        e.Enabled, e.Rate = L.rate ~= nil, L.rate or 0
+        e.Texture = I.TEX[L.tex or "glow"] or L.tex
+        e.Color = typeof(L.color) == "ColorSequence" and L.color or ColorSequence.new(L.color or Color3.new(1, 1, 1))
+        e.Size = nseq(L.size or 1)
+        e.Transparency = nseq(L.transp or 0)
+        e.Lifetime = nrange(L.life or 1)
+        e.Speed = nrange(L.speed or 0.001)
+        e.Drag = L.drag or 0
+        e.Acceleration = L.accel or Vector3.zero
+        e.SpreadAngle = Vector2.new(L.spread or 0, L.spread or 0)
+        e.EmissionDirection = L.dir or Enum.NormalId.Top
+        e.Orientation = L.orient or Enum.ParticleOrientation.FacingCamera
+        e.Rotation = nrange(L.rot or { 0, 360 })
+        e.RotSpeed = nrange(L.rotSpeed or 0)
+        if L.squash then e.Squash = nseq(L.squash) end
+        e.Brightness, e.LightEmission, e.LightInfluence = L.bright or 1, L.emission or 0, L.lit or 0
+        e.ZOffset = L.z or 0
+        e.TimeScale = L.timeScale or 1
+        e.LockedToPart = L.locked == true
+        e.Parent = parent
+        return e
+    end
+    -- plays layers once at `cf` (its UpVector = the emission direction "Top"); removed after `life` seconds
+    function I.burst(name, cf, layers, life)
+        local holder = Instance.new("Part")
+        holder.Name = name
+        holder.Anchored, holder.CanCollide, holder.CanQuery, holder.CanTouch, holder.CastShadow = true, false, false, false, false
+        holder.Transparency, holder.Size, holder.CFrame = 1, Vector3.new(1, 1, 1), cf
+        local att = Instance.new("Attachment")
+        att.Parent = holder
+        for _, L in ipairs(layers) do
+            local e = I.emitter(L, att)
+            if (L.delay or 0) > 0 then
+                task.delay(L.delay, function() if e.Parent then pcall(function() e:Emit(L.count or 1) end) end end)
+            else
+                pcall(function() e:Emit(L.count or 1) end)
+            end
+        end
+        holder.Parent = workspace.CurrentCamera
+        if life ~= false then task.delay(life or 3, function() pcall(function() holder:Destroy() end) end) end
+        return holder, att
+    end
+    -- a CFrame at `pos` whose up vector is `up`
+    local function upFrame(pos, up)
+        up = up.Magnitude > 1e-6 and up.Unit or Vector3.new(0, 1, 0)
+        local ref = math.abs(up.Y) < 0.95 and Vector3.new(0, 1, 0) or Vector3.new(1, 0, 0)
+        local right = ref:Cross(up).Unit
+        return CFrame.fromMatrix(pos, right, up, right:Cross(up))
+    end
+    I.upFrame = upFrame
+
+    -- the sonic boom when the boost starts: a white flash, a thin ring across the flight and streaks,
+    -- left behind where it happened as you shoot off
+    function I.shockwave(root)
+        local look = workspace.CurrentCamera.CFrame.LookVector
+        local white, pale = Color3.new(1, 1, 1), Color3.fromRGB(190, 220, 255)
+        I.burst("PuppyIFlyWave", upFrame(root.Position + look * 3, look), {
+            { name = "Flash", tex = "glow", life = 0.08, size = { { 0, 6 }, { 1, 16 } }, transp = { { 0, 0.1 }, { 1, 1 } },
+              color = white, bright = 3, emission = 1, z = 2 },
+            { name = "Ring", tex = "ring", orient = Enum.ParticleOrientation.VelocityPerpendicular, life = 0.45, delay = 0.03,
+              size = { { 0, 4 }, { 0.4, 30 }, { 1, 40 } }, transp = { { 0, 0.05 }, { 1, 1.2 } }, color = white, bright = 2, emission = 1, rot = { 0, 360 } },
+            { name = "Ring2", tex = "ring", orient = Enum.ParticleOrientation.VelocityPerpendicular, life = 0.7, delay = 0.08,
+              size = { { 0, 6 }, { 0.5, 46 }, { 1, 60 } }, transp = { { 0, 0.55 }, { 1, 1.2 } }, color = pale, bright = 1.5, emission = 1, timeScale = 0.85 },
+            { name = "Streaks", tex = "glow", orient = Enum.ParticleOrientation.VelocityParallel, count = 14, delay = 0.03,
+              life = { 0.15, 0.3 }, speed = { 90, 160 }, drag = 8, spread = 180, rot = -90, squash = { { 0, 3 }, { 1, 1 } },
+              size = { { 0, 0.9 }, { 1, 0 } }, transp = 0.1, color = pale, bright = 3, emission = 1, z = 1 },
+        }, 1.2)
+    end
+    -- while boosting: speed lines flowing past you and faint wind rings sliding down the body (two emitters)
     function I.wind(on, root)
         if I.windFx then pcall(function() I.windFx:Destroy() end); I.windFx = nil end
         if I.snd and I.snd.wind then pcall(function() I.snd.wind:Stop() end) end
@@ -19836,81 +19909,126 @@ end)()
         if c.effects then
             local att = Instance.new("Attachment")
             att.Name = "PuppyIFlyWind"
-            att.Position = Vector3.new(0, 2.5, 0) -- ahead of the head when lying flat
-            local pe = Instance.new("ParticleEmitter")
-            pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-            pe.EmissionDirection = Enum.NormalId.Bottom
-            pe.Rate, pe.Speed, pe.Lifetime = 60, NumberRange.new(70, 90), NumberRange.new(0.2, 0.35)
-            pe.SpreadAngle = Vector2.new(25, 25)
-            pe.LightEmission = 1
-            pe.Size = NumberSequence.new(0.15)
-            pe.Transparency = NumberSequence.new(0.4, 1)
-            pe.Parent = att
+            att.Position = Vector3.new(0, 3, 0) -- ahead of the head when lying flat
+            local pale = Color3.fromRGB(220, 235, 255)
+            I.emitter({ name = "Lines", tex = "glow", rate = 45, locked = true, dir = Enum.NormalId.Bottom, spread = 35,
+                orient = Enum.ParticleOrientation.VelocityParallel, rot = -90, squash = 3, life = { 0.18, 0.3 }, speed = { 90, 140 },
+                size = { { 0, 0.4 }, { 1, 0.15 } }, transp = { { 0, 0.35 }, { 1, 1 } }, color = pale, bright = 2, emission = 1 }, att)
+            I.emitter({ name = "Rings", tex = "ring", rate = 4, locked = true, dir = Enum.NormalId.Bottom, speed = 40,
+                orient = Enum.ParticleOrientation.VelocityPerpendicular, life = 0.3, size = { { 0, 3 }, { 1, 9 } },
+                transp = { { 0, 0.75 }, { 1, 1.1 } }, color = pale, bright = 1.5, emission = 1, rotSpeed = { -20, 20 } }, att)
             att.Parent = root
             I.windFx = att
         end
         if c.sounds then pcall(function() sound("wind", true, 0.5):Play() end) end
     end
+    -- dust kicked up when flying low and fast: one reused emitter pair (no new parts every burst)
+    local function groundHit(root, depth)
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = S.keepRoots()
+        local hit = workspace:Raycast(root.Position, Vector3.new(0, -depth, 0), rp)
+        if not hit then return nil end
+        local color = Color3.fromRGB(150, 140, 120)
+        pcall(function()
+            local inst = hit.Instance
+            if inst == workspace.Terrain then
+                color = workspace.Terrain:GetMaterialColor(hit.Material)
+            elseif inst:IsA("BasePart") then
+                color = inst.Color
+            end
+        end)
+        -- dust is matter: desaturated toward grey, a little lighter
+        local g = (color.R + color.G + color.B) / 3
+        color = color:Lerp(Color3.new(g, g, g), 0.45):Lerp(Color3.new(1, 1, 1), 0.15)
+        return hit, color
+    end
+    I.groundHit = groundHit
     function I.dust(root)
         local now = os.clock()
         if now - (I.dustAt or 0) < 0.12 then return end
         I.dustAt = now
-        local rp = RaycastParams.new()
-        rp.FilterType = Enum.RaycastFilterType.Exclude
-        rp.FilterDescendantsInstances = S.keepRoots()
-        local hit = workspace:Raycast(root.Position, Vector3.new(0, -15, 0), rp)
+        local hit, color = groundHit(root, 15)
         if not hit then return end
-        local color = Color3.fromRGB(150, 140, 120)
-        pcall(function() if hit.Instance:IsA("BasePart") and hit.Instance ~= workspace.Terrain then color = hit.Instance.Color end end)
-        local holder = Instance.new("Part")
-        holder.Name = "PuppyIFlyDust"
-        holder.Anchored, holder.CanCollide, holder.CanQuery, holder.CanTouch, holder.Transparency = true, false, false, false, 1
-        holder.Size = Vector3.new(1, 1, 1)
-        holder.Position = hit.Position
-        local pe = Instance.new("ParticleEmitter")
-        pe.Rate = 0
-        pe.Color = ColorSequence.new(color)
-        pe.Speed, pe.Lifetime = NumberRange.new(10, 25), NumberRange.new(0.6, 1.2)
-        pe.SpreadAngle = Vector2.new(80, 80)
-        pe.Size = NumberSequence.new(1.5, 4)
-        pe.Transparency = NumberSequence.new(0.3, 1)
-        pe.Parent = holder
-        holder.Parent = workspace.CurrentCamera
-        pe:Emit(20)
-        task.delay(2, function() pcall(function() holder:Destroy() end) end)
-    end
-    -- the end of a fall from space: a big dust ring, a boom and a camera shake (only you see / hear it)
-    function I.crash(root, speed)
-        local rp = RaycastParams.new()
-        rp.FilterType = Enum.RaycastFilterType.Exclude
-        rp.FilterDescendantsInstances = S.keepRoots()
-        local hit = workspace:Raycast(root.Position, Vector3.new(0, -12, 0), rp)
-        local pos = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
-        local cam = workspace.CurrentCamera
-        local ring = Instance.new("Part")
-        ring.Name = "PuppyIFlyCrash"
-        ring.Anchored, ring.CanCollide, ring.CanQuery, ring.CanTouch, ring.CastShadow = true, false, false, false, false
-        ring.Shape, ring.Material, ring.Color, ring.Transparency = Enum.PartType.Cylinder, Enum.Material.Neon, Color3.fromRGB(255, 235, 210), 0.3
-        ring.Size = Vector3.new(0.6, 6, 6)
-        ring.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2)
-        ring.Parent = cam
-        local big = math.min(160, 30 + (speed or 200) / 6)
-        TweenService:Create(ring, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.2, big, big), Transparency = 1 }):Play()
-        task.delay(0.8, function() pcall(function() ring:Destroy() end) end)
-        for _ = 1, 3 do I.dustAt = 0; pcall(I.dust, root) end
-        if I.cfg().sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 1)) end) end
-        -- camera shake: a few frames of offset on the Humanoid
-        local _, hum = myRoot()
-        if hum then
-            task.spawn(function()
-                for i = 1, 12 do
-                    local k = (12 - i) / 12 * 0.8
-                    pcall(function() hum.CameraOffset = Vector3.new((math.random() - 0.5) * k, (math.random() - 0.5) * k, 0) end)
-                    task.wait(0.03)
-                end
-                pcall(function() hum.CameraOffset = Vector3.zero end)
-            end)
+        local pool = I.dustPool
+        if not (pool and pool.holder.Parent) then
+            local holder, att = I.burst("PuppyIFlyDust", CFrame.new(hit.Position), {}, false)
+            pool = { holder = holder,
+                puff = I.emitter({ name = "Puff", tex = "smoke", life = { 0.8, 1.4 }, speed = { 25, 45 }, drag = 6, spread = 80,
+                    rotSpeed = { -30, 30 }, size = { { 0, 3 }, { 1, 6 } }, transp = { { 0, 0.4 }, { 1, 1.1 } }, lit = 1, timeScale = 0.8 }, att),
+                grey = I.emitter({ name = "Grey", tex = "smoke", life = { 1, 1.6 }, speed = { 12, 25 }, drag = 6, spread = 80,
+                    rotSpeed = { -20, 20 }, size = { { 0, 2.5 }, { 1, 5 } }, transp = { { 0, 0.55 }, { 1, 1.1 } }, lit = 1, timeScale = 0.7,
+                    color = Color3.fromRGB(110, 106, 100), z = -0.2 }, att) }
+            I.dustPool = pool
         end
+        pool.holder.CFrame = upFrame(hit.Position, hit.Normal)
+        pool.puff.Color = ColorSequence.new(color)
+        pcall(function() pool.puff:Emit(5); pool.grey:Emit(2) end)
+    end
+    -- rotation-only camera shake, gated off when done; last frame's offset is taken back off before the
+    -- camera scripts run (else it builds up and tips the view)
+    function I.shake(mag, rough, fade)
+        I.shk = { t0 = os.clock(), mag = mag, rough = rough, fade = fade }
+        if I.shaking then return end
+        I.shaking = true
+        local last = CFrame.new()
+        local noise = math.noise or function() return math.random() - 0.5 end
+        local function unbind()
+            pcall(function() RunService:UnbindFromRenderStep("PuppyIFlyShakeUndo") end)
+            pcall(function() RunService:UnbindFromRenderStep("PuppyIFlyShake") end)
+            I.shaking = false
+        end
+        local ok = pcall(function()
+            RunService:BindToRenderStep("PuppyIFlyShakeUndo", Enum.RenderPriority.Camera.Value - 1, function()
+                local cam = workspace.CurrentCamera
+                cam.CFrame = cam.CFrame * last:Inverse()
+                last = CFrame.new()
+            end)
+            RunService:BindToRenderStep("PuppyIFlyShake", Enum.RenderPriority.Camera.Value + 1, function()
+                local s = I.shk
+                local t = os.clock() - s.t0
+                local k = 1 - t / s.fade
+                if k <= 0 then unbind(); return end
+                local a, n = math.rad(s.mag) * k * k, t * s.rough
+                last = CFrame.Angles(noise(n, 0.3) * a, noise(0.7, n) * a, noise(n, n + 1.3) * a * 0.5)
+                local cam = workspace.CurrentCamera
+                cam.CFrame = cam.CFrame * last
+            end)
+        end)
+        if not ok then unbind() end
+    end
+    -- the end of a fall from space (heavy hit): flash, a light that spreads as it fades, a thin ground ring,
+    -- a dust skirt in the ground's colour with a darker grey twin, grit thrown up that falls back, and a
+    -- rotation shake; staggered 0 / 0.03 / 0.05 s (only you see / hear it)
+    function I.crash(root, speed)
+        local hit, color = groundHit(root, 12)
+        local pos = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
+        local up = hit and hit.Normal or Vector3.new(0, 1, 0)
+        color = color or Color3.fromRGB(150, 140, 120)
+        local s = math.clamp((speed or 200) / 400, 0.5, 1.5) -- how hard you hit
+        local warm = Color3.fromRGB(255, 236, 205)
+        local holder = I.burst("PuppyIFlyCrash", upFrame(pos, up), {
+            { name = "Flash", tex = "glow", life = 0.1, size = { { 0, 22 * s }, { 1, 4 } }, transp = { { 0, 0 }, { 1, 1 } },
+              color = warm, bright = 4, emission = 1, z = 3 },
+            { name = "Ring", tex = "ring", orient = Enum.ParticleOrientation.VelocityPerpendicular, life = 0.4, delay = 0.03,
+              size = { { 0, 4 }, { 0.35, 34 * s }, { 1, 44 * s } }, transp = { { 0, 0 }, { 1, 1.25 } }, color = warm, bright = 2, emission = 0.5 },
+            { name = "Skirt", tex = "smoke", count = math.floor(14 * s + 0.5), delay = 0.05, life = { 1.4, 2.2 }, speed = { 60 * s, 110 * s },
+              drag = 6, spread = 88, accel = Vector3.new(0, 2, 0), rotSpeed = { -25, 25 }, size = { { 0, 6 }, { 1, 12 } },
+              transp = { { 0, 0.25 }, { 1, 1.2 } }, color = color, lit = 1, timeScale = 0.7 },
+            { name = "SkirtGrey", tex = "smoke", count = math.floor(7 * s + 0.5), delay = 0.06, life = { 1.6, 2.4 }, speed = { 30 * s, 60 * s },
+              drag = 6, spread = 88, rotSpeed = { -20, 20 }, size = { { 0, 5 }, { 1, 10 } }, transp = { { 0, 0.35 }, { 1, 1.2 } },
+              color = color:Lerp(Color3.new(0, 0, 0), 0.45), lit = 1, timeScale = 0.7, z = -0.5 },
+            { name = "Grit", tex = "smoke", count = math.floor(12 * s + 0.5), delay = 0.05, life = { 0.9, 1.4 }, speed = { 45, 85 },
+              spread = 30, accel = Vector3.new(0, -90, 0), drag = 0.5, size = { { 0, 0.9 }, { 1, 0.5 } }, transp = 0,
+              color = color:Lerp(Color3.new(0, 0, 0), 0.6), lit = 1, z = 0.5 },
+        }, 3)
+        -- a flash of light that spreads as it fades (marks the spot, does not tint the whole floor)
+        local light = Instance.new("PointLight")
+        light.Color, light.Brightness, light.Range, light.Shadows = warm, 8, 6, false
+        light.Parent = holder
+        pcall(function() TweenService:Create(light, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Brightness = 0, Range = 38 }):Play() end)
+        if I.cfg().sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 1)) end) end
+        pcall(I.shake, 2.5 * s, 8, 0.9 + 0.3 * s)
     end
     function I.fov(boost)
         local cam = workspace.CurrentCamera
@@ -20004,7 +20122,7 @@ end)()
             end)
         end
         I.fov(false)
-        I.wind(false)
+        pcall(I.wind, false)
         I.animStop()
         if land and I.cfg().anims then I.playOnce("Land") end
         -- out in open space (or high above the ground) nothing holds you up any more: down you go
@@ -20014,7 +20132,7 @@ end)()
     function I.onBoost(on, root)
         local c = I.cfg()
         I.fov(on)
-        I.wind(on, root)
+        pcall(I.wind, on, root) -- an effect never stops the flight
         if on then
             if c.effects then pcall(I.shockwave, root) end
             if c.sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 0.8)) end) end
@@ -20138,6 +20256,7 @@ end)()
         pcall(S.leave, true)
         pcall(S.thin, 0)
         if I.snd then for _, s in pairs(I.snd) do pcall(function() s:Destroy() end) end end
+        if I.dustPool then pcall(function() I.dustPool.holder:Destroy() end); I.dustPool = nil end
     end)
 
     ------------------------------------------------------------ window
@@ -20419,7 +20538,7 @@ end)()
                 p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
                 p.Material = Enum.Material.ForceField
                 p.Color = air.color
-                p.Transparency = 0.15
+                p.Transparency = A.RIM_T
                 p.Parent = S.folder
                 A.shells[b.name] = p
             end
@@ -20558,6 +20677,26 @@ end)()
         end
     end
 
+    -- the glowing rim shows from outside; it fades out as the camera comes into the air (else the
+    -- see-through shell covers the whole view)
+    A.RIM_T = 0.15
+    function A.rimFade(camDist, radius)
+        local k = math.clamp((camDist - radius) / (radius * 0.15), 0, 1)
+        return 1 - (1 - A.RIM_T) * k
+    end
+    function A.updateRims()
+        local S = UIAPI.Space
+        local cam = workspace.CurrentCamera
+        if not (cam and S and S.bodies) then return end
+        local cp = cam.CFrame.Position
+        for _, b in ipairs(S.bodies) do
+            local p = A.shells[b.name]
+            if p and p.Parent then
+                local want = A.rimFade((cp - b.center).Magnitude, p.Size.X / 2)
+                if math.abs(p.Transparency - want) > 0.02 or (want == 1 and p.Transparency ~= 1) then p.Transparency = want end
+            end
+        end
+    end
     function A.clear()
         A.light, A.sampleNow, A.sky = nil, nil, nil
         if A.atmo then pcall(function() A.atmo:Destroy() end); A.atmo = nil end
@@ -20602,6 +20741,7 @@ end)()
         acc = acc + dt
         if acc >= 0.1 or not A.sampleNow then
             acc = 0
+            pcall(A.updateRims)
             local s = A.sample()
             A.sampleNow = s
             if s then
@@ -21055,7 +21195,8 @@ end)()
             e.Parent = att
             sun.emitters[#sun.emitters + 1] = { e = e, base = L.color, layer = L }
         end
-        if opts.lights ~= false then
+        -- lights reach 120 studs at most from the centre: inside a bigger ball they light nothing
+        if opts.lights ~= false and diameter / 2 < 110 then
             for _, l in ipairs(RS.LIGHTS) do
                 local p = Instance.new("PointLight")
                 p.Color, p.Brightness, p.Range, p.Shadows = l[1], l[2], math.min(120, l[3] * math.max(1, k)), false
@@ -21111,7 +21252,8 @@ end)()
             end
         end
     end
-    -- the model's own script: a slow spin about its up axis (0.001 rad every 0.05 s), plus the framing
+    -- the framing every frame (the model's own script also spun the ball; a featureless neon ball shows no
+    -- spin, and moving an anchored part of up to 2000 studs every frame costs, so that was dropped)
     function RS.spin(dt)
         local cam = workspace.CurrentCamera
         local cp = cam and cam.CFrame.Position
@@ -21119,7 +21261,6 @@ end)()
             local s = RS.parts[i]
             if not s.model.Parent then table.remove(RS.parts, i)
             elseif s.ball.Parent then
-                s.ball.CFrame = s.ball.CFrame * CFrame.Angles(0, 0.02 * dt, 0)
                 if cp then pcall(RS.frame, s, cp) end
             end
         end

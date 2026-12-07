@@ -17,7 +17,10 @@ local function V3(x, y, z) return setmetatable({ X = x or 0, Y = y or 0, Z = z o
 V3mt.__add = function(p, q) return V3(p.X + q.X, p.Y + q.Y, p.Z + q.Z) end
 V3mt.__sub = function(p, q) return V3(p.X - q.X, p.Y - q.Y, p.Z - q.Z) end
 V3mt.__mul = function(p, q) if type(p) == "number" then p, q = q, p end return V3(p.X * q, p.Y * q, p.Z * q) end
+V3mt.__unm = function(p) return V3(-p.X, -p.Y, -p.Z) end
 V3mt.__index = function(v, k)
+    if k == "Cross" then return function(a, c) return V3(a.Y * c.Z - a.Z * c.Y, a.Z * c.X - a.X * c.Z, a.X * c.Y - a.Y * c.X) end end
+    if k == "Dot" then return function(a, c) return a.X * c.X + a.Y * c.Y + a.Z * c.Z end end
     if k == "Magnitude" then return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end
     if k == "Unit" then local m = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z); return V3(v.X / m, v.Y / m, v.Z / m) end
 end
@@ -125,7 +128,9 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     TweenService = { Create = function(_, o, _, props) return { Play = function() for k, v in pairs(props) do o[k] = v end end } end },
     TweenInfo = { new = function() return {} end },
     Vector3 = { new = V3, zero = V3(0, 0, 0) }, Vector2 = { new = function() return {} end },
-    CFrame = { identity = CFrame_identity, new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end },
+    CFrame = { identity = CFrame_identity, new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end,
+        fromMatrix = function(p) return CF({ p }) end },
+    typeof = function(v) local mt = getmetatable(v); if mt == V3mt then return "Vector3" end return type(v) end,
     Color3 = { new = colour, fromRGB = colour },
     NumberRange = { new = function() return {} end }, NumberSequence = { new = function() return {} end }, ColorSequence = { new = function() return {} end },
     RaycastParams = { new = function() return {} end },
@@ -508,6 +513,46 @@ check(sx == 0, "no force once you walk at your speed")
 local lx, ly, lz = W.camLook(1, 0, 0, 0, -1, 0, 0.5)
 check(ly > 0 and near(lx, math.cos(0.5)), "the camera pitches toward the planet (up = -Y: down is +Y)")
 check(W.jumpSpeed(true, 50, 7.2) == 50 and near(W.jumpSpeed(false, 0, 7.2), math.sqrt(2 * 196.2 * 7.2)), "jump speed from JumpPower or JumpHeight")
+
+-- effects, rebuilt with the roblox-vfx skill (layered emitters, thin rings, pooled dust, shell fade)
+do
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyCrash" or c.Name == "PuppyIFlyWave" then c.Parent = nil end end
+    local ok = pcall(I.crash, root, 400)
+    local crash = cam:FindFirstChild("PuppyIFlyCrash")
+    local names = {}
+    if crash then for _, d in ipairs(crash:GetDescendants()) do names[d.Name] = d end end
+    check(ok and crash and crash.Transparency == 1 and names.Flash and names.Ring and names.Skirt and names.SkirtGrey and names.Grit,
+        "crash: flash, thin ground ring, dust skirt + darker twin, grit (layered particles, no filled neon disc)")
+    check(names.Ring and names.Ring.Texture:find("shockwave", 1, true) and names.Skirt.Texture:find("smoke", 1, true) and names.Skirt.LightInfluence == 1,
+        "crash: real textures (ring, smoke lit by the scene)")
+    local light = crash and crash:FindFirstChildOfClass("PointLight")
+    check(light and light.Shadows == false and (light.Range <= 8 or light.Range == 38), "crash: a flash light that spreads as it fades (the test tween jumps to the end)")
+    pcall(I.shockwave, root)
+    local wave = cam:FindFirstChild("PuppyIFlyWave")
+    local wn = {}
+    if wave then for _, d in ipairs(wave:GetDescendants()) do wn[d.Name] = d end end
+    check(wave and wn.Flash and wn.Ring and wn.Ring2 and wn.Streaks, "boost: sonic boom = flash, two thin rings, streaks")
+    pcall(I.wind, true, root)
+    local wind = root:FindFirstChild("PuppyIFlyWind")
+    check(wind and wind:FindFirstChild("Lines") and wind:FindFirstChild("Rings") and wind:FindFirstChild("Lines").Texture ~= "rbxasset://textures/particles/sparkles_main.dds",
+        "boost wind: speed lines + wind rings (no more invisible sparkle specks)")
+    pcall(I.wind, false)
+    check(root:FindFirstChild("PuppyIFlyWind") == nil, "boost wind: removed when the boost ends")
+    I.dustAt = 0; pcall(I.dust, root); I.dustAt = 0; pcall(I.dust, root)
+    local n = 0
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyDust" then n = n + 1 end end
+    check(n <= 1 and (n == 0 or I.dustPool), "dust: one reused emitter pair, not a new part every burst")
+    local SA = env.UIAPI.SpaceAir
+    check(SA.rimFade(50, 100) == 1 and near(SA.rimFade(200, 100), SA.RIM_T) and SA.rimFade(107.5, 100) > SA.RIM_T and SA.rimFade(107.5, 100) < 1,
+        "air rims fade out as the camera comes into the air (no shell over the view)")
+    local big = RSun.build(workspace, V3(0, 0, 0), 2000, { name = "BigSunTest" })
+    local small = RSun.build(workspace, V3(0, 0, 0), 30, { name = "SmallSunTest" })
+    check(#big.lights == 0 and #small.lights == 4, "sun: no PointLights inside a ball they cannot reach out of")
+    local before = big.ball.CFrame
+    pcall(RSun.spin, 1 / 60)
+    check(big.ball.CFrame == before, "sun: the ball is no longer moved every frame")
+    big.model.Parent = nil; small.model.Parent = nil
+end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
