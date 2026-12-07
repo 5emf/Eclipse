@@ -129,5 +129,58 @@ for _, o in ipairs(made) do if o.Name == "BackdropImage" then back = o end end
 check(back and back.Image == "rbxasset://sheet" and back.ImageRectSize.X == 256 and Tags.anims[7] and #Tags.anims[7] == 1,
     "the backdrop image animates the same way")
 
+-- Tag sync with a token GitHub refuses (401: expired / revoked): reads go on without it
+do
+    local ts = assert(src:find("local TagSync = {", 1, true))
+    local te = assert(src:find("\nTags.onChange = TagSync.changed", ts, true))
+    local tokenFile, calls, notes = "ghp_expired", {}, {}
+    local list = '[{"name":"A","text":"Pup","members":["1"]}]'
+    local function b64(data)
+        local B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        return ((data:gsub(".", function(x) local r, bb = "", x:byte() for i = 8, 1, -1 do r = r .. (bb % 2 ^ i - bb % 2 ^ (i - 1) > 0 and "1" or "0") end return r end) .. "0000")
+            :gsub("%d%d%d?%d?%d?%d?", function(x) if #x < 6 then return "" end local c = 0 for i = 1, 6 do c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0) end return B:sub(c + 1, c + 1) end)
+            .. ({ "", "==", "=" })[#data % 3 + 1])
+    end
+    local tenv = setmetatable({
+        SETTINGS = { TagSync = { owner = "o", repo = "r", branch = "main", path = "tags.json", tokenFile = "tok", pushDelay = 0, pollSeconds = 30 } },
+        isfile = function() return tokenFile ~= nil end, readfile = function() return tokenFile end,
+        note = function(_, text) notes[#notes + 1] = text end, RED = "red", GREY = "grey", LIGHT = "light",
+        request = function(o)
+            calls[#calls + 1] = o
+            local auth = o.Headers and o.Headers.Authorization
+            if auth and auth ~= "Bearer ghp_good" then return { StatusCode = 401, Body = '{"message":"Bad credentials"}', Headers = {} } end
+            if o.Method == "PUT" then return { StatusCode = 201, Body = "{}", Headers = {} } end
+            if o.Url:find("/contents/%?") then return { StatusCode = 200, Body = "LIST", Headers = {} } end
+            return { StatusCode = 200, Body = "META", Headers = { ETag = "e1" } }
+        end,
+        HttpService = { JSONDecode = function(_, b)
+            if b == "META" then return { content = b64(list), sha = "s1" } end
+            if b == "LIST" then return { { name = "tags.json", sha = "s1" } } end
+            error("json")
+        end, JSONEncode = function() return "{}" end },
+        Tags = { normalize = function(d) return d end, refreshAll = function() end, defFor = function() end }, Cfg = { tagDefs = {} },
+        canEditTags = function() return true end, genv = { PuppyAdminActive = true }, Perf = { since = function() end },
+        game = { HttpGet = function() return list end }, task = { spawn = function() end, delay = function() end },
+        math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
+    }, { __index = _G })
+    local TagSync = assert(load(src:sub(ts, te) .. "\nreturn TagSync", "tagsync", "t", tenv))()
+    local ok, text, sha = TagSync.readPath("tags.json", {}, true)
+    check(ok and text == list and sha == "s1", "a refused token (401): the public tags file is read without it")
+    check(#calls == 2 and calls[1].Headers.Authorization ~= nil and calls[2].Headers.Authorization == nil, "one try with the token, then one without")
+    check(TagSync.tokenRefused() and #notes == 1 and notes[1]:find("401", 1, true), "the player is told once that the token was refused")
+    calls = {}
+    TagSync.readPath("tags.json", {}, true)
+    check(#calls == 1 and calls[1].Headers.Authorization == nil and #notes == 1, "later reads skip the refused token (no second note)")
+    local okL, shas = TagSync.listRoot({})
+    check(okL and type(shas) == "table" and shas["tags.json"] == "s1", "the repository listing works without the token too")
+    calls = {}
+    local okW, msg = TagSync.writePath("tags.json", "x", "m", {})
+    check(not okW and msg:find("401", 1, true) and #calls == 0, "writes say the token was refused instead of trying it again")
+    tokenFile = "ghp_good"
+    check(not TagSync.tokenRefused() and TagSync.readToken() == "ghp_good", "a newly saved token is used again")
+    okW = TagSync.writePath("tags.json", "x", "m", {})
+    check(okW, "and writes work with it")
+end
+
 print(fails == 0 and "all tag animation checks passed" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

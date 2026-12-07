@@ -148,12 +148,19 @@ object Tags {
         if (!token.isNullOrEmpty()) put("Authorization", "Bearer $token")
     }
 
-    /** (tags, sha) */
-    fun load(http: Core.Http, token: String?): Pair<MutableList<JSONObject>, String?> {
+    const val TOKEN_REFUSED = "GitHub refused the saved token (401): it expired, was revoked or is mistyped. The tags loaded without it; " +
+        "make a new fine-grained token (Contents: read and write on 5emf/PuppyAdmin) and save it to save changes."
+
+    /** (tags, sha). The repository is public, so a refused token (401) does not stop the read: it loads without it and adds TOKEN_REFUSED to warn. */
+    fun load(http: Core.Http, token: String?, warn: MutableList<String>? = null): Pair<MutableList<JSONObject>, String?> {
         val r = http.request("GET", "$API?ref=$BRANCH", headers(token), null)
+        if (r.code == 401 && !token.isNullOrEmpty()) {
+            warn?.add(TOKEN_REFUSED)
+            return load(http, null)
+        }
         when {
             r.code == 404 -> return mutableListOf<JSONObject>() to null
-            r.code in listOf(401, 403) && !token.isNullOrEmpty() -> throw Core.PupError("GitHub refused the token (${r.code})")
+            r.code == 403 && !token.isNullOrEmpty() -> throw Core.PupError("GitHub refused the token (403)")
             r.code == 403 -> throw Core.PupError("GitHub's limit for reads without a token was reached: try later or save a token")
             r.code != 200 -> throw Core.PupError("GitHub answered HTTP ${r.code}")
         }
@@ -171,7 +178,8 @@ object Tags {
         val r = http.request("PUT", API, headers(token) + ("Content-Type" to "application/json"), body.toString().toByteArray(Charsets.UTF_8))
         return when (r.code) {
             200, 201 -> JSONObject(r.body).optJSONObject("content")?.optString("sha")
-            401, 403 -> throw Core.PupError("GitHub refused the token (${r.code}): it needs Contents: read and write on 5emf/PuppyAdmin")
+            401 -> throw Core.PupError("GitHub refused the token (401): it expired, was revoked or is mistyped. Make a new fine-grained token (Contents: read and write on 5emf/PuppyAdmin) and save it")
+            403 -> throw Core.PupError("GitHub refused the token (403): it needs Contents: read and write on 5emf/PuppyAdmin")
             409, 422 -> throw Core.PupError("The tags changed somewhere else since you loaded them: press Load, then make your change again")
             else -> throw Core.PupError("GitHub answered HTTP ${r.code}")
         }

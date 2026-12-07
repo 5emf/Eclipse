@@ -32,6 +32,7 @@ class TagsTest {
         val http = Core.Http { method, url, headers, body ->
             when {
                 url.startsWith(Tags.ROBLOX_BY_NAME) -> Core.Response(200, """{"data":[{"id":777,"name":"PupFriend"}]}""")
+                method == "GET" && headers["Authorization"] == "Bearer ghp_expired" -> Core.Response(401, "{}")
                 method == "GET" -> Core.Response(200, JSONObject().put("sha", sha)
                     .put("content", Base64.getMimeEncoder().encodeToString(repoText.toByteArray())).toString())
                 headers["Authorization"] != "Bearer ghp_good" -> Core.Response(401, "{}")
@@ -47,6 +48,10 @@ class TagsTest {
         }
         val (list, s1) = Tags.load(http, null)
         assertEquals("s1", s1)
+        val warn = mutableListOf<String>()
+        val (again, s1b) = Tags.load(http, "ghp_expired", warn)
+        assertEquals("a refused token (401) still loads the public tags", 1 to "s1", again.size to s1b)
+        assertTrue(warn.single().contains("401"))
         Tags.setMembers(list[0], Tags.members(list[0]) + "3")
         try { Tags.save(http, list, s1, "ghp_bad"); throw AssertionError() } catch (e: Core.PupError) { assertTrue(e.message!!.contains("refused")) }
         assertEquals("s2", Tags.save(http, list, s1, "ghp_good"))

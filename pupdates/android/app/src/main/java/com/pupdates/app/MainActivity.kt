@@ -1913,14 +1913,15 @@ class MainActivity : Activity() {
     private fun loadTags() {
         say("Loading the tags...")
         val token = store.secret("tags_token").ifEmpty { null }
-        bg({ Tags.load(http, token) }) { res, err ->
+        val warn = mutableListOf<String>()
+        bg({ Tags.load(http, token, warn) }) { res, err ->
             if (res == null) { say(err ?: "", BAD); return@bg }
             tagList = res.first
             tagSha = res.second
             tagIndex = -1
             fillTags()
             tagEditor.visibility = View.GONE
-            say("${tagList.size} tags loaded.", GOOD)
+            if (warn.isNotEmpty()) say("${tagList.size} tags loaded. ${warn[0]}", BAD) else say("${tagList.size} tags loaded.", GOOD)
             val ids = tagList.flatMap { Tags.members(it) }.toSet()
             bg({ Tags.userNames(http, ids) }) { names, _ -> if (names != null) { tagNames.putAll(names); showMembers() } }
         }

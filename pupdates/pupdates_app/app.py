@@ -1995,6 +1995,8 @@ class PupdatesApp:
         self.say("Loading the tags...")
         token = self.settings.secret("tags_token") or None
 
+        warn = []
+
         def done(res, err):
             if err:
                 self.say(err, "Bad")
@@ -2003,10 +2005,13 @@ class PupdatesApp:
             self.tag_index = None
             self._fill_tags_box()
             self._show_tag(None)
-            self.say("%d tags loaded." % len(self.tag_list), "Good")
+            if warn:
+                self.say("%d tags loaded. %s" % (len(self.tag_list), warn[0]), "Bad")
+            else:
+                self.say("%d tags loaded." % len(self.tag_list), "Good")
             ids = sorted({m for t in self.tag_list for m in t["members"]})
             self.run_bg(lambda: tags.user_names(ids, self.opener), self._got_names)
-        self.run_bg(lambda: tags.load(token, self.opener), done)
+        self.run_bg(lambda: tags.load(token, self.opener, warn), done)
         return True
 
     def _got_names(self, names, err):

@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-133" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-134" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2221,6 +2221,27 @@ do
         return t
     end
 
+    -- A token GitHub answered 401 to (expired, revoked or mistyped: fine-grained tokens
+    -- expire, 30 days by default). Reads of this public repository then go without it, so
+    -- tags keep updating; writes say why they cannot work. A newly saved token is tried again.
+    TagSync.badToken = nil
+    function TagSync.readToken()
+        local t = TagSync.token()
+        if t and t == TagSync.badToken then return nil end
+        return t
+    end
+    function TagSync.tokenRefused()
+        local t = TagSync.token()
+        return t ~= nil and t == TagSync.badToken
+    end
+    TagSync.REFUSED_TEXT = "GitHub refused the saved token (401): it expired, was revoked or is mistyped. "
+        .. "Tags still load (read only); make a new fine-grained token (Contents: read and write on this repo) and paste it in Settings > Tag sync"
+    function TagSync.refuse(token)
+        if not token or TagSync.badToken == token then return end
+        TagSync.badToken = token
+        pcall(note, "Tag sync", TagSync.REFUSED_TEXT, RED)
+    end
+
     function TagSync.setToken(t)
         t = tostring(t or ""):match("^%s*(%S*)%s*$")
         if not writefile then return false, "executor has no writefile" end
@@ -2335,7 +2356,7 @@ do
     -- Returns ok, text | "unchanged" | nil (no file), sha. Used for every
     -- shared file in the repository (tags.json, auras.json).
     function TagSync.readPath(path, st, fresh)
-        local token = TagSync.token()
+        local token = TagSync.readToken()
         local h = headers(token)
         if st.etag and not fresh then h["If-None-Match"] = st.etag end
         local res
@@ -2345,6 +2366,11 @@ do
         end
         if res then
             local code = tonumber(res.StatusCode) or 0
+            if token and code == 401 then
+                -- the token is refused, but anyone may read a public repository: read again without it
+                TagSync.refuse(token)
+                return TagSync.readPath(path, st, fresh)
+            end
             if not token and (code == 403 or code == 429) then TagSync.blockApi(res) end
             if code == 304 then return true, "unchanged", nil end
             if code == 404 then st.etag = nil; return true, nil, nil end
@@ -2377,13 +2403,14 @@ do
     -- "unchanged". A 304 (nothing changed anywhere) is free with a token. ok is
     -- false when the API cannot be used right now (no request(), rate limit).
     function TagSync.listRoot(st)
-        local token = TagSync.token()
+        local token = TagSync.readToken()
         if not token and os.time() < TagSync.apiBlockedUntil then return false, "rate limited" end
         local h = headers(token)
         if st.etag then h["If-None-Match"] = st.etag end
         local res, err = httpRequest({ Url = apiUrl("") .. "?ref=" .. CFG.branch, Method = "GET", Headers = h })
         if not res then return false, err end
         local code = tonumber(res.StatusCode) or 0
+        if token and code == 401 then TagSync.refuse(token); return TagSync.listRoot(st) end
         if code == 304 then return true, "unchanged" end
         if code == 200 then
             local okJ, list = pcall(function() return HttpService:JSONDecode(res.Body) end)
@@ -2405,6 +2432,7 @@ do
     function TagSync.writePath(path, body, message, st)
         local token = TagSync.token()
         if not token then return false, "no token - add one in Settings" end
+        if TagSync.tokenRefused() then return false, TagSync.REFUSED_TEXT end
         for attempt = 1, 2 do
             local ok, text, sha = TagSync.readPath(path, {}, true)
             if not ok then return false, "read failed: " .. tostring(text) end
@@ -2418,8 +2446,9 @@ do
                 if st then st.etag = nil end -- next poll reads the new version
                 return true, "saved"
             end
-            if res.StatusCode == 401 or res.StatusCode == 403 then
-                return false, "GitHub refused the token (" .. res.StatusCode .. ") - needs Contents: read and write on " .. CFG.repo
+            if res.StatusCode == 401 then TagSync.refuse(token); return false, TagSync.REFUSED_TEXT end
+            if res.StatusCode == 403 then
+                return false, "GitHub refused the token (403) - it needs Contents: read and write on " .. CFG.repo
             end
             -- 409 / 422: someone else wrote in between; read the new sha and try once more
             if attempt == 2 then return false, "GitHub said " .. tostring(res.StatusCode) end
@@ -5325,7 +5354,7 @@ function H.tagsync(a)
         end)
     else
         local c = SETTINGS.TagSync
-        note("Tag sync", (TagSync.token() and "read + write" or "read only") .. " - " .. c.owner .. "/" .. c.repo .. ":" .. c.path .. " - " .. tostring(TagSync.status))
+        note("Tag sync", (TagSync.tokenRefused() and "token refused (401), read only" or TagSync.token() and "read + write" or "read only") .. " - " .. c.owner .. "/" .. c.repo .. ":" .. c.path .. " - " .. tostring(TagSync.status))
         note("Presence", tostring(Presence.status))
         note("Repo check", "every " .. SETTINGS.TagSync.pollSeconds .. " s - " .. tostring(RepoSync.status))
     end
@@ -9240,7 +9269,8 @@ local function buildOwnerPanel(screenGui)
 
     local function refresh()
         status.Text = "Moderation: " .. tostring(Moderation.status)
-        syncLbl.Text = "Repo writes: " .. (TagSync.token() and "token saved" or "no token (Settings > Tag sync)")
+        syncLbl.Text = "Repo writes: " .. (TagSync.tokenRefused() and "token refused by GitHub (401) - paste a new one in Settings > Tag sync"
+            or TagSync.token() and "token saved" or "no token (Settings > Tag sync)")
             .. "   Tags: " .. tostring(TagSync.status) .. "   Auras: " .. tostring(AuraSync.status)
         for _, c in ipairs(banList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
         local n = 0
@@ -23499,7 +23529,7 @@ local function createUI()
     -- The token only ever goes into a local file; it is never shown again or put in the config.
     fieldLabel(gen, "Tag sync: GitHub token (saved only in " .. SETTINGS.TagSync.tokenFile .. ")", 296)
     local tokenBox = fieldBox(gen, 316, "")
-    tokenBox.PlaceholderText = TagSync.token() and "token saved - paste a new one, or 'remove'" or "github_pat_... (never type this in chat)"
+    tokenBox.PlaceholderText = TagSync.tokenRefused() and "saved token refused by GitHub (401) - paste a new one" or TagSync.token() and "token saved - paste a new one, or 'remove'" or "github_pat_... (never type this in chat)"
     local tokenApply = actionButton(gen, "Save", UDim2.new(1, -85, 0, 316), UDim2.new(0, 70, 0, 28))
     tokenApply.MouseButton1Click:Connect(function()
         local t = tokenBox.Text

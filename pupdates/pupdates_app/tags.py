@@ -165,13 +165,22 @@ def _open(req, opener):
         raise RuntimeError("Could not connect: %s" % getattr(e, "reason", e))
 
 
-def load(token=None, opener=None):
-    """(tags, sha) from the repository."""
+TOKEN_REFUSED = ("GitHub refused the saved token (401): it expired, was revoked or is mistyped. The tags loaded without it; "
+                 "make a new fine-grained token (Contents: read and write on %s/%s) and save it to save changes." % (OWNER, REPO))
+
+
+def load(token=None, opener=None, warn=None):
+    """(tags, sha) from the repository. The repository is public, so a refused token (401: expired
+    or revoked) does not stop the read: it loads without it and appends TOKEN_REFUSED to `warn`."""
     code, raw = _open(_req(API + "?ref=" + BRANCH, token), opener)
+    if code == 401 and token:
+        if warn is not None:
+            warn.append(TOKEN_REFUSED)
+        return load(None, opener)
     if code == 404:
         return [], None
-    if code in (401, 403) and token:
-        raise RuntimeError("GitHub refused the token (%d)" % code)
+    if code == 403 and token:
+        raise RuntimeError("GitHub refused the token (403)")
     if code == 403:
         raise RuntimeError("GitHub's limit for reads without a token was reached: try again later or save a token")
     if code != 200:
@@ -195,8 +204,11 @@ def save(tags, sha, token, message="Pupdates: update tags", opener=None):
     code, raw = _open(_req(API, token, "PUT", body), opener)
     if code in (200, 201):
         return json.loads(raw.decode("utf-8")).get("content", {}).get("sha")
-    if code in (401, 403):
-        raise RuntimeError("GitHub refused the token (%d): it needs Contents: read and write on %s/%s" % (code, OWNER, REPO))
+    if code == 401:
+        raise RuntimeError("GitHub refused the token (401): it expired, was revoked or is mistyped. Make a new fine-grained token "
+                           "(Contents: read and write on %s/%s) and save it" % (OWNER, REPO))
+    if code == 403:
+        raise RuntimeError("GitHub refused the token (403): it needs Contents: read and write on %s/%s" % (OWNER, REPO))
     if code in (409, 422):
         raise RuntimeError("The tags changed somewhere else since you loaded them: press Load, then make your change again")
     raise RuntimeError("GitHub answered HTTP %d" % code)

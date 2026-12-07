@@ -149,6 +149,8 @@ class FakeTagRepo:
             return Resp(json.dumps({"data": [{"id": i, "name": "user%d" % i} for i in json.loads(req.data.decode())["userIds"]]}).encode())
         assert url.startswith(tags.API), url
         if req.get_method() == "GET":
+            if req.headers.get("Authorization") not in (None, "Bearer ghp_good"):
+                raise http_error(req, 401, {"message": "Bad credentials"})
             return Resp(json.dumps({"sha": self.sha, "content": base64.b64encode(self.text.encode()).decode()}).encode())
         if req.headers.get("Authorization") != "Bearer ghp_good":
             raise http_error(req, 401, {"message": "Bad credentials"})
@@ -725,6 +727,10 @@ class CoreTest(unittest.TestCase):
         repo = FakeTagRepo(TAGS)
         lst, sha = tags.load(None, repo)
         self.assertEqual([t["name"] for t in lst], ["Owner Tag", "Default"])
+        warn = []
+        again, sha2 = tags.load("ghp_expired", repo, warn)
+        self.assertEqual((len(again), sha2), (2, sha), "a refused token (401) still loads the public tags")
+        self.assertIn("401", warn[0])
         lst[0]["members"].append("3")
         with self.assertRaises(RuntimeError):
             tags.save(lst, sha, None, opener=repo)
@@ -915,6 +921,14 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(self.pump(lambda: len(self.discord.sent) == 2))
         self.assertTrue(self.discord.sent[1][1]["avatar"].startswith("data:image/png"))
         self.assertTrue(self.pump(lambda: "picture was changed" in self.app.status.cget("text")))
+
+    def test_expired_token_still_loads_tags(self):
+        repo = FakeTagRepo(TAGS)
+        self.app.opener = repo
+        self.settings.set_secret("tags_token", "ghp_expired")
+        self.app.load_tags()
+        self.assertTrue(self.pump(lambda: self.app.tags_box.size() == 2))
+        self.assertIn("refused the saved token (401)", self.app.status.cget("text"))
 
     def test_every_tag_setting_round_trips(self):
         repo = FakeTagRepo(TAGS)
