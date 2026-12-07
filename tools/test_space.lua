@@ -114,7 +114,8 @@ local SUN = V3(0, 0.7, -0.7)
 Lighting.GetSunDirection = function() return SUN end
 local COLmt = {}
 COLmt.__index = { Lerp = function(a, b, k) return setmetatable({ lerp = k, to = b }, COLmt) end }
-local function colour() return setmetatable({}, COLmt) end
+local function colour(r, g, b) return setmetatable({ R = r or 0, G = g or 0, B = b or 0 }, COLmt) end
+local function colourRGB(r, g, b) return colour((r or 0) / 255, (g or 0) / 255, (b or 0) / 255) end
 local Cfg = {}
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
@@ -131,7 +132,7 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     CFrame = { identity = CFrame_identity, new = function(...) return CF({ ... }) end, lookAt = function() return CF() end, Angles = function() return CF() end,
         fromMatrix = function(p) return CF({ p }) end },
     typeof = function(v) local mt = getmetatable(v); if mt == V3mt then return "Vector3" end return type(v) end,
-    Color3 = { new = colour, fromRGB = colour },
+    Color3 = { new = colour, fromRGB = colourRGB },
     NumberRange = { new = function() return {} end }, NumberSequence = { new = function() return {} end }, ColorSequence = { new = function() return {} end },
     RaycastParams = { new = function() return {} end },
     Enum = setmetatable({ Material = { Air = "Air" }, HumanoidRigType = { R15 = "R15" } },
@@ -552,6 +553,44 @@ do
     pcall(RSun.spin, 1 / 60)
     check(big.ball.CFrame == before, "sun: the ball is no longer moved every frame")
     big.model.Parent = nil; small.model.Parent = nil
+end
+
+-- boosting into the ground: crash landing that really lands you
+do
+    check(I.landable(0.9, false) and not I.landable(0.1, false) and I.landable(-1, true), "land on ground facing up (anything solid in space)")
+    check(near(I.lookAhead(500, 1 / 60), 500 / 60 * 2 + 4) and near(I.lookAhead(500, 0), 500 / 60 * 2 + 4), "looks two frames ahead plus the body")
+    if S.inSpace then S.leave(true) end
+    hum.FloorMaterial = "Plastic"; root.Position = V3(0, 3, 0); hb:Fire(0.25); hum.FloorMaterial = "Air"
+    root.Position = V3(0, 40, 0)
+    H.ifly({ "on" })
+    hb:Fire(0.1)
+    keys["KeyCode.LeftShift"] = true
+    root.AssemblyLinearVelocity = V3(0, -400, 0)
+    local ground = new("Part", "Ground", workspace); ground.Color = env.Color3.fromRGB(90, 160, 60)
+    workspace.Raycast = function(_, origin, dir)
+        if dir.Y < 0 and origin.Y + dir.Y <= 0 then return { Position = V3(origin.X, 0, origin.Z), Normal = V3(0, 1, 0), Instance = ground, Material = "Grass" } end
+        return nil
+    end
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyCrash" then c.Parent = nil end end
+    root.Position = V3(0, 10, 0)
+    hb:Fire(1 / 60)
+    keys["KeyCode.LeftShift"] = nil
+    check(not I.flying and root:FindFirstChild("PuppyIFlyAtt") == nil and hum.PlatformStand == false, "boost into the ground: the flight stops (really landed)")
+    check(root.AssemblyLinearVelocity.Magnitude == 0 and not S.crashArmed, "landed: speed zeroed, no second crash armed")
+    check(cam:FindFirstChild("PuppyIFlyCrash") ~= nil, "a crash landing effect at that speed")
+    workspace.Raycast = function() return nil end
+    ground.Parent = nil
+end
+
+do
+    local sun = RSun.build(workspace, V3(0, 0, 0), 30, { name = "FlipTest" })
+    local photo
+    for _, em in ipairs(sun.emitters) do if em.layer.name == "Photosphere" then photo = em.e end end
+    check(photo and photo.FlipbookLayout ~= nil and photo.FlipbookMode ~= nil and photo.Lifetime ~= nil,
+        "sun: the photosphere plays its 8x8 flipbook (not the whole 64-frame sheet as one picture)")
+    sun.model.Parent = nil
+    local src = io.open(arg[1]):read("a")
+    check(src:find("PuppySpaceSunVisual\", sound = true, far = true", 1, true) ~= nil, "space Sun: built with the sky sun's effects")
 end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

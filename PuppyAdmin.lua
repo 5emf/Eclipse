@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-129" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-130" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19295,7 +19295,7 @@ end)()
                 local RSun = UIAPI.RealSun
                 if RSun and RSun.build then
                     ball.Transparency = 1
-                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true })
+                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true }) -- the sky sun's effects too
                 else
                     ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
                 end
@@ -19929,6 +19929,9 @@ end)()
         rp.FilterDescendantsInstances = S.keepRoots()
         local hit = workspace:Raycast(root.Position, Vector3.new(0, -depth, 0), rp)
         if not hit then return nil end
+        return hit, I.hitColor(hit)
+    end
+    function I.hitColor(hit)
         local color = Color3.fromRGB(150, 140, 120)
         pcall(function()
             local inst = hit.Instance
@@ -19940,8 +19943,7 @@ end)()
         end)
         -- dust is matter: desaturated toward grey, a little lighter
         local g = (color.R + color.G + color.B) / 3
-        color = color:Lerp(Color3.new(g, g, g), 0.45):Lerp(Color3.new(1, 1, 1), 0.15)
-        return hit, color
+        return color:Lerp(Color3.new(g, g, g), 0.45):Lerp(Color3.new(1, 1, 1), 0.15)
     end
     I.groundHit = groundHit
     function I.dust(root)
@@ -20000,8 +20002,9 @@ end)()
     -- the end of a fall from space (heavy hit): flash, a light that spreads as it fades, a thin ground ring,
     -- a dust skirt in the ground's colour with a darker grey twin, grit thrown up that falls back, and a
     -- rotation shake; staggered 0 / 0.03 / 0.05 s (only you see / hear it)
-    function I.crash(root, speed)
-        local hit, color = groundHit(root, 12)
+    function I.crash(root, speed, at)
+        local hit, color
+        if at then hit, color = at, I.hitColor(at) else hit, color = groundHit(root, 12) end
         local pos = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
         local up = hit and hit.Normal or Vector3.new(0, 1, 0)
         color = color or Color3.fromRGB(150, 140, 120)
@@ -20168,6 +20171,12 @@ end)()
             I.vel = I.ease(I.vel, Vector3.zero, dt)
         end
         if I.vel.Magnitude ~= I.vel.Magnitude then I.vel = Vector3.zero end
+        -- boosting into the ground: crash landing (owner: "make it so theres a crash landing when you boost
+        -- into the ground and also make it so that it actually lands you")
+        if boost and not I.climb then
+            local hit = I.impactAhead(root, ch, root.AssemblyLinearVelocity, dt)
+            if hit then I.landOn(root, hum, hit, root.AssemblyLinearVelocity.Magnitude); return end
+        end
         I.lv.VectorVelocity = I.vel
         -- face the camera (the original's gyro); boosting lies flat along the flight
         local dir = (c.pitch and not I.climb) and look or Vector3.new(look.X, 0, look.Z)
@@ -20187,6 +20196,42 @@ end)()
         I.animSet(I.climb and "Floating" or I.slotFor(boost, fwd, side))
         if boost and c.effects then pcall(I.dust, root) end
     end
+    -- pure: is a surface something to land on? (ground = faces up enough; in space anything solid, planets are round)
+    function I.landable(ny, inSpace) return inSpace or ny > 0.3 end
+    -- pure: how far ahead to look: two frames of travel plus the body (head first when lying flat)
+    function I.lookAhead(speed, dt) return speed * math.max(dt, 1 / 60) * 2 + 4 end
+    function I.impactAhead(root, ch, v, dt)
+        local speed = v.Magnitude
+        if speed < 30 then return nil end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = { ch, workspace.CurrentCamera }
+        pcall(function() rp.RespectCanCollide = true end) -- Earth's ball, way-out rings, effects: not ground
+        local hit = workspace:Raycast(root.Position, v.Unit * I.lookAhead(speed, dt), rp)
+        if hit and I.landable(hit.Normal.Y, S.inSpace) then return hit end
+        return nil
+    end
+    -- stops the flight and stands you on the spot you hit, facing the way you flew
+    function I.landOn(root, hum, hit, speed)
+        local fwd = root.AssemblyLinearVelocity
+        I.stop(true, true)
+        S.crashArmed = false
+        local up = S.inSpace and hit.Normal or Vector3.new(0, 1, 0)
+        local f = fwd - up * fwd:Dot(up)
+        if f.Magnitude < 0.1 then f = root.CFrame.LookVector - up * root.CFrame.LookVector:Dot(up) end
+        if f.Magnitude < 0.1 then f = math.abs(up.Y) < 0.9 and Vector3.new(0, 1, 0):Cross(up) or Vector3.new(0, 0, -1) end
+        f = f.Unit
+        local stand = hum.RigType == Enum.HumanoidRigType.R15 and (hum.HipHeight + root.Size.Y / 2) or 3
+        local pos = hit.Position + up * (stand + 0.05)
+        pcall(function()
+            root.CFrame = CFrame.fromMatrix(pos, f:Cross(up), up, -f)
+            root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        end)
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Landed) end)
+        S.prevVy = 0
+        if speed >= I.CRASH_SPEED then pcall(I.crash, root, speed, hit) end
+    end
+    I.CRASH_SPEED = 120
     table.insert(conns, RunService.Heartbeat:Connect(function(dt) if I.flying then pcall(I.step, dt) end end))
     table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
         if gp or not I.mode or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return end
@@ -21135,7 +21180,8 @@ end)()
     -- the model's particle layers, as in Studio (sizes / offsets at the native 12.6-stud ball)
     RS.LAYERS = {
         { name = "Photosphere", tex = "rbxassetid://15574819697", size = { { 0, 7 }, { 1, 7 } }, color = rgb(255, 145, 49),
-          transp = { { 0, 0 }, { 1, 0 } }, bright = 1, emit = 1, rate = 0.8, life = 5, speed = 0, rot = { -360, 360 }, z = 15 },
+          transp = { { 0, 0 }, { 1, 0 } }, bright = 1, emit = 1, rate = 0.8, life = 5, speed = 0, rot = { -360, 360 }, z = 15,
+          flip = { "Grid8x8", "OneShot", 1 } }, -- a sheet of 64 frames of the turning surface, played once per particle
         { name = "Heatwave", tex = "rbxassetid://12397450795", size = { { 0, 6.688 }, { 0.76, 10 }, { 1, 10 } }, color = rgb(255, 224, 130),
           transp = { { 0, 1 }, { 0.2, 0.737 }, { 1, 1 } }, bright = 5, emit = 0, rate = 12, life = 2.5, speed = 0.0032, rot = { -360, 360 }, z = -5 },
         { name = "Flare", tex = "rbxassetid://1847258023", size = { { 0, 25 }, { 1, 25 } }, color = rgb(255, 166, 65),
@@ -21181,8 +21227,8 @@ end)()
             e.Color = ColorSequence.new(L.color)
             e.Transparency = ns(transp)
             e.Brightness, e.LightEmission, e.LightInfluence = L.bright, L.emit, 0
-            e.Rate = (opts.far and L.name == "Photosphere") and 2 or L.rate
-            e.Lifetime = NumberRange.new((opts.far and L.name == "Photosphere") and 3 or L.life)
+            e.Rate = L.rate
+            e.Lifetime = NumberRange.new(L.life) -- the flipbook plays over the lifetime: keep the model's 5 s
             e.Speed = NumberRange.new(L.speed * k)
             e.Rotation = NumberRange.new(L.rot[1], L.rot[2])
             e.RotSpeed = NumberRange.new(0)
@@ -21192,6 +21238,16 @@ end)()
             e.Orientation = Enum.ParticleOrientation.FacingCamera
             if L.squash then e.Squash = ns({ { 0, L.squash }, { 1, L.squash } }) end
             if L.spread then e.SpreadAngle = Vector2.new(L.spread, L.spread) end
+            -- without these the whole 64-frame sheet showed as one picture (owner: "the time of day suns model
+            -- texture is being used as particles instead")
+            if L.flip then
+                pcall(function()
+                    e.FlipbookLayout = Enum.ParticleFlipbookLayout[L.flip[1]]
+                    e.FlipbookMode = Enum.ParticleFlipbookMode[L.flip[2]]
+                    e.FlipbookFramerate = NumberRange.new(L.flip[3])
+                    e.FlipbookStartRandom = false
+                end)
+            end
             e.Parent = att
             sun.emitters[#sun.emitters + 1] = { e = e, base = L.color, layer = L }
         end
