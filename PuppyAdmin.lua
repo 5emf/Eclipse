@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-131" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.07-132" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1576,13 +1576,56 @@ end)
 -- else's tag teleports you to them (Cfg.tagClickTp).
 local Presence -- who else is running the script in this server (set up after TagSync)
 local AuraSync, Moderation -- shared auras and the script blacklist (set up further down)
-local Tags = { gui = {}, view = {}, rainbow = {}, watch = {}, byUser = {}, assets = {}, pending = {}, ui = { current = nil } }  -- ui.current: tag open in the panels
+local Tags = { gui = {}, view = {}, rainbow = {}, anims = {}, watch = {}, byUser = {}, assets = {}, pending = {}, ui = { current = nil } }  -- ui.current: tag open in the panels
 
 local TAG_DEFAULTS = {
     text = "", sub = "", color = { 255, 255, 255 }, rainbow = false, size = 22, offset = 3, font = "GothamBold",
     backdrop = { on = false, color = { 18, 18, 22 }, transparency = 0.35, image = "", imageTransparency = 0.15, round = true },
     pfp = { mode = "none", image = "", round = true },
 }
+
+--// TAGANIM-BEGIN
+-- Animated tag pictures (made by the Pupdates apps from a GIF: Roblox shows only a GIF's first
+-- frame): `anim` = { sheet = link to one PNG with every frame in a grid, src = the image field it
+-- belongs to, cols, rows, frames, w, h (one frame in sheet pixels), delays = ms per frame }.
+-- Played as a flipbook with ImageRectOffset / ImageRectSize (Tags.stepAnim). Same limits as
+-- tags.clean_anim (desktop) and Tags.kt: <= 64 frames, sheet <= 1024 x 1024, delays 20-10000 ms.
+-- An anim whose src is not the current image belongs to an older picture and is ignored.
+function Tags.cleanAnim(a, image)
+    if type(a) ~= "table" or type(image) ~= "string" or image == "" or a.src ~= image then return nil end
+    local sheet = a.sheet
+    if type(sheet) ~= "string" or sheet:sub(1, 8) ~= "https://" or #sheet > 300 then return nil end
+    local function int(v) v = tonumber(v); if not v or v ~= v or v == math.huge or v == -math.huge or v ~= math.floor(v) then return nil end return v end
+    local cols, rows, frames, w, h = int(a.cols), int(a.rows), int(a.frames), int(a.w), int(a.h)
+    if not (cols and rows and frames and w and h) then return nil end
+    if cols < 1 or cols > 64 or rows < 1 or rows > 64 or frames < 2 or frames > math.min(64, cols * rows) then return nil end
+    if w < 1 or h < 1 or cols * w > 1024 or rows * h > 1024 then return nil end
+    local src = type(a.delays) == "table" and a.delays or {}
+    local delays = {}
+    for i = 1, frames do
+        local d = int(src[i])
+        delays[i] = d and math.max(20, math.min(10000, d)) or 100
+    end
+    return { sheet = sheet, src = image, cols = cols, rows = rows, frames = frames, w = w, h = h, delays = delays }
+end
+
+-- frame (1-based) showing t seconds into the loop; total = sum of the delays in ms
+function Tags.animFrame(delays, total, t)
+    if total <= 0 then return 1 end
+    local ms = (t * 1000) % total
+    for i = 1, #delays do
+        if ms < delays[i] then return i end
+        ms = ms - delays[i]
+    end
+    return #delays
+end
+
+-- top-left of frame i (1-based) on the sheet, in sheet pixels
+function Tags.animRect(anim, i)
+    local k = i - 1
+    return (k % anim.cols) * anim.w, math.floor(k / anim.cols) * anim.h
+end
+--// TAGANIM-END
 
 local function tagColor(c)
     c = type(c) == "table" and c or { 255, 255, 255 }
@@ -1699,6 +1742,7 @@ function Tags.destroy(userId)
     Tags.gui[userId] = nil
     Tags.view[userId] = nil
     Tags.rainbow[userId] = nil
+    Tags.anims[userId] = nil
     for _, c in ipairs(Tags.watch[userId] or {}) do pcall(function() c:Disconnect() end) end
     Tags.watch[userId] = nil
 end
@@ -1764,11 +1808,27 @@ function Tags.build(player, char)
     local text, subText = tostring(def.text or ""), tostring(def.sub or "")
     local rebuild = function() if player.Parent and player.Character == char then Tags.build(player, char) end end
 
-    local pfpTex
+    -- an animated picture shows its still image until the sheet is in (or if it never loads)
+    local function animated(part)
+        local a = Tags.cleanAnim(part.anim, part.image)
+        local tex = a and Tags.asset(a.sheet, rebuild)
+        if tex then return tex, a end
+        return Tags.asset(part.image, rebuild), nil
+    end
+    local pfpTex, pfpAnim
     if pf.mode == "avatar" then
         pfpTex = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
     elseif pf.mode == "custom" then
-        pfpTex = Tags.asset(pf.image, rebuild)
+        pfpTex, pfpAnim = animated(pf)
+    end
+    local anims = {}
+    local function flipbook(label, a)
+        if not a then return end
+        label.ImageRectSize = Vector2.new(a.w, a.h)
+        label.ImageRectOffset = Vector2.new(0, 0)
+        local total = 0
+        for _, d in ipairs(a.delays) do total = total + d end
+        table.insert(anims, { label = label, anim = a, total = total, idx = 1 })
     end
 
     -- Text boxes get a full line height (glyphs are taller than TextSize) and
@@ -1798,13 +1858,14 @@ function Tags.build(player, char)
     }, g)
     if bd.on then
         if bd.round then make("UICorner", { CornerRadius = UDim.new(0, math.min(14, cardH / 2)) }, card) end
-        local tex = Tags.asset(bd.image, rebuild)
+        local tex, bdAnim = animated(bd)
         if tex then
             local img = make("ImageLabel", {
                 Name = "BackdropImage", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = tex,
                 ImageTransparency = math.clamp(tonumber(bd.imageTransparency) or 0.15, 0, 1), ScaleType = Enum.ScaleType.Crop,
             }, card)
             if bd.round then make("UICorner", { CornerRadius = UDim.new(0, math.min(14, cardH / 2)) }, img) end
+            flipbook(img, bdAnim)
         end
     end
 
@@ -1815,6 +1876,7 @@ function Tags.build(player, char)
             BackgroundTransparency = 1, Image = pfpTex, ScaleType = Enum.ScaleType.Crop, ZIndex = 2,
         }, card)
         make("UICorner", { CornerRadius = pf.round and UDim.new(1, 0) or UDim.new(0, 6) }, picture)
+        flipbook(picture, pfpAnim)
     end
 
     -- Text the way the original tags did it: a scale-sized area filling the
@@ -1853,6 +1915,7 @@ function Tags.build(player, char)
     parentGui(g)
     Tags.gui[player.UserId] = g
     if def.rainbow then Tags.rainbow[player.UserId] = { main, sub } end
+    if #anims > 0 then Tags.anims[player.UserId] = anims end
     -- what Tags.step needs to switch between the full tag and the picture only
     Tags.view[player.UserId] = {
         g = g, head = head, card = card, area = area, picture = picture, pic = pic,
@@ -1915,6 +1978,29 @@ function Tags.step(t)
         Tags.stepView()
     end
     Tags.stepRainbow(t)
+    Tags.stepAnim(t)
+end
+-- animated pictures: the frame only changes when its time comes; hidden tags and hidden
+-- backdrops (far view) are skipped
+function Tags.stepAnim(t)
+    if next(Tags.anims) == nil then return end
+    for uid, list in pairs(Tags.anims) do
+        local g = Tags.gui[uid]
+        if not g or not g.Parent then
+            Tags.anims[uid] = nil
+        elseif g.Enabled then
+            for _, e in ipairs(list) do
+                if e.label.Visible then
+                    local i = Tags.animFrame(e.anim.delays, e.total, t)
+                    if i ~= e.idx then
+                        e.idx = i
+                        local x, y = Tags.animRect(e.anim, i)
+                        e.label.ImageRectOffset = Vector2.new(x, y)
+                    end
+                end
+            end
+        end
+    end
 end
 function Tags.stepView()
     -- `hide <player>` hides their tag too (the billboard is not under their head any more);
@@ -2198,11 +2284,12 @@ do
                     backdrop = {
                         on = bd.on == true, color = rgb(bd.color, { 18, 18, 22 }), transparency = clampNum(bd.transparency, 0, 1, 0.35),
                         image = clampStr(bd.image, 300) or "", imageTransparency = clampNum(bd.imageTransparency, 0, 1, 0.15),
-                        round = bd.round ~= false,
+                        round = bd.round ~= false, anim = Tags.cleanAnim(bd.anim, clampStr(bd.image, 300) or ""),
                     },
                     pfp = {
                         mode = (pf.mode == "avatar" or pf.mode == "custom") and pf.mode or "none",
                         image = clampStr(pf.image, 300) or "", round = pf.round ~= false,
+                        anim = Tags.cleanAnim(pf.anim, clampStr(pf.image, 300) or ""),
                     },
                     members = members,
                 })
@@ -7922,11 +8009,14 @@ local function buildTagPanel(screenGui)
         end
         def.name, def.text, def.sub = wanted, text, subBox.Text:sub(1, 40)
         def.color, def.rainbow, def.size, def.offset, def.font = color, rainbowSw.get(), sizeSl.get(), offSl.get(), TAG_FONTS[fontIdx]
+        -- an animated picture (made in the Pupdates apps) stays while its image is unchanged
+        local oldBd, oldPf = def.backdrop or {}, def.pfp or {}
+        local bdImage, pfImage = bdImageBox.Text:match("^%s*(.-)%s*$"), pfpImageBox.Text:match("^%s*(.-)%s*$")
         def.backdrop = {
-            on = bdSw.get(), color = bdColor, transparency = bdAlphaSl.get(), image = bdImageBox.Text:match("^%s*(.-)%s*$"),
-            imageTransparency = bdImgAlphaSl.get(), round = bdRoundSw.get(),
+            on = bdSw.get(), color = bdColor, transparency = bdAlphaSl.get(), image = bdImage,
+            imageTransparency = bdImgAlphaSl.get(), round = bdRoundSw.get(), anim = Tags.cleanAnim(oldBd.anim, bdImage),
         }
-        def.pfp = { mode = mode, image = pfpImageBox.Text:match("^%s*(.-)%s*$"), round = pfpRoundSw.get() }
+        def.pfp = { mode = mode, image = pfImage, round = pfpRoundSw.get(), anim = Tags.cleanAnim(oldPf.anim, pfImage) }
         Tags.save()
         if def.isDefault then Tags.refreshAll() else for _, uid in ipairs(def.members) do Tags.refresh(uid) end end
         load(def)

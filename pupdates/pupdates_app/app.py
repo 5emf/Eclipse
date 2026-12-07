@@ -11,6 +11,7 @@ Switching looks rebuilds the window (main() runs it again; nothing is lost).
 import base64
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ import webbrowser
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
-from . import art_data, bot, core, gateway, kh_data, khart, looks, richpresence, tagpreview, tags, update
+from . import art_data, bot, core, gateway, gifsheet, kh_data, khart, looks, richpresence, tagpreview, tags, update
 
 KEY = "#0d0e13"                       # see-through colour (only used for the backdrop)
 CARD, FIELD, LINE, STRIP = "#fbfbfb", "#ffffff", "#c8ccd4", "#e6e7ea"
@@ -1921,7 +1922,8 @@ class PupdatesApp:
         ttk.Combobox(g, textvariable=self.tv["pfp_mode"], values=list(tags.PFP_MODES), state="readonly", width=8).grid(row=5, column=1, sticky="w")
         ttk.Checkbutton(g, text="Round picture", variable=self.tv_pfp_round).grid(row=5, column=2, columnspan=4, sticky="w", padx=4)
         ttk.Label(g, text="Image").grid(row=6, column=0, sticky="w", pady=1)
-        ttk.Entry(g, textvariable=self.tv["pfp_image"]).grid(row=6, column=1, columnspan=5, sticky="ew", pady=1)
+        ttk.Entry(g, textvariable=self.tv["pfp_image"]).grid(row=6, column=1, columnspan=4, sticky="ew", pady=1)
+        ttk.Button(g, text="GIF...", command=lambda: self.animate_gif("pfp")).grid(row=6, column=5, sticky="e", padx=(4, 0))
         ttk.Checkbutton(g, text="Backdrop", variable=self.tv_backdrop).grid(row=7, column=0, sticky="w", pady=(4, 1))
         ttk.Entry(g, textvariable=self.tv["bd_color"], width=9).grid(row=7, column=1, sticky="w", pady=(4, 1))
         ttk.Button(g, text="Pick...", command=lambda: self.pick_tag_color("bd_color")).grid(row=7, column=2, sticky="w", padx=4, pady=(4, 1))
@@ -1931,7 +1933,8 @@ class PupdatesApp:
         ttk.Label(g, text="Image see-through").grid(row=8, column=2, columnspan=3, sticky="e", padx=4)
         ttk.Spinbox(g, textvariable=self.tv["bd_img_alpha"], from_=0, to=1, increment=0.05, width=5).grid(row=8, column=5, sticky="w")
         ttk.Label(g, text="Box image").grid(row=9, column=0, sticky="w", pady=1)
-        ttk.Entry(g, textvariable=self.tv["bd_image"]).grid(row=9, column=1, columnspan=5, sticky="ew", pady=1)
+        ttk.Entry(g, textvariable=self.tv["bd_image"]).grid(row=9, column=1, columnspan=4, sticky="ew", pady=1)
+        ttk.Button(g, text="GIF...", command=lambda: self.animate_gif("backdrop")).grid(row=9, column=5, sticky="e", padx=(4, 0))
         g.grid_columnconfigure(1, weight=1)
         # the preview: the tag drawn as Puppy Admin builds it, with its pictures loaded (tagpreview.py)
         self.tag_preview = tk.Label(p, bd=0, bg=CARD, anchor="w", text="Pick or add a tag to see it here", fg=DIM,
@@ -2182,15 +2185,74 @@ class PupdatesApp:
             scale = max(1.0, float(self.root.winfo_fpixels("1i")) / 96.0)
         except tk.TclError:
             scale = 1.0
-        img, shown = tagpreview.scene(d, pic.image if pic is not None and pic.state == "ok" else None,
-                                      back.image if back is not None and back.state == "ok" else None,
-                                      has_picture, time.monotonic(), width, scale, scale)
+        now = time.monotonic()
+        pic_img = tagpreview.anim_frame(pic.image, d["pfp"].get("anim"), now) if pic is not None and pic.state == "ok" else None
+        back_img = tagpreview.anim_frame(back.image, d["backdrop"].get("anim"), now) if back is not None and back.state == "ok" else None
+        img, shown = tagpreview.scene(d, pic_img, back_img, has_picture, now, width, scale, scale)
         self._preview_photo = tk.PhotoImage(master=self.root, data=base64.b64encode(tagpreview.png_bytes(img)).decode("ascii"))
         self.tag_preview.configure(image=self._preview_photo, text="")
         notes.append("Height: %g studs above the head (Roblox places it in the world)." % d["offset"])
         self.tag_preview_note.configure(text="\n".join(notes))
-        if d["rainbow"] and self.section == "tags":   # the rainbow moves: keep drawing while it is on screen
-            self._preview_job = self.root.after(100, self._render_tag_preview)
+        moving = d["rainbow"] or (custom and d["pfp"].get("anim")) or (d["backdrop"]["on"] and d["backdrop"].get("anim"))
+        if moving and self.section == "tags":   # rainbow / animated pictures move: keep drawing while on screen
+            self._preview_job = self.root.after(50, self._render_tag_preview)
+
+    def animate_gif(self, part):
+        """Makes the picture (part "pfp") or the box image ("backdrop") an animated GIF: the GIF
+        from the field's link, else from a file, becomes a sprite sheet + still on the repository
+        (gifsheet.py); Save to GitHub then puts it on the tag."""
+        if self.tag_index is None:
+            self.say("Pick a tag first.", "Bad")
+            return False
+        token = self.settings.secret("tags_token")
+        if not token:
+            self.say("Animated pictures are uploaded to the repository: save the GitHub token first (the same one that saves tags).", "Bad")
+            return False
+        key = "pfp_image" if part == "pfp" else "bd_image"
+        link = self.tv[key].get().strip()
+        path = None
+        if not re.match(r"^https?://", link) or "raw.githubusercontent.com/%s/%s/" % (tags.OWNER, tags.REPO) in link:
+            path = filedialog.askopenfilename(parent=self.root, title="Pick a GIF", filetypes=[("GIF", "*.gif"), ("All files", "*.*")])
+            if not path:
+                return False
+        if not self._store_tag():
+            return False
+        index = self.tag_index
+        self.say("Making the animated picture...")
+
+        def work():
+            if path:
+                with open(path, "rb") as f:
+                    data = f.read(gifsheet.MAX_GIF + 1)
+            else:
+                data, _ = tagpreview.Images(lambda fn: None, self.opener)._get(tagpreview.resolve(link)[1], gifsheet.MAX_GIF)
+            try:
+                sheet = gifsheet.make(data)
+            except ValueError as e:
+                raise RuntimeError(str(e))
+            image, anim = gifsheet.upload(sheet, token, self.opener)
+            return image, anim, sheet
+
+        def done(res, err):
+            if err:
+                self.say(err, "Bad")
+                return
+            image, anim, sheet = res
+            if index >= len(self.tag_list):
+                return
+            t = self.tag_list[index]
+            t[part]["image"], t[part]["anim"] = image, anim
+            if part == "pfp":
+                t["pfp"]["mode"] = "custom"
+            else:
+                t["backdrop"]["on"] = True
+            self.tag_list[index] = tags.clean_tag(t)
+            if self.tag_index == index:
+                self._show_tag(index)
+            kept = " (%d of its %d frames kept)" % (anim["frames"], sheet.source_frames) if sheet.source_frames > anim["frames"] else ""
+            self.say("Animated picture ready: %d frames%s. Press Save to GitHub to put it on the tag." % (anim["frames"], kept), "Good")
+        self.run_bg(work, done)
+        return True
 
     def add_member(self):
         if self.tag_index is None or self.tag_list[self.tag_index].get("isDefault"):

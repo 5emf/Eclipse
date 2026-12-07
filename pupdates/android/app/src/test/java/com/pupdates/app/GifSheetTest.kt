@@ -1,0 +1,131 @@
+package com.pupdates.app
+
+import java.io.ByteArrayInputStream
+import java.util.Base64
+import javax.imageio.ImageIO
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/** Animated tag pictures: the GIF decoder (checked against Pillow's frames), the sheet maths, the PNG encoder, cleanAnim, the upload. */
+class GifSheetTest {
+    // A: ImageMagick, interlaced, cropped frames; B: Pillow, transparent with disposal 2. hash* = Pillow's frames
+    private val gifA = Base64.getDecoder().decode("R0lGODlhKAAeAPIDAPoeHgDIABQoyP///wAAAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQEBQAAACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwAAAAAKAAeAEADRxi63P6QiUmrvThXwDvXYCiOZGmKnneubOueUSzH75p2tXZ/ee//QNdsSCwaacGkMrgDLJvPXfS2rFqv2GxvwO16v+Cw2JsAACH5BAUFAAQAIf8LSW1hZ2VNYWdpY2sOZ2FtbWE9MC40NTQ1NDUALAAACgAoABQAQANCKKrU8K/JSau9OOvN8/jgsDAOBHRoqlKjIJnnerWvKd94rmNhH960EmQnCRJgxIYRmVzaktCodEqtSnzYTmvL7XITACH5BAUGAAQAIf8LSW1hZ2VNYWdpY2sOZ2FtbWE9MC40NTQ1NDUALAQACgAkABQAQANJSLJLDhC6Sau9OOtth/8aIyrjEwFcqq6VKEwnyloufM54rmsfOPkkF2NXM0V2jiIhhgw2jBKkktmsWq/YXq4HTHE9E6H4MsRWEgAh+QQFBwAEACH/C0ltYWdlTWFnaWNrDmdhbW1hPTAuNDU0NTQ1ACwDAAoAJQAUAEADUEi6JO4LSMmqvTjrrYb3zQNxmyhEE0CuLPENq4lOLSYrqVrv7Fe/FtNpAVM8eLsbIYdkKJlNo2hGiYaOuJR1y+UAra9iZer1SZUbn9A67GISACH5BAUIAAQAIf8LSW1hZ2VNYWdpY2sOZ2FtbWE9MC40NTQ1NDUALAIACgAmABQAQANWSLq88m+BOZu9OOvBc4eCJo4MGCpURa4MN5QQ25hSKmc0at+84lqx0Y8Akr2Ip55yVtRRlrAgIQWAOprTnTWXfXqO1tYw7OtEk8Yhl/fDKs0RskMuSgAAIfkEBQkABAAh/wtJbWFnZU1hZ2ljaw5nYW1tYT0wLjQ1NDU0NQAsBAAKACQAEwBAA1ZIutwkEC5Aqbs4kzFabNwjaGRJRpJSWUxYcp04mvSCzsQK1Ng9rTDexSUTwj5CBi7JPKF+labtqVpJFb5qVEGsZXOAoHJpJFKZYqQ0dF4P1NdY6npJAAA7")
+    private val hashA = longArrayOf(4174420352L, 3649749888L, 1731343232L, 2957932416L, 951314304L, 3090409174L)
+    private val gifB = Base64.getDecoder().decode("R0lGODlhDAAKAIEAAAAAAP//AAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJDAAAACwAAAAADAAKAAAIHgABCBxIsKDBgQESBjgIQOHCgw4ZRmRIsaLFiwUDAgAh+QQJDAAAACwCAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAAh+QQJDAAAACwEAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAAh+QQJDAAAACwGAAIABAAEAIEAAAD//wAAAAAAAAAICQADCBxIsGCAgAA7")
+    private val hashB = longArrayOf(1130299392L, 2401173504L, 3403612160L, 4137615360L)
+
+    private fun hash(px: IntArray): Long {
+        var s = 0L
+        for (v in px) s = (s * 31 + (v.toLong() and 0xFFFFFFFFL)) and 0xFFFFFFFFL
+        return s
+    }
+
+    @Test fun decodesLikePillow() {
+        val a = GifSheet.decode(gifA)
+        assertEquals(6, a.frames.size)
+        assertEquals(listOf(50, 50, 60, 70, 80, 90), a.delays)
+        assertArrayEquals(hashA, a.frames.map { hash(it) }.toLongArray())
+        val b = GifSheet.decode(gifB)
+        assertEquals(listOf(120, 120, 120, 120), b.delays)
+        assertArrayEquals("transparency and disposal 2", hashB, b.frames.map { hash(it) }.toLongArray())
+        assertEquals(0, b.frames[1][0])
+        assertEquals(0xFFFFFF00.toInt(), b.frames[1][3 * 12 + 3])
+        assertArrayEquals(intArrayOf(0, 4, 2, 6, 1, 3, 5, 7), GifSheet.interlaced(8))
+    }
+
+    @Test fun refusesWhatIsNotAnAnimatedGif() {
+        for ((bytes, why) in listOf("hello world!".toByteArray() to "not a GIF", gifA.copyOf(40) to "cut short")) {
+            try { GifSheet.decode(bytes); fail(why) } catch (e: Core.PupError) { assertTrue(e.message, e.message!!.contains(why)) }
+        }
+    }
+
+    @Test fun framesGridAndTiming() {
+        assertEquals(listOf(100, 100, 100, 20, 50, 10000), listOf(null, 0, 10, 11, 50, 99999).map { GifSheet.fixDelay(it) })
+        val (idx, d) = GifSheet.pickFrames(List(150) { 40 })
+        assertEquals(64, idx.size)
+        assertEquals(listOf(0, 2, 4), idx.take(3))
+        assertEquals(6000, d.sum())
+        assertArrayEquals(intArrayOf(8, 8, 128, 128), GifSheet.grid(64, 500, 500))
+        assertArrayEquals("small GIFs are never blown up", intArrayOf(2, 2, 20, 10), GifSheet.grid(4, 20, 10))
+        val g = GifSheet.grid(10, 300, 200)
+        assertTrue(g[0] * g[2] <= 1024 && g[1] * g[3] <= 1024 && g[0] * g[1] >= 10 && maxOf(g[2], g[3]) <= 256)
+        val delays = listOf(100, 50, 200)
+        assertEquals(listOf(0, 0, 1, 1, 2, 0, 1), listOf(0L, 99L, 100L, 149L, 150L, 350L, 3600L).map { GifSheet.frameAt(delays, it) })
+        assertArrayEquals(intArrayOf(256, 400, 256, 200), GifSheet.frameBox(4, 256, 200, 9))
+    }
+
+    @Test fun pngRoundTrip() {
+        val px = IntArray(7 * 5) { i -> if (i % 3 == 0) 0 else (0xFF shl 24) or (i * 7 shl 16) or (255 - i shl 8) or (i * 3) }
+        val img = ImageIO.read(ByteArrayInputStream(GifSheet.png(px, 7, 5)))
+        assertEquals(7, img.width)
+        for (i in px.indices) {
+            val got = img.getRGB(i % 7, i / 7)
+            if (px[i] == 0) assertEquals(0, got ushr 24) else assertEquals(px[i], got)
+        }
+    }
+
+    @Test fun makesASheet() {
+        val s = GifSheet.make(gifA)
+        assertEquals(6, s.frames)
+        assertEquals(listOf(50, 50, 60, 70, 80, 90), s.delays)
+        val sheet = ImageIO.read(ByteArrayInputStream(s.png))
+        assertEquals(s.cols * s.w, sheet.width)
+        assertEquals(s.rows * s.h, sheet.height)
+        val frames = GifSheet.decode(gifA).frames
+        val box = GifSheet.frameBox(s.cols, s.w, s.h, 2)
+        assertEquals("frame 3's red square where frameBox says", frames[2][13 * 40 + 13], sheet.getRGB(box[0] + 13, box[1] + 13))
+        val still = ImageIO.read(ByteArrayInputStream(s.still))
+        assertEquals(40, still.width)
+        val (sheetPath, stillPath) = s.names()
+        assertTrue(sheetPath.startsWith("tags/anim/") && stillPath.endsWith("_still.png"))
+    }
+
+    private val anim = JSONObject().put("sheet", "https://raw.githubusercontent.com/x.png").put("src", "https://s.png").put("cols", 4).put("rows", 3)
+        .put("frames", 10).put("w", 256).put("h", 200).put("delays", JSONArray(listOf(100, 50, 0, 99999, "x")))
+
+    @Test fun cleanAnimMatchesPuppyAdmin() {
+        val c = Tags.cleanAnim(anim, "https://s.png")!!
+        assertEquals(listOf(100, 50, 20, 10000, 100, 100, 100, 100, 100, 100), Tags.delays(c))
+        assertNull("belongs to one image", Tags.cleanAnim(anim, "https://other.png"))
+        for ((k, v) in listOf("sheet" to "http://x.png", "frames" to 1, "frames" to 13, "w" to 300, "h" to 400, "cols" to 2.5, "cols" to true)) {
+            assertNull(k, Tags.cleanAnim(JSONObject(anim.toString()).put(k, v), "https://s.png"))
+        }
+        val t = Tags.clean(JSONObject().put("name", "x").put("pfp", JSONObject().put("mode", "custom").put("image", "https://s.png").put("anim", anim)))
+        assertEquals(10, t.getJSONObject("pfp").getJSONObject("anim").getInt("frames"))
+        val moved = Tags.clean(JSONObject().put("name", "x").put("pfp", JSONObject().put("mode", "custom").put("image", "https://new.png").put("anim", anim)))
+        assertTrue(!moved.getJSONObject("pfp").has("anim"))
+        assertTrue("tags without one stay as they were", !Tags.clean(JSONObject().put("name", "x")).getJSONObject("backdrop").has("anim"))
+        val box = TagLook.animBox(c, 0.1)
+        assertArrayEquals("100 ms in: the second frame", intArrayOf(256, 0, 256, 200), box)
+    }
+
+    @Test fun uploadsTheSheetAndTheStill() {
+        val puts = mutableListOf<Pair<String, String?>>()
+        var answer = 201
+        val http = Core.Http { method, url, headers, body ->
+            puts.add(url to headers["Authorization"])
+            assertEquals("PUT", method)
+            assertNotNull(JSONObject(String(body!!, Charsets.UTF_8)).optString("content"))
+            Core.Response(answer, "{}")
+        }
+        val s = GifSheet.make(gifB)
+        val (image, a) = Tags.uploadSheet(http, s, "ghp_good")
+        assertEquals(2, puts.size)
+        assertTrue(puts.all { it.first.startsWith(Tags.FILES_API + GifSheet.DIR) && it.second == "Bearer ghp_good" })
+        assertTrue(image.startsWith(Tags.RAW + GifSheet.DIR) && image.endsWith("_still.png"))
+        assertEquals(image, a.getString("src"))
+        assertEquals(4, a.getInt("frames"))
+        answer = 422
+        Tags.uploadSheet(http, s, "ghp_good")   // already there: the same file, fine
+        answer = 401
+        try { Tags.uploadSheet(http, s, "ghp_bad"); fail() } catch (e: Core.PupError) { assertTrue(e.message!!.contains("refused")) }
+        try { Tags.putFile(http, "x", ByteArray(1), ""); fail() } catch (e: Core.PupError) { assertTrue(e.message!!.contains("token")) }
+    }
+}

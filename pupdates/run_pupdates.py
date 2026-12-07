@@ -70,6 +70,18 @@ def selftest(report):
         return "(%d fonts)" % len(tags.FONTS)
     check("tag preview", tag_preview)
 
+    def gif_sheet():
+        import io
+        from PIL import Image
+        from pupdates_app import gifsheet
+        frames = [Image.new("RGB", (40, 30), (i * 60, 90, 200)) for i in range(4)]
+        buf = io.BytesIO()
+        frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=70, loop=0)
+        s = gifsheet.make(buf.getvalue())
+        assert s.info["frames"] == 4 and s.info["delays"] == [70] * 4 and s.png[:8] == b"\x89PNG\r\n\x1a\n"
+        return "(%d x %d sheet)" % (s.info["cols"] * s.info["w"], s.info["rows"] * s.info["h"])
+    check("animated tag picture", gif_sheet)
+
     def window():
         import tkinter as tk
         from pupdates_app.app import PupdatesApp

@@ -121,6 +121,16 @@ object TagLook {
         return main to sub
     }
 
+    fun animNote(what: String, anim: JSONObject): String =
+        "$what: animated, ${anim.optInt("frames")} frames, ${"%.1f".format(java.util.Locale.ROOT, Tags.delays(anim).sum() / 1000.0)} s loop " +
+            "(Puppy Admin build 132 or newer plays it; older builds show the still)."
+
+    /** the part of an animated sheet that shows `seconds` in: (x, y, w, h) */
+    fun animBox(anim: JSONObject, seconds: Double): IntArray {
+        val i = GifSheet.frameAt(Tags.delays(anim), (seconds * 1000).toLong())
+        return GifSheet.frameBox(anim.optInt("cols", 1), anim.optInt("w", 1), anim.optInt("h", 1), i)
+    }
+
     // ------------------------------------------------------------------ what to load
     class Plan(val picture: Source?, val backdrop: Source?, val notes: MutableList<String>)
 
@@ -135,13 +145,19 @@ object TagLook {
                 notes.add("Picture: ${wearerName ?: "the first wearer"}'s avatar (each wearer sees their own).")
             } else notes.add("Picture: each player's own avatar (no wearer here, so a stand-in head).")
             "custom" -> {
-                picture = resolve(pf.optString("image"))
+                val anim = pf.optJSONObject("anim")
+                picture = if (anim != null) Source("url", anim.optString("sheet")) else resolve(pf.optString("image"))
+                if (anim != null) notes.add(animNote("Picture", anim))
                 if (picture == null) notes.add("Picture: custom, but no image is set, so the game shows no picture.")
             }
         }
         var backdrop: Source? = null
         if (bd.optString("image").isNotBlank()) {
-            if (bd.optBoolean("on")) backdrop = resolve(bd.optString("image"))
+            if (bd.optBoolean("on")) {
+                val anim = bd.optJSONObject("anim")
+                backdrop = if (anim != null) Source("url", anim.optString("sheet")) else resolve(bd.optString("image"))
+                if (anim != null) notes.add(animNote("Backdrop image", anim))
+            }
             else notes.add("Backdrop image: not shown while the backdrop is off.")
         }
         val font = t.optString("font").let { if (FONT_FILES.containsKey(it)) it else "GothamBold" }

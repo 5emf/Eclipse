@@ -19,7 +19,7 @@ import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from pupdates_app import bot, core, looks, tagpreview, tags, update  # noqa: E402
+from pupdates_app import bot, core, gifsheet, looks, tagpreview, tags, update  # noqa: E402
 import run_pupdates  # noqa: E402
 
 HOOK = "https://discord.com/api/webhooks/1575303315/abc-DEF_9"
@@ -129,9 +129,18 @@ class FakeTagRepo:
         self.text = json.dumps(tag_list)
         self.sha = "s1"
         self.writes = []
+        self.files = {}
 
     def __call__(self, req, timeout):
         url = req.full_url
+        if url.startswith(tags.FILES_API) and not url.startswith(tags.API):   # an animated picture's sheet / still
+            if req.headers.get("Authorization") != "Bearer ghp_good":
+                raise http_error(req, 401, {"message": "Bad credentials"})
+            path = urllib.parse.unquote(url[len(tags.FILES_API):])
+            if path in self.files:
+                raise http_error(req, 422, {"message": "sha wasn't supplied"})
+            self.files[path] = base64.b64decode(json.loads(req.data.decode())["content"])
+            return Resp(json.dumps({"content": {"sha": "f"}}).encode())
         if url.startswith(tags.ROBLOX_BY_NAME):
             name = json.loads(req.data.decode())["usernames"][0]
             data = [{"id": 777, "name": "PupFriend", "requestedUsername": name}] if name.lower() == "pupfriend" else []
@@ -292,6 +301,66 @@ class FakeRoblox:
 
 
 @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+def gif_bytes(n=10, size=(300, 200), durations=None):
+    from PIL import Image
+    frames = [Image.new("RGB", size, (i * 20 % 256, 100, 255 - i * 20 % 256)) for i in range(n)]
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=durations or 80, loop=0)
+    return buf.getvalue()
+
+
+class GifSheetTest(unittest.TestCase):
+    def test_delays_frames_and_grid(self):
+        self.assertEqual([gifsheet.fix_delay(d) for d in (None, 0, 10, 11, 50, 99999)], [100, 100, 100, 20, 50, 10000])
+        idx, d = gifsheet.pick_frames([40] * 10)
+        self.assertEqual((idx, d), (list(range(10)), [40] * 10))
+        idx, d = gifsheet.pick_frames([40] * 150)
+        self.assertEqual((len(idx), idx[:3], sum(d)), (64, [0, 2, 4], 6000), "64 evenly spread frames, the loop keeps its length")
+        cols, rows, w, h = gifsheet.grid(10, 300, 200)
+        self.assertTrue(cols * w <= 1024 and rows * h <= 1024 and cols * rows >= 10 and max(w, h) <= 256)
+        cols, rows, w, h = gifsheet.grid(64, 500, 500)
+        self.assertEqual((cols, rows, w, h), (8, 8, 128, 128))
+        self.assertEqual(gifsheet.grid(4, 20, 10), (2, 2, 20, 10), "small GIFs are never blown up")
+        delays = [100, 50, 200]
+        self.assertEqual([gifsheet.frame_at(delays, t) for t in (0, 99, 100, 149, 150, 350, 3600)], [0, 0, 1, 1, 2, 0, 1])
+        self.assertEqual(gifsheet.frame_box({"cols": 4, "w": 256, "h": 200}, 9), (256, 400, 256, 200))
+
+    def test_clean_anim_matches_puppy_admin(self):
+        a = {"sheet": "https://raw.githubusercontent.com/x.png", "src": "https://s.png", "cols": 4, "rows": 3, "frames": 10,
+             "w": 256, "h": 200, "delays": [100, 50, 0, 99999, "x"]}
+        c = tags.clean_anim(a, "https://s.png")
+        self.assertEqual(c["delays"], [100, 50, 20, 10000] + [100] * 6)
+        self.assertIsNone(tags.clean_anim(a, "https://other.png"), "belongs to one image")
+        for k, v in (("sheet", "http://x.png"), ("frames", 1), ("frames", 13), ("w", 300), ("h", 400), ("cols", 2.5), ("cols", True)):
+            self.assertIsNone(tags.clean_anim(dict(a, **{k: v}), "https://s.png"), k)
+        t = tags.clean_tag({"name": "x", "pfp": {"mode": "custom", "image": "https://s.png", "anim": a}})
+        self.assertEqual(t["pfp"]["anim"]["frames"], 10)
+        self.assertNotIn("anim", tags.clean_tag({"name": "x", "pfp": {"mode": "custom", "image": "https://new.png", "anim": a}})["pfp"])
+        self.assertNotIn("anim", tags.clean_tag({"name": "x"})["backdrop"], "tags without one stay as they were")
+
+    @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+    def test_make_a_sheet(self):
+        from PIL import Image
+        s = gifsheet.make(gif_bytes(10, durations=[0, 50, 50, 70, 80, 90, 100, 110, 120, 130]))
+        self.assertEqual((s.info["frames"], s.info["delays"][:3]), (10, [100, 50, 50]))
+        sheet = Image.open(io.BytesIO(s.png))
+        self.assertEqual(sheet.size, (s.info["cols"] * s.info["w"], s.info["rows"] * s.info["h"]))
+        x, y, w, h = gifsheet.frame_box(s.info, 3)
+        r, g, b, a = sheet.convert("RGBA").getpixel((x + w // 2, y + h // 2))
+        self.assertTrue(abs(r - 60) < 16 and abs(b - 195) < 16 and a == 255, "frame 4 sits where frame_box says")
+        self.assertEqual(Image.open(io.BytesIO(s.still)).size, (300, 200))
+        sheet_path, still_path = s.names()
+        self.assertTrue(sheet_path.startswith("tags/anim/") and still_path.endswith("_still.png"))
+        big = gifsheet.make(gif_bytes(150, (64, 64), 40))
+        self.assertEqual((big.info["frames"], big.source_frames, sum(big.info["delays"])), (64, 150, 6000))
+        for bad, why in ((b"\x89PNG....", "not a GIF"), (gif_bytes(1), "one frame")):
+            with self.assertRaises(ValueError) as e:
+                gifsheet.make(bad)
+            self.assertIn(why, str(e.exception))
+        frame = tagpreview.anim_frame(sheet, s.info, 0.1)      # 100 ms in: the second frame
+        self.assertEqual(frame.size, (s.info["w"], s.info["h"]))
+
+
 class TagPreviewTest(unittest.TestCase):
     def tag(self, **kw):
         d = tags.clean_tag({"name": "T", "text": "Puppy Admin", "sub": "Script Owner", "members": ["1"]})
@@ -870,6 +939,41 @@ class WindowTest(unittest.TestCase):
                           {"mode": "custom", "image": "https://example.com/p.png", "round": False}))
         self.app.tv["bd_alpha"].set("lots")
         self.assertFalse(self.app._store_tag())
+
+    @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+    def test_animated_gif_tag(self):
+        repo = FakeTagRepo(TAGS)
+        self.app.opener = repo
+        self.app.load_tags()
+        self.assertTrue(self.pump(lambda: self.app.tags_box.size() == 2))
+        self.app.tags_box.selection_set(0)
+        self.app.pick_tag()
+        self.assertFalse(self.app.animate_gif("pfp"))
+        self.assertIn("token", self.app.status.cget("text"))
+        self.settings.set_secret("tags_token", "ghp_good")
+        path = os.path.join(self.folder, "dance.gif")
+        with open(path, "wb") as f:
+            f.write(gif_bytes(12))
+        import pupdates_app.app as app_module
+        real = app_module.filedialog.askopenfilename
+        app_module.filedialog.askopenfilename = lambda **kw: path
+        try:
+            self.assertTrue(self.app.animate_gif("pfp"))
+            self.assertTrue(self.pump(lambda: "Animated picture ready: 12 frames" in self.app.status.cget("text"), 10))
+        finally:
+            app_module.filedialog.askopenfilename = real
+        self.assertEqual(len(repo.files), 2, "the sheet and the still went to the repository")
+        still = self.app.tv["pfp_image"].get()
+        self.assertTrue(still.startswith(tags.RAW + tags.ANIM_DIR) and still.endswith("_still.png"))
+        self.assertEqual(self.app.tv["pfp_mode"].get(), "custom")
+        self.assertTrue(self.app.save_tags())
+        self.assertTrue(self.pump(lambda: repo.writes))
+        pf = repo.writes[0][0]["pfp"]
+        self.assertEqual((pf["image"], pf["anim"]["src"], pf["anim"]["frames"]), (still, still, 12))
+        self.assertIn(pf["anim"]["sheet"][len(tags.RAW):], repo.files)
+        self.app.tv["pfp_image"].set("https://example.com/other.png")   # another picture: the animation goes
+        self.assertTrue(self.app._store_tag())
+        self.assertNotIn("anim", self.app.tag_list[0]["pfp"])
 
     @unittest.skipUnless(tagpreview.available(), "needs Pillow")
     def test_tag_preview_loads_the_pictures(self):

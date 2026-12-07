@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import core, tags
+from . import core, gifsheet, tags
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -207,8 +207,11 @@ class Images:
             img = Image.open(io.BytesIO(data))
             img.load()
             img = img.convert("RGBA")
-            if kind == "url" and fmt[1] in ("webp", "gif"):
-                note = (note + " " if note else "") + "%s from a link: Roblox may not show this format (PNG or JPG is safe)." % fmt[1].upper()
+            if kind == "url" and fmt[1] == "gif":
+                note = (note + " " if note else "") + ("GIF from a link: Roblox shows at most its first frame. "
+                                                       "Press GIF... beside the field to make it an animated tag.")
+            elif kind == "url" and fmt[1] == "webp":
+                note = (note + " " if note else "") + "WEBP from a link: Roblox may not show this format (PNG or JPG is safe)."
             result = Picture("ok", img, note=note)
         except Exception as e:  # shown under the preview
             result = Picture("failed", error=str(e))
@@ -419,6 +422,19 @@ def png_bytes(img):
     return buf.getvalue()
 
 
+def anim_frame(sheet_img, anim, t):
+    """The frame of an animated picture that shows t seconds in (Tags.stepAnim's choice)."""
+    if sheet_img is None or not anim:
+        return sheet_img
+    x, y, w, h = gifsheet.frame_box(anim, gifsheet.frame_at(anim["delays"], t * 1000))
+    return sheet_img.crop((x, y, x + w, y + h))
+
+
+def anim_note(what, anim):
+    return ("%s: animated, %d frames, %.1f s loop (Puppy Admin build 132 or newer plays it; older builds show the still)."
+            % (what, anim["frames"], sum(anim["delays"]) / 1000.0))
+
+
 # ------------------------------------------------------------------ what to load + notes
 def plan(d, first_wearer=None, wearer_name=None):
     """Which pictures the tag needs: {"picture": source or None, "backdrop": source or None} and notes."""
@@ -432,13 +448,17 @@ def plan(d, first_wearer=None, wearer_name=None):
         else:
             notes.append("Picture: each player's own avatar (no wearer here, so a stand-in head).")
     elif pf["mode"] == "custom":
-        picture = resolve(pf["image"])
+        picture = ("url", pf["anim"]["sheet"]) if pf.get("anim") else resolve(pf["image"])
+        if pf.get("anim"):
+            notes.append(anim_note("Picture", pf["anim"]))
         if picture is None:
             notes.append("Picture: custom, but no image is set, so the game shows no picture.")
     backdrop = None
     if (bd.get("image") or "").strip():
         if bd["on"]:
-            backdrop = resolve(bd["image"])
+            backdrop = ("url", bd["anim"]["sheet"]) if bd.get("anim") else resolve(bd["image"])
+            if bd.get("anim"):
+                notes.append(anim_note("Backdrop image", bd["anim"]))
         else:
             notes.append("Backdrop image: not shown while the backdrop is off.")
     _, info = font_entry(d.get("font") or "GothamBold")

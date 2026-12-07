@@ -37,7 +37,7 @@ class TagImages {
         }
     }
 
-    private fun fetch(url: String, limit: Int): ByteArray {
+    fun fetch(url: String, limit: Int): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15000
@@ -94,8 +94,10 @@ class TagImages {
                 throw Core.PupError("that link is not a picture (it sent $looks)")
             }
             val bmp = BitmapFactory.decodeByteArray(data, 0, data.size) ?: throw Core.PupError("the picture could not be read")
-            if (src.kind == "url" && (kind.second == "webp" || kind.second == "gif")) {
-                note = (if (note.isEmpty()) "" else "$note ") + "${kind.second.uppercase()} from a link: Roblox may not show this format (PNG or JPG is safe)."
+            if (src.kind == "url" && kind.second == "gif") {
+                note = (if (note.isEmpty()) "" else "$note ") + "GIF from a link: Roblox shows at most its first frame. Press GIF beside the field to make it an animated tag."
+            } else if (src.kind == "url" && kind.second == "webp") {
+                note = (if (note.isEmpty()) "" else "$note ") + "WEBP from a link: Roblox may not show this format (PNG or JPG is safe)."
             }
             pic.bitmap = bmp
             pic.note = note

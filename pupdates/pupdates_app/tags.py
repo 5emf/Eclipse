@@ -14,6 +14,11 @@ FONTS = ("GothamBold", "Gotham", "GothamSemibold", "Code", "Arcade", "SourceSans
 PFP_MODES = ("none", "avatar", "custom")
 MAX_TAGS, MAX_MEMBERS = 200, 500
 API = "https://api.github.com/repos/%s/%s/contents/%s" % (OWNER, REPO, PATH)
+FILES_API = "https://api.github.com/repos/%s/%s/contents/" % (OWNER, REPO)
+RAW = "https://raw.githubusercontent.com/%s/%s/%s/" % (OWNER, REPO, BRANCH)
+ANIM_DIR = "tags/anim/"
+# animated pictures (GIFs turned into one sprite sheet, see gifsheet.py): the same limits as Tags.cleanAnim in Puppy Admin
+ANIM_MAX_FRAMES, ANIM_SHEET_MAX, ANIM_DELAY = 64, 1024, (20, 10000)
 # Roblox user lookups (from memory, not checked against Roblox's docs here)
 ROBLOX_BY_NAME = "https://users.roblox.com/v1/usernames/users"
 ROBLOX_BY_ID = "https://users.roblox.com/v1/users"
@@ -33,6 +38,35 @@ def _rgb(v, default):
     if isinstance(v, list) and len(v) >= 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v[:3]):
         return [int(max(0, min(255, x))) for x in v[:3]]
     return list(default)
+
+
+def _int(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        return None
+    return int(v) if float(v).is_integer() else None
+
+
+def clean_anim(a, image):
+    """An animated picture's sheet info, or None. It belongs to one image: when the image field
+    changes (in any app or in Puppy Admin's own editor) the animation no longer applies."""
+    if not isinstance(a, dict) or not image or a.get("src") != image:
+        return None
+    sheet = a.get("sheet")
+    if not isinstance(sheet, str) or not sheet.startswith("https://") or len(sheet) > 300:
+        return None
+    cols, rows, frames, w, h = (_int(a.get(k)) for k in ("cols", "rows", "frames", "w", "h"))
+    if None in (cols, rows, frames, w, h) or not (1 <= cols <= ANIM_MAX_FRAMES and 1 <= rows <= ANIM_MAX_FRAMES):
+        return None
+    if not (2 <= frames <= min(ANIM_MAX_FRAMES, cols * rows)) or w < 1 or h < 1:
+        return None
+    if cols * w > ANIM_SHEET_MAX or rows * h > ANIM_SHEET_MAX:
+        return None
+    src = a.get("delays") if isinstance(a.get("delays"), list) else []
+    delays = []
+    for i in range(frames):
+        d = _int(src[i]) if i < len(src) else None
+        delays.append(100 if d is None else max(ANIM_DELAY[0], min(ANIM_DELAY[1], d)))
+    return {"sheet": sheet, "src": image, "cols": cols, "rows": rows, "frames": frames, "w": w, "h": h, "delays": delays}
 
 
 def new_tag(name="New tag"):
@@ -65,6 +99,10 @@ def clean_tag(d, allow_default=True):
         },
         "members": members,
     }
+    for part, raw in (("backdrop", bd), ("pfp", pf)):
+        anim = clean_anim(raw.get("anim"), out[part]["image"])
+        if anim:
+            out[part]["anim"] = anim
     if allow_default and d.get("isDefault") is True:
         out["isDefault"] = True
     return out
@@ -162,6 +200,20 @@ def save(tags, sha, token, message="Pupdates: update tags", opener=None):
     if code in (409, 422):
         raise RuntimeError("The tags changed somewhere else since you loaded them: press Load, then make your change again")
     raise RuntimeError("GitHub answered HTTP %d" % code)
+
+
+def put_file(path, data, token, message="Pupdates: tag picture", opener=None):
+    """Adds a file (an animated tag's sheet) to the repository and returns its raw link. Names are
+    content hashes, so a file that is already there (422) is the same file and counts as done."""
+    if not token:
+        raise RuntimeError("Uploading an animated picture needs the GitHub token (Contents: read and write on %s/%s)" % (OWNER, REPO))
+    body = {"message": message, "content": base64.b64encode(data).decode("ascii"), "branch": BRANCH}
+    code, _ = _open(_req(FILES_API + urllib.parse.quote(path), token, "PUT", body), opener)
+    if code in (200, 201, 422):
+        return RAW + path
+    if code in (401, 403):
+        raise RuntimeError("GitHub refused the token (%d): it needs Contents: read and write on %s/%s" % (code, OWNER, REPO))
+    raise RuntimeError("GitHub answered HTTP %d while uploading the picture" % code)
 
 
 # ------------------------------------------------------------------ Roblox users

@@ -662,6 +662,7 @@ class MainActivity : Activity() {
             REQ_BOT_PICTURE -> setBotPictureFrom(uri)
             REQ_PET_SAVE -> setPetFile(uri)
             REQ_PET_LOAD -> restorePet(uri)
+            REQ_GIF -> makeGif(gifPart, uri, null)
         }
     }
 
@@ -1864,10 +1865,10 @@ class MainActivity : Activity() {
             row(label("Font", size = 13f), gap(tFont)),
             row(label("Size", size = 13f), grow(tSize, 6), gap(label("Height", size = 13f), 10), grow(tOffset, 6)),
             row(label("Picture", size = 13f), gap(tPfp), gap(tPfpRound)),
-            tImage,
+            row(grow(tImage), gap(button("GIF") { animateGif("pfp") })),
             row(tBackdrop, grow(tBdColor, 6), gap(tBdRound), top = 10),
             row(label("See-through", size = 13f), grow(tBdAlpha, 6), gap(label("Image", size = 13f), 10), grow(tBdImgAlpha, 6)),
-            tBdImage,
+            row(grow(tBdImage), gap(button("GIF") { animateGif("backdrop") })),
             label("Who wears it", bold = true).apply { setPadding(0, dp(8), 0, 0) },
             membersBox,
             row(grow(memberIn), gap(button("Add") { addMember() })),
@@ -1972,6 +1973,66 @@ class MainActivity : Activity() {
         tagEditor.visibility = View.VISIBLE
         fillTags()
         showMembers()
+    }
+
+    private var gifPart = "pfp"
+
+    /**
+     * Makes the picture ("pfp") or the backdrop image ("backdrop") an animated GIF: the GIF from the
+     * field's link, else one picked from the phone, becomes a sprite sheet + still on the repository
+     * (GifSheet); Save to GitHub then puts it on the tag.
+     */
+    private fun animateGif(part: String) {
+        if (tagIndex < 0) { say("Pick a tag first.", BAD); return }
+        if (store.secret("tags_token").isEmpty()) {
+            say("Animated pictures are uploaded to the repository: save the GitHub token first (the same one that saves tags).", BAD); return
+        }
+        val link = (if (part == "pfp") tImage else tBdImage).text.toString().trim()
+        if ((link.startsWith("https://") || link.startsWith("http://")) && !link.contains(Tags.RAW)) { makeGif(part, null, link); return }
+        gifPart = part
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/gif")
+        startActivityForResult(Intent.createChooser(i, "Pick a GIF"), REQ_GIF)
+    }
+
+    private fun makeGif(part: String, uri: Uri?, link: String?) {
+        if (tagIndex < 0 || !storeTag()) return
+        val index = tagIndex
+        val token = store.secret("tags_token")
+        val images = tagImages ?: TagImages().also { tagImages = it }
+        say("Making the animated picture...")
+        bg({
+            val data = if (uri != null) {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > GifSheet.MAX_GIF) throw Core.PupError("That GIF is bigger than 15 MB")
+                    }
+                    out.toByteArray()
+                } ?: throw Core.PupError("That file could not be opened")
+            } else {
+                val src = TagLook.resolve(link)
+                if (src?.kind != "url") throw Core.PupError("That link is not an image link")
+                images.fetch(src.value, GifSheet.MAX_GIF)
+            }
+            val sheet = GifSheet.make(data)
+            val (image, anim) = Tags.uploadSheet(http, sheet, token)
+            Triple(image, anim, sheet)
+        }) { res, err ->
+            if (res == null) { say(err ?: "", BAD); return@bg }
+            if (index >= tagList.size) return@bg
+            val (image, anim, sheet) = res
+            val t = tagList[index]
+            t.getJSONObject(part).put("image", image).put("anim", anim)
+            if (part == "pfp") t.getJSONObject("pfp").put("mode", "custom") else t.getJSONObject("backdrop").put("on", true)
+            tagList[index] = Tags.clean(t)
+            if (tagIndex == index) showTag(index)
+            val kept = if (sheet.sourceFrames > sheet.frames) " (${sheet.frames} of its ${sheet.sourceFrames} frames kept)" else ""
+            say("Animated picture ready: ${sheet.frames} frames$kept. Press Save to GitHub to put it on the tag.", GOOD)
+        }
     }
 
     /** redraws the preview a moment after the last edit (a link being typed is not fetched letter by letter) */
@@ -2105,6 +2166,7 @@ class MainActivity : Activity() {
         private const val REQ_NOTIFY = 14
         private const val REQ_PET_SAVE = 15
         private const val REQ_PET_LOAD = 16
+        private const val REQ_GIF = 17
         // the look's colours (Looks.palette), set in onCreate before anything is built
         private var CARD = Looks.SAO.card
         private var FIELD = Looks.SAO.field

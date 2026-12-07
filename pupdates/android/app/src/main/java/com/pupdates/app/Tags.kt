@@ -1,6 +1,7 @@
 package com.pupdates.app
 
 import java.util.Base64
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,6 +13,8 @@ import org.json.JSONObject
 object Tags {
     const val API = "https://api.github.com/repos/5emf/PuppyAdmin/contents/tags.json"
     const val BRANCH = "main"
+    const val FILES_API = "https://api.github.com/repos/5emf/PuppyAdmin/contents/"
+    const val RAW = "https://raw.githubusercontent.com/5emf/PuppyAdmin/main/"
     val FONTS = listOf("GothamBold", "Gotham", "GothamSemibold", "Code", "Arcade", "SourceSansBold", "FredokaOne", "Bangers", "SciFi", "Fantasy")
     val PFP_MODES = listOf("none", "avatar", "custom")
     const val MAX_TAGS = 200
@@ -35,6 +38,38 @@ object Tags {
         return JSONArray().apply { def.forEach { put(it) } }
     }
     private fun number(d: Double): Any = if (d == Math.floor(d)) d.toInt() else d
+
+    private fun whole(v: Any?): Int? {
+        if (v !is Number || v is Boolean) return null
+        val d = v.toDouble()
+        return if (d.isNaN() || d.isInfinite() || d != Math.floor(d) || abs(d) > 1e9) null else d.toInt()
+    }
+
+    /**
+     * An animated picture's sheet info (made by GifSheet), or null. It belongs to one image: when the
+     * image field changes (here, on the desktop or in Puppy Admin's editor) the animation no longer
+     * applies. Same limits as Puppy Admin's Tags.cleanAnim.
+     */
+    fun cleanAnim(a: JSONObject?, image: String): JSONObject? {
+        if (a == null || image.isEmpty() || a.opt("src") != image) return null
+        val sheet = a.opt("sheet") as? String ?: return null
+        if (!sheet.startsWith("https://") || sheet.length > 300) return null
+        val cols = whole(a.opt("cols")) ?: return null
+        val rows = whole(a.opt("rows")) ?: return null
+        val frames = whole(a.opt("frames")) ?: return null
+        val w = whole(a.opt("w")) ?: return null
+        val h = whole(a.opt("h")) ?: return null
+        if (cols !in 1..GifSheet.MAX_FRAMES || rows !in 1..GifSheet.MAX_FRAMES) return null
+        if (frames < 2 || frames > minOf(GifSheet.MAX_FRAMES, cols * rows) || w < 1 || h < 1) return null
+        if (cols * w > GifSheet.SHEET_MAX || rows * h > GifSheet.SHEET_MAX) return null
+        val src = a.optJSONArray("delays") ?: JSONArray()
+        val delays = JSONArray()
+        for (i in 0 until frames) delays.put(whole(src.opt(i))?.coerceIn(20, 10000) ?: 100)
+        return JSONObject().put("sheet", sheet).put("src", image).put("cols", cols).put("rows", rows).put("frames", frames)
+            .put("w", w).put("h", h).put("delays", delays)
+    }
+
+    fun delays(anim: JSONObject): List<Int> = anim.optJSONArray("delays")?.let { a -> (0 until a.length()).map { a.optInt(it, 100) } } ?: emptyList()
 
     fun newTag(name: String = "New tag"): JSONObject = clean(JSONObject().put("name", name).put("text", name))
 
@@ -63,6 +98,11 @@ object Tags {
             .put("pfp", JSONObject().put("mode", pf.optString("mode").takeIf { it == "avatar" || it == "custom" } ?: "none")
                 .put("image", str(pf, "image", 300)).put("round", pf.opt("round") != false))
             .put("members", members)
+        for (part in listOf("backdrop", "pfp")) {
+            val o = out.getJSONObject(part)
+            val raw = (if (part == "pfp") pf else bd).optJSONObject("anim")
+            cleanAnim(raw, o.optString("image"))?.let { o.put("anim", it) }
+        }
         if (allowDefault && d.opt("isDefault") == true) out.put("isDefault", true)
         return out
     }
@@ -135,6 +175,28 @@ object Tags {
             409, 422 -> throw Core.PupError("The tags changed somewhere else since you loaded them: press Load, then make your change again")
             else -> throw Core.PupError("GitHub answered HTTP ${r.code}")
         }
+    }
+
+    /** adds a file (an animated tag's sheet / still) and returns its raw link; names are content hashes, so 422 (already there) is done */
+    fun putFile(http: Core.Http, path: String, data: ByteArray, token: String?, message: String = "Pupdates: animated tag picture"): String {
+        if (token.isNullOrEmpty()) throw Core.PupError("Uploading an animated picture needs the GitHub token (Contents: read and write on 5emf/PuppyAdmin)")
+        val body = JSONObject().put("message", message).put("branch", BRANCH).put("content", Base64.getEncoder().encodeToString(data))
+        val r = http.request("PUT", FILES_API + path, headers(token) + ("Content-Type" to "application/json"), body.toString().toByteArray(Charsets.UTF_8))
+        return when (r.code) {
+            200, 201, 422 -> RAW + path
+            401, 403 -> throw Core.PupError("GitHub refused the token (${r.code}): it needs Contents: read and write on 5emf/PuppyAdmin")
+            else -> throw Core.PupError("GitHub answered HTTP ${r.code} while uploading the picture")
+        }
+    }
+
+    /** uploads the sheet and the still; returns (image link, anim) for the tag */
+    fun uploadSheet(http: Core.Http, s: GifSheet.Sheet, token: String?): Pair<String, JSONObject> {
+        val (sheetPath, stillPath) = s.names()
+        val sheetUrl = putFile(http, sheetPath, s.png, token)
+        val stillUrl = putFile(http, stillPath, s.still, token, "Pupdates: animated tag picture (still)")
+        val anim = JSONObject().put("sheet", sheetUrl).put("src", stillUrl).put("cols", s.cols).put("rows", s.rows)
+            .put("frames", s.frames).put("w", s.w).put("h", s.h).put("delays", JSONArray(s.delays))
+        return stillUrl to (cleanAnim(anim, stillUrl) ?: throw Core.PupError("The animated picture came out wrong"))
     }
 
     // ------------------------------------------------------------------ Roblox users

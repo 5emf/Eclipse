@@ -66,23 +66,27 @@ class TagPreview(ctx: Context) : View(ctx) {
 
     private fun roundRect(r: RectF, radius: Float) = Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }
 
-    /** ScaleType.Crop: the middle part of the bitmap with the box's shape */
-    private fun coverSrc(b: Bitmap, w: Float, h: Float): Rect {
-        val k = max(w / b.width, h / b.height)
-        val sw = (w / k).roundToInt().coerceIn(1, b.width)
-        val sh = (h / k).roundToInt().coerceIn(1, b.height)
-        val x = (b.width - sw) / 2
-        val y = (b.height - sh) / 2
+    /** ScaleType.Crop: the middle part of the bitmap (or of the animated sheet's current frame) with the box's shape */
+    private fun coverSrc(b: Bitmap, w: Float, h: Float, anim: JSONObject? = null): Rect {
+        val f = anim?.let { TagLook.animBox(it, (System.nanoTime() - started) / 1e9) }
+        val fx = f?.get(0) ?: 0; val fy = f?.get(1) ?: 0
+        val bw = (f?.get(2) ?: b.width).coerceAtMost(b.width - fx).coerceAtLeast(1)
+        val bh = (f?.get(3) ?: b.height).coerceAtMost(b.height - fy).coerceAtLeast(1)
+        val k = max(w / bw, h / bh)
+        val sw = (w / k).roundToInt().coerceIn(1, bw)
+        val sh = (h / k).roundToInt().coerceIn(1, bh)
+        val x = fx + (bw - sw) / 2
+        val y = fy + (bh - sh) / 2
         return Rect(x, y, x + sw, y + sh)
     }
 
-    private fun drawPicture(c: Canvas, box: RectF, round: Boolean, scale: Float) {
+    private fun drawPicture(c: Canvas, box: RectF, round: Boolean, scale: Float, anim: JSONObject?) {
         c.save()
         c.clipPath(if (round) Path().apply { addOval(box, Path.Direction.CW) } else roundRect(box, 6 * scale))
         val b = picture
         if (b != null) {
             paint.alpha = 255
-            c.drawBitmap(b, coverSrc(b, box.width(), box.height()), box, paint)
+            c.drawBitmap(b, coverSrc(b, box.width(), box.height(), anim), box, paint)
         } else {   // no wearer / the default tag: a neutral head where an avatar would be
             paint.color = Color.rgb(196, 201, 210); c.drawRect(box, paint)
             paint.color = Color.rgb(238, 240, 244)
@@ -140,6 +144,7 @@ class TagPreview(ctx: Context) : View(ctx) {
         val bd = t.optJSONObject("backdrop") ?: JSONObject()
         val pf = t.optJSONObject("pfp") ?: JSONObject()
         val card = RectF(ox, oy, ox + cw, oy + ch)
+        val picAnim = if (pf.optString("mode") == "custom") pf.optJSONObject("anim") else null
         if (bd.optBoolean("on")) {
             val shape = roundRect(card, lay.corner * scale)
             val col = bd.optJSONArray("color")
@@ -150,14 +155,14 @@ class TagPreview(ctx: Context) : View(ctx) {
                 c.save()
                 c.clipPath(shape)
                 paint.alpha = ((1 - bd.optDouble("imageTransparency", 0.15)) * 255).roundToInt().coerceIn(0, 255)
-                c.drawBitmap(b, coverSrc(b, cw, ch), card, paint)
+                c.drawBitmap(b, coverSrc(b, cw, ch, bd.optJSONObject("anim")), card, paint)
                 c.restore()
             }
         }
         if (lay.pic > 0) {
             val pb = lay.picBox
             drawPicture(c, RectF(ox + pb.x * scale, oy + pb.y * scale, ox + (pb.x + pb.w) * scale, oy + (pb.y + pb.h) * scale),
-                pf.optBoolean("round", true), scale)
+                pf.optBoolean("round", true), scale, picAnim)
         }
         val seconds = (System.nanoTime() - started) / 1e9
         val (main, sub) = TagLook.textColours(t, seconds)
@@ -171,8 +176,9 @@ class TagPreview(ctx: Context) : View(ctx) {
             val left = fx - box / 2
             val top = (h - box) / 2 + 6 * density
             drawPicture(c, RectF(left + 4 * scale, top + 4 * scale, left + 4 * scale + lay.pic * scale, top + 4 * scale + lay.pic * scale),
-                pf.optBoolean("round", true), scale)
+                pf.optBoolean("round", true), scale, picAnim)
         } else c.drawText("(nothing shown)", fx, h / 2 + 6 * density, labelPaint)
-        if (t.optBoolean("rainbow")) postInvalidateOnAnimation()
+        val moving = (picAnim != null && picture != null) || (bd.optBoolean("on") && bd.optJSONObject("anim") != null && backdropImage != null)
+        if (t.optBoolean("rainbow") || moving) postInvalidateOnAnimation()
     }
 }
