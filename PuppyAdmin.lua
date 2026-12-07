@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.06-120" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.06-121" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -18692,7 +18692,7 @@ end)()
 -- ragdolls you). Unverified in live games; server speed checks can flag 500+ studs/s.
 ;(function()
     local S = { inSpace = false, hidden = {}, conns = {}, hideGen = 0, fadeT = 0 }
-    local I = { mode = false, flying = false, boosting = false, climb = false, anim = { tracks = {} }, ids = {}, files = {} }
+    local I = { mode = false, flying = false, boosting = false, climb = false, anim = { tracks = {} }, ids = {} }
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
 
@@ -18771,7 +18771,9 @@ end)()
             grounded = hum ~= nil and not hum.PlatformStand and hum.FloorMaterial ~= Enum.Material.Air
                 and math.abs(root.AssemblyLinearVelocity.Y) < 5
         end)
+        if S.inSpace then grounded = false end -- standing on a planet is not the ground
         if grounded or S.baseY == nil then S.baseY = y end
+        if grounded then S.groundCF = root.CFrame end -- the way out comes back here
         return y - S.baseY
     end
 
@@ -18841,6 +18843,7 @@ end)()
     ------------------------------------------------------------ hiding the world (your screen only)
     function S.keepRoots()
         local list = { workspace.CurrentCamera }
+        if S.folder then list[#list + 1] = S.folder end
         if plr.Character then list[#list + 1] = plr.Character end
         local api = pupApi and pupApi()
         pcall(function()
@@ -18910,20 +18913,306 @@ end)()
         end
     end
 
-    ------------------------------------------------------------ planets (later)
-    S.PLANETS = {}
+    ------------------------------------------------------------ the solar system (owner's planets)
+    -- The owner's Studio folder "planets": NASA-style planet meshes whose sizes are the real diameters
+    -- in thousands of km (the first "Meshes/Jupiter", 120.5 with texture 899575152, is Saturn; the
+    -- 3.47 "untitled" is the Moon). Built 10x that size from a Part (Ball, the collision) + SpecialMesh
+    -- (a script cannot set a MeshPart's mesh), every mesh 50 studs across natively (Earth's 199.6).
+    -- g = surface gravity next to Earth's. Distances are from the Sun's centre, along a ring.
+    S.SCALE = 10
+    S.BODIES = {
+        { name = "Mercury", d = 4.878, mesh = 907872018, tex = 907872057, native = 50, g = 0.38, dist = 1800, angle = 0.3 },
+        { name = "Venus", d = 12.104, mesh = 907839299, tex = 907839353, native = 50, g = 0.9, dist = 2400, angle = 1.1 },
+        { name = "Earth", d = 12.756, mesh = 481781277, tex = 481781385, native = 199.6, g = 1, dist = 3100, angle = 1.9, home = true },
+        { name = "Moon", d = 3.4748, mesh = 907822498, tex = 907822528, native = 50, g = 0.165, dist = 3100, angle = 1.9, around = "Earth", offset = 170 },
+        { name = "Mars", d = 6.779, mesh = 907843392, tex = 907843446, native = 50, g = 0.38, dist = 3800, angle = 2.7 },
+        { name = "Jupiter", d = 139.82, mesh = 907848103, tex = 907848117, native = 50, g = 2.53, dist = 5300, angle = 3.6 },
+        { name = "Saturn", d = 120.536, mesh = 907848103, tex = 899575152, native = 50, g = 1.07, dist = 7400, angle = 4.5 },
+        { name = "Uranus", d = 50.724, mesh = 907854871, tex = 907854909, native = 50, g = 0.89, dist = 9200, angle = 5.3 },
+        { name = "Neptune", d = 49.244, mesh = 907858008, tex = 907858046, native = 50, g = 1.14, dist = 10600, angle = 6.0 },
+    }
+    -- the Sun: enlarged to 2000 studs (Roblox parts stop at 2048), neon, its pull capped at 4 g
+    S.SUN = { name = "Sun", size = 2000, g = 4 }
+    S.SUN_RISE, S.SUN_AHEAD = 2600, 3200 -- the Sun's centre above the edge of the atmosphere and ahead of where you came up
+
+    -- pure: where every body goes, from the Sun's centre (x, y, z numbers); size = diameter in studs
+    function S.layout(sx, sy, sz)
+        local out = { { name = S.SUN.name, x = sx, y = sy, z = sz, size = S.SUN.size, g = S.SUN.g, sun = true } }
+        local at = {}
+        for _, b in ipairs(S.BODIES) do
+            local x, z = sx + math.cos(b.angle) * b.dist, sz + math.sin(b.angle) * b.dist
+            if b.around and at[b.around] then
+                local h = at[b.around]
+                x, z = h.x + b.offset + h.size / 2, h.z
+            end
+            local e = { name = b.name, x = x, y = sy, z = z, size = b.d * S.SCALE, g = b.g, body = b, home = b.home }
+            out[#out + 1] = e
+            at[b.name] = e
+        end
+        return out
+    end
+    -- pure: gravity reaches this far from a body's centre
+    function S.reach(size) return size / 2 * 2.5 + 150 end
+    -- pure: the pull (acceleration x, y, z) toward a body. Over its top half you fall straight down,
+    -- so you land on top and stand on it like on the ground; anywhere else (the sides, underneath)
+    -- the pull brings you up to its top.
+    function S.pullAt(px, py, pz, cx, cy, cz, size, g)
+        local r = size / 2
+        local a = g * 196.2
+        local rx, ry, rz = px - cx, py - cy, pz - cz
+        if ry > 0 and rx * rx + rz * rz < (r * 0.95) ^ 2 then return 0, -a, 0 end
+        local tx, ty, tz = cx - px, cy + r + 4 - py, cz - pz
+        local m = math.sqrt(tx * tx + ty * ty + tz * tz)
+        if m < 1e-6 then return 0, 0, 0 end
+        return tx / m * a, ty / m * a, tz / m * a
+    end
+    -- pure: the body whose gravity you are in (the nearest, if two reach you), and how far you are from its surface
+    function S.wellOf(bodies, px, py, pz)
+        local best, bestD
+        for _, b in ipairs(bodies) do
+            local dx, dy, dz = px - b.x, py - b.y, pz - b.z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d <= S.reach(b.size) and (not bestD or d - b.size / 2 < bestD) then best, bestD = b, d - b.size / 2 end
+        end
+        return best, bestD
+    end
+    -- pure: the label over a body
+    function S.labelText(name, surfaceDist, g, home)
+        if home then return string.format("%s\n%s studs  |  takes you home", name, S.commas(math.max(0, math.floor(surfaceDist + 0.5)))) end
+        return string.format("%s\n%s studs  |  %.2fg", name, S.commas(math.max(0, math.floor(surfaceDist + 0.5))), g)
+    end
+    function S.commas(n)
+        local s = tostring(n)
+        local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        if out:sub(1, 1) == "," then out = out:sub(2) end
+        return out
+    end
+    -- pure: a fall that ends on the ground hard enough to call it a crash
+    function S.isCrash(prevVy, vy, grounded) return prevVy < -120 and vy > prevVy * 0.4 and grounded end
+
     function S.clearPlanets()
         if S.folder then pcall(function() S.folder:Destroy() end); S.folder = nil end
+        S.bodies, S.portals, S.labels = nil, nil, nil
     end
+    local function part(props, parent)
+        local p = Instance.new("Part")
+        p.Anchored, p.CanTouch, p.CastShadow, p.TopSurface, p.BottomSurface = true, false, false, Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+        for k, v in pairs(props) do pcall(function() p[k] = v end) end
+        p.Parent = parent
+        return p
+    end
+    -- builds the Sun, the planets, their labels and their way-out rings (local parts: they collide for
+    -- you only; kept visible by S.keepRoots)
     function S.spawnPlanets()
         S.clearPlanets()
-        if #S.PLANETS == 0 then return end
-        local f = Instance.new("Folder")
-        f.Name = "PuppySpaceObjects"
-        f.Parent = workspace.CurrentCamera -- local, and kept visible by S.keepRoots
-        S.folder = f
         local root = myRoot()
-        for _, p in ipairs(S.PLANETS) do pcall(p.build, f, root and root.Position) end
+        if not root then return end
+        if not S.origin then -- once per session, from where you first came up
+            local p = root.Position
+            local look = workspace.CurrentCamera.CFrame.LookVector
+            local f = Vector3.new(look.X, 0, look.Z)
+            f = f.Magnitude > 0.1 and f.Unit or Vector3.new(0, 0, -1)
+            local edge = (S.baseY or p.Y) + S.cfg().height
+            S.origin = Vector3.new(p.X, edge + S.SUN_RISE, p.Z) + f * S.SUN_AHEAD
+        end
+        local folder = Instance.new("Folder")
+        folder.Name = "PuppySpaceObjects"
+        S.folder = folder -- set first: S.keepRoots must keep these before they reach the workspace
+        S.bodies, S.portals, S.labels = {}, {}, {}
+        for _, b in ipairs(S.layout(S.origin.X, S.origin.Y, S.origin.Z)) do
+            local center = Vector3.new(b.x, b.y, b.z)
+            local ball = part({ Name = "PuppySpace" .. b.name, Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center) }, folder)
+            if b.sun then
+                ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
+                part({ Name = "PuppySpaceSunGlow", Shape = Enum.PartType.Ball, Size = Vector3.new(2048, 2048, 2048), CFrame = CFrame.new(center),
+                    Material = Enum.Material.Neon, Color = Color3.fromRGB(255, 120, 30), Transparency = 0.82, CanCollide = false, CanQuery = false }, folder)
+                local light = Instance.new("PointLight")
+                light.Range, light.Brightness, light.Color = 60, 4, Color3.fromRGB(255, 210, 150)
+                light.Parent = ball
+            else
+                local m = Instance.new("SpecialMesh")
+                m.MeshType = Enum.MeshType.FileMesh
+                m.MeshId = "rbxassetid://" .. b.body.mesh
+                m.TextureId = "rbxassetid://" .. b.body.tex
+                local s = b.size / b.body.native
+                m.Scale = Vector3.new(s, s, s)
+                m.Parent = ball
+                ball.Transparency = 0
+                if b.home then ball.CanCollide = false end -- Earth is not landed on: it pulls you home
+            end
+            -- the way out: a glowing ring over its top; fly through it to go back down
+            local top = center + Vector3.new(0, b.size / 2 + 45, 0)
+            local ring = part({ Name = "PuppySpaceWayOut" .. b.name, Shape = Enum.PartType.Cylinder, Size = Vector3.new(2, 34, 34),
+                CFrame = CFrame.new(top) * CFrame.Angles(0, 0, math.pi / 2), Material = Enum.Material.Neon,
+                Color = Color3.fromRGB(120, 220, 255), Transparency = 0.35, CanCollide = false, CanQuery = false }, folder)
+            local bg = Instance.new("BillboardGui")
+            bg.Name = "PuppySpaceLabel"
+            bg.Adornee, bg.AlwaysOnTop, bg.LightInfluence, bg.MaxDistance = ball, true, 0, 1e6
+            bg.Size = UDim2.fromOffset(220, 46)
+            bg.StudsOffsetWorldSpace = Vector3.new(0, b.size / 2 + 90, 0)
+            local t = Instance.new("TextLabel")
+            t.BackgroundTransparency, t.Size, t.Font, t.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.GothamBold, 16
+            t.TextColor3, t.TextStrokeTransparency = b.sun and Color3.fromRGB(255, 210, 120) or Color3.new(1, 1, 1), 0.4
+            t.Text = b.home and (b.name .. " (home)") or b.name
+            t.Parent = bg
+            bg.Parent = folder
+            local wl = Instance.new("BillboardGui")
+            wl.Name = "PuppySpaceWayOutLabel"
+            wl.Adornee, wl.AlwaysOnTop, wl.LightInfluence, wl.MaxDistance = ring, false, 0, 600
+            wl.Size, wl.StudsOffsetWorldSpace = UDim2.fromOffset(120, 22), Vector3.new(0, 24, 0)
+            local wt = Instance.new("TextLabel")
+            wt.BackgroundTransparency, wt.Size, wt.Font, wt.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.GothamBold, 14
+            wt.TextColor3, wt.TextStrokeTransparency, wt.Text = Color3.fromRGB(150, 230, 255), 0.4, "WAY OUT"
+            wt.Parent = wl
+            wl.Parent = folder
+            b.center = center
+            S.bodies[#S.bodies + 1] = b
+            S.portals[#S.portals + 1] = { pos = top, body = b }
+            S.labels[#S.labels + 1] = { text = t, body = b }
+        end
+        folder.Parent = workspace
+        if not (S.bloom and S.bloom.Parent) then
+            local bl = Instance.new("BloomEffect")
+            bl.Name, bl.Intensity, bl.Size, bl.Threshold = "PuppySpaceBloom", 0.8, 40, 0.9
+            bl.Parent = Lighting
+            S.bloom = bl
+        end
+    end
+    -- name + distance + gravity over every body
+    function S.updateLabels()
+        local root = myRoot()
+        if not (root and S.labels) then return end
+        local p = root.Position
+        for _, l in ipairs(S.labels) do
+            local d = (l.body.center - p).Magnitude - l.body.size / 2
+            pcall(function() l.text.Text = S.labelText(l.body.name, d, l.body.g, l.body.home) end)
+        end
+    end
+
+    ------------------------------------------------------------ way out
+    -- back down to where you last stood (or straight down from here), Invincible fly landed
+    function S.wayOut(msg)
+        local root, hum = myRoot()
+        if not root then return end
+        I.climb = false
+        if I.flying then I.stop(true) end
+        S.gravityOff()
+        local cf = S.groundCF or (CFrame.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z))
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.CFrame = cf + Vector3.new(0, 3, 0)
+        end)
+        S.crashArmed = false
+        S.tick()
+        note("Space", msg or "Way out: back on the ground", LIGHT)
+    end
+
+    ------------------------------------------------------------ gravity
+    -- your own root only, through a VectorForce (Workspace.Gravity is left alone, so Evade and other
+    -- commands keep theirs): inside a body's reach its pull replaces normal gravity; out in open space
+    -- nothing holds you up, so without Invincible fly you come crashing down. Off whenever ifly, a
+    -- seat, an anchor or any other mover (fly commands, tweens) is moving you.
+    function S.gravityOff()
+        if S.gravAtt then pcall(function() S.gravAtt:Destroy() end) end
+        S.gravAtt, S.gravForce = nil, nil
+    end
+    local function otherMover(root, hum)
+        if hum.Sit or root.Anchored then return true end
+        local V = UIAPI.Evade
+        for _, d in ipairs(root:GetChildren()) do
+            if V and V.flyMover and V.flyMover(d) then return true end
+        end
+        return false
+    end
+    function S.gravityStep()
+        local root, hum = myRoot()
+        if not (root and hum) or hum.Health <= 0 then S.gravityOff(); return end
+        -- the crash at the end of a fall from space
+        local vy = root.AssemblyLinearVelocity.Y
+        if S.crashArmed then
+            local grounded = hum.FloorMaterial ~= Enum.Material.Air
+            if S.isCrash(S.prevVy or 0, vy, grounded) then
+                S.crashArmed = false
+                pcall(I.crash, root, -(S.prevVy or 0))
+            elseif grounded and math.abs(vy) < 5 then
+                S.crashArmed = false
+            end
+        end
+        S.prevVy = vy
+        S.well, S.wellDist = nil, nil
+        if not (S.inSpace and S.bodies) then S.gravityOff(); return end
+        local p = root.Position
+        local body, dist = S.wellOf(S.bodies, p.X, p.Y, p.Z)
+        S.well, S.wellDist = body, dist
+        -- Earth is home (owner: "instead of earth being a landable planet, it pulls you down back into the
+        -- normal map"): its gravity (2 g, toward its centre) drags you in, and touching it (flying or
+        -- falling) puts you back where you last stood on the map
+        if body and body.home then
+            if dist < 8 then S.wayOut("Earth pulled you back down to the map"); return end
+        end
+        if I.flying or not body or otherMover(root, hum) then S.gravityOff(); return end
+        local ax, ay, az
+        if body.home then -- straight toward its centre, twice as hard: no standing on it
+            local dx, dy, dz = body.x - p.X, body.y - p.Y, body.z - p.Z
+            local m = math.max(1e-6, math.sqrt(dx * dx + dy * dy + dz * dz))
+            ax, ay, az = dx / m * 392.4, dy / m * 392.4, dz / m * 392.4
+        else
+            ax, ay, az = S.pullAt(p.X, p.Y, p.Z, body.x, body.y, body.z, body.size, body.g)
+        end
+        if not (S.gravAtt and S.gravAtt.Parent == root) then
+            S.gravityOff()
+            local att = Instance.new("Attachment")
+            att.Name = "PuppySpaceGravAtt"
+            local vf = Instance.new("VectorForce")
+            vf.Name = "PuppySpaceGravity"
+            vf.Attachment0 = att
+            vf.RelativeTo = Enum.ActuatorRelativeTo.World
+            vf.ApplyAtCenterOfMass = true
+            vf.Force = Vector3.zero
+            vf.Parent = att
+            att.Parent = root
+            S.gravAtt, S.gravForce = att, vf
+        end
+        local mass = root.AssemblyMass
+        -- cancels the game's gravity and applies the body's
+        S.gravForce.Force = Vector3.new(ax, ay + workspace.Gravity, az) * mass
+        -- the way-out ring over this body
+        for _, w in ipairs(S.portals or {}) do
+            if w.body == body and (w.pos - p).Magnitude < 20 then S.wayOut(); return end
+        end
+    end
+    table.insert(conns, RunService.Heartbeat:Connect(function() pcall(S.gravityStep) end))
+
+    ------------------------------------------------------------ space HUD (name of the body you are near + WAY OUT)
+    function S.hud(on)
+        if S.hudGui then pcall(function() S.hudGui:Destroy() end); S.hudGui, S.hudText = nil, nil end
+        if not on then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "PuppySpaceHud"; g.ResetOnSpawn = false; g.DisplayOrder = 50
+        local ok, host = pcall(function() return gethui and gethui() end)
+        g.Parent = (ok and host) or CoreGui
+        local box = make("Frame", { Size = UDim2.fromOffset(300, 34), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
+            BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.4, BorderSizePixel = 0 }, g)
+        corner(box, 10)
+        S.hudText = make("TextLabel", { Size = UDim2.new(1, -96, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1, Text = "Space",
+            TextColor3 = Color3.new(1, 1, 1), TextSize = 13, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left }, box)
+        local b = make("TextButton", { Size = UDim2.fromOffset(80, 26), Position = UDim2.new(1, -84, 0, 4), BackgroundColor3 = Color3.fromRGB(60, 150, 200),
+            Text = "WAY OUT", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
+        corner(b, 8)
+        b.MouseButton1Click:Connect(function() S.wayOut() end)
+        S.hudGui = g
+    end
+    function S.hudUpdate()
+        if not S.hudText then return end
+        local s
+        if S.well then
+            s = string.format("%s's gravity (%.2fg), %s studs up", S.well.name, S.well.g, S.commas(math.max(0, math.floor((S.wellDist or 0) + 0.5))))
+        elseif I.flying then
+            s = "Open space: no gravity while you fly"
+        else
+            s = "Open space: falling!"
+        end
+        S.hudText.Text = s
     end
 
     ------------------------------------------------------------ entering / leaving
@@ -18940,7 +19229,9 @@ end)()
             task.defer(function() if S.inSpace and d.Parent == Lighting then S.stash(d) end end)
         end))
         if S.cfg().hideWorld then S.hideWorld() end
-        S.spawnPlanets()
+        local okP, errP = pcall(S.spawnPlanets)
+        if not okP then warn("[PuppyAdmin] space: planets: " .. tostring(errP)) end
+        pcall(S.hud, true)
         note("Space", "You left the atmosphere", LIGHT)
     end
     function S.leave(quiet)
@@ -18956,6 +19247,9 @@ end)()
         S.saved = nil
         S.showWorld()
         S.clearPlanets()
+        S.hud(false)
+        S.gravityOff()
+        if S.bloom then pcall(function() S.bloom:Destroy() end); S.bloom = nil end
         if not quiet then note("Space", "Back in the atmosphere", LIGHT) end
     end
     function S.tick()
@@ -18970,10 +19264,12 @@ end)()
         if not alt then return end
         S.alt = alt
         local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
-        if want and not S.inSpace then S.enter() elseif not want and S.inSpace then S.leave() end
+        -- only Invincible fly takes you out of the atmosphere (owner: "only ifly can go to space")
+        if want and not S.inSpace and I.flying then S.enter() elseif not want and S.inSpace then S.leave() end
         if t ~= S.fadeT or (t > 0 and not S.inSpace) then S.thin(t) end
         S.fadeT = t
         if S.inSpace and c.holdLight then S.applyLight() end -- day / night scripts keep changing Lighting
+        if S.inSpace then pcall(S.updateLabels); pcall(S.hudUpdate) end
     end
     function S.setOn(on)
         S.setKey("on", on and true or false)
@@ -19019,22 +19315,6 @@ end)()
         if #frames == 1 then frames[2] = { Time = 1, Data = frames[1].Data } end
         return frames
     end
-    -- the reanim engine plays files: written once per session into PuppyAdmin/custom/IFly
-    function I.filePath(name)
-        if I.files[name] then return I.files[name] end
-        local path = "PuppyAdmin/custom/IFly/" .. name .. ".lua"
-        local ok = pcall(function()
-            if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
-            if not isfolder("PuppyAdmin/custom") then makefolder("PuppyAdmin/custom") end
-            if not isfolder("PuppyAdmin/custom/IFly") then makefolder("PuppyAdmin/custom/IFly") end
-            writefile(path, encodeFrames("IFly " .. name, I.frames(name)))
-        end)
-        if not ok then return nil end
-        local rs = _G._pup_reanimState
-        if type(rs) == "table" and type(rs.localAnimCache) == "table" then rs.localAnimCache[path] = nil end
-        I.files[name] = path
-        return path
-    end
     local function isR6(hum)
         local r15 = false
         pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
@@ -19070,42 +19350,30 @@ end)()
     function I.animStop()
         local A = I.anim
         if A.track then pcall(function() A.track:Stop(0.2) end) end
-        if A.mode == "reanim" then
-            local rs = _G._pup_reanimState
-            if type(rs) == "table" and rs.stopCurrent then pcall(rs.stopCurrent) end
-        end
-        A.track, A.cur, A.mode = nil, nil, nil
+        A.track, A.cur = nil, nil
     end
+    -- played like the Emotes window plays UGC emotes: a track on the Animator of plr.Character (the
+    -- reanim clone while reanimated, which the engine copies onto your real body), never through the
+    -- reanim engine's own player (owner: "make it so ifly animations run like ugc emotes do")
     function I.animSet(name)
         local A = I.anim
-        local mode = reanimOn() and "reanim" or "local"
-        if A.cur == name and A.mode == mode then return end
-        if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
         local _, hum = myRoot()
         if not hum then return end
-        if A.mode and A.mode ~= mode then I.animStop() end
-        if mode == "reanim" then
-            local rs = _G._pup_reanimState
-            local path = I.filePath(name)
-            if not (type(rs) == "table" and rs.playAnim) then I.animWhy = "Reanimated, but the reanim engine is not ready."; return end
-            if not path then I.animWhy = "Could not write the animation file for reanim."; return end
-            pcall(rs.playAnim, "IFly " .. name, path)
-            A.cur, A.mode = name, "reanim"
-            I.animWhy = name .. " through reanim (others see it where the game ragdolls you)."
-            return
-        end
-        A.cur, A.mode = name, "local"
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if A.cur == name and A.animator == animator then return end
+        if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
+        A.cur = name
         if not isR6(hum) then I.animWhy = "Your avatar is R15 and the flying animations are R6, so they do not move it."; return end
         local t, why = I.localTrack(name, hum)
         if not t then I.animWhy = name .. ": " .. tostring(why); return end
         if A.track and A.track ~= t then pcall(function() A.track:Stop(0.2) end) end
         pcall(function() t:Play(0.2) end)
         A.track = t
-        I.animWhy = name .. " on your Animator (only you see it; reanimate so others do)."
+        I.animWhy = name .. (reanimOn() and " on your reanim body (played like an emote)." or " on your Animator (played like an emote).")
     end
     function I.playOnce(name)
         local _, hum = myRoot()
-        if not hum or reanimOn() or not isR6(hum) then return end
+        if not hum or not isR6(hum) then return end
         local t = I.localTrack(name, hum)
         if t then pcall(function() t:Play(0.1) end) end
     end
@@ -19191,6 +19459,39 @@ end)()
         holder.Parent = workspace.CurrentCamera
         pe:Emit(20)
         task.delay(2, function() pcall(function() holder:Destroy() end) end)
+    end
+    -- the end of a fall from space: a big dust ring, a boom and a camera shake (only you see / hear it)
+    function I.crash(root, speed)
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = S.keepRoots()
+        local hit = workspace:Raycast(root.Position, Vector3.new(0, -12, 0), rp)
+        local pos = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
+        local cam = workspace.CurrentCamera
+        local ring = Instance.new("Part")
+        ring.Name = "PuppyIFlyCrash"
+        ring.Anchored, ring.CanCollide, ring.CanQuery, ring.CanTouch, ring.CastShadow = true, false, false, false, false
+        ring.Shape, ring.Material, ring.Color, ring.Transparency = Enum.PartType.Cylinder, Enum.Material.Neon, Color3.fromRGB(255, 235, 210), 0.3
+        ring.Size = Vector3.new(0.6, 6, 6)
+        ring.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2)
+        ring.Parent = cam
+        local big = math.min(160, 30 + (speed or 200) / 6)
+        TweenService:Create(ring, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = Vector3.new(0.2, big, big), Transparency = 1 }):Play()
+        task.delay(0.8, function() pcall(function() ring:Destroy() end) end)
+        for _ = 1, 3 do I.dustAt = 0; pcall(I.dust, root) end
+        if I.cfg().sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 1)) end) end
+        -- camera shake: a few frames of offset on the Humanoid
+        local _, hum = myRoot()
+        if hum then
+            task.spawn(function()
+                for i = 1, 12 do
+                    local k = (12 - i) / 12 * 0.8
+                    pcall(function() hum.CameraOffset = Vector3.new((math.random() - 0.5) * k, (math.random() - 0.5) * k, 0) end)
+                    task.wait(0.03)
+                end
+                pcall(function() hum.CameraOffset = Vector3.zero end)
+            end)
+        end
     end
     function I.fov(boost)
         local cam = workspace.CurrentCamera
@@ -19287,6 +19588,8 @@ end)()
         I.wind(false)
         I.animStop()
         if land and I.cfg().anims then I.playOnce("Land") end
+        -- out in open space (or high above the ground) nothing holds you up any more: down you go
+        if S.inSpace then S.crashArmed = S.well == nil elseif S.alt and S.alt > S.cfg().height * 0.3 then S.crashArmed = true end
         I.pad(I.mode)
     end
     function I.onBoost(on, root)
@@ -19469,12 +19772,17 @@ end)()
             uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = sc[key],
                 format = function(v) return string.format("%.0f", v) end, onChange = function(v) S.setKey(key, v) end })
         end
-        uiButton(body, "Fly up to space", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() I.goSpace() end)
+        local hb2 = (IW - 8) / 2
+        local by = add(38)
+        uiButton(body, "Fly up to space", UDim2.fromOffset(hb2, 30), UDim2.fromOffset(12, by), function() I.goSpace() end)
+        uiButton(body, "Way out (back down)", UDim2.fromOffset(hb2, 30), UDim2.fromOffset(12 + hb2 + 8, by), function()
+            if S.inSpace then S.wayOut() else note("Space", "You are not in space", RED) end
+        end)
         local spStatus = label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
-        label(body, { Position = UDim2.fromOffset(12, add(56)), Size = UDim2.fromOffset(IW, 52), TextWrapped = true, TextSize = 11,
+        label(body, { Position = UDim2.fromOffset(12, add(96)), Size = UDim2.fromOffset(IW, 92), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-            Text = "Space only loads past the edge, measured from the ground you last stood on. The sky, lighting and hidden world are your screen only; your flight is seen by everyone. Planets come later." })
+            Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky, planets and hidden world are your screen only; your flight is seen by everyone." })
         local t = 0
         table.insert(conns, RunService.Heartbeat:Connect(function(dt)
             t = t + dt
@@ -19523,12 +19831,18 @@ end)()
         UIAPI.togglePanel("ifly")
     end
     function H.tospace() I.goSpace() end
-    for _, n in ipairs({ "ifly", "unifly", "space", "tospace" }) do table.insert(cmds, n) end
+    function H.spaceout()
+        if not S.inSpace then note("Space", "You are not in space", RED); return end
+        S.wayOut()
+    end
+    for _, n in ipairs({ "ifly", "unifly", "space", "tospace", "spaceout" }) do table.insert(cmds, n) end
     cmdDocs.ifly = "ifly [on|off|ui] - Invincible fly: WASD floats, Shift boosts along the camera, F lands / takes off (also: invinciblefly)"
     cmdDocs.unifly = "unifly - Invincible fly off"
     cmdDocs.space = "space [on|off|up] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
     cmdDocs.tospace = "tospace - fly straight up with Invincible fly until you reach space"
     ALIASES.invinciblefly = "ifly"
+    cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"
+    ALIASES.wayout = "spaceout"
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
@@ -20837,7 +21151,7 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },

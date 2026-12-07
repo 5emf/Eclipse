@@ -24,6 +24,7 @@ end
 local CFmt = {}
 local function CF(t) return setmetatable(t or {}, CFmt) end
 CFmt.__mul = function(p) return p end
+CFmt.__add = function() return CF({ moved = true }) end
 CFmt.__index = function(_, k)
     if k == "LookVector" then return V3(0, 0, -1) elseif k == "RightVector" then return V3(1, 0, 0) elseif k == "UpVector" then return V3(0, 1, 0)
     elseif k == "Rotation" then return CF() end
@@ -77,6 +78,7 @@ local gameSky = new("Sky", "Sky", Lighting)
 local gameAtmo = new("Atmosphere", "Atmosphere", Lighting); gameAtmo.Density, gameAtmo.Haze, gameAtmo.Glare = 0.4, 2, 1
 local bloom = new("BloomEffect", "Bloom", Lighting); bloom.Enabled = true
 local workspace = new("Workspace"); workspace.Gravity = 196.2; workspace.DescendantAdded = signal()
+workspace.Raycast = function() return nil end
 local cam = new("Camera", "Camera", workspace); cam.FieldOfView = 70; cam.CFrame = CF()
 workspace.CurrentCamera = cam
 local terrain = new("Terrain", "Terrain", workspace)
@@ -90,12 +92,16 @@ local root = new("Part", "HumanoidRootPart", char); root.LocalTransparencyModifi
 root.Position, root.AssemblyLinearVelocity, root.AssemblyMass, root.CFrame = V3(0, 3, 0), V3(0, 0, 0), 20, CF()
 local hum = new("Humanoid", "Humanoid", char); hum.Health, hum.PlatformStand, hum.FloorMaterial = 100, false, "Plastic"
 hum.RigType = "R6"
+local animator = new("Animator", "Animator", hum)
+animator.LoadAnimation = function(_, an) local tr = { id = an.AnimationId }; function tr.Play() PLAYED = tr.id end; function tr.Stop() end; return tr end
+hum.Sit = false; root.Anchored = false
 local plr = { Character = char, CharacterAdded = signal(), PlayerScripts = new("PlayerScripts") }
 
 local keys, hb, notes = {}, signal(), {}
 local Cfg = {}
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
-local env = setmetatable({
+local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
+    UDim2 = { fromOffset = function() return {} end, fromScale = function() return {} end, new = function() return {} end },
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Retarget = { buildSequence = function(fr, n) return new("KeyframeSequence", n) end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
     plr = plr, workspace = workspace, note = function(t, m) notes[#notes + 1] = t .. ": " .. m end, LIGHT = 1, RED = 2, pupApi = function() return nil end,
@@ -118,7 +124,7 @@ local env = setmetatable({
     encodeFrames = function(name, frames) return "return {" .. name .. "," .. #frames .. "}" end,
     writefile = function(p, s) WROTE = WROTE or {}; WROTE[p] = s end, isfolder = function() return true end, makefolder = function() end,
     task = { defer = function(fn) fn() end, spawn = function(fn, ...) fn(...) end, delay = function() end, wait = function() end },
-    make = function() return new("TextButton") end, corner = function() end, CoreGui = new("CoreGui"),
+    make = function(cl) local o = new(cl); o.MouseButton1Click = signal(); return o end, corner = function() end, CoreGui = new("CoreGui"),
     math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
     os = os, table = table,
 }, { __index = _G })
@@ -162,8 +168,6 @@ end
 check(allOk, "all seven flying animations build, each with at least two keyframes")
 check(#I.frames("Land") == 4 and I.ANIMS.Land.loop == false and I.ANIMS.Flying.loop == true, "Land has four keyframes and plays once; the rest loop")
 check(I.frames("Flying")[1].Data.Torso == nil and I.frames("Floating")[2].Time == 1, "Flying keeps the torso still; a one-pose animation gets a second frame")
-local p = I.filePath("Flying")
-check(p == "PuppyAdmin/custom/IFly/Flying.lua" and WROTE[p] == "return {IFly Flying,2}", "reanim file written once per animation")
 
 -- entering space
 Cfg.space = { height = 100, fade = 50 }
@@ -175,6 +179,9 @@ hb:Fire(0.25)
 check(not S.inSpace and S.fadeT > 0 and near(gameAtmo.Density, 0.4 * (1 - S.fadeT)), "on the way up the atmosphere thins")
 check(Lighting:FindFirstChild("PuppySpaceThin") ~= nil, "thin-air colour filter")
 root.Position = V3(0, 110, 0)
+hb:Fire(0.25)
+check(not S.inSpace, "only Invincible fly goes to space: past the edge without it, nothing loads")
+H.ifly({ "on" })
 hb:Fire(0.25)
 check(S.inSpace, "past the edge: space")
 check(gameSky.Parent == nil and gameAtmo.Parent == nil and bloom.Enabled == false, "the game's sky and atmosphere are out, its bloom off")
@@ -209,6 +216,7 @@ hb:Fire(0.25)
 check(not S.inSpace, "space switched off: nothing loads")
 Cfg.space.on = true
 
+H.unifly()
 -- flying
 H.ifly({})
 check(I.mode and I.flying and hum.PlatformStand == true, "ifly: on, flying, platform-standing")
@@ -243,6 +251,98 @@ lv = root:FindFirstChild("PuppyIFlyAtt"):FindFirstChild("PuppyIFlyVel")
 check(lv.VectorVelocity.Y > 15 and near(lv.VectorVelocity.X, 0), "climbs straight up")
 root.Position = V3(0, 200, 0); hb:Fire(0.25); hb:Fire(0.05)
 check(S.inSpace and not I.climb, "stops climbing once in space")
+
+-- the solar system: pure rules
+local L = S.layout(0, 0, 0)
+local byName = {}
+for _, b in ipairs(L) do byName[b.name] = b end
+check(#L == 10 and byName.Sun.sun and byName.Sun.size == 2000 and byName.Sun.x == 0, "the Sun (2000 studs) and nine bodies from the owner's planets")
+check(near(byName.Earth.size, 127.56) and near(byName.Jupiter.size, 1398.2) and near(byName.Saturn.size, 1205.36), "planets 10x their real diameters (thousands of km)")
+check(near(byName.Moon.x, byName.Earth.x + 170 + byName.Earth.size / 2) and byName.Moon.z == byName.Earth.z, "the Moon sits beside the Earth")
+local ax, ay, az = S.pullAt(0, 100, 0, 0, 0, 0, 100, 1)
+check(ax == 0 and near(ay, -196.2) and az == 0, "over a planet's top: straight down at its gravity")
+ax, ay, az = S.pullAt(80, 0, 0, 0, 0, 0, 100, 0.5)
+check(ax < 0 and ay > 0 and near(math.sqrt(ax * ax + ay * ay + az * az), 98.1), "beside it: pulled up and in, toward its top")
+local w, d = S.wellOf(L, byName.Earth.x, 80, byName.Earth.z)
+check(w and w.name == "Earth" and near(d, 80 - byName.Earth.size / 2), "the gravity you are in, and your height over that surface")
+check(S.wellOf(L, 0, 20000, 0) == nil, "far from everything: no gravity well")
+check(S.commas(1234567) == "1,234,567" and S.commas(12) == "12" and S.labelText("Earth", 1234.4, 1) == "Earth\n1,234 studs  |  1.00g", "label: name, distance, gravity")
+check(S.isCrash(-300, -10, true) and not S.isCrash(-50, 0, true) and not S.isCrash(-300, -290, true) and not S.isCrash(-300, 0, false), "a crash = a fast fall that stops on the ground")
+
+-- in space: bodies, labels, way out, gravity
+H.ifly({ "on" })
+root.Position = V3(0, 110, 0); hum.FloorMaterial = "Air"
+hb:Fire(0.25)
+check(S.inSpace, "back in space with Invincible fly")
+local objs = workspace:FindFirstChild("PuppySpaceObjects")
+local earth = objs and objs:FindFirstChild("PuppySpaceEarth")
+local mesh = earth and earth:FindFirstChildOfClass("SpecialMesh")
+check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunGlow") and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "Sun, glow, planets and way-out rings are built")
+check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 127.56 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size")
+local labels = 0
+for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
+check(labels == 10 and S.labels[4].text.Text:find("Earth", 1, true) and S.labels[4].text.Text:find("studs", 1, true), "a name / distance / gravity label over every body")
+check(Lighting:FindFirstChild("PuppySpaceBloom") ~= nil and S.hudGui ~= nil, "the Sun glows (bloom) and the space HUD is up")
+local E
+for _, b in ipairs(S.bodies) do if b.name == "Mars" then E = b end end
+root.Position = E.center + V3(0, E.size / 2 + 10, 0)
+hb:Fire(0.05)
+check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "no planet gravity while Invincible fly flies you")
+H.unifly()
+check(not S.crashArmed, "landing ifly inside a planet's gravity does not arm a crash")
+hb:Fire(0.05)
+local att = root:FindFirstChild("PuppySpaceGravAtt")
+local vf = att and att:FindFirstChild("PuppySpaceGravity")
+check(vf and near(vf.Force.Y, (196.2 - 0.38 * 196.2) * 20, 1e-3) and S.well == E, "on Mars: its pull (0.38 g) replaces the game's gravity, through your own root only")
+check(workspace.Gravity == 196.2, "Workspace.Gravity is never touched (Evade and other commands keep theirs)")
+local M
+for _, b in ipairs(S.bodies) do if b.name == "Moon" then M = b end end
+root.Position = M.center + V3(0, M.size / 2 + 5, 0)
+hb:Fire(0.05)
+check(vf.Force.Y > 0 and near(vf.Force.Y, (196.2 - 0.165 * 196.2) * 20, 1e-3), "on the Moon you weigh less")
+hb:Fire(0.25)
+check(S.hudText.Text:find("Moon", 1, true) ~= nil, "the HUD names the body you are on")
+-- Earth is not landed on: it pulls you in and puts you back on the map
+local EH
+for _, b in ipairs(S.bodies) do if b.name == "Earth" then EH = b end end
+check(objs:FindFirstChild("PuppySpaceEarth").CanCollide == false and S.labels[4].text.Text:find("takes you home", 1, true), "Earth: no collision, its label says it takes you home")
+root.Position = EH.center + V3(EH.size / 2 + 60, 0, 0) -- beside Earth, inside its reach
+hb:Fire(0.05)
+local hatt = root:FindFirstChild("PuppySpaceGravAtt"); local hv = hatt and hatt:FindFirstChild("PuppySpaceGravity")
+check(hv and hv.Force.X < 0, "near Earth: pulled toward its centre (not up to its top)")
+root.Position = EH.center + V3(EH.size / 2 + 2, 0, 0)
+hb:Fire(0.05)
+check(root.CFrame.moved and notes[#notes]:find("Earth pulled you back down", 1, true), "reaching Earth: back on the map")
+root.Anchored = true
+hb:Fire(0.05)
+check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "anchored (or moved by anything else): gravity steps aside")
+root.Anchored = false
+root.Position = M.center + V3(0, M.size / 2 + 45, 0) -- through the Moon's way-out ring
+hb:Fire(0.05)
+check(root.CFrame.moved and notes[#notes]:find("Way out", 1, true), "the way-out ring takes you back to where you last stood")
+root.Position = V3(0, 3, 0); hum.FloorMaterial = "Plastic"; hum.PlatformStand = false
+hb:Fire(0.25)
+check(not S.inSpace and workspace:FindFirstChild("PuppySpaceObjects") == nil and Lighting:FindFirstChild("PuppySpaceBloom") == nil and S.hudGui == nil,
+    "down again: planets, bloom and HUD are gone")
+
+-- ifly off in open space: you come crashing down
+H.ifly({ "on" })
+hum.FloorMaterial = "Air"; root.Position = V3(0, 110, 0)
+hb:Fire(0.25)
+check(S.inSpace, "space again")
+H.unifly()
+check(S.crashArmed and root:FindFirstChild("PuppySpaceGravAtt") == nil, "ifly off in open space: nothing holds you up")
+root.AssemblyLinearVelocity = V3(0, -400, 0)
+hb:Fire(0.05)
+root.AssemblyLinearVelocity = V3(0, 0, 0); hum.FloorMaterial = "Plastic"
+hb:Fire(0.05)
+check(not S.crashArmed and cam:FindFirstChild("PuppyIFlyCrash") ~= nil, "hitting the ground: a crash (dust ring, boom, camera shake)")
+
+-- animations play like UGC emotes, on the Animator of your character
+H.ifly({ "on" })
+hb:Fire(0.05)
+check(PLAYED and PLAYED:find("local-PuppyIFly", 1, true) and I.animWhy:find("like an emote", 1, true), "ifly animations play on your Animator like an emote (no reanim engine)")
+H.unifly()
 
 -- commands and shutdown
 check(cmdDocs.ifly and cmdDocs.space and cmdDocs.tospace and cmdDocs.unifly and ALIASES.invinciblefly == "ifly", "commands documented")
