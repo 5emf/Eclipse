@@ -92,6 +92,9 @@ local map = new("Model", "Map", workspace)
 local wall = new("Part", "Wall", map); wall.LocalTransparencyModifier = 0
 local sign = new("Decal", "Sign", wall); sign.LocalTransparencyModifier = 0
 local glow = new("PointLight", "Glow", wall); glow.Enabled = true
+local flash = new("ParticleEmitter", "MuzzleFlash", wall); flash.Enabled = true -- a game's pooled effect
+local nameTag = new("BillboardGui", "NameTag", wall); nameTag.Enabled = true
+local boardOff = new("BillboardGui", "Board", wall); boardOff.Enabled = true
 local char = new("Model", "Me", workspace)
 local root = new("Part", "HumanoidRootPart", char); root.LocalTransparencyModifier = 0
 root.Position, root.AssemblyLinearVelocity, root.AssemblyMass, root.CFrame = V3(0, 3, 0), V3(0, 0, 0), 20, CF()
@@ -209,7 +212,9 @@ check(gameSky.Parent == nil and gameAtmo.Parent == nil and bloom.Enabled == fals
 local sky = Lighting:FindFirstChild("PuppySpaceSky")
 check(sky and sky.SkyboxBk:find("168387023") and sky.SkyboxUp:find("168387135") and sky.StarCount == 3000, "the owner's Space Sky is up")
 check(Lighting.Brightness == 2 and Lighting.FogEnd == 1e6 and Lighting:FindFirstChild("PuppySpaceThin") == nil, "space light, no fog, no thin-air filter")
-check(wall.LocalTransparencyModifier == 1 and sign.LocalTransparencyModifier == 1 and glow.Enabled == false, "the world is hidden on your screen")
+check(wall.LocalTransparencyModifier == 1 and sign.LocalTransparencyModifier == 1 and nameTag.Enabled == false, "the world is hidden on your screen (parts, decals, labels)")
+check(glow.Enabled == true and flash.Enabled == true, "lights and particle effects are left alone (far below, over hidden parts)")
+flash.Enabled = false -- the game puts its effect back in its pool while you are in space
 check(root.LocalTransparencyModifier == 0, "your own body stays")
 check(terrain.WaterTransparency == 1 and terrain.WaterReflectance == 0, "terrain water goes clear (Terrain ignores LocalTransparencyModifier)")
 local late = new("Part", "Late", map); late.LocalTransparencyModifier = 0
@@ -226,7 +231,9 @@ root.Position = V3(0, 15, 0) -- under the edge minus the 80-stud hysteresis
 hb:Fire(0.25)
 check(not S.inSpace and gameSky.Parent == Lighting and gameAtmo.Parent == Lighting and bloom.Enabled == true, "back down: sky, atmosphere and bloom are back")
 check(Lighting:FindFirstChild("PuppySpaceSky") == nil and Lighting.Brightness == 3 and Lighting.FogEnd == 500, "the space sky is gone and the lighting from before space is back")
-check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and glow.Enabled == true and late.LocalTransparencyModifier == 0, "the world is visible again")
+check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and glow.Enabled == true and late.LocalTransparencyModifier == 0 and nameTag.Enabled == true, "the world is visible again")
+check(flash.Enabled == false, "an effect the game switched off while you were in space stays off (it used to come back on for good: lag after every trip)")
+check(Lighting.Brightness == 3 and (S.coverGui == nil or S.coverFrame ~= nil), "coming down: a cloud cover over the switch")
 check(terrain.WaterTransparency == 0.3 and terrain.WaterReflectance == 1 and terrain.WaterWaveSize == 0.15, "terrain water is back")
 hum.FloorMaterial = "Plastic"; root.Position = V3(0, 3, 0)
 hb:Fire(0.25)
@@ -398,6 +405,7 @@ hb:Fire(0.05)
 local hatt = root:FindFirstChild("PuppySpaceGravAtt"); local hv = hatt and hatt:FindFirstChild("PuppySpaceGravity")
 check(hv and hv.Force.X < 0, "near Earth: pulled toward its centre (not up to its top)")
 root.Position = EH.center + V3(EH.size / 2 + 2, 0, 0)
+S.setKey("cinematic", false) -- the plain way out first; the cinematic re-entry is checked further down
 hb:Fire(0.05)
 check(root.CFrame.moved and notes[#notes]:find("Earth pulled you back down", 1, true), "reaching Earth: back on the map")
 root.Anchored = true
@@ -407,6 +415,50 @@ root.Anchored = false
 root.Position = M.center + V3(0, M.size / 2 + 45, 0) -- through the Moon's way-out ring
 hb:Fire(0.05)
 check(root.CFrame.moved and notes[#notes]:find("Way out", 1, true), "the way-out ring takes you back to where you last stood")
+-- the cinematic re-entry (owner: "fix the exit and reentry rendering")
+do
+    check(S.dropHeight(0) == S.REENTRY.drop and S.dropHeight(1) == 0 and S.dropHeight(0.5) < S.REENTRY.drop / 2, "the drop: fast at first, easing in to the ground")
+    S.setKey("cinematic", true)
+    H.ifly({ "on" }); root.Position = V3(0, 110, 0); hum.FloorMaterial = "Air"; hb:Fire(0.25)
+    check(S.inSpace, "back in space for the re-entry")
+    local delayOld, time0 = env.task.delay, S.REENTRY.time
+    env.task.delay = function(_, fn) fn() end
+    S.REENTRY.time = 0.02
+    hb.Wait = function() end
+    S.groundCF = CF({ ground = true })
+    local positions = {}
+    local rootMt = getmetatable(root)
+    local crashes = 0
+    local crashOld = I.crash
+    I.crash = function() crashes = crashes + 1 end
+    local ok = pcall(S.wayOut)
+    I.crash = crashOld
+    env.task.delay, S.REENTRY.time = delayOld, time0
+    check(ok and not S.inSpace and not S.reentering, "re-entry: space taken down under the cloud cover")
+    check(S.coverGui == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "re-entry: the cover and the heat streaks are gone once you land")
+    check(crashes == 1 and notes[#notes]:find("Way out", 1, true), "re-entry: lands with the impact ring and dust")
+    check(root.AssemblyLinearVelocity.Magnitude == 0, "re-entry: no speed left on landing (no fall damage)")
+end
+-- the world comes back over several frames; going up again before it is done hands the rest back
+do
+    local spawnOld = env.task.spawn
+    local parked
+    env.task.spawn = function(fn, ...) parked = fn end
+    local partA = new("Part", "A", map); partA.LocalTransparencyModifier = 0
+    S.inSpace = true
+    S.hideOne(partA)
+    check(partA.LocalTransparencyModifier == 1, "hidden")
+    S.SHOW_CHUNK = 0
+    S.showWorld()
+    check(S.restoring ~= nil and partA.LocalTransparencyModifier == 1, "restoring is queued (spread over frames)")
+    S.hideWorld()
+    check(S.hidden[partA] ~= nil and S.restoring == nil, "going up again first takes back what was not restored yet")
+    S.SHOW_CHUNK = 4000
+    env.task.spawn = spawnOld
+    S.showWorld(true)
+    check(partA.LocalTransparencyModifier == 0, "and it is restored correctly later")
+    S.inSpace = false
+end
 root.Position = V3(0, 3, 0); hum.FloorMaterial = "Plastic"; hum.PlatformStand = false
 hb:Fire(0.25)
 check(not S.inSpace and workspace:FindFirstChild("PuppySpaceObjects") == nil and Lighting:FindFirstChild("PuppySpaceBloom") == nil and S.hudGui == nil,

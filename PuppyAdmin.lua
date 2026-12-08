@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.08-135" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.08-136" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19120,7 +19120,7 @@ end)()
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
 
-    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true }
+    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19256,7 +19256,8 @@ end)()
             cc.Parent = Lighting
             S.thinCC = cc
         end
-        pcall(function() S.thinCC.Brightness, S.thinCC.Saturation, S.thinCC.Contrast = -0.1 * t, -0.25 * t, 0.08 * t end)
+        -- the last stretch before space gets dark, so the switch under the cover is a short step, not a cut
+        pcall(function() S.thinCC.Brightness, S.thinCC.Saturation, S.thinCC.Contrast = -0.1 * t - 0.4 * t ^ 4, -0.25 * t, 0.08 * t end)
         local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
         if atmo and not ours(atmo) then
             if not (S.atmoBase and S.atmoBase.inst == atmo) then
@@ -19283,6 +19284,14 @@ end)()
         for _, r in ipairs(roots) do if r and (d == r or d:IsDescendantOf(r)) then return true end end
         return false
     end
+    -- (owner: "reentry causes a permanent lag increase"): the map's particles, beams, trails, lights,
+    -- fire / smoke / sparkles used to be switched off here and every one switched back on when you came
+    -- down. Games switch pooled effects (muzzle flashes, hit sparks, lights) off themselves; one switched
+    -- off while you were in space was already off on your screen (no change, nothing to notice), so it came
+    -- back on for good, and every trip added more. Those are now left alone: from 1500+ studs up, over parts
+    -- that are hidden, they are a few pixels at most. Only what draws at full size from any distance is
+    -- hidden: labels (BillboardGui / SurfaceGui) and Highlights, each watched so a game that turns one on
+    -- while you are in space is not overridden for good either.
     function S.hideOne(d)
         if S.hidden[d] ~= nil then return end
         if d:IsA("BasePart") or d:IsA("Decal") then -- Decal covers Texture
@@ -19290,13 +19299,32 @@ end)()
             if pcall(function() old = d.LocalTransparencyModifier end) and old < 1 then
                 if pcall(function() d.LocalTransparencyModifier = 1 end) then S.hidden[d] = { "ltm", old } end
             end
-        elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Light") or d:IsA("Fire") or d:IsA("Smoke")
-            or d:IsA("Sparkles") or d:IsA("Highlight") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
-            if d.Enabled then d.Enabled = false; S.hidden[d] = { "en" } end
+        elseif d:IsA("Highlight") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+            if d.Enabled then
+                d.Enabled = false
+                local h = { "en" }
+                -- the game turns it on while you are in space: it wants it on, keep it hidden until you come down
+                pcall(function()
+                    h.conn = d:GetPropertyChangedSignal("Enabled"):Connect(function()
+                        if d.Enabled and S.inSpace then h.want = true; d.Enabled = false end
+                    end)
+                end)
+                S.hidden[d] = h
+            end
         end
+    end
+    function S.restoreOne(d, h)
+        if h.conn then pcall(function() h.conn:Disconnect() end) end
+        if h[1] == "ltm" then d.LocalTransparencyModifier = h[2] else d.Enabled = true end
     end
     function S.hideWorld()
         S.water(true)
+        -- back up before the last restore finished: what it had not reached yet is still hidden
+        local r = S.restoring
+        if r then
+            for j = r.i, #r.list do local e = r.list[j]; if S.hidden[e[1]] == nil then S.hidden[e[1]] = e[2] end end
+            S.restoring = nil
+        end
         S.hideGen = S.hideGen + 1
         local gen = S.hideGen
         table.insert(S.conns, workspace.DescendantAdded:Connect(function(d)
@@ -19313,17 +19341,33 @@ end)()
             end
         end)
     end
-    -- all at once (no yield), so a quick return to space cannot mix the two passes
-    function S.showWorld()
+    -- spread over frames (S.SHOW_CHUNK a frame: a big map all at once was a long freeze at the moment you
+    -- came back, under the cloud cover now); `now` = everything at once (shutdown). Going back up before it
+    -- finishes hands what is left back to S.hideWorld
+    S.SHOW_CHUNK = 4000
+    function S.showWorld(now)
         S.water(false)
         S.hideGen = S.hideGen + 1
-        local list = S.hidden
+        local list = {}
+        for d, h in pairs(S.hidden) do list[#list + 1] = { d, h } end
         S.hidden = {}
-        for d, h in pairs(list) do
-            pcall(function()
-                if h[1] == "ltm" then d.LocalTransparencyModifier = h[2] else d.Enabled = true end
-            end)
+        local r = { list = list, i = 1 }
+        S.restoring = r
+        local function run(limit)
+            while r.i <= #list and limit > 0 do
+                local e = list[r.i]
+                r.i, limit = r.i + 1, limit - 1
+                pcall(S.restoreOne, e[1], e[2])
+            end
         end
+        if now then run(math.huge); S.restoring = nil; return end
+        task.spawn(function()
+            while S.restoring == r and r.i <= #list do
+                run(S.SHOW_CHUNK)
+                if r.i <= #list then task.wait() end
+            end
+            if S.restoring == r then S.restoring = nil end
+        end)
     end
     function S.hiddenCount() local n = 0; for _ in pairs(S.hidden) do n = n + 1 end; return n end
     -- Terrain ignores LocalTransparencyModifier (checked in Studio): its water at least goes clear
@@ -19525,13 +19569,115 @@ end)()
 
     ------------------------------------------------------------ way out
     -- back down to where you last stood (or straight down from here), Invincible fly landed
+    ------------------------------------------------------------ the switch between the map and space
+    -- (owner: "fix the exit and reentry rendering", with a clip of another script's re-entry to study: you
+    -- fall into the planet, the screen goes white as you pass the clouds, you come out high over the map in
+    -- a haze that clears as you drop, heat streaks behind you, a ring and dust where you land). The swap
+    -- itself (sky, light, the whole map hidden or shown over a few frames) now happens under a full-screen
+    -- cover: dark going up (the thin air already darkens the last stretch), cloud-white coming down.
+    S.COVER_SPACE = Color3.fromRGB(4, 6, 14)
+    S.COVER_CLOUD = Color3.fromRGB(236, 240, 246)
+    function S.cover(color, from, to, seconds)
+        local g, f = S.coverGui, S.coverFrame
+        if not (g and g.Parent and f) then
+            g = Instance.new("ScreenGui")
+            g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "PuppySpaceCover", true, false, 45 -- under the space HUD (50)
+            f = Instance.new("Frame")
+            f.Name, f.Size, f.BorderSizePixel, f.Active = "Cover", UDim2.fromScale(1, 1), 0, false
+            f.Parent = g
+            local ok, host = pcall(function() return gethui and gethui() end)
+            g.Parent = (ok and host) or CoreGui
+            S.coverGui, S.coverFrame = g, f
+        end
+        if S.coverTween then pcall(function() S.coverTween:Cancel() end); S.coverTween = nil end
+        f.BackgroundColor3, f.BackgroundTransparency = color, from
+        if seconds and seconds > 0 then
+            local ok, tw = pcall(function() return TweenService:Create(f, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { BackgroundTransparency = to }) end)
+            if ok and tw then S.coverTween = tw; tw:Play() else f.BackgroundTransparency = to end
+        else
+            f.BackgroundTransparency = to
+        end
+    end
+    function S.uncover()
+        if S.coverTween then pcall(function() S.coverTween:Cancel() end); S.coverTween = nil end
+        if S.coverGui then pcall(function() S.coverGui:Destroy() end) end
+        S.coverGui, S.coverFrame = nil, nil
+    end
+    -- heat streaks while you drop through the air: fire left behind in the world as you fall (local)
+    function S.heat(root, on)
+        if S.heatAtt then pcall(function() S.heatAtt:Destroy() end); S.heatAtt = nil end
+        if not (on and root and I.emitter) then return end
+        local att = Instance.new("Attachment")
+        att.Name = "PuppySpaceHeat"
+        att.Position = Vector3.new(0, -2.5, 0)
+        I.emitter({ name = "Streak", tex = "glow", rate = 70, life = { 0.25, 0.45 }, speed = { 2, 6 }, spread = 25,
+            size = { { 0, 3.2 }, { 1, 0.4 } }, transp = { { 0, 0.1 }, { 1, 1 } }, color = ColorSequence.new(Color3.fromRGB(255, 220, 140), Color3.fromRGB(255, 90, 30)),
+            bright = 3, emission = 1 }, att)
+        I.emitter({ name = "Glow", tex = "glow", rate = 20, life = 0.2, size = 7, transp = { { 0, 0.55 }, { 1, 1 } },
+            color = Color3.fromRGB(255, 150, 70), emission = 1, locked = true }, att)
+        att.Parent = root
+        S.heatAtt = att
+    end
+    -- the way back down (Earth, a way-out ring, WAY OUT, `spaceout`): cloud-white over the screen, space
+    -- taken down under it, then you drop from S.REENTRY.drop studs over where you last stood, through a haze
+    -- that clears, with heat streaks, and land with a ring of dust. Moved by CFrame with no speed left
+    -- over, so games with fall damage do not hurt you; others see you come down. `Cfg.space.cinematic`
+    -- (default on) = this; off = straight back as before.
+    S.REENTRY = { drop = 320, time = 2.6, whiteIn = 0.3, hazeShare = 0.55, heatShare = 0.6 }
+    function S.dropHeight(k) -- pure: studs left above the ground, k = 0..1 of the drop (fast, then easing in)
+        return S.REENTRY.drop * (1 - k) ^ 2.2
+    end
+    function S.reentry(root, hum, cf, msg)
+        S.reentering = true
+        S.cover(S.COVER_CLOUD, 1, 0, S.REENTRY.whiteIn)
+        task.delay(S.REENTRY.whiteIn, function()
+            local landed = false
+            local ok, err = pcall(function()
+                local ch = root.Parent
+                S.cinematic = true
+                S.leave(true) -- under the white: sky, light and the map come back
+                S.cinematic = false
+                if S.coverFrame then S.coverFrame.BackgroundTransparency = 0 end
+                S.crashArmed = false
+                local t0 = os.clock()
+                S.heat(root, true)
+                while true do
+                    if not (root.Parent and ch.Parent and hum.Health > 0) or plr.Character ~= ch or I.flying then break end
+                    local k = math.clamp((os.clock() - t0) / S.REENTRY.time, 0, 1)
+                    root.CFrame = cf + Vector3.new(0, S.dropHeight(k) + 0.5, 0)
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    if S.coverFrame then S.coverFrame.BackgroundTransparency = math.clamp(k / S.REENTRY.hazeShare, 0, 1) ^ 0.7 end
+                    if k > S.REENTRY.heatShare and S.heatAtt then S.heat(root, false) end
+                    if k >= 1 then landed = true; break end
+                    RunService.Heartbeat:Wait()
+                end
+            end)
+            S.heat(nil, false)
+            S.uncover()
+            S.reentering = false
+            if not ok then warn("[PuppyAdmin] space: re-entry: " .. tostring(err)) end
+            if landed then
+                pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+                pcall(I.crash, root, 260)
+            end
+            S.crashArmed = false
+            S.tick()
+            note("Space", msg or "Way out: back on the ground", LIGHT)
+        end)
+    end
+
     function S.wayOut(msg)
         local root, hum = myRoot()
         if not root then return end
+        if S.reentering then return end
         I.climb = false
         if I.flying then I.stop(true) end
         S.gravityOff()
         local cf = S.groundCF or (CFrame.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z))
+        if S.inSpace and S.cfg().cinematic ~= false and hum then
+            S.reentry(root, hum, cf, msg)
+            return
+        end
         pcall(function()
             root.AssemblyLinearVelocity = Vector3.zero
             root.CFrame = cf + Vector3.new(0, 3, 0)
@@ -19673,6 +19819,7 @@ end)()
     function S.enter()
         if S.inSpace then return end
         S.inSpace = true
+        pcall(S.cover, S.COVER_SPACE, 0, 1, 0.9) -- the map vanishes over a few frames under it
         S.saved = { lit = {}, moved = {}, disabled = {} }
         for _, k in ipairs(S.LIT) do pcall(function() S.saved.lit[k] = Lighting[k] end) end
         S.thin(1) -- drops the thin-air colour filter
@@ -19688,9 +19835,11 @@ end)()
         pcall(S.hud, true)
         note("Space", "You left the atmosphere", LIGHT)
     end
-    function S.leave(quiet)
+    function S.leave(quiet, now)
         if not S.inSpace then return end
         S.inSpace = false
+        -- flying back down: through the clouds (the cinematic re-entry has its own cover)
+        if not S.cinematic and not now then pcall(S.cover, S.COVER_CLOUD, 0, 1, 1.3) end
         for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
         S.conns = {}
         if S.sky then pcall(function() S.sky:Destroy() end); S.sky = nil end
@@ -19699,7 +19848,7 @@ end)()
         for _, m in ipairs(sv.moved) do pcall(function() if m[2] then m[1].Parent = m[2] end end) end
         for _, d in ipairs(sv.disabled) do pcall(function() d.Enabled = true end) end
         S.saved = nil
-        S.showWorld()
+        S.showWorld(now)
         S.clearPlanets()
         S.hud(false)
         S.gravityOff()
@@ -20461,7 +20610,10 @@ end)()
         I.mode = false
         pcall(I.stop, true)
         pcall(I.pad, false)
-        pcall(S.leave, true)
+        pcall(S.leave, true, true)
+        if S.restoring then pcall(function() local r = S.restoring; for j = r.i, #r.list do pcall(S.restoreOne, r.list[j][1], r.list[j][2]) end; S.restoring = nil end) end
+        pcall(S.heat, nil, false)
+        pcall(S.uncover)
         pcall(S.thin, 0)
         if I.snd then for _, s in pairs(I.snd) do pcall(function() s:Destroy() end) end end
         if I.dustPool then pcall(function() I.dustPool.holder:Destroy() end); I.dustPool = nil end
@@ -20513,6 +20665,9 @@ end)()
         uiSwitch(body, "Hide the world while in space (your screen only)", UDim2.fromOffset(12, add(32)), IW, sc.hideWorld, function(v)
             S.setKey("hideWorld", v and true or false)
             if S.inSpace then if v then S.hideWorld() else S.showWorld() end end
+        end)
+        uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
+            S.setKey("cinematic", v and true or false)
         end)
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
             local key = d[2]
@@ -21127,10 +21282,12 @@ end)()
         W.tracks = {}
         local animator = hum:FindFirstChildOfClass("Animator") or hum
         local rig = hum.RigType == Enum.HumanoidRigType.R15 and "R15" or "R6"
+        W.anims = {}
         for _, slot in ipairs({ "idle", "walk", "run", "jump", "fall" }) do
             local id = animId(ch, slot) or W.ANIM_DEFAULTS[rig][slot]
             local a = Instance.new("Animation")
             a.AnimationId = id
+            W.anims[#W.anims + 1] = a
             local ok, tr = pcall(function() return animator:LoadAnimation(a) end)
             if ok and tr then
                 tr.Priority = slot == "idle" and Enum.AnimationPriority.Idle or Enum.AnimationPriority.Movement
@@ -21264,8 +21421,10 @@ end)()
         if W.feet then pcall(function() W.feet:Destroy() end) end
         if W.att then pcall(function() W.att:Destroy() end) end
         W.feet, W.att, W.align = nil, nil, nil
-        for _, tr in pairs(W.tracks) do pcall(function() tr:Stop(0.2) end) end
-        W.tracks, W.slot = {}, nil
+        -- destroyed, not only stopped: each start loads new ones, and stopped tracks kept piling up on the Animator
+        for _, tr in pairs(W.tracks) do pcall(function() tr:Stop(0); tr:Destroy() end) end
+        for _, an in ipairs(W.anims or {}) do pcall(function() an:Destroy() end) end
+        W.tracks, W.anims, W.slot = {}, {}, nil
         pcall(W.unmuteTurners)
         local I = UIAPI.IFly
         if W.hum and W.hum.Parent and not (I and I.flying) then pcall(function() W.hum.PlatformStand = W.prevPS == true end) end
