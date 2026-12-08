@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.07-134" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.08-135" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19179,6 +19179,7 @@ end)()
         return ch and ch:FindFirstChild("HumanoidRootPart"), ch and ch:FindFirstChildOfClass("Humanoid"), ch
     end
     S.myRoot = myRoot
+    S.reanimOn = function() local ok, on = pcall(function() local api = pupApi and pupApi(); return api and api.is_reanimated and api.is_reanimated() end); return ok and on == true end
     local function reanimOn()
         local api = pupApi and pupApi()
         local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
@@ -19359,19 +19360,24 @@ end)()
     }
     -- the Sun: enlarged to 2000 studs (Roblox parts stop at 2048), neon, its pull capped at 4 g
     S.SUN = { name = "Sun", size = 2000, g = 4 }
-    S.SUN_RISE, S.SUN_AHEAD = 2600, 3200 -- the Sun's centre above the edge of the atmosphere and ahead of where you came up
+    -- the Sun's centre above the edge of the atmosphere and ahead of where you came up. The planets orbit
+    -- S.PLANE_DROP studs below it: Roblox lights the world from Lighting's sun direction, and with the Sun
+    -- level with the planets that direction sat on the horizon (dawn / dusk colours, and night lighting from
+    -- the opposite side whenever it dipped under). From 4500 studs below, even Neptune sees it 23 degrees up.
+    S.SUN_RISE, S.SUN_AHEAD, S.PLANE_DROP = 6000, 3200, 4500
 
     -- pure: where every body goes, from the Sun's centre (x, y, z numbers); size = diameter in studs
     function S.layout(sx, sy, sz)
         local out = { { name = S.SUN.name, x = sx, y = sy, z = sz, size = S.SUN.size, g = S.SUN.g, sun = true } }
         local at = {}
+        local py = sy - S.PLANE_DROP
         for _, b in ipairs(S.BODIES) do
             local x, z = sx + math.cos(b.angle) * b.dist, sz + math.sin(b.angle) * b.dist
             if b.around and at[b.around] then
                 local h = at[b.around]
                 x, z = h.x + b.offset + h.size / 2, h.z
             end
-            local e = { name = b.name, x = x, y = sy, z = z, size = b.d * S.SCALE, g = b.g, body = b, home = b.home }
+            local e = { name = b.name, x = x, y = py, z = z, size = b.d * S.SCALE, g = b.g, body = b, home = b.home }
             out[#out + 1] = e
             at[b.name] = e
         end
@@ -19583,8 +19589,7 @@ end)()
         -- close to a planet or the Sun: walk all the way round it (UIAPI.PlanetWalk)
         local W = UIAPI.PlanetWalk
         local walkF, walkUp
-        if W and not reanimOn() then walkF, walkUp = W.step(root, hum, plr.Character, body, dist)
-        elseif W then W.stop() end
+        if W then walkF, walkUp = W.step(root, hum, plr.Character, body, dist) end
         local ax, ay, az
         if walkUp then -- pulled to its centre, whichever side you stand on
             local g = body.g * 196.2
@@ -20655,6 +20660,21 @@ end)()
         local clock = ((math.atan2 or math.atan)(x, -y) / (2 * math.pi) * 24) % 24
         return lat, clock
     end
+    -- Roblox treats a sun on or under the world's horizon as dawn / dusk / night (orange, dim, then lit
+    -- from the moon's side), so the light is never aimed lower than `minDeg` above level: the way to the
+    -- Sun keeps its compass direction, only its height is raised (standing on the Sun = light from above)
+    A.MIN_SUN = 15
+    function A.liftSun(x, y, z, minDeg)
+        local m = math.sqrt(x * x + y * y + z * z)
+        if m < 1e-9 then return 0, 1, 0 end
+        x, y, z = x / m, y / m, z / m
+        local s = math.sin(math.rad(minDeg))
+        if y >= s then return x, y, z end
+        local h = math.sqrt(x * x + z * z)
+        if h < 1e-3 or y < -0.9 then return 0, 1, 0 end
+        local c = math.cos(math.rad(minDeg))
+        return x / h * c, s, z / h * c
+    end
     -- how far below level the horizon lies at height h over a ball of radius r (degrees)
     function A.horizonDip(r, h)
         if h <= 0 then return 0 end
@@ -20850,11 +20870,13 @@ end)()
             end
             local col = k.sky:Lerp(Color3.new(0, 0, 0), 1 - k.day)
             pcall(function()
-                A.atmo.Density = math.clamp(0.12 + 0.25 * k.air * (k.haze / 1.5), 0, 0.6)
-                A.atmo.Offset = 0.2
+                -- Roblox's Atmosphere fogs everything with distance: at the old 0.12-0.6 the Sun (thousands of
+                -- studs away) and the other planets faded into the sky colour while you stood on a planet
+                A.atmo.Density = math.clamp(0.02 + 0.06 * k.air * (k.haze / 1.5), 0, 0.1)
+                A.atmo.Offset = 0
                 A.atmo.Color = col
                 A.atmo.Decay = col:Lerp(Color3.new(0, 0, 0), 0.45)
-                A.atmo.Haze = math.clamp(k.haze * k.air * k.day, 0, 3)
+                A.atmo.Haze = math.clamp(0.6 * k.haze * k.air * k.day, 0, 1.5)
                 A.atmo.Glare = math.clamp(2.5 * k.sunset * k.air, 0, 3)
             end)
         elseif A.atmo then
@@ -20956,7 +20978,7 @@ end)()
         -- every frame: aim Roblox's sun at the Sun model (wins against day / night scripts) and hold the light
         local s = A.sampleNow
         if s and s.toSun then
-            local lat, clock = A.sunAim(s.toSun.X, s.toSun.Y, s.toSun.Z)
+            local lat, clock = A.sunAim(A.liftSun(s.toSun.X, s.toSun.Y, s.toSun.Z, A.MIN_SUN))
             if lat then
                 pcall(function()
                     if math.abs(Lighting.GeographicLatitude - lat) > 0.01 then Lighting.GeographicLatitude = lat end
@@ -20989,7 +21011,10 @@ end)()
 ;(function()
     local W = { on = false, up = nil, dx = 0, dy = 0, tracks = {} }
     UIAPI.PlanetWalk = W
-    W.ENTER, W.LEAVE = 40, 70 -- studs above the surface: start / stop walking on it
+    W.ENTER, W.LEAVE = 40, 70 -- studs above the surface: start / stop walking when a body's reach is not known
+    -- (owner: "gravity doesn't allow you to walk upside down"): walking used to start only 40 studs over a
+    -- surface; further out the old pull dragged you round to the planet's top, so you could only ever land
+    -- there. Now a body's whole reach pulls to its centre, feet first, and you land wherever you come down.
     -- EgoMoose's walk force is 200/3 * mass * missing velocity; at 60 fps with a one-frame-old velocity that
     -- overshoots (measured in Studio: 1-50 studs/s swings at WalkSpeed 16); 12 holds 16.0 and stops in about 1 s
     W.WALKF = 12
@@ -21002,7 +21027,11 @@ end)()
     }
 
     ---------------------------------------------------------------- pure (tested)
-    function W.wants(dist, walking) return dist ~= nil and dist < (walking and W.LEAVE or W.ENTER) end
+    function W.wants(dist, walking, top)
+        if dist == nil then return false end
+        if top then return dist < top end
+        return dist < (walking and W.LEAVE or W.ENTER)
+    end
     function W.grounded(alt, stand) return alt <= stand + 0.35 end
     local function dot(ax, ay, az, bx, by, bz) return ax * bx + ay * by + az * bz end
     local function norm(x, y, z)
@@ -21047,6 +21076,23 @@ end)()
     function W.camLook(fx, fy, fz, ux, uy, uz, pitch)
         local c, s = math.cos(pitch), math.sin(pitch)
         return fx * c - ux * s, fy * c - uy * s, fz * c - uz * s
+    end
+    -- a direction along the surface: the first candidate that is not (nearly) straight up / down, else
+    -- any direction at right angles to up. Looking or facing straight at the planet's centre used to give
+    -- a zero "forward": the body never turned feet-down and the camera locked looking straight down.
+    function W.anyTangent(ux, uy, uz, ...)
+        local list = { ... }
+        for i = 1, #list, 3 do
+            local x, y, z = list[i], list[i + 1], list[i + 2]
+            if x then
+                local tx, ty, tz, m = norm(W.tangent(x, y, z, ux, uy, uz))
+                if m > 0.1 then return tx, ty, tz end
+            end
+        end
+        local ax, ay, az = 1, 0, 0
+        if math.abs(ux) > 0.9 then ax, ay, az = 0, 0, 1 end
+        local tx, ty, tz = norm(W.tangent(ax, ay, az, ux, uy, uz))
+        return tx, ty, tz
     end
     function W.jumpSpeed(useJumpPower, jumpPower, jumpHeight)
         if useJumpPower then return jumpPower end
@@ -21104,9 +21150,36 @@ end)()
         if tr and speed then pcall(function() tr:AdjustSpeed(speed) end) end
     end
 
+    -- (owner: "the camera moves entire body's direction"): anything else that turns the body (the reanim
+    -- engine's shift-lock gyro on its clone, a game's own BodyGyro / AlignOrientation, Humanoid.AutoRotate)
+    -- is muted while you walk on a planet and put back when you stop
+    W.TURNERS = { BodyGyro = "MaxTorque", BodyAngularVelocity = "MaxTorque", AlignOrientation = "Enabled", AngularVelocity = "Enabled" }
+    function W.muteTurners(root)
+        W.muted = W.muted or {}
+        for _, d in ipairs(root:GetDescendants()) do
+            local prop = W.TURNERS[d.ClassName]
+            if prop and d ~= W.align then
+                local off = prop == "Enabled" and false or Vector3.zero
+                if W.muted[d] == nil then
+                    local ok, v = pcall(function() return d[prop] end)
+                    if ok then W.muted[d] = { prop, v } end
+                end
+                pcall(function() if d[prop] ~= off then d[prop] = off end end)
+            end
+        end
+    end
+    function W.unmuteTurners()
+        for d, saved in pairs(W.muted or {}) do pcall(function() if d.Parent then d[saved[1]] = saved[2] end end) end
+        W.muted = {}
+    end
+
     function W.start(root, hum, ch)
         W.stop()
         W.on, W.root, W.hum, W.ch = true, root, hum, ch
+        local S = UIAPI.Space
+        W.reanim = S and S.reanimOn and S.reanimOn() or false -- the reanim engine plays the animations then
+        W.prevAutoRotate = hum.AutoRotate
+        pcall(function() hum.AutoRotate = false end)
         W.prevPS = hum.PlatformStand
         W.stand = W.standHeight(root, hum)
         -- the ball you stand on (no friction: the walk force does the stopping)
@@ -21136,7 +21209,8 @@ end)()
         att.Parent = root
         W.att, W.align = att, al
         hum.PlatformStand = true
-        pcall(W.loadTracks, hum, ch)
+        if not W.reanim then pcall(W.loadTracks, hum, ch) end
+        pcall(W.muteTurners, root)
         -- camera
         local cam = workspace.CurrentCamera
         W.camType = cam.CameraType
@@ -21178,7 +21252,7 @@ end)()
             W.play("jump")
             W.slot = "jump"
         end))
-        note("Space", "Walking on the planet: walk all the way round it (right-drag or drag to look)", LIGHT)
+        note("Space", "In its gravity: land anywhere and walk all the way round, upside down too (right-drag or drag to look)", LIGHT)
     end
 
     function W.stop()
@@ -21192,8 +21266,11 @@ end)()
         W.feet, W.att, W.align = nil, nil, nil
         for _, tr in pairs(W.tracks) do pcall(function() tr:Stop(0.2) end) end
         W.tracks, W.slot = {}, nil
+        pcall(W.unmuteTurners)
         local I = UIAPI.IFly
         if W.hum and W.hum.Parent and not (I and I.flying) then pcall(function() W.hum.PlatformStand = W.prevPS == true end) end
+        if W.hum and W.hum.Parent and W.prevAutoRotate ~= nil then pcall(function() W.hum.AutoRotate = W.prevAutoRotate end) end
+        W.prevAutoRotate = nil
         local cam = workspace.CurrentCamera
         pcall(function()
             if cam.CameraType == Enum.CameraType.Scriptable then cam.CameraType = W.camType or Enum.CameraType.Custom end
@@ -21217,14 +21294,8 @@ end)()
         local want = locked and Enum.MouseBehavior.LockCenter or (W.rmb and Enum.MouseBehavior.LockCurrentPosition or Enum.MouseBehavior.Default)
         if UserInputService.MouseBehavior ~= want then pcall(function() UserInputService.MouseBehavior = want end) end
         local f = W.camFwd or root.CFrame.LookVector
-        local fx, fy, fz = W.tangent(f.X, f.Y, f.Z, up.X, up.Y, up.Z)
-        local m
-        fx, fy, fz, m = norm(fx, fy, fz)
-        if m < 0.05 then
-            local l = root.CFrame.LookVector
-            fx, fy, fz = norm(W.tangent(l.X, l.Y, l.Z, up.X, up.Y, up.Z))
-        end
-        f = V3(fx, fy, fz)
+        local l, ru = root.CFrame.LookVector, root.CFrame.UpVector
+        f = V3(W.anyTangent(up.X, up.Y, up.Z, f.X, f.Y, f.Z, l.X, l.Y, l.Z, ru.X, ru.Y, ru.Z))
         if W.dx ~= 0 then f = CFrame.fromAxisAngle(up, -W.dx) * f end
         W.pitch = math.clamp(W.pitch + W.dy, -W.PITCH, W.PITCH)
         W.dx, W.dy = 0, 0
@@ -21240,14 +21311,14 @@ end)()
         cam.CFrame = CFrame.lookAt(focus - look * d, focus, up)
         cam.Focus = CFrame.new(focus)
         W.camLookNow = look
-        W.locked = locked
     end
 
     -- called by the space gravity every Heartbeat while you are near a body; returns the walk force
     -- (Vector3) and the up vector, or nil when you are not walking on it
     function W.step(root, hum, ch, body, dist)
         local S = UIAPI.Space
-        if not (S and S.cfg().walk ~= false) or body.home or not W.wants(dist, W.on and W.root == root) then
+        local top = S and S.reach and (S.reach(body.size) - body.size / 2) or nil
+        if not (S and S.cfg().walk ~= false) or body.home or not W.wants(dist, W.on and W.root == root, top) then
             W.stop(); return nil
         end
         if not (W.on and W.root == root) then W.start(root, hum, ch) end
@@ -21265,6 +21336,9 @@ end)()
         end
         W.up = up
         if not hum.PlatformStand then hum.PlatformStand = true end
+        if hum.AutoRotate then pcall(function() hum.AutoRotate = false end) end
+        W.muteAt = (W.muteAt or 0) + 1
+        if W.muteAt % 15 == 1 then pcall(W.muteTurners, root) end -- turners added later (reanim re-makes its gyro)
         -- walking
         local mv = W.moveVector()
         local look = W.camLookNow or workspace.CurrentCamera.CFrame.LookVector
@@ -21273,12 +21347,11 @@ end)()
         local speed = hum.WalkSpeed
         local v = root.AssemblyLinearVelocity
         local fx, fy, fz = W.walkForce(v.X, v.Y, v.Z, up.X, up.Y, up.Z, wx * speed, wy * speed, wz * speed, root.AssemblyMass)
-        -- facing: the way you walk, or the camera in shift lock
-        local h = root.CFrame.LookVector
-        local hx, hy, hz = norm(W.tangent(h.X, h.Y, h.Z, up.X, up.Y, up.Z))
-        if W.locked and W.camFwd then
-            hx, hy, hz = W.camFwd.X, W.camFwd.Y, W.camFwd.Z
-        elseif moving then
+        -- facing: the way you walk (turning the camera alone never turns the body)
+        local h, ru = root.CFrame.LookVector, root.CFrame.UpVector
+        local cf = W.camFwd or look
+        local hx, hy, hz = W.anyTangent(up.X, up.Y, up.Z, h.X, h.Y, h.Z, -ru.X, -ru.Y, -ru.Z, cf.X, cf.Y, cf.Z)
+        if moving then
             local k = math.min(1, dt * 12)
             local nx, ny, nz, m = norm(hx + (wx - hx) * k, hy + (wy - hy) * k, hz + (wz - hz) * k)
             if m > 0.01 then hx, hy, hz = nx, ny, nz else hx, hy, hz = norm(wx, wy, wz) end
@@ -21287,9 +21360,10 @@ end)()
         if fwd.Magnitude > 0.5 and W.align then
             W.align.CFrame = CFrame.fromMatrix(Vector3.zero, fwd:Cross(up), up, -fwd)
         end
-        -- animations
+        -- animations (the reanim engine animates its clone itself)
         local grounded = W.grounded(dist, W.stand or 3)
         W.groundedNow = grounded
+        if W.reanim then return V3(fx, fy, fz), up end
         local hs = Vector3.new(W.tangent(v.X, v.Y, v.Z, up.X, up.Y, up.Z)).Magnitude
         if grounded and W.slot == "jump" and now - (W.lastJump or 0) < 0.25 then
             -- still leaving the ground

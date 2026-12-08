@@ -280,11 +280,23 @@ for _, b in ipairs(L) do byName[b.name] = b end
 check(#L == 10 and byName.Sun.sun and byName.Sun.size == 2000 and byName.Sun.x == 0, "the Sun (2000 studs) and nine bodies from the owner's planets")
 check(near(byName.Earth.size, 127.56) and near(byName.Jupiter.size, 1398.2) and near(byName.Saturn.size, 1205.36), "planets 10x their real diameters (thousands of km)")
 check(near(byName.Moon.x, byName.Earth.x + 170 + byName.Earth.size / 2) and byName.Moon.z == byName.Earth.z, "the Moon sits beside the Earth")
+do
+    local lowest = 90
+    for _, b in ipairs(L) do
+        if not b.sun then
+            check(b.y == -S.PLANE_DROP, b.name .. " orbits " .. S.PLANE_DROP .. " studs below the Sun")
+            local h = math.sqrt((b.x - byName.Sun.x) ^ 2 + (b.z - byName.Sun.z) ^ 2)
+            lowest = math.min(lowest, math.deg(math.atan(S.PLANE_DROP / h)))
+        end
+    end
+    check(lowest > 20, string.format("every planet sees the Sun at least 20 degrees up (lowest %.1f): no dawn / dusk lighting", lowest))
+    check(S.SUN_RISE - S.PLANE_DROP - byName.Jupiter.size / 2 > 500, "the biggest planet's underside stays well above the edge of the atmosphere")
+end
 local ax, ay, az = S.pullAt(0, 100, 0, 0, 0, 0, 100, 1)
 check(ax == 0 and near(ay, -196.2) and az == 0, "over a planet's top: straight down at its gravity")
 ax, ay, az = S.pullAt(80, 0, 0, 0, 0, 0, 100, 0.5)
 check(ax < 0 and ay > 0 and near(math.sqrt(ax * ax + ay * ay + az * az), 98.1), "beside it: pulled up and in, toward its top")
-local w, d = S.wellOf(L, byName.Earth.x, 80, byName.Earth.z)
+local w, d = S.wellOf(L, byName.Earth.x, byName.Earth.y + 80, byName.Earth.z)
 check(w and w.name == "Earth" and near(d, 80 - byName.Earth.size / 2), "the gravity you are in, and your height over that surface")
 check(S.wellOf(L, 0, 20000, 0) == nil, "far from everything: no gravity well")
 check(S.commas(1234567) == "1,234,567" and S.commas(12) == "12" and S.labelText("Earth", 1234.4, 1) == "Earth\n1,234 studs  |  1.00g", "label: name, distance, gravity")
@@ -342,6 +354,39 @@ do
     check(okSky and Lighting:FindFirstChild("PuppySpaceAirSky") ~= nil, "atmospheres: a local Atmosphere for the planet's sky")
     pcall(SA.clear)
     check(Lighting:FindFirstChild("PuppySpaceAirSky") == nil, "atmospheres: cleared again")
+    root.Position = M.center + V3(0, M.size / 2 + 5, 0)
+end
+-- planet walk: standing UNDER a planet (owner: "gravity doesn't allow you to walk upside down")
+do
+    env.PhysicalProperties = { new = function() return {} end }
+    env.UserInputService.InputEnded, env.UserInputService.InputChanged, env.UserInputService.JumpRequest = signal(), signal(), signal()
+    env.UserInputService.MouseBehavior = "Default"
+    env.RunService.BindToRenderStep = function() end
+    env.RunService.UnbindFromRenderStep = function() end
+    plr.CameraMinZoomDistance, plr.CameraMaxZoomDistance = 0.5, 128
+    local camW = workspace.CurrentCamera
+    camW.CFrame = CF(); camW.Focus = CF(); camW.CameraType = "Custom"
+    S.setKey("walk", true)
+    hum.AutoRotate, hum.WalkSpeed = true, 16
+    local gyro = new("BodyGyro", "ShiftLockGyro", root); gyro.MaxTorque = V3(1e5, 1e5, 1e5) -- e.g. the reanim engine's
+    root.Position = E.center + V3(0, -(E.size / 2 + 3), 0) -- under Mars, 3 studs from its surface
+    root.AssemblyLinearVelocity = V3(0, 0, 0)
+    local okG, errG = pcall(S.gravityStep)
+    local Wk = env.UIAPI.PlanetWalk
+    check(okG, "gravity step under a planet runs" .. (okG and "" or (": " .. tostring(errG))))
+    check(Wk.on and Wk.up and near(Wk.up.Y, -1, 1e-6), "under Mars: walking, with your up pointing away from its centre (down the world)")
+    local ga = root:FindFirstChild("PuppySpaceGravAtt")
+    local f = ga and ga:FindFirstChild("PuppySpaceGravity")
+    check(f and f.Force.Y > workspace.Gravity * 20, "the pull holds you up against its underside (toward its centre) and cancels the game's gravity")
+    check(hum.PlatformStand == true and hum.AutoRotate == false, "the Humanoid stands aside: PlatformStand, no AutoRotate")
+    check(gyro.MaxTorque.X == 0, "anything else turning the body (a shift-lock gyro) is muted: the camera no longer turns you")
+    root.Position = E.center + V3(E.size / 2 + 150, 0, 0) -- 150 studs out beside it, still inside its reach (about 200)
+    for _ = 1, 40 do Wk.t = os.clock() - 0.1; pcall(S.gravityStep) end -- "up" turns over smoothly, frame by frame
+    check(Wk.on and near(Wk.up.X, 1, 0.2), "far out beside it: still its gravity, pulling to its centre (you land on the side you come down on)")
+    Wk.stop()
+    check(gyro.MaxTorque.X == 1e5 and hum.AutoRotate == true and hum.PlatformStand == false, "leaving puts the gyro, AutoRotate and PlatformStand back")
+    gyro.Parent = nil
+    S.setKey("walk", false)
     root.Position = M.center + V3(0, M.size / 2 + 5, 0)
 end
 -- Earth is not landed on: it pulls you in and puts you back on the map
@@ -479,6 +524,14 @@ for _, v in ipairs({ { 0.3, -0.5, 0.81 }, { 0, 1, 0 }, { -0.7, 0.1, -0.7 }, { 0.
     if not (near(x, v[1] / m, 1e-6) and near(y, v[2] / m, 1e-6) and near(z, v[3] / m, 1e-6)) then okAim = false end
 end
 check(okAim, "Roblox's sun is aimed exactly at the Sun model (latitude + clock)")
+do
+    local x, y, z = A.liftSun(1, -0.2, 0, 15)
+    check(near(y, math.sin(math.rad(15)), 1e-9) and x > 0 and near(z, 0), "a Sun under the world's horizon is lifted to 15 degrees, same compass direction")
+    x, y, z = A.liftSun(0, 0.8, 0.6, 15)
+    check(near(y, 0.8) and near(z, 0.6), "a Sun high enough is left alone")
+    x, y, z = A.liftSun(0, -1, 0, 15)
+    check(y == 1, "standing on the Sun: light from straight above")
+end
 check(A.horizonDip(100, 0) == 0 and near(A.horizonDip(100, 100), 60, 1e-6), "the horizon dips as you climb")
 check(near(A.sunHeight(0, 1, 0, 0, 1, 0, 100, 0), 90) and near(A.sunHeight(0, 1, 0, 1, 0, 0, 100, 0), 0, 1e-6) and A.sunHeight(0, 1, 0, 1, -0.05, 0, 100, 50) > 0,
     "the Sun's height over your horizon; from high up you still see it after it set below")
@@ -495,7 +548,19 @@ check(full == 1 and dark == 0 and behind == 1, "a planet between you and the Sun
 check(A.fmtTemp(-63.4) == "-63C" and A.fmtPressure(0) == "vacuum" and A.fmtPressure(92) == "92 atm" and A.fmtPressure(0.006) == "0.0060 atm", "readout formats")
 check(A.topOf(127.56, 0.09) == 40 and near(A.topOf(1398.2, 0.06), 41.946, 1e-3), "every planet with air gets at least 40 studs of it")
 -- planet walk (UIAPI.PlanetWalk): pure maths
-check(W.wants(30, false) and not W.wants(50, false) and W.wants(50, true) and not W.wants(80, true), "walking starts 40 studs over a surface and stops at 70")
+check(W.wants(30, false) and not W.wants(50, false) and W.wants(50, true) and not W.wants(80, true), "no reach known: walking starts 40 studs over a surface and stops at 70")
+check(W.wants(900, false, 1000) and not W.wants(1000, false, 1000), "with the body's reach: its whole gravity well walks you (land on any side)")
+do
+    local okT = true
+    for _, c in ipairs({ { 0, 1, 0, 0, 1, 0 }, { 0, -1, 0, 0, 1, 0 }, { 1, 0, 0, 1, 0, 0 }, { 0, 0, 1, 0, 0, -1 } }) do
+        local tx, ty, tz = W.anyTangent(c[1], c[2], c[3], c[4], c[5], c[6])
+        local m = math.sqrt(tx * tx + ty * ty + tz * tz)
+        if not (near(m, 1, 1e-6) and math.abs(tx * c[1] + ty * c[2] + tz * c[3]) < 1e-6) then okT = false end
+    end
+    check(okT, "facing / camera forward never collapses to zero when you look or face straight at the planet")
+    local tx, ty, tz = W.anyTangent(0, 1, 0, 0, 1, 0, 0, 0, -1)
+    check(near(tz, -1) and near(tx, 0), "the first usable candidate wins")
+end
 check(W.grounded(3.2, 3) and not W.grounded(4, 3), "standing = feet on the surface")
 local tx, ty, tz = W.tangent(3, 4, 5, 0, 1, 0)
 check(tx == 3 and ty == 0 and tz == 5, "velocity along the surface")
