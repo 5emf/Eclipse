@@ -439,6 +439,43 @@ do
     check(crashes == 1 and notes[#notes]:find("Way out", 1, true), "re-entry: lands with the impact ring and dust")
     check(root.AssemblyLinearVelocity.Magnitude == 0, "re-entry: no speed left on landing (no fall damage)")
 end
+-- lag spike / render fixes (owner: "space doesn't load properly unless you alter graphics settings";
+-- "when exiting and reentering there is a major lag spike")
+do
+    local rendering = { QualityLevel = "QualityLevel.Automatic" }
+    local seen = {}
+    setmetatable(rendering, { __newindex = function(t, k, v) rawset(t, k, v) end })
+    env.settings = function() return { Rendering = setmetatable({}, { __index = rendering, __newindex = function(_, k, v) seen[#seen + 1] = v; rendering[k] = v end }) } end
+    rstep.Wait = function() end
+    S.kickRender()
+    check(seen[1] == "QualityLevel.Level01" and seen[2] == "QualityLevel.Automatic" and rendering.QualityLevel == "QualityLevel.Automatic",
+        "the render rebuild: another quality level for two frames, then the player's own (Automatic) back")
+    rendering.QualityLevel = "QualityLevel.Level01"; seen = {}
+    S.kickRender()
+    check(seen[1] == "QualityLevel.Level02" and rendering.QualityLevel == "QualityLevel.Level01", "already on level 1: nudged to 2 and back")
+    S.setKey("renderKick", false); seen = {}
+    S.kickRender()
+    check(#seen == 0, "the rebuild can be switched off")
+    S.setKey("renderKick", true)
+    env.settings = nil
+    -- a big map: hidden in one walk of the top-level children, your character skipped whole
+    local big = new("Model", "BigMap", workspace)
+    for i = 1, 3000 do new("Part", "P" .. i, big).LocalTransparencyModifier = 0 end
+    S.inSpace = true
+    S.hideWorld()
+    local hidden = 0
+    for _, d in ipairs(big:GetChildren()) do if d.LocalTransparencyModifier == 1 then hidden = hidden + 1 end end
+    check(hidden == 3000 and S.hideDone == true, "a 3000-part model is hidden and the pass reports it is done")
+    check(root.LocalTransparencyModifier == 0, "your character is skipped whole (never checked part by part)")
+    local doneCalls = 0
+    S.coverUntil(S.COVER_CLOUD, function() doneCalls = doneCalls + 1; return true end, 1, 0.1)
+    check(doneCalls >= 1, "the cover waits for the work to finish before it clears")
+    S.showWorld(true)
+    check(big:GetChildren()[1].LocalTransparencyModifier == 0, "and it all comes back")
+    S.inSpace = false
+    big.Parent = nil
+    pcall(S.uncover)
+end
 -- the world comes back over several frames; going up again before it is done hands the rest back
 do
     local spawnOld = env.task.spawn

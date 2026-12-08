@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.08-136" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.08-137" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19120,7 +19120,7 @@ end)()
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
 
-    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true }
+    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19327,24 +19327,92 @@ end)()
         end
         S.hideGen = S.hideGen + 1
         local gen = S.hideGen
+        S.hideDone = false
         table.insert(S.conns, workspace.DescendantAdded:Connect(function(d)
             task.defer(function()
-                if S.inSpace and S.hideGen == gen and d.Parent and not S.kept(d, S.keepRoots()) then pcall(S.hideOne, d) end
+                if S.inSpace and S.hideGen == gen and d.Parent and not S.kept(d, S.rootsNow()) then pcall(S.hideOne, d) end
             end)
         end))
+        -- (owner: "when exiting and reentering there is a major lag spike"): this used to take every object in
+        -- the game in one GetDescendants call and check each against the kept roots. Now it walks the
+        -- workspace one top-level child at a time, skips your character / the camera / the planets whole
+        -- (they are top-level), and works S.budget() seconds a frame
         task.spawn(function()
             local roots = S.keepRoots()
-            for i, d in ipairs(workspace:GetDescendants()) do
-                if S.hideGen ~= gen or not S.inSpace then return end
-                if not S.kept(d, roots) then pcall(S.hideOne, d) end
-                if i % 3000 == 0 then task.wait() end
+            local keep = {}
+            for _, r in ipairs(roots) do keep[r] = true end
+            local t0 = os.clock()
+            local function onward()
+                if os.clock() - t0 < S.budget() then return true end
+                task.wait()
+                t0 = os.clock()
+                return S.hideGen == gen and S.inSpace
             end
+            for _, top in ipairs(workspace:GetChildren()) do
+                if S.hideGen ~= gen or not S.inSpace then return end
+                if not keep[top] then
+                    local nested = false -- a kept root inside this child (rare): check each object then
+                    for r in pairs(keep) do if r ~= top and r.Parent ~= workspace and r:IsDescendantOf(top) then nested = true end end
+                    pcall(S.hideOne, top)
+                    local list = top:GetDescendants()
+                    for i = 1, #list do
+                        local d = list[i]
+                        if not nested or not S.kept(d, roots) then pcall(S.hideOne, d) end
+                        if i % 250 == 0 and not onward() then return end
+                    end
+                end
+                if not onward() then return end
+            end
+            if S.hideGen == gen and S.inSpace then S.hideDone = true end
+        end)
+    end
+    -- the kept roots, worked out at most once a second (the DescendantAdded check runs for every object a
+    -- game adds while you are in space)
+    function S.rootsNow()
+        local now = os.clock()
+        if not S.rootsAt or now - S.rootsAt > 1 then S.rootsAt, S.rootsCache = now, S.keepRoots() end
+        return S.rootsCache
+    end
+    -- seconds of hiding / restoring work a frame: more while the screen is covered
+    S.BUDGET, S.BUDGET_COVERED = 0.002, 0.006
+    function S.budget()
+        local f = S.coverFrame
+        return (f and f.Parent and f.BackgroundTransparency < 0.3) and S.BUDGET_COVERED or S.BUDGET
+    end
+    -- (owner: "space doesn't load properly unless you alter graphics settings, then it renders"): a graphics
+    -- change makes Roblox rebuild what it draws; after the whole map is hidden or shown in one go it did not
+    -- always catch up by itself. The same rebuild is asked for here, under the cover: the quality level is
+    -- set to another level for two frames and put back (`Cfg.space.renderKick`, default on). Unverified live.
+    function S.kickRender()
+        if S.cfg().renderKick == false then return end
+        task.spawn(function()
+            local r, q
+            local ok = pcall(function() r = settings().Rendering; q = r.QualityLevel end)
+            if not (ok and r and q) then return end
+            local other = (q == Enum.QualityLevel.Level01) and Enum.QualityLevel.Level02 or Enum.QualityLevel.Level01
+            if not pcall(function() r.QualityLevel = other end) then return end
+            for _ = 1, 2 do pcall(function() RunService.RenderStepped:Wait() end) end
+            pcall(function() r.QualityLevel = q end)
+        end)
+    end
+    -- the cover stays on until `done()` (or `maxT` seconds), then the render is rebuilt and it clears in `outT`
+    function S.coverUntil(color, done, maxT, outT)
+        S.coverGen = (S.coverGen or 0) + 1
+        local gen = S.coverGen
+        pcall(S.cover, color, 0, 0, 0)
+        task.spawn(function()
+            local t0 = os.clock()
+            while S.coverGen == gen and not done() and os.clock() - t0 < maxT do task.wait() end
+            if S.coverGen ~= gen then return end
+            S.kickRender()
+            task.wait()
+            if S.coverGen == gen then pcall(S.cover, color, 0, 1, outT) end
         end)
     end
     -- spread over frames (S.SHOW_CHUNK a frame: a big map all at once was a long freeze at the moment you
     -- came back, under the cloud cover now); `now` = everything at once (shutdown). Going back up before it
     -- finishes hands what is left back to S.hideWorld
-    S.SHOW_CHUNK = 4000
+    S.SHOW_CHUNK = 20000 -- at most this many a frame, and no longer than S.budget() seconds
     function S.showWorld(now)
         S.water(false)
         S.hideGen = S.hideGen + 1
@@ -19353,23 +19421,25 @@ end)()
         S.hidden = {}
         local r = { list = list, i = 1 }
         S.restoring = r
-        local function run(limit)
+        local function run(limit, untilT)
             while r.i <= #list and limit > 0 do
                 local e = list[r.i]
                 r.i, limit = r.i + 1, limit - 1
                 pcall(S.restoreOne, e[1], e[2])
+                if untilT and r.i % 250 == 0 and os.clock() > untilT then return end
             end
         end
         if now then run(math.huge); S.restoring = nil; return end
         task.spawn(function()
             while S.restoring == r and r.i <= #list do
-                run(S.SHOW_CHUNK)
+                run(S.SHOW_CHUNK, os.clock() + S.budget())
                 if r.i <= #list then task.wait() end
             end
             if S.restoring == r then S.restoring = nil end
         end)
     end
     function S.hiddenCount() local n = 0; for _ in pairs(S.hidden) do n = n + 1 end; return n end
+    function S.restoreDone() return S.restoring == nil end
     -- Terrain ignores LocalTransparencyModifier (checked in Studio): its water at least goes clear
     S.WATER = { WaterTransparency = 1, WaterReflectance = 0, WaterWaveSize = 0 }
     function S.water(hide)
@@ -19638,6 +19708,14 @@ end)()
                 S.leave(true) -- under the white: sky, light and the map come back
                 S.cinematic = false
                 if S.coverFrame then S.coverFrame.BackgroundTransparency = 0 end
+                -- hold you up there, under the white, until the map is back (at most 1.5 s), then rebuild the render
+                local w0 = os.clock()
+                while not S.restoreDone() and os.clock() - w0 < 1.5 and root.Parent do
+                    root.CFrame = cf + Vector3.new(0, S.dropHeight(0) + 0.5, 0)
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    RunService.Heartbeat:Wait()
+                end
+                S.kickRender()
                 S.crashArmed = false
                 local t0 = os.clock()
                 S.heat(root, true)
@@ -19819,7 +19897,9 @@ end)()
     function S.enter()
         if S.inSpace then return end
         S.inSpace = true
-        pcall(S.cover, S.COVER_SPACE, 0, 1, 0.9) -- the map vanishes over a few frames under it
+        -- the map vanishes under a dark cover that clears once it is all hidden (at most 3 s)
+        local hiding = S.cfg().hideWorld
+        S.coverUntil(S.COVER_SPACE, function() return not hiding or S.hideDone or not S.inSpace end, 3, 0.6)
         S.saved = { lit = {}, moved = {}, disabled = {} }
         for _, k in ipairs(S.LIT) do pcall(function() S.saved.lit[k] = Lighting[k] end) end
         S.thin(1) -- drops the thin-air colour filter
@@ -19829,17 +19909,21 @@ end)()
         table.insert(S.conns, Lighting.ChildAdded:Connect(function(d)
             task.defer(function() if S.inSpace and d.Parent == Lighting then S.stash(d) end end)
         end))
-        if S.cfg().hideWorld then S.hideWorld() end
-        local okP, errP = pcall(S.spawnPlanets)
-        if not okP then warn("[PuppyAdmin] space: planets: " .. tostring(errP)) end
-        pcall(S.hud, true)
+        if hiding then S.hideWorld() end
+        -- the planets a frame later, so building them does not land on the same frame as everything above
+        task.defer(function()
+            if not S.inSpace then return end
+            local okP, errP = pcall(S.spawnPlanets)
+            if not okP then warn("[PuppyAdmin] space: planets: " .. tostring(errP)) end
+            pcall(S.hud, true)
+        end)
         note("Space", "You left the atmosphere", LIGHT)
     end
     function S.leave(quiet, now)
         if not S.inSpace then return end
         S.inSpace = false
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
-        if not S.cinematic and not now then pcall(S.cover, S.COVER_CLOUD, 0, 1, 1.3) end
+        if not S.cinematic and not now then S.coverUntil(S.COVER_CLOUD, S.restoreDone, 2.5, 1.0) end
         for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
         S.conns = {}
         if S.sky then pcall(function() S.sky:Destroy() end); S.sky = nil end
@@ -20668,6 +20752,9 @@ end)()
         end)
         uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
             S.setKey("cinematic", v and true or false)
+        end)
+        uiSwitch(body, "Refresh the graphics after the switch (fixes space not drawing)", UDim2.fromOffset(12, add(32)), IW, sc.renderKick ~= false, function(v)
+            S.setKey("renderKick", v and true or false)
         end)
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
             local key = d[2]
