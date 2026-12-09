@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-142" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-143" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19709,7 +19709,10 @@ end)()
                 local RSun = UIAPI.RealSun
                 local ok, sun = false, nil
                 if RSun and RSun.build then
-                    ok, sun = pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true, detail = true, surface = RSun.SURFACE, tilt = b.tilt })
+                    -- build 143 (owner: "Revert the sun model and make it like this again", with a screenshot of build 141's
+                    -- Sun): the plain neon ball again, full photosphere and the stronger flares; RS.SURFACE (the owner's
+                    -- Studio Sun mesh, build 142) is kept but no longer used
+                    ok, sun = pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true, detail = true })
                 end
                 if ok and type(sun) == "table" and sun.ball then
                     look = sun.ball

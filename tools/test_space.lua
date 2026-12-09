@@ -426,12 +426,11 @@ do
     local vS = S.viewOf and S.viewOf.Sun
     check(sunObj and sunObj.model == vis and sunObj.viewed and vS and vS.sun == sunObj and sunObj.r <= 1000 and near(sunObj.r, 1000 * vS.k, 1e-6),
         "the space Sun is framed by the view step: its centre and radius are those of the copy that is drawn")
-    local starM = vis:FindFirstChild("Star"):FindFirstChild("Surface")
-    check(starM and starM.MeshId == "rbxassetid://907872018" and starM.TextureId == "rbxassetid://907866876" and starM.VertexColor.X == RSd.SURFACE.glow
-        and sunObj.mesh == starM and objs:FindFirstChild("PuppySpaceSun"):FindFirstChild("Hum") ~= nil,
-        "the space Sun's surface is the owner's Studio Sun (sphere mesh + sun texture, brightened); its hum stays at the real Sun")
-    local photo = vis:FindFirstChild("Star"):FindFirstChild("Particles"):FindFirstChild("Photosphere")
-    check(photo and photo.Transparency.v[1][2] == RSd.SURFACE.photosphere, "the photosphere is see-through over the surface (the effects stay)")
+    local star = vis:FindFirstChild("Star")
+    check(star:FindFirstChild("Surface") == nil and sunObj.mesh == nil and star.Color == RSd.BALL and objs:FindFirstChild("PuppySpaceSun"):FindFirstChild("Hum") ~= nil,
+        "build 143: the space Sun is the plain neon ball again (no Studio mesh); its hum stays at the real Sun")
+    local photo = star:FindFirstChild("Particles"):FindFirstChild("Photosphere")
+    check(photo and photo.Transparency.v[1][2] == 0, "the photosphere is at full strength again")
     sunObj.center, sunObj.r = sunB.center, 1000 -- the prominence geometry below, at the real size
     -- framing from 3,000 studs: every prominence that shows stands on the edge as seen from the camera
     local camPos = sunObj.center + V3(0, 0, 3000)
