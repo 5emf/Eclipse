@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-138" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-139" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19120,7 +19120,8 @@ end)()
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
 
-    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true }
+    S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true,
+        travel = "void" }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19136,6 +19137,66 @@ end)()
     function I.cfg() return cfgOf("ifly", I.DEFAULTS) end
     function S.setKey(k, v) if type(Cfg.space) ~= "table" then Cfg.space = {} end; Cfg.space[k] = v; cfgSave() end
     function I.setKey(k, v) if type(Cfg.ifly) ~= "table" then Cfg.ifly = {} end; Cfg.ifly[k] = v; cfgSave() end
+
+    ------------------------------------------------------------ getting there: the void
+    -- (owner: "instead of unrendering the game's map to transport you to space, make it smoothly transport
+    -- you in and out of the void and use existing knowledge of scripts dumped earlier like novoline and ak
+    -- to make the void not kill users"). Hiding the map part by part on your screen was what made space
+    -- draw late and stutter; now the map is never touched. The whole space scene is built far away and you
+    -- are moved there under the dark cover as you cross the edge, and back under the cloud cover:
+    --  "void" (default): 80,000 studs out to the side and 30,000 under the map, i.e. in the void. The engine
+    --     destroys whatever falls below Workspace.FallenPartsDestroyHeight (that is what kills you in the
+    --     void); Novoline lowers it while it throws you far (fakeout: -math.huge, click fling: 0/0), and so
+    --     does this, only while you are down there (read back first: a game that refuses gets "far").
+    --     AK's antivoid / voidre are downloads that are not in its dump, so nothing of theirs is here.
+    --  "far": 100,000 studs out at the map's height (no void at all): for games whose own scripts kill
+    --     you under the map (Puppy Admin cannot stop those), and the fallback above;
+    --  "hide": the old way (the map hidden on your screen).
+    -- The map stays 85,000+ studs away behind a black fog that starts past the whole solar system.
+    S.VOID = { out = 80000, down = 30000, farOut = 100000, fogStart = 25000, fogEnd = 40000, room = 5000 }
+    S.VOID_FOG = Color3.new(0, 0, 0)
+    S.TRAVEL_NAMES = { void = "Void (under the map, far out)", far = "Far out (same height)", hide = "Hide the map (old way)" }
+    S.TRAVEL_ORDER = { "void", "far", "hide" }
+    function S.travel()
+        local t = S.cfg().travel
+        if t == "void" or t == "far" or t == "hide" then return t end
+        return "void"
+    end
+    -- pure: how far the space scene sits from the map (x, y, z studs) for a way of getting there;
+    -- deepOk = the kill height went down far enough for the void
+    function S.shiftFor(mode, deepOk)
+        if mode == "hide" then return 0, 0, 0 end
+        if mode == "void" and deepOk then return S.VOID.out, -S.VOID.down, 0 end
+        return S.VOID.farOut, 0, 0
+    end
+    -- pure: is a kill height (as read back) low enough to stand at `lowest` (with room to spare)?
+    -- NaN never destroys anything; -inf is lower than everything
+    function S.killHeightOk(h, lowest)
+        if type(h) ~= "number" then return false end
+        if h ~= h then return true end
+        return h <= lowest - S.VOID.room
+    end
+    -- the anti-void: the game's kill height saved and lowered while you are in the void (Novoline's
+    -- fakeout way, -math.huge), put back after; returns whether `lowest` is now safe
+    function S.antiVoid(on, lowest)
+        if not on then
+            if S.savedKill ~= nil then
+                local h = S.savedKill
+                S.savedKill = nil
+                pcall(function() workspace.FallenPartsDestroyHeight = h end)
+            end
+            return true
+        end
+        local ok0, h0 = pcall(function() return workspace.FallenPartsDestroyHeight end)
+        if not ok0 then return false end
+        if S.savedKill == nil then S.savedKill = h0 end
+        pcall(function() workspace.FallenPartsDestroyHeight = -math.huge end)
+        local ok1, h1 = pcall(function() return workspace.FallenPartsDestroyHeight end)
+        S.killNow = ok1 and h1 or nil
+        if ok1 and S.killHeightOk(h1, lowest) then return true end
+        S.antiVoid(false)
+        return false
+    end
 
     ------------------------------------------------------------ pure (tested)
     S.HYST = 80 -- studs below the edge before space unloads, so hovering on the line does not flicker
@@ -19190,6 +19251,8 @@ end)()
         local root, hum = myRoot()
         if not root then return nil end
         local y = root.Position.Y
+        -- in the void / far out: measured as if you were still over the map (the scene is the map's sky, moved)
+        if S.inSpace and S.shiftV and S.inVoid(root) then y = y - S.shiftV.Y end
         local grounded = false
         -- standing: on a floor, not platform-standing (flying), not moving up or down
         pcall(function()
@@ -19237,6 +19300,15 @@ end)()
         -- the atmospheres block (UIAPI.SpaceAir) works out the light where you are; plain space light otherwise
         local light = (UIAPI.SpaceAir and UIAPI.SpaceAir.light) or S.SPACE_LIGHT
         for k, v in pairs(light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+        -- out in the void the map is 85,000+ studs away: a black fog that starts past the whole solar
+        -- system keeps it from ever showing (the stars are the sky: fog does not touch them)
+        if S.shiftV then
+            pcall(function()
+                if Lighting.FogColor ~= S.VOID_FOG then Lighting.FogColor = S.VOID_FOG end
+                if Lighting.FogStart ~= S.VOID.fogStart then Lighting.FogStart = S.VOID.fogStart end
+                if Lighting.FogEnd ~= S.VOID.fogEnd then Lighting.FogEnd = S.VOID.fogEnd end
+            end)
+        end
     end
     -- the air thins on the way up: the game's Atmosphere fades out and colours dim a little
     function S.thin(t)
@@ -19396,7 +19468,7 @@ end)()
         end)
     end
     -- the cover stays on until `done()` (or `maxT` seconds), then the render is rebuilt and it clears in `outT`
-    function S.coverUntil(color, done, maxT, outT)
+    function S.coverUntil(color, done, maxT, outT, noKick)
         S.coverGen = (S.coverGen or 0) + 1
         local gen = S.coverGen
         pcall(S.cover, color, 0, 0, 0)
@@ -19404,7 +19476,7 @@ end)()
             local t0 = os.clock()
             while S.coverGen == gen and not done() and os.clock() - t0 < maxT do task.wait() end
             if S.coverGen ~= gen then return end
-            S.kickRender()
+            if not noKick then S.kickRender() end -- only the hidden map needs the render rebuilt
             task.wait()
             if S.coverGen == gen then pcall(S.cover, color, 0, 1, outT) end
         end)
@@ -19553,8 +19625,8 @@ end)()
         S.clearPlanets()
         local root = myRoot()
         if not root then return end
-        if not S.origin then -- once per session, from where you first came up
-            local p = root.Position
+        if not S.origin then -- once per session, from where you first came up (over the map: the map's frame)
+            local p = root.Position - ((S.shiftV and S.inVoid(root)) and S.shiftV or Vector3.zero)
             local look = workspace.CurrentCamera.CFrame.LookVector
             local f = Vector3.new(look.X, 0, look.Z)
             f = f.Magnitude > 0.1 and f.Unit or Vector3.new(0, 0, -1)
@@ -19565,7 +19637,8 @@ end)()
         folder.Name = "PuppySpaceObjects"
         S.folder = folder -- set first: S.keepRoots must keep these before they reach the workspace
         S.bodies, S.portals, S.labels = {}, {}, {}
-        for _, b in ipairs(S.layout(S.origin.X, S.origin.Y, S.origin.Z)) do
+        local o = S.origin + (S.shiftV or Vector3.zero) -- out in the void / far out: the same sky, moved there
+        for _, b in ipairs(S.layout(o.X, o.Y, o.Z)) do
             local center = Vector3.new(b.x, b.y, b.z)
             local ball = part({ Name = "PuppySpace" .. b.name, Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center) }, folder)
             if b.sun then
@@ -19747,6 +19820,7 @@ end)()
     end
     function S.reentry(root, hum, cf, msg)
         S.reentering = true
+        local hid = S.travelNow == "hide" -- only the hidden map needs the render rebuilt
         S.cover(S.COVER_CLOUD, 1, 0, S.REENTRY.whiteIn)
         task.delay(S.REENTRY.whiteIn, function()
             local landed = false
@@ -19756,14 +19830,17 @@ end)()
                 S.leave(true) -- under the white: sky, light and the map come back
                 S.cinematic = false
                 if S.coverFrame then S.coverFrame.BackgroundTransparency = 0 end
-                -- hold you up there, under the white, until the map is back (at most 1.5 s), then rebuild the render
+                -- hold you up there, under the white, until the map is back (at most 1.5 s): shown again after the
+                -- old way, streamed in around where you land in a streaming game; then rebuild the render (old way)
                 local w0 = os.clock()
-                while not S.restoreDone() and os.clock() - w0 < 1.5 and root.Parent do
+                local streamed = false
+                task.spawn(function() S.streamAround(cf.Position, 1.5); streamed = true end)
+                while (not S.restoreDone() or not streamed) and os.clock() - w0 < 1.5 and root.Parent do
                     root.CFrame = cf + Vector3.new(0, S.dropHeight(0) + 0.5, 0)
                     root.AssemblyLinearVelocity = Vector3.zero
                     RunService.Heartbeat:Wait()
                 end
-                S.kickRender()
+                if hid then S.kickRender() end
                 S.crashArmed = false
                 local t0 = os.clock()
                 S.heat(root, true)
@@ -19805,6 +19882,8 @@ end)()
             S.reentry(root, hum, cf, msg)
             return
         end
+        -- space ends first (out in the void that also brings you back over the map), then you are put down
+        if S.inSpace then S.leave(true) end
         pcall(function()
             root.AssemblyLinearVelocity = Vector3.zero
             root.CFrame = cf + Vector3.new(0, 3, 0)
@@ -19943,13 +20022,47 @@ end)()
     end
 
     ------------------------------------------------------------ entering / leaving
+    -- is this root out where the space scene is (not back on the map)?
+    function S.inVoid(root)
+        if not (S.shiftV and S.voidAt and root) then return false end
+        local ok, p = pcall(function() return root.Position end)
+        return ok and p ~= nil and (p - S.voidAt).Magnitude < S.shiftV.Magnitude / 2
+    end
     function S.enter()
         if S.inSpace then return end
         S.inSpace = true
         pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end)
-        -- the map vanishes under a dark cover that clears once it is all hidden (at most 3 s)
-        local hiding = S.cfg().hideWorld
-        S.coverUntil(S.COVER_SPACE, function() return not hiding or S.hideDone or not S.inSpace end, 3, 0.6)
+        local mode = S.travel()
+        local root = myRoot()
+        local moved = false
+        S.shiftV, S.voidAt, S.travelNow = nil, nil, "hide"
+        if mode ~= "hide" and root then
+            -- the void: the kill height goes down first (the deepest you can get is the edge, under the shift)
+            local lowest = (S.baseY or root.Position.Y) + S.cfg().height - 1000 - S.VOID.down
+            local deepOk = mode == "void" and S.antiVoid(true, lowest)
+            local x, y, z = S.shiftFor(mode, deepOk)
+            S.shiftV = Vector3.new(x, y, z)
+            S.travelNow = deepOk and "void" or "far"
+            S.voidRefused = mode == "void" and not deepOk
+            moved = true
+        end
+        if moved then
+            -- dark cover first, then the jump under it; it clears once the planets are built (no render rebuild:
+            -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
+            S.coverUntil(S.COVER_SPACE, function() return S.folder ~= nil or not S.inSpace end, 1.5, 0.8, true)
+            local okMove = pcall(function()
+                root.CFrame = root.CFrame + S.shiftV
+                S.voidAt = root.Position
+            end)
+            if not (okMove and S.voidAt) then -- could not move you: the old way after all
+                S.shiftV, S.voidAt, S.travelNow, moved = nil, nil, "hide", false
+                S.antiVoid(false)
+            end
+        end
+        if not moved then
+            -- the old way: the map vanishes under a dark cover that clears once it is all hidden (at most 3 s)
+            S.coverUntil(S.COVER_SPACE, function() return S.hideDone or not S.inSpace end, 3, 0.6)
+        end
         S.saved = { lit = {}, moved = {}, disabled = {} }
         for _, k in ipairs(S.LIT) do pcall(function() S.saved.lit[k] = Lighting[k] end) end
         S.thin(1) -- drops the thin-air colour filter
@@ -19959,7 +20072,7 @@ end)()
         table.insert(S.conns, Lighting.ChildAdded:Connect(function(d)
             task.defer(function() if S.inSpace and d.Parent == Lighting then S.stash(d) end end)
         end))
-        if hiding then S.hideWorld() end
+        if not moved then S.hideWorld() end
         -- the planets a frame later, so building them does not land on the same frame as everything above
         task.defer(function()
             if not S.inSpace then return end
@@ -19967,13 +20080,47 @@ end)()
             if not okP then warn("[PuppyAdmin] space: planets: " .. tostring(errP)) end
             pcall(S.hud, true)
         end)
-        note("Space", "You left the atmosphere", LIGHT)
+        note("Space", S.travelNow == "far" and S.voidRefused and "You left the atmosphere (far out: this game would not lower its kill height for the void)"
+            or "You left the atmosphere", LIGHT)
+    end
+    -- the window's line about how you got here
+    function S.travelText()
+        if S.travelNow == "void" then
+            local h = S.killNow
+            local kill = (type(h) ~= "number" or h ~= h or h == -math.huge) and "off" or string.format("at %d", math.floor(h))
+            return string.format("In the void, %d studs under the map and %d out (anti-void: kill height %s).", S.VOID.down, S.VOID.out, kill)
+        elseif S.travelNow == "far" then
+            return string.format("Far out, %d studs from the map%s.", S.VOID.farOut, S.voidRefused and " (this game would not lower its kill height for the void)" or "")
+        end
+        return string.format("Map hidden on your screen: %d things.", S.hiddenCount())
+    end
+    -- asks a streaming game to load the map around `pos` before you get there (yields up to `t` seconds)
+    function S.streamAround(pos, t)
+        local ok, on = pcall(function() return workspace.StreamingEnabled end)
+        if not (ok and on) then return end
+        pcall(function() plr:RequestStreamAroundAsync(pos, t or 2) end)
     end
     function S.leave(quiet, now)
         if not S.inSpace then return end
         S.inSpace = false
+        local shifted = S.shiftV ~= nil
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
-        if not S.cinematic and not now then S.coverUntil(S.COVER_CLOUD, S.restoreDone, 2.5, 1.0) end
+        if not S.cinematic and not now then
+            if shifted then S.coverUntil(S.COVER_CLOUD, function() return true end, 0.25, 1.0, true)
+            else S.coverUntil(S.COVER_CLOUD, S.restoreDone, 2.5, 1.0) end
+        end
+        if shifted then
+            -- back over the map, at the same place in its sky; then the kill height comes back up
+            local root = myRoot()
+            if root and S.inVoid(root) then
+                pcall(function() root.CFrame = root.CFrame - S.shiftV end)
+                local below = S.groundCF and S.groundCF.Position
+                if below then task.spawn(S.streamAround, below, 2) end
+            end
+            S.shiftV, S.voidAt = nil, nil
+            S.antiVoid(false)
+        end
+        S.travelNow = nil
         for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
         S.conns = {}
         if S.sky then pcall(function() S.sky:Destroy() end); S.sky = nil end
@@ -20006,7 +20153,18 @@ end)()
         if t ~= S.fadeT or (t > 0 and not S.inSpace) then S.thin(t) end
         S.fadeT = t
         if S.inSpace and c.holdLight then S.applyLight() end -- day / night scripts keep changing Lighting
-        if S.inSpace then pcall(S.updateLabels); pcall(S.hudUpdate) end
+        if S.inSpace then pcall(S.updateLabels); pcall(S.hudUpdate); pcall(S.voidGuard) end
+    end
+    -- the anti-void's safety net (Novoline's antivoid idea): should you ever sink close to the kill height
+    -- out there, you are put back up where you arrived
+    function S.voidGuard()
+        local root = myRoot()
+        local h = S.killNow
+        if not (root and S.shiftV and S.voidAt and type(h) == "number" and h == h and h > -math.huge) then return end
+        if root.Position.Y < h + 500 and S.inVoid(root) then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.CFrame = CFrame.new(S.voidAt + Vector3.new(0, 50, 0))
+        end
     end
     function S.setOn(on)
         S.setKey("on", on and true or false)
@@ -20021,7 +20179,14 @@ end)()
             pcall(S.tick)
         end))
     end
-    table.insert(conns, plr.CharacterAdded:Connect(function() S.baseY = nil end))
+    table.insert(conns, plr.CharacterAdded:Connect(function()
+        S.baseY = nil
+        -- a new body on the map while space was out in the void: space ends (the new body is not moved; a
+        -- body made out there, such as the reanim clone, is still in the void and stays)
+        task.defer(function()
+            if S.inSpace and S.shiftV and not S.inVoid(myRoot()) then pcall(S.leave, true, true) end
+        end)
+    end))
 
     ------------------------------------------------------------ the flying system's animations
     -- R6 joint poses from the owner's Studio place (Flying System > Animations > AnimSaves): per
@@ -20799,14 +20964,18 @@ end)()
         end
         header("Space")
         local spSw = uiSwitch(body, "Space above the atmosphere", UDim2.fromOffset(12, add(32)), IW, sc.on, function(v) S.setOn(v) end)
-        uiSwitch(body, "Hide the world while in space (your screen only)", UDim2.fromOffset(12, add(32)), IW, sc.hideWorld, function(v)
-            S.setKey("hideWorld", v and true or false)
-            if S.inSpace then if v then S.hideWorld() else S.showWorld() end end
+        local tNames = {}
+        for i, k in ipairs(S.TRAVEL_ORDER) do tNames[i] = S.TRAVEL_NAMES[k] end
+        local tIndex = 1
+        for i, k in ipairs(S.TRAVEL_ORDER) do if k == S.travel() then tIndex = i end end
+        uiDropdown(body, "Getting to space: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(36)), tNames, tIndex, function(i)
+            S.setKey("travel", S.TRAVEL_ORDER[i] or "void")
+            if S.inSpace then note("Space", "Used from your next trip up", LIGHT) end
         end)
         uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
             S.setKey("cinematic", v and true or false)
         end)
-        uiSwitch(body, "Refresh the graphics after the switch (fixes space not drawing)", UDim2.fromOffset(12, add(32)), IW, sc.renderKick ~= false, function(v)
+        uiSwitch(body, "Hide the map way: refresh the graphics after the switch", UDim2.fromOffset(12, add(32)), IW, sc.renderKick ~= false, function(v)
             S.setKey("renderKick", v and true or false)
         end)
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
@@ -20824,7 +20993,7 @@ end)()
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
         label(body, { Position = UDim2.fromOffset(12, add(96)), Size = UDim2.fromOffset(IW, 92), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-            Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky, planets and hidden world are your screen only; your flight is seen by everyone." })
+            Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky and planets are your screen only; your flight is seen by everyone. Void / far out: you are moved far from the map (others see you vanish and come back); a game whose own scripts kill you under the map needs Far out, one that kicks you for leaving the map needs Hide the map." })
         header("Sun")
         local RSun = UIAPI.RealSun
         local sunSw = uiSwitch(body, "Realistic sun (replaces Roblox's sun, follows the game's time)", UDim2.fromOffset(12, add(32)), IW,
@@ -20858,7 +21027,7 @@ end)()
             if I.animWhy and I.flying then s = s .. "\n" .. I.animWhy end
             status.Text = s
             if not ssc.on then spStatus.Text = "Space is off."
-            elseif S.inSpace then spStatus.Text = string.format("In space: %d studs up. %d things hidden.", math.floor((S.alt or 0) + 0.5), S.hiddenCount())
+            elseif S.inSpace then spStatus.Text = string.format("In space: %d studs up. %s", math.floor((S.alt or 0) + 0.5), S.travelText())
             elseif S.alt then spStatus.Text = string.format("%d studs up; space starts at %d (%d to go)%s.", math.floor(S.alt + 0.5), ssc.height,
                 math.max(0, math.floor(ssc.height - S.alt + 0.5)), S.fadeT > 0 and ", the air is thinning" or "")
             else spStatus.Text = "No character." end
@@ -21150,6 +21319,9 @@ end)()
             light.Brightness = light.Brightness + 2.5 * heat * lit
             light.ColorShift_Top = mix(light.ColorShift_Top, Color3.fromRGB(255, 150, 60), heat * lit)
         end
+        -- out in the void / far out: the black fog that hides the far-away map (this light is held every frame)
+        local SS = UIAPI.Space
+        if SS and SS.shiftV and SS.VOID then light.FogStart, light.FogEnd, light.FogColor = SS.VOID.fogStart, SS.VOID.fogEnd, SS.VOID_FOG end
         return light, { day = day, sunset = sunset, air = inAir, sky = skyCol, heat = heat, lit = lit, haze = air.haze or 0 }
     end
 

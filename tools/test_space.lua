@@ -198,8 +198,8 @@ check(allOk, "all seven flying animations build, each with at least two keyframe
 check(#I.frames("Land") == 4 and I.ANIMS.Land.loop == false and I.ANIMS.Flying.loop == true, "Land has four keyframes and plays once; the rest loop")
 check(I.frames("Flying")[1].Data.Torso == nil and I.frames("Floating")[2].Time == 1, "Flying keeps the torso still; a one-pose animation gets a second frame")
 
--- entering space
-Cfg.space = { height = 100, fade = 50 }
+-- entering space (the old way first: the map hidden on your screen; the void is checked further down)
+Cfg.space = { height = 100, fade = 50, travel = "hide" }
 hb:Fire(0.25) -- standing: the ground is here
 check(S.baseY == 3 and not S.inSpace, "the ground you stand on is the base")
 hum.FloorMaterial = "Air"
@@ -472,6 +472,9 @@ root.Position = EH.center + V3(EH.size / 2 + 2, 0, 0)
 S.setKey("cinematic", false) -- the plain way out first; the cinematic re-entry is checked further down
 hb:Fire(0.05)
 check(root.CFrame.moved and notes[#notes]:find("Earth pulled you back down", 1, true), "reaching Earth: back on the map")
+check(not S.inSpace, "and space ends (left first, then put down)")
+H.ifly({ "on" }); root.Position = V3(0, 110, 0); hum.FloorMaterial = "Air"; hb:Fire(0.25); H.unifly()
+check(S.inSpace, "back up for the next checks")
 root.Anchored = true
 hb:Fire(0.05)
 check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "anchored (or moved by anything else): gravity steps aside")
@@ -631,6 +634,149 @@ check(not I.flying and I.anim.cur == "Land", "landing with F plays Land once")
 for _ = 1, 40 do stepped:Fire(0, 1 / 60) end
 check(I.anim.cur == nil and I.pose.frames == nil and rootJoint.Transform == CFrame_identity, "Land ends and lets go of the joints")
 H.unifly()
+
+-- the void (owner: "instead of unrendering the game's map to transport you to space, make it smoothly transport
+-- you in and out of the void ... make the void not kill users")
+do
+    local x, y, z = S.shiftFor("void", true)
+    check(x == 80000 and y == -30000 and z == 0, "void: the space scene sits 80,000 studs out and 30,000 under the map")
+    x, y, z = S.shiftFor("void", false)
+    check(x == 100000 and y == 0 and z == 0, "void refused by the game: far out at the map's height instead")
+    x, y, z = S.shiftFor("hide", true)
+    check(x == 0 and y == 0 and z == 0, "hide the map: nothing moves")
+    check(S.killHeightOk(-math.huge, -30000) and S.killHeightOk(0 / 0, -30000) and S.killHeightOk(-50000, -30000)
+        and not S.killHeightOk(-500, -30000) and not S.killHeightOk(-33000, -30000) and not S.killHeightOk(nil, 0),
+        "kill height: -inf / NaN / far below = safe; the game's own -500 or just under you = not")
+    check(S.travel() == "hide" and S.DEFAULTS.travel == "void", "the void is the default way (this test ran the old way so far)")
+
+    -- you are moved by CFrame: in this section the root's Position follows its CFrame
+    local PCF = {}
+    local function pcf(pos) return setmetatable({ p = pos }, PCF) end
+    PCF.__index = function(c, k) if k == "Position" then return rawget(c, "p") end return CFmt.__index(c, k) end
+    PCF.__add = function(c, v) return pcf(rawget(c, "p") + v) end
+    PCF.__sub = function(c, v) return pcf(rawget(c, "p") - v) end
+    PCF.__mul = function(c) return c end
+    local savedCF = rawget(root, "CFrame")
+    rawset(root, "CFrame", nil)
+    setmetatable(root, {
+        __index = function(o, k) if k == "CFrame" then return rawget(o, "_cf") end return Inst.__index(o, k) end,
+        __newindex = function(o, k, v)
+            if k == "CFrame" then
+                rawset(o, "_cf", v)
+                if getmetatable(v) == PCF then rawset(o, "Position", rawget(v, "p")) end
+                return
+            end
+            Inst.__newindex(o, k, v)
+        end })
+    local function noteHas(text) for _, n in ipairs(notes) do if n:find(text, 1, true) then return true end end return false end
+    local function standOnMap(pos)
+        if I.flying then H.unifly() end
+        hum.FloorMaterial, hum.PlatformStand = "Plastic", false
+        root.CFrame = pcf(pos or V3(0, 3, 0)); root.AssemblyLinearVelocity = V3(0, 0, 0)
+        hb:Fire(0.25)
+    end
+    local function flyUp(pos)
+        H.ifly({ "on" })
+        hum.FloorMaterial = "Air"
+        root.CFrame = pcf(pos or V3(10, 110, 20))
+        hb:Fire(0.25)
+    end
+    workspace.FallenPartsDestroyHeight = -500
+    S.setKey("travel", "void"); S.setKey("cinematic", false); S.setKey("walk", false)
+    standOnMap()
+    check(S.baseY == 3 and not S.inSpace, "void: standing on the map first")
+    Lighting.FogStart, Lighting.FogColor, Lighting.FogEnd = 0, colour(0.7, 0.7, 0.7), 500 -- the game's fog
+    flyUp()
+    check(S.inSpace and S.travelNow == "void", "past the edge with Invincible fly: into the void")
+    check(near(root.Position.X, 80010) and near(root.Position.Y, 110 - 30000) and near(root.Position.Z, 20), "moved 80,000 out and 30,000 down, under the dark cover")
+    check(workspace.FallenPartsDestroyHeight == -math.huge and S.savedKill == -500, "anti-void: the kill height is down (Novoline's -math.huge), the game's own saved")
+    check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and nameTag.Enabled == true and S.hiddenCount() == 0,
+        "the map is not touched at all (nothing hidden, nothing to catch up on)")
+    check(Lighting.FogStart == S.VOID.fogStart and Lighting.FogEnd == S.VOID.fogEnd and Lighting.FogColor == S.VOID_FOG,
+        "a black fog past the whole solar system keeps the far map from ever showing")
+    local SA = env.UIAPI.SpaceAir
+    local okL, held = pcall(function() return SA.lightFor(SA.sample()) end)
+    check(okL and held and held.FogEnd == S.VOID.fogEnd and held.FogStart == S.VOID.fogStart and held.FogColor == S.VOID_FOG,
+        "the atmospheres' light (held every frame) keeps the same fog" .. (okL and "" or (": " .. tostring(held))))
+    local sunB = S.bodies and S.bodies[1]
+    check(sunB and sunB.sun and near(sunB.x, S.origin.X + 80000) and near(sunB.y, S.origin.Y - 30000), "the solar system is built out there (the same sky, moved)")
+    check(near(S.alt, 107), "your height is still measured over the map (" .. tostring(S.alt) .. ")")
+    check(S.travelText():find("In the void", 1, true) ~= nil and S.travelText():find("kill height off", 1, true) ~= nil, "the window says where you are: " .. S.travelText())
+    hb:Fire(0.25)
+    check(S.inSpace, "and you stay in space out there")
+    root.CFrame = pcf(root.Position + V3(0, -200, 0)) -- flying back down past the edge
+    hb:Fire(0.25)
+    check(not S.inSpace and near(root.Position.X, 10) and near(root.Position.Y, -90) and near(root.Position.Z, 20),
+        "flying down past the edge: back over the map, at the same place in its sky")
+    check(workspace.FallenPartsDestroyHeight == -500 and S.savedKill == nil, "the game's kill height is back")
+    check(Lighting.FogEnd == 500 and Lighting.FogStart == 0 and Lighting.FogColor ~= S.VOID_FOG, "the game's fog is back")
+    check(workspace:FindFirstChild("PuppySpaceObjects") == nil, "the planets are gone")
+
+    -- respawning while out there: a new body on the map ends space and is not moved
+    standOnMap()
+    flyUp()
+    check(S.inSpace and S.travelNow == "void", "up into the void again")
+    rawset(root, "Position", V3(5, 3, 5)) -- the new body (the test reuses the root)
+    plr.CharacterAdded:Fire()
+    check(not S.inSpace and near(root.Position.X, 5) and near(root.Position.Y, 3) and workspace.FallenPartsDestroyHeight == -500,
+        "respawning on the map while out there: space ends, the new body stays where it spawned, the kill height is back")
+
+    -- plain way out from the void: space ends first (back over the map), then you are put down
+    standOnMap()
+    flyUp()
+    check(S.inSpace and S.travelNow == "void", "void again")
+    S.wayOut()
+    check(not S.inSpace and near(root.Position.X, 0) and near(root.Position.Y, 6) and workspace.FallenPartsDestroyHeight == -500,
+        "way out (plain): back on the ground you last stood on, kill height back")
+
+    -- safety net: a game that clamps the kill height, and you somehow sink close to it out there
+    standOnMap()
+    flyUp()
+    S.killNow = -50000
+    rawset(root, "Position", V3(80010, -49800, 20))
+    S.voidGuard()
+    local placed = rawget(root, "_cf")
+    check(placed and placed[1] and near(placed[1].Y, S.voidAt.Y + 50), "sinking near a clamped kill height: put back up where you arrived")
+    rawset(root, "Position", S.voidAt)
+    S.leave(true, true)
+    check(not S.inSpace and workspace.FallenPartsDestroyHeight == -500, "leave at once (shutdown): kill height back")
+
+    -- a game that will not let the kill height change: far out at the map's height instead
+    standOnMap()
+    local fpdh = rawget(workspace, "FallenPartsDestroyHeight")
+    local wsMt = getmetatable(workspace)
+    rawset(workspace, "FallenPartsDestroyHeight", nil)
+    setmetatable(workspace, {
+        __index = function(o, k) if k == "FallenPartsDestroyHeight" then return fpdh end return Inst.__index(o, k) end,
+        __newindex = function(o, k, v) if k == "FallenPartsDestroyHeight" then return end Inst.__newindex(o, k, v) end })
+    flyUp(V3(0, 110, 0))
+    check(S.inSpace and S.travelNow == "far" and near(root.Position.X, 100000) and near(root.Position.Y, 110), "kill height refused: far out at the map's height, no void")
+    check(noteHas("would not lower its kill height") and S.travelText():find("Far out", 1, true) ~= nil, "and it says why (note and window)")
+    -- the cinematic way down from out there lands you back on the map
+    S.setKey("cinematic", true)
+    local delayOld, time0 = env.task.delay, S.REENTRY.time
+    env.task.delay = function(_, fn) fn() end
+    S.REENTRY.time = 0.02
+    hb.Wait = function() end
+    S.groundCF = pcf(V3(0, 3, 0))
+    local crashOld = I.crash
+    I.crash = function() end
+    local okW, errW = pcall(S.wayOut)
+    I.crash = crashOld
+    env.task.delay, S.REENTRY.time = delayOld, time0
+    check(okW and not S.inSpace and near(root.Position.X, 0) and root.Position.Y < 400, "cinematic way down from out there: the drop lands you back on the map" .. (okW and "" or (": " .. tostring(errW))))
+    setmetatable(workspace, wsMt)
+    rawset(workspace, "FallenPartsDestroyHeight", fpdh)
+    S.setKey("cinematic", false)
+    if I.flying then H.unifly() end
+
+    -- back to the plain test root and the old way for the rest of the file
+    setmetatable(root, Inst)
+    rawset(root, "_cf", nil)
+    rawset(root, "CFrame", savedCF or CF())
+    root.Position = V3(0, 3, 0)
+    S.setKey("travel", "hide")
+end
 
 -- commands and shutdown
 check(cmdDocs.ifly and cmdDocs.space and cmdDocs.tospace and cmdDocs.unifly and ALIASES.invinciblefly == "ifly", "commands documented")
