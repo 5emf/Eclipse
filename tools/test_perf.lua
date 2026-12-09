@@ -81,5 +81,44 @@ check(file().cursor == "Keyblade", "a non-JSON value is skipped, the rest still 
 main.genv.PuppyAdminActive = false
 local w = writes; main.save(); check(writes == w + 1, "while shutting down it writes at once")
 
+
+-- two accounts on one PC writing at the same moment (owner: "themes don't save properly upon exit")
+do
+    disk = {}
+    local main, alt = client(fresh()), client(fresh())
+    main.load(); alt.load()
+    main.cfg.theme = { preset = "Puppy" }; main.save(true)
+    check(file().theme.preset == "Puppy", "main picks a theme: saved")
+    -- the alt saves something else while the file is half-written by someone
+    local good = disk["cfg.json"]
+    disk["cfg.json"] = "{[\"theme\"]={[\"pre"
+    alt.cfg.cursorSize = 60; alt.save(true)
+    check(disk["cfg.json"]:sub(1, 12) == "{[\"theme\"]={" and #alt.delayed > 0, "file unreadable: the alt does not write its stale copy blind, it tries again")
+    disk["cfg.json"] = good
+    alt.delayed[#alt.delayed]()
+    check(file().theme.preset == "Puppy" and file().cursorSize == 60, "once readable: the alt's change lands and the main's theme stays")
+    -- a write that fails (file busy) is not counted as saved
+    local failing = true
+    local fakeFail = function() if failing then failing = false; error("busy") end end
+    disk = {}
+    local c3cfg = fresh()
+    local delayed3 = {}
+    local env3 = setmetatable({
+        writefile = function(name, s2) fakeFail(); disk[name] = s2 end,
+        readfile = function(name) return disk[name] end,
+        isfile = function(name) return disk[name] ~= nil end,
+        SETTINGS = { ConfigFile = "cfg.json" }, Cfg = c3cfg, genv = { PuppyAdminActive = true }, HttpService = HttpService,
+        validatePrefix = function(p2) return type(p2) == "string" and #p2 == 1 end,
+        task = { delay = function(_, fn) delayed3[#delayed3 + 1] = fn end },
+        warn = function() end,
+    }, { __index = _G })
+    local save3, load3 = assert(load(chunk, "cfgSave", "t", env3))()
+    load3()
+    c3cfg.theme = { preset = "Forest" }
+    save3(true)
+    check(disk["cfg.json"] == nil and #delayed3 == 1, "a failed write is retried, not taken as saved")
+    delayed3[1]()
+    check(file().theme.preset == "Forest", "the retry saves the theme")
+end
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

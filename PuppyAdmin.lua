@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-143" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-144" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -434,16 +434,31 @@ do
         local ok, s = pcall(function() return HttpService:JSONEncode(v) end)
         if ok and type(s) == "string" then return s end
     end
+    -- -> the file's table; {} when there is no file; nil (+ true) when it is there but cannot be read /
+    -- decoded (another account on this PC is half-way through writing it: owner, "themes don't save
+    -- properly upon exit"). That used to count as an empty file, so the reader wrote back ALL its own
+    -- values (an alt's stale theme over the one you just picked) or started on the default theme.
     local function readDisk()
         if not (isfile and readfile) then return nil end
-        local ok, data = pcall(function()
-            if isfile(SETTINGS.ConfigFile) then return HttpService:JSONDecode(readfile(SETTINGS.ConfigFile)) end
-        end)
+        local okE, exists = pcall(isfile, SETTINGS.ConfigFile)
+        if not okE then return nil, true end
+        if not exists then return {} end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(SETTINGS.ConfigFile)) end)
         if ok and type(data) == "table" then return data end
+        return nil, true
     end
+    local tries = 0
     local function write()
         pending = false
-        local disk = readDisk() or {}
+        local disk, busy = readDisk()
+        if busy and tries < 20 then -- unreadable right now: try again shortly instead of writing blind
+            tries = tries + 1
+            pending = true
+            if task and task.delay then task.delay(0.25, function() if pending then write() end end) else pending = false end
+            return
+        end
+        disk = disk or {}
+        local newBase = {}
         local out = {}
         for k, v in pairs(disk) do out[k] = v end -- keys this build does not know stay in the file
         for k, v in pairs(Cfg) do
@@ -457,13 +472,22 @@ do
                 local was = tonumber(base[k]) or 0
                 local d = tonumber(disk[k])
                 out[k] = d and (d + math.max(0, (tonumber(v) or 0) - was)) or v
-                base[k] = s
+                newBase[k] = s
             elseif s ~= base[k] or disk[k] == nil or type(disk[k]) ~= type(v) then
-                out[k] = v; base[k] = s -- changed here (or missing in the file): ours wins
+                out[k] = v; newBase[k] = s -- changed here (or missing in the file): ours wins
             end -- else unchanged here: the file's value (maybe set by another client) stays
         end
         local s = enc(out)
-        if s then pcall(writefile, SETTINGS.ConfigFile, s) end
+        local ok = s ~= nil and pcall(writefile, SETTINGS.ConfigFile, s)
+        if ok then
+            -- only a write that went through counts as saved; a failed one (file busy) is tried again
+            for k, v in pairs(newBase) do base[k] = v end
+            tries = 0
+        elseif tries < 20 and task and task.delay then
+            tries = tries + 1
+            pending = true
+            task.delay(0.25, function() if pending then write() end end)
+        end
     end
     cfgSave = function(now)
         if not writefile then return end
@@ -473,7 +497,12 @@ do
         task.delay(0.3, function() if pending then write() end end)
     end
     cfgLoad = function()
-        local data = readDisk()
+        local data, busy = readDisk()
+        for _ = 1, 10 do -- another account is writing it: wait a moment rather than start on the defaults
+            if not busy then break end
+            if task and task.wait then task.wait(0.05) end
+            data, busy = readDisk()
+        end
         if data then
             for k, default in pairs(Cfg) do
                 if type(data[k]) == type(default) then Cfg[k] = data[k] end
