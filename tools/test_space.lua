@@ -6,6 +6,11 @@ local src = io.open(arg[1]):read("a"):gsub("\r\n", "\n")
 local a = assert(src:find("-- Space + Invincible fly (`UIAPI.Space`", 1, true))
 local b = assert(src:find("-- VFX library (`UIAPI.Vfx`", a, true) or src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
 local block = src:sub(a, b - 1)
+-- the black hole (its own block after the VFX library) runs on the same Space tables
+do
+    local h1 = src:find("-- Black hole (`UIAPI.BlackHole`", 1, true)
+    if h1 then block = block .. src:sub(h1, assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", h1, true)) - 1) end
+end
 
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
@@ -1192,6 +1197,55 @@ do
     sun.model.Parent = nil
     local src = io.open(arg[1]):read("a")
     check(src:find("PuppySpaceSunVisual\", sound = true, far = true", 1, true) ~= nil, "space Sun: built with the sky sun's effects")
+end
+
+do -- the black hole far out (UIAPI.BlackHole)
+    local BH = env.UIAPI.BlackHole
+    check(BH ~= nil, "black hole: block loads")
+    local x, y, z = BH.place(0, 0, 0)
+    check(near(math.sqrt(x * x + z * z), BH.DIST) and y == BH.RISE and BH.DIST > 10600 + 900 + BH.SIZE, "black hole: far past Neptune's orbit")
+    local ax, ay, az, gone, g = BH.pullAt(BH.SIZE * 2, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
+    check(not gone and ax < 0 and near(g, BH.G / 16, 1e-9) and near(-ax, g * 196.2, 1e-6), "black hole: pull falls off with distance squared, toward the centre")
+    check(select(4, BH.pullAt(10, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)) == true, "black hole: past its edge you are taken")
+    local fx = BH.pullAt(BH.SIZE * BH.REACH, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
+    check(fx == nil, "black hole: no pull past its reach")
+    check(BH.labelText(12345.4, 0.0375) == "??? | 12,345 studs | 0.04G", "black hole: label '??? | distance | #G' (" .. BH.labelText(12345.4, 0.0375) .. ")")
+    local seq = { 0.0, 0.5, 0.9, 0.9, 0.0, 0.3 }
+    local i = 0
+    local function rnd() i = i % #seq + 1; return seq[i] end
+    local gl = BH.glitch("??? | 12 | 1G", 0.2, rnd)
+    check(gl ~= "??? | 12 | 1G" and select(2, gl:gsub("|", "")) == 2 and select(2, gl:gsub(" ", "")) == 4, "black hole: glitch swaps letters, keeps the bars and spaces (" .. gl .. ")")
+    check(BH.glitch("abc", 0, math.random) == "abc", "black hole: no glitch at 0")
+    -- built with the space scene
+    S.origin = S.origin or V3(0, 3000, 0)
+    S.spawnPlanets()
+    local hole = S.folder and S.folder:FindFirstChild("PuppySpaceBlackHole")
+    check(hole ~= nil and BH.center ~= nil and S.folder:FindFirstChild("PuppySpaceBlackHoleLabel") ~= nil, "black hole: built in the space scene with its label")
+    check(S.viewOf and S.viewOf["???"] and #S.viewOf["???"].items == 2, "black hole: drawn through the far-body copies (horizon + photon ring)")
+    local camV = workspace.CurrentCamera
+    camV.ViewportSize = camV.ViewportSize or { X = 1280, Y = 720 }
+    local okV, errV = pcall(S.viewStep)
+    check(okV and hole.Size.X < BH.SIZE, "black hole: far away it is drawn as a smaller copy closer in")
+    -- its pull in open space
+    local wasIn, wasFly = S.inSpace, I.flying
+    S.inSpace = true
+    I.flying = false
+    hum.Sit, root.Anchored, hum.Health = false, false, 100
+    root.Position = BH.center + V3(BH.SIZE * 2, 0, 0)
+    root.AssemblyLinearVelocity = V3(0, 0, 0)
+    local okG, errG = pcall(S.gravityStep)
+    local ga = root:FindFirstChild("PuppySpaceGravAtt")
+    local f = ga and ga:FindFirstChild("PuppySpaceGravity")
+    check(okG and f and f.Force.X < 0 and S.holePull, "black hole: pulls you toward it in open space" .. (okG and "" or (": " .. tostring(errG))))
+    local outs = {}
+    local wo = S.wayOut
+    S.wayOut = function(m) outs[#outs + 1] = m end
+    root.Position = BH.center + V3(10, 0, 0)
+    pcall(S.gravityStep)
+    check(BH.eating == true, "black hole: crossing its edge swallows you")
+    S.wayOut, S.inSpace, I.flying, BH.eating = wo, wasIn, wasFly, false
+    S.clearPlanets()
+    check(BH.center == nil, "black hole: gone with the space scene")
 end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

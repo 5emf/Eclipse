@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-145" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-146" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20317,6 +20317,15 @@ end)()
         local p = root.Position
         local body, dist = S.wellOf(S.bodies, p.X, p.Y, p.Z)
         S.well, S.wellDist = body, dist
+        -- the black hole far out (UIAPI.BlackHole): its pull where no body holds you, and past its edge it takes you
+        local BH, hx, hy, hz = UIAPI.BlackHole, nil, nil, nil
+        if BH and BH.center then
+            local gone
+            hx, hy, hz, gone = BH.pullFor(p)
+            if gone then BH.swallow(); return end
+            if body then hx = nil end
+        end
+        S.holePull = hx ~= nil
         -- Earth is home (owner: "instead of earth being a landable planet, it pulls you down back into the
         -- normal map"): its gravity (2 g, toward its centre) drags you in, and touching it (flying or
         -- falling) puts you back where you last stood on the map
@@ -20326,13 +20335,15 @@ end)()
         elseif S.diving then
             pcall(S.diveCover, nil)
         end
-        if I.flying or not body or otherMover(root, hum) then S.gravityOff(); return end
+        if I.flying or not (body or hx) or otherMover(root, hum) then S.gravityOff(); return end
         -- close to a planet or the Sun: walk all the way round it (UIAPI.PlanetWalk)
         local W = UIAPI.PlanetWalk
         local walkF, walkUp
-        if W then walkF, walkUp = W.step(root, hum, plr.Character, body, dist) end
+        if W and body then walkF, walkUp = W.step(root, hum, plr.Character, body, dist) end
         local ax, ay, az
-        if walkUp then -- pulled to its centre, whichever side you stand on
+        if not body then
+            ax, ay, az = hx, hy, hz
+        elseif walkUp then -- pulled to its centre, whichever side you stand on
             local g = body.g * 196.2
             ax, ay, az = -walkUp.X * g, -walkUp.Y * g, -walkUp.Z * g
         elseif body.home then -- straight toward its centre, twice as hard: no standing on it
@@ -20398,6 +20409,8 @@ end)()
             s = string.format("Walking on %s (%.2fg): go all the way round", S.well.name, S.well.g)
         elseif S.well then
             s = string.format("%s's gravity (%.2fg), %s studs up", S.well.name, S.well.g, S.commas(math.max(0, math.floor((S.wellDist or 0) + 0.5))))
+        elseif S.holePull and not I.flying then
+            s = "Something out here is pulling you in..."
         elseif I.flying then
             s = "Open space: no gravity while you fly"
         else
@@ -23081,6 +23094,7 @@ end)()
             inst = Instance.new("Attachment")
             inst.Name = "PuppyVfx" .. (node.n or "")
             inst.CFrame = X.cf(node.cf)
+            h.attBase[#h.attBase + 1] = { inst = inst, cf = inst.CFrame }
             if node.id then h.atts[node.id] = inst end
         else
             local ok, made = pcall(Instance.new, c)
@@ -23091,7 +23105,8 @@ end)()
             if c == "ParticleEmitter" then
                 local at = node.at or {}
                 local rec = { e = inst, count = tonumber(at.EmitCount) or 0, delay = tonumber(at.EmitDelay) or 0,
-                    on = node.p and node.p.Enabled ~= false, loop = node.loop, rate = inst.Rate }
+                    on = node.p and node.p.Enabled ~= false, loop = node.loop, rate = inst.Rate, p = node.p or {} }
+                if h.lock then pcall(function() inst.LockedToPart = true end) end
                 if X.cfg().low then pcall(function() inst.Rate = rec.rate * 0.5 end) end
                 inst.Enabled = false -- started by X.start
                 h.emitters[#h.emitters + 1] = rec
@@ -23099,6 +23114,9 @@ end)()
                 if type(life) == "table" then h.maxLife = math.max(h.maxLife, (life[2] or life[1] or 1) + rec.delay) end
             elseif c == "Beam" or c == "Trail" then
                 h.links[#h.links + 1] = { inst = inst, a0 = node.a0, a1 = node.a1 }
+                h.widths[#h.widths + 1] = { inst = inst, p = node.p or {} }
+            elseif c == "PointLight" or c == "SpotLight" or c == "SurfaceLight" then
+                h.lights[#h.lights + 1] = { inst = inst, range = tonumber(node.p and node.p.Range) or 8 }
             end
         end
         inst.Parent = parent
@@ -23108,7 +23126,8 @@ end)()
     end
     -- opt = { char = a character to wear it on } or { cf = where to place it }; returns the handle
     function X.build(eff, opt)
-        local h = { eff = eff, objs = {}, emitters = {}, atts = {}, links = {}, moved = {}, meshes = {}, maxLife = 1, t0 = os.clock() }
+        local h = { eff = eff, objs = {}, emitters = {}, atts = {}, links = {}, moved = {}, meshes = {}, maxLife = 1, t0 = os.clock(),
+            attBase = {}, widths = {}, lights = {}, scale = 1, follow = opt.follow, lock = opt.lock }
         local folder = Instance.new("Folder")
         folder.Name = "PuppyVfx " .. tostring(eff.name)
         h.folder = folder
@@ -23127,7 +23146,7 @@ end)()
                 h.moved[#h.moved + 1] = { part = target, rel = CFrame.new(r[1], r[2], r[3]) }
             else
                 target = newPart(h, pn, folder)
-                h.moved[#h.moved + 1] = { part = target, rel = X.cf(pn.cf), spin = pn.spin, at = pn.at, size = pn.size }
+                h.moved[#h.moved + 1] = { part = target, rel = X.cf(pn.cf), rel0 = X.cf(pn.cf), spin = pn.spin, at = pn.at, size = pn.size, own = true }
             end
             if target then
                 for _, k in ipairs(pn.k or {}) do child(h, k, target, onBody) end
@@ -23138,6 +23157,7 @@ end)()
             if a0 and a1 then l.inst.Attachment0, l.inst.Attachment1 = a0, a1 else pcall(function() l.inst:Destroy() end) end
         end
         folder.Parent = Aura.getFolder()
+        if opt.scale and opt.scale ~= 1 then X.rescale(h, opt.scale) end
         X.place(h, 0)
         X.live[#X.live + 1] = h
         return h
@@ -23147,14 +23167,57 @@ end)()
         if spin and spin ~= 0 then return base * rel * CFrame.Angles(0, spin * t, 0) end
         return base * rel
     end
+    -- grows / shrinks a built effect (sizes, speeds, offsets, beam widths, light ranges) to s x its own size
+    local function scaledCF(cf, s) return CFrame.new(cf.Position * s) * (cf - cf.Position) end
+    function X.rescale(h, s)
+        h.scale = s
+        for _, r in ipairs(h.emitters) do
+            local p = r.p
+            pcall(function()
+                if type(p.Size) == "table" then
+                    local t = {}
+                    for i, k in ipairs(p.Size) do t[i] = { k[1], k[2] * s, (k[3] or 0) * s } end
+                    r.e.Size = X.value("ParticleEmitter", "Size", t)
+                end
+                if type(p.Speed) == "table" then r.e.Speed = NumberRange.new(p.Speed[1] * s, (p.Speed[2] or p.Speed[1]) * s) end
+                if type(p.Acceleration) == "table" then r.e.Acceleration = Vector3.new(p.Acceleration[1] * s, p.Acceleration[2] * s, p.Acceleration[3] * s) end
+            end)
+        end
+        for _, a in ipairs(h.attBase) do pcall(function() a.inst.CFrame = scaledCF(a.cf, s) end) end
+        for _, l in ipairs(h.lights) do pcall(function() l.inst.Range = math.min(60, l.range * s) end) end
+        for _, w in ipairs(h.widths) do
+            pcall(function()
+                for _, k in ipairs({ "Width0", "Width1", "CurveSize0", "CurveSize1" }) do
+                    if type(w.p[k]) == "number" then w.inst[k] = w.p[k] * s end
+                end
+            end)
+        end
+        for _, m in ipairs(h.moved) do
+            if m.own then
+                m.rel = scaledCF(m.rel0, s)
+                pcall(function()
+                    local z = m.size or { 1, 1, 1 }
+                    m.part.Size = Vector3.new(math.max(z[1] * s, 0.001), math.max(z[2] * s, 0.001), math.max(z[3] * s, 0.001))
+                    local mesh = h.meshes[m.part]
+                    if mesh then
+                        if not m.meshScale then m.meshScale = mesh.Scale end
+                        mesh.Scale = m.meshScale * s
+                    end
+                end)
+            end
+        end
+    end
     function X.place(h, t)
-        if h.char then
+        if h.follow then
+            if not h.follow.Parent then return end
+            h.base = h.follow.CFrame
+        elseif h.char then
             if not (h.hrp and h.hrp.Parent) then return end
             h.base = h.hrp.CFrame
         end
         local parts, cfs = {}, {}
         for _, m in ipairs(h.moved) do
-            if h.char or m.spin then
+            if h.char or h.follow or m.spin then
                 parts[#parts + 1] = m.part
                 cfs[#cfs + 1] = X.partCF(h.base, m.rel, m.spin, t)
             elseif t == 0 then
@@ -23240,7 +23303,7 @@ end)()
         local now = os.clock()
         for i = #X.live, 1, -1 do
             local h = X.live[i]
-            if h.dead or not h.folder.Parent or (h.char and not (h.hrp and h.hrp.Parent)) then
+            if h.dead or not h.folder.Parent or (h.char and not (h.hrp and h.hrp.Parent)) or (h.follow and not h.follow.Parent) then
                 if not h.dead then X.destroy(h) end
                 table.remove(X.live, i)
             else
@@ -23584,6 +23647,176 @@ end)()
         end)
         render()
     end
+end)()
+
+-- Black hole (`UIAPI.BlackHole` = BH; owner: "Create the black hole in space in a far area with a glitch text that reads
+-- '??? | Distance | #G'"; test in `tools/test_vfx.lua`). Built with the space scene (S.spawnPlanets), far past Neptune
+-- (BH.DIST from the Sun, BH.RISE above its plane): a black event horizon, a glowing ForceField photon ring, and the owner's
+-- Galaxy BlackWhole effect (VFX pack, UIAPI.Vfx) grown to its size, locked to the drawn copy and re-scaled as the copy
+-- shrinks / grows (S.viewAdd: drawn closer in and smaller when far, so it shows at every graphics level). The label is
+-- a glitching billboard "??? | <studs to the edge> | <pull here>G" (white text + red / cyan copies jittering, letters
+-- swapped for glitch glyphs, flicker). Its pull (S.gravityStep, where no planet holds you; off while Invincible fly
+-- flies) falls off with distance squared from BH.G at the edge, out to BH.REACH x its radius; crossing the edge (flying
+-- too) swallows you: a glitch flash, then the way back down (S.wayOut).
+;(function()
+    local S, I = UIAPI.Space, UIAPI.IFly
+    if not S then return end
+    local BH = { DIST = 24000, ANGLE = 5.65, RISE = 3000, SIZE = 800, G = 6, REACH = 8, FX = "galaxy_blackwhole", FX_SPAN = 60, FX_FIT = 1.35 }
+    UIAPI.BlackHole = BH
+    BH.GLYPHS = { "#", "%", "&", "@", "$", "!", "/", "\\", "<", ">", "_", "=", "+", "*", "?", "0", "1", "X", "Z", "\226\150\145", "\226\150\147", "\226\150\136" }
+
+    -- pure: where it goes (the Sun's centre in, its centre out)
+    function BH.place(sx, sy, sz)
+        return sx + math.cos(BH.ANGLE) * BH.DIST, sy + BH.RISE, sz + math.sin(BH.ANGLE) * BH.DIST
+    end
+    -- pure: the pull at a point (x, y, z accelerations toward the centre), whether you are past its edge, the pull in g
+    function BH.pullAt(px, py, pz, cx, cy, cz, r, g, reach)
+        local dx, dy, dz = cx - px, cy - py, cz - pz
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d <= r then return 0, 0, 0, true, g end
+        local gHere = g * (r / d) ^ 2
+        if d > r * reach then return nil, nil, nil, false, gHere end
+        local a = gHere * 196.2
+        return dx / d * a, dy / d * a, dz / d * a, false, gHere
+    end
+    function BH.pullFor(p)
+        if not BH.center then return nil end
+        local c = BH.center
+        return BH.pullAt(p.X, p.Y, p.Z, c.X, c.Y, c.Z, BH.SIZE / 2, BH.G, BH.REACH)
+    end
+    -- pure: the label's words
+    function BH.labelText(dist, g)
+        return string.format("??? | %s studs | %.2fG", S.commas(math.max(0, math.floor(dist + 0.5))), g)
+    end
+    -- pure: text with some letters swapped for glitch glyphs (rnd() in [0, 1)); the "|" stay
+    function BH.glitch(text, amount, rnd)
+        local out = {}
+        for ch in text:gmatch(utf8.charpattern) do
+            if ch ~= " " and ch ~= "|" and rnd() < amount then
+                out[#out + 1] = BH.GLYPHS[math.floor(rnd() * #BH.GLYPHS) + 1]
+            else
+                out[#out + 1] = ch
+            end
+        end
+        return table.concat(out)
+    end
+
+    local function part(props, parent)
+        local p = Instance.new("Part")
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+        for k, v in pairs(props) do pcall(function() p[k] = v end) end
+        p.Parent = parent
+        return p
+    end
+    function BH.clear()
+        if BH.fx then pcall(UIAPI.Vfx.destroy, BH.fx) end
+        BH.fx, BH.center, BH.view, BH.texts, BH.look = nil, nil, nil, nil, nil
+    end
+    function BH.spawn()
+        BH.clear()
+        if not (S.folder and S.origin) then return end
+        local o = S.origin + (S.shiftV or Vector3.zero)
+        local x, y, z = BH.place(o.X, o.Y, o.Z)
+        local c = Vector3.new(x, y, z)
+        BH.center = c
+        local D = BH.SIZE
+        local body = { name = "???", center = c, size = D, x = x, y = y, z = z, g = BH.G, hole = true }
+        BH.body = body
+        local look = part({ Name = "PuppySpaceBlackHole", Shape = Enum.PartType.Ball, Size = Vector3.new(D, D, D), CFrame = CFrame.new(c),
+            Material = Enum.Material.Neon, Color = Color3.new(0, 0, 0) }, S.folder)
+        BH.look = look
+        local v = S.viewAdd(body, look)
+        local ring = part({ Name = "PuppySpaceBlackHoleRing", Shape = Enum.PartType.Ball, Size = Vector3.new(D * 1.12, D * 1.12, D * 1.12), CFrame = CFrame.new(c),
+            Material = Enum.Material.ForceField, Color = Color3.fromRGB(255, 160, 80), Transparency = 0 }, S.folder)
+        S.viewAdd(body, ring)
+        BH.view = v
+        -- the glitching label
+        local bg = Instance.new("BillboardGui")
+        bg.Name = "PuppySpaceBlackHoleLabel"
+        bg.Adornee, bg.AlwaysOnTop, bg.LightInfluence, bg.MaxDistance = look, true, 0, 1e6
+        bg.Size = UDim2.fromOffset(340, 34)
+        bg.StudsOffsetWorldSpace = Vector3.new(0, D / 2 + 120, 0)
+        v.label, v.labelUp = bg, D / 2 + 120
+        BH.texts = {}
+        for i, col in ipairs({ Color3.fromRGB(255, 40, 70), Color3.fromRGB(40, 230, 255), Color3.new(1, 1, 1) }) do
+            local t = Instance.new("TextLabel")
+            t.Name = i == 3 and "Text" or ("Ghost" .. i)
+            t.BackgroundTransparency, t.Size, t.Font, t.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.Code, 20
+            t.TextColor3, t.TextStrokeTransparency = col, i == 3 and 0.3 or 1
+            t.TextTransparency = i == 3 and 0 or 0.35
+            t.ZIndex = i
+            t.Text = "???"
+            t.Parent = bg
+            BH.texts[i] = t
+        end
+        bg.Parent = S.folder
+        -- the owner's Galaxy BlackWhole effect, grown to the hole and locked to its drawn copy
+        local X = UIAPI.Vfx
+        if X then
+            X.effect(BH.FX, function(eff)
+                if BH.look ~= look or not look.Parent then return end
+                local h = X.build(eff, { cf = look.CFrame, follow = look, lock = true, scale = BH.fxScale(1) })
+                X.start(h, false)
+                BH.fx = h
+            end)
+        end
+    end
+    -- pure: the effect's scale for the drawn copy's scale k
+    function BH.fxScale(k) return BH.SIZE * BH.FX_FIT / BH.FX_SPAN * k end
+
+    local spawn0, clear0 = S.spawnPlanets, S.clearPlanets
+    function S.spawnPlanets(...)
+        spawn0(...)
+        pcall(BH.spawn)
+    end
+    function S.clearPlanets(...)
+        BH.clear()
+        return clear0(...)
+    end
+
+    -- swallowed: a glitch flash, then the way back down
+    function BH.swallow()
+        if BH.eating then return end
+        BH.eating = true
+        pcall(S.cover, Color3.new(0, 0, 0), 0, 0, 0)
+        note("???", BH.glitch("Something swallowed you whole", 0.25, math.random), RED)
+        task.delay(0.35, function()
+            BH.eating = false
+            pcall(S.wayOut, "The black hole spat you back out")
+        end)
+    end
+
+    -- the label (12 Hz) and the effect's size (it follows the drawn copy)
+    local acc = 0
+    table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+        acc = acc + dt
+        if acc < 1 / 12 or not BH.center then return end
+        acc = 0
+        pcall(function()
+            local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            if root and BH.texts then
+                local d = (BH.center - root.Position).Magnitude
+                local _, _, _, _, g = BH.pullAt(0, 0, 0, d, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
+                local text = BH.labelText(d - BH.SIZE / 2, g)
+                local spike = math.random() < 0.12
+                local amount = spike and 0.35 or 0.05
+                for i, t in ipairs(BH.texts) do
+                    t.Text = BH.glitch(text, i == 3 and amount or amount * 2, math.random)
+                    if i < 3 then
+                        local j = spike and 6 or 2
+                        t.Position = UDim2.fromOffset(math.random(-j, j), math.random(-1, 1))
+                    end
+                end
+                BH.texts[3].TextTransparency = (math.random() < 0.06) and 0.7 or 0
+            end
+            local X, v = UIAPI.Vfx, BH.view
+            if X and BH.fx and v and v.k then
+                local want = BH.fxScale(v.k)
+                if math.abs(want / BH.fx.scale - 1) > 0.03 then X.rescale(BH.fx, want) end
+            end
+        end)
+    end))
+    table.insert(cleanups, BH.clear)
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and

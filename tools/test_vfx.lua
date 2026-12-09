@@ -79,11 +79,14 @@ local function new(c, name) local o = setmetatable({ ClassName = c, Name = name 
 local oldIndex = Inst.__index
 Inst.__index = function(o, k) if k == "Parent" then return rawget(o, "_parent") end return oldIndex(o, k) end
 
+local VM = {}
+VM.__mul = function(v, k) return setmetatable({ X = v.X * k, Y = v.Y * k, Z = v.Z * k }, VM) end
+local function vec(x, y, z) return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, VM) end
 local CF = {}
 CF.__index = CF
-CF.__mul = function(x, y) return setmetatable({ Position = { X = x.Position.X + y.Position.X, Y = x.Position.Y + y.Position.Y, Z = x.Position.Z + y.Position.Z } }, CF) end
-CF.__sub = function(x) return setmetatable({ Position = { X = 0, Y = 0, Z = 0 } }, CF) end
-local function cfAt(x, y, z) return setmetatable({ Position = { X = x or 0, Y = y or 0, Z = z or 0 } }, CF) end
+CF.__mul = function(x, y) return setmetatable({ Position = vec(x.Position.X + y.Position.X, x.Position.Y + y.Position.Y, x.Position.Z + y.Position.Z) }, CF) end
+CF.__sub = function(x) return setmetatable({ Position = vec() }, CF) end
+local function cfAt(x, y, z) return setmetatable({ Position = vec(x, y, z) }, CF) end
 local CFrame = { new = function(x, y, z) if type(x) == "table" then return cfAt(x.X, x.Y, x.Z) end return cfAt(x, y, z) end,
     Angles = function() return cfAt() end }
 local enumKinds = setmetatable({}, { __index = function(t, kind)
@@ -134,7 +137,7 @@ local env = setmetatable({
     genv = { PuppyAdminActive = true }, note = function(t, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     task = { spawn = function(f, ...) f(...) end, delay = function() end, defer = function(f, ...) f(...) end, wait = function() end },
     Instance = { new = function(c) return new(c) end }, CFrame = CFrame,
-    Vector3 = { new = function(x, y, z) return { X = x, Y = y, Z = z } end }, Vector2 = { new = function(x, y) return { X = x, Y = y } end },
+    Vector3 = { new = function(x, y, z) return vec(x, y, z) end }, Vector2 = { new = function(x, y) return { X = x, Y = y } end },
     Color3 = { new = function(r, g, b) return { r, g, b } end, fromRGB = function(r, g, b) return { r / 255, g / 255, b / 255 } end },
     NumberSequenceKeypoint = { new = function(t, v, e) return { t, v, e } end }, NumberSequence = { new = function(k) return { kp = k } end },
     ColorSequenceKeypoint = { new = function(t, c) return { t, c } end }, ColorSequence = { new = function(k) return { kp = k } end },
@@ -266,6 +269,26 @@ for id, eff in pairs(X.byId) do
     if ok then built = built + 1; X.start(hh, true); X.destroy(hh) else broken[#broken + 1] = id .. ": " .. tostring(hh) end
 end
 check(#broken == 0 and built == 507, "all 507 effects build (" .. built .. ")" .. (broken[1] and (" first error " .. broken[1]) or ""))
+
+-- grown / shrunk and locked to a part (the black hole in space uses this)
+do
+    local holder = new("Part", "Holder"); holder.CFrame = cfAt(100, 0, 0); holder.Parent = workspace
+    local hg = X.build(X.byId.galaxy_blackwhole, { cf = holder.CFrame, follow = holder, lock = true, scale = 10 })
+    local r1 = hg.emitters[1]
+    local base = r1.p.Size[1][2]
+    check(hg.scale == 10 and math.abs(r1.e.Size.kp[1][2] - base * 10) < 1e-6 and r1.e.LockedToPart == true, "scale: particle sizes x10, locked to the part")
+    local sp = r1.p.Speed and r1.p.Speed[1]
+    check(sp == nil or math.abs(r1.e.Speed.Min - sp * 10) < 1e-6, "scale: speeds x10")
+    X.rescale(hg, 2)
+    check(math.abs(r1.e.Size.kp[1][2] - base * 2) < 1e-6 and hg.moved[1].part.Size.X == 10, "rescale: sizes and parts follow (" .. tostring(hg.moved[1].part.Size.X) .. ")")
+    holder.CFrame = cfAt(500, 0, 0)
+    X.start(hg, false)
+    renders.fns[1]()
+    check(hg.moved[1].part.CFrame.Position.X == 500, "follow: moves with the part")
+    holder.Parent = nil
+    renders.fns[1]()
+    check(hg.dead, "follow: gone with the part")
+end
 
 -- shared auras
 local def = X.auraDef("vfx_" .. LIMB)
