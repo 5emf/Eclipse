@@ -1,0 +1,153 @@
+Space Sun detail + re-entry trail (build 138): Studio check
+=========================================================
+Checked on branch ccr-3b4dfcff-nyfy0w at 631afc6 (build 140; the Sun detail and the trail are as added in
+build 138) on 2026-12-09, in Roblox Studio through the Roblox Studio MCP (Studio version-7f4fdf0456f844a4,
+Play Solo). PuppyAdmin.lua was not changed. Skills used: roblox-vfx (check loop, LESSONS.md), and the
+Studio MCP's rbx-perf-profiling (LibMP / MicroProfiler) and rbx-docs-search (Beam reference).
+
+Setup
+-----
+1. Textures: assets/space/*_v1.png copied to
+   %LOCALAPPDATA%\Roblox\Versions\version-7f4fdf0456f844a4\content\textures\puppyspace\
+   (a Studio update replaces this folder: copy them again).
+2. Place: the owner's place (104739084674960) instead of a new Baseplate: the owner had the MCP running
+   there. Its own models were moved out of the way so their scripts would not run: everything in
+   Workspace except Baseplate, SpawnLocation, Terrain and Camera, plus Lighting's Atmosphere, Bloom and
+   "Space Sky", went into ServerStorage.PuppyVfxCheckStash (see "Putting the place back" at the end).
+   No Clouds existed. Lighting.ClockTime = 0, Brightness = 0, new BloomEffect PuppyVfxCheckBloom
+   (Intensity 0.8, Size 40, Threshold 0.9). Sky, SunRays and DepthOfField stay (the Baseplate template
+   has them too).
+3. StarterPlayer.StarterPlayerScripts.PuppyVfxCheck (LocalScript): the given stubs, the realistic sun
+   block copied word for word (PuppyAdmin.lua lines 21920-22441, ";(function()" above
+   "local RS = { parts = {}, skies = {} }" to the "end)()" before "-- Menu sounds"; 30335 chars, loaded
+   through game:GetObjects from an .rbxmx so nothing was retyped), then
+   UIAPI.RealSun.build(workspace, Vector3.new(0, 1500, -2600), 2000, { name = "VfxTestSun", far = true, detail = true })
+   and the trail on the HumanoidRootPart exactly as S.heat builds it (S.TRAIL = length 26, head 0.131,
+   aspect 0.438, feet -2.6), texture rbxasset://textures/puppyspace/reentry_trail_v1.png, Transparency 0.
+   The Sun's centre is 3000 studs from the character (read back).
+
+a. Output: errors and warnings
+------------------------------
+None from the sun block or the trail. The only failures in Play:
+  - rbxassetid://303632290 "Asset is not approved for the requester" (Failed to load sound) and
+    rbxassetid://11121314451 "User is not authorized to access Asset". Both are Sounds inside the
+    stashed models (ServerStorage...Realistic Sun.Sun.Star.Sound and ...gui.HUD.Center.Emote.LocalScript.kazotsky),
+    not from the test. Note: 303632290 is also RS.SOUND, the hum the space Sun plays with
+    opts.sound = true; in this place it does not load ("not approved for the requester"). The test Sun
+    was built without sound, as asked.
+  - Studio's own Assistant plugin: "Assistant plugin version changed ... Please restart Roblox Studio".
+
+b. Texture loading
+------------------
+ContentProvider:PreloadAsync on the four rbxasset://textures/puppyspace/ paths: ok, 0.08 s.
+  sun_corona_v1.png              PreloadAsync Success   GetAssetFetchStatus Success
+  sun_prominence_column_v1.png   PreloadAsync Success   GetAssetFetchStatus Success
+  sun_prominence_arch_v1.png     PreloadAsync Success   GetAssetFetchStatus Success
+  reentry_trail_v1.png           PreloadAsync Success   GetAssetFetchStatus Success
+RS.loadArt filled RS.tex with all four (through the urlImageAsset stub); sun.detailed = true, 5 prominences.
+(rbxasset:// files only; whether getcustomasset textures load on particles / beams in a live game is
+still unverified.)
+
+c. Values read back (client, a few seconds in; camera at the spawn, 3000 studs from the centre)
+---------------------------------------------------------------------------------------------
+Beam.Brightness EXISTS: set without error and reads back 1.6 on the trail and 1.4 on every prominence
+(pcall not needed in this Studio version).
+Corona emitter (Star.Particles.Corona): Size 1940 (constant sequence 1.94e3 at 0 and 1), ZOffset 1020
+(= r * 1.02), Rate 0.167, Brightness 1.2, texture rbxasset://textures/puppyspace/sun_corona_v1.png.
+  Matches RS.frameSizes: D = 3000 - 1020, 2 * D * tan(asin(1000/3000)) * 0.99 / 0.7153 = 1938.
+Other layers: Photosphere 1400, Heatwave 1310 -> 1960, Flare / Flare2 2980, all ZOffset 1020.
+Prominence beams (Width0 = Width1; length = attachment distance; Transparency at that moment):
+  PuppyProminence1  arch    Width0 239.6  length 148.0  T 0.33
+  PuppyProminence2  column  Width0 175.6  length 328.4  T 0.96
+  PuppyProminence3  arch    Width0 250.9  length 154.1  T 0.00
+  PuppyProminence4  arch    Width0 331.5  length 203.7  T 0.01
+  PuppyProminence5  arch    Width0 373.1  length 230.8  T 0.53
+  (width = PROM_KINDS aspect x length: arch 1.628, column 0.537, as coded)
+Trail: Width0 11.39 (= 0.438 x 26), head attachment (0, -6.006, 0), end (0, 19.994, 0) on the root.
+No PointLights on the 2000-stud ball (as coded: lights only under 220 studs).
+
+!! Finding: Beams lay their picture the other way round
+--------------------------------------------------------
+make_space_art.py turns the prominence and trail pictures for "base on the left (Attachment0) ...
+top on the right (Attachment1)", i.e. it assumes a Beam draws the picture's LEFT-TO-RIGHT along its
+length. Checked in Studio with a marked test texture (256 x 128: left quarter red, right quarter blue,
+top 20 rows green) on an upright Beam (Attachment0 below, Attachment1 above, FaceCamera, Stretch,
+TextureLength 1): green (the picture's TOP) sat at Attachment0, red and blue ran ACROSS the beam. So a
+Beam draws the picture's TOP-TO-BOTTOM along its length (top row = Attachment0) and its left-to-right
+across Width0 / Width1. (The Beam reference page does not state the orientation; this was measured.)
+What that does to build 138:
+  - re-entry trail: the fireball crosses the body sideways (head on one side, smoke on the other) instead
+    of a white-hot head at the feet with smoke going up; and the 1024 x 448 picture is squashed (its
+    1024-px length goes across 11.4 studs, its 448-px height along 26 studs). Seen in the capture.
+  - column / arch: the same 90-degree turn and squash; base and top run across the beam, not from the
+    edge outward.
+Fix (for the cloud session): the beam's start must be the picture's TOP row. In the sources the base
+(prominences) and the head (fireball) are at the bottom, so in make_space_art.py beam_turn should use
+ROTATE_180 instead of ROTATE_270 (bottom -> top row, the long side stays down the picture), or keep
+the source upright and swap the attachments (Attachment0 at the tip / smoke end, Attachment1 at the
+base / head). Either way aspect = the picture's width / its height as drawn on the beam (the current
+numbers are the inverse of that for the turned pictures). Re-measure S.TRAIL.head (a share of the
+length) and PROM_KINDS aspect / sink after the change.
+
+d. Frame time
+-------------
+Studio was not the window in front during the run, and Studio holds a background window at 15 fps, so
+RenderStepped dt measures that throttle, not the Sun:
+  with detail (5 emitters, 5 beams):  151 frames in 10 s, avg 66.66 ms, p95 69.01, max 75.31
+  without detail (4 emitters, 0 beams): 148 frames in 10 s, avg 67.80 ms, p95 70.75, max 150.13 (one hitch)
+  (first run with the LocalScript's own Sun: avg 66.65 ms, p95 68.21, max 69.85)
+The cost itself, from the MicroProfiler (LibMP snapshot of the same 10 s, about 200 engine frames each):
+  CPU per frame, detail:     Beams 0.002 ms, ParticleLighting 0.022, updateParticleBoundings 0.001, updateParticles 0.033
+  CPU per frame, no detail:  Beams 0.002 ms, ParticleLighting 0.023, updateParticleBoundings 0.001, updateParticles 0.035
+  i.e. the detail costs nothing measurable on the CPU (< 0.01 ms a frame). The GPU thread had no
+  MicroProfiler data in this Studio, so GPU fill cost (five Sun-sized beams + the corona over a large
+  part of the screen) is not measured: if the owner sees a drop with the Sun filling the screen, that is
+  where it would be. Both Suns were built by the same copy of the block (a second LocalScript added
+  at runtime, attribute-driven) with the camera aimed at the Sun from the spawn.
+
+e. Does the MCP screenshot draw particles and beams now?
+-------------------------------------------------------
+Yes, close up: a 20-stud copy of the same Sun (same code, detail on) 50 studs from the camera showed
+the photosphere flipbook, heat wave, both flares, the corona ring's threads round the edge and the
+prominences, plus the trail beam and the test beam, all in colour. But the capture does NOT draw the
+2000-stud test Sun from the spawn (3000 studs) or even from 1400 studs: only sky; from 40 studs off the
+surface it shows a flat dark brown (the ball's colour, no Neon glow). So the 2000-stud Sun cannot be
+judged from MCP captures; the owner's own screen is needed for that.
+Also seen in the close-up: a thin darker line between the ball's edge and the corona's bright threads
+(see question 1).
+Note: execute_luau puts a Scriptable camera back to Custom after each call ("The execute_luau changed
+camera type"); a capture right after a call still used the aimed camera.
+
+Owner: please look at the viewport and answer (your own screenshots)
+-------------------------------------------------------------------
+The place is still set up for this. Press Play (the Sun is up and ahead of the spawn, about 3000 studs).
+  1. Does the ring's dark centre sit on the ball's edge with no gap?
+     Answer:
+  2. Do the column and arch stand on the edge pointing outward, or sideways?
+     (Expected from the finding above: sideways / squashed.)
+     Answer:
+  3. Is the corona still visible at graphics quality 1 and 10 (Esc menu > Settings > Graphics, Manual)?
+     Answer (quality 1):            Answer (quality 10):
+  4. Is the Sun still detailed when rebuilt 15,000 and 30,000 studs away? (Stop, change
+     Vector3.new(0, 1500, -2600) in StarterPlayerScripts.PuppyVfxCheck to Vector3.new(0, 1500, -15000),
+     then -30000, Play again; each Play builds one Sun, so the old one is gone. The code keeps the centre
+     it was built at.)
+     Answer (15,000):               Answer (30,000):
+  5. Is the trail's bright head at the feet, with the smoke going up?
+     (Expected from the finding above: no, it crosses the body sideways.)
+     Answer:
+
+Putting the place back (command bar, Edit mode, after the questions)
+--------------------------------------------------------------------
+local SS, L = game:GetService("ServerStorage"), game:GetService("Lighting")
+local st = SS:FindFirstChild("PuppyVfxCheckStash")
+if st then
+	for _, c in ipairs(st.FromWorkspace:GetChildren()) do c.Parent = workspace end
+	for _, c in ipairs(st.FromLighting:GetChildren()) do c.Parent = c:IsA("Clouds") and workspace.Terrain or L end
+	L.ClockTime, L.Brightness = st:GetAttribute("ClockTime"), st:GetAttribute("Brightness") -- 14.5, 3
+	st:Destroy()
+end
+if L:FindFirstChild("PuppyVfxCheckBloom") then L.PuppyVfxCheckBloom:Destroy() end
+local s = game:GetService("StarterPlayer").StarterPlayerScripts:FindFirstChild("PuppyVfxCheck")
+if s then s:Destroy() end
+(The texture files and the .rbxmx / beamtest.png helpers in content\textures\puppyspace can stay or go.)
