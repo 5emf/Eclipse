@@ -136,7 +136,7 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
         fromMatrix = function(p) return CF({ p }) end },
     typeof = function(v) local mt = getmetatable(v); if mt == V3mt then return "Vector3" end return type(v) end,
     Color3 = { new = colour, fromRGB = colourRGB },
-    NumberRange = { new = function() return {} end }, NumberSequence = { new = function() return {} end }, ColorSequence = { new = function() return {} end },
+    NumberRange = { new = function() return {} end }, NumberSequence = { new = function(v) return { v = v } end }, ColorSequence = { new = function() return {} end },
     RaycastParams = { new = function() return {} end },
     Enum = setmetatable({ Material = { Air = "Air" }, HumanoidRigType = { R15 = "R15" } },
         { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
@@ -153,6 +153,11 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     os = os, table = table,
 }, { __index = _G })
 env.table = setmetatable({ unpack = table.unpack or unpack }, { __index = table })
+math.randomseed(20261209) -- prominences pick random places / sizes: the same run every time
+-- the owner's space pictures (assets/space): a fake download that counts and names what it fetched
+local ARTS = {}
+env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
+env.urlImageAsset = function(url, tag) ARTS[#ARTS + 1] = url; return "rbxasset://" .. tag .. "/" .. url:match("[^/]+$") end
 assert(load(block, "space", "t", env))()
 local S, I = env.UIAPI.Space, env.UIAPI.IFly
 
@@ -323,6 +328,65 @@ local labels = 0
 for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
 check(labels == 10 and S.labels[4].text.Text:find("Earth", 1, true) and S.labels[4].text.Text:find("studs", 1, true), "a name / distance / gravity label over every body")
 check(Lighting:FindFirstChild("PuppySpaceBloom") ~= nil and S.hudGui ~= nil, "the Sun glows (bloom) and the space HUD is up")
+-- the space Sun's detail from the owner's pictures (owner: "make it so the sun is more detailed only in space")
+do
+    local RSd = env.UIAPI.RealSun
+    check(#ARTS == 4 and ARTS[1] == "https://repo/assets/space/sun_corona_v1.png" and RSd.tex.trail == "rbxasset://space/reentry_trail_v1.png",
+        "the four pictures are fetched from the repo (corona, column, arch, re-entry trail) once Invincible fly starts")
+    local vis = objs:FindFirstChild("PuppySpaceSunVisual")
+    local star = vis and vis:FindFirstChild("Star")
+    local parts = star and star:FindFirstChild("Particles")
+    local corona = parts and parts:FindFirstChild("Corona")
+    check(corona and corona.Texture == "rbxasset://space/sun_corona_v1.png" and corona.LightEmission == 1 and #parts:GetChildren() == 5,
+        "the space Sun gets the corona ring as a fifth particle layer (added light)")
+    local beams, kinds = 0, {}
+    for _, c in ipairs(star and star:GetChildren() or {}) do
+        if c.ClassName == "Beam" then
+            beams = beams + 1
+            kinds[c.Texture] = true
+            if not (c.Attachment0 and c.Attachment0.Parent == star and c.Attachment1 and c.Attachment1.Parent == star and c.FaceCamera == true and c.LightEmission == 1) then beams = -99 end
+        end
+    end
+    check(beams == RSd.PROM.count, "five prominence beams on the Sun's ball, both ends on it, facing the camera, added light")
+    local sunObj
+    for _, sp in ipairs(RSd.parts) do if sp.prom then sunObj = sp end end
+    check(sunObj and sunObj.r == 1000 and sunObj.model == vis, "the space Sun keeps its centre and radius for the framing")
+    -- framing from 3,000 studs: every prominence that shows stands on the edge as seen from the camera
+    local camPos = sunObj.center + V3(0, 0, 3000)
+    for _, p in ipairs(sunObj.prom) do p.t0 = os.clock() - p.life * 0.5 end -- all in the middle of their lives
+    RSd.frameDetail(sunObj, camPos, V3(0, 1, 0), 70, 720)
+    local okEnds, shown = true, 0
+    for _, p in ipairs(sunObj.prom) do
+        if p.beam.Enabled then
+            shown = shown + 1
+            local K = RSd.PROM_KINDS[p.kind]
+            local A, B = p.a0.Position, p.a1.Position
+            if not (A.Magnitude < 1000 and B.Magnitude > 1000) then okEnds = false end
+            if not near(p.beam.Width0, K.aspect * (B - A).Magnitude, 1e-6) then okEnds = false end
+            if not near(p.beam.Transparency.v, 0, 1e-9) then okEnds = false end
+        end
+    end
+    check(shown == RSd.PROM.count and okEnds, "in mid-life every prominence shows: base inside the ball's edge, tip out in space, width from its picture")
+    RSd.frameDetail(sunObj, sunObj.center + V3(0, 0, 400000), V3(0, 1, 0), 70, 720)
+    check(not sunObj.prom[1].beam.Enabled, "a Sun only a few pixels across: the prominences are off")
+    RSd.frameDetail(sunObj, sunObj.center + V3(0, 0, 1020), V3(0, 1, 0), 70, 720)
+    check(not sunObj.prom[1].beam.Enabled, "standing on the Sun: off too")
+    local p1 = sunObj.prom[1]
+    p1.t0 = os.clock() - p1.life - 1
+    local oldAngle = p1.angle
+    RSd.frameDetail(sunObj, camPos, V3(0, 1, 0), 70, 720)
+    check(near(p1.t0, os.clock(), 0.5) and p1.angle ~= oldAngle and not p1.beam.Enabled, "a prominence at the end of its life comes back somewhere else, starting invisible")
+    local gapOk = true
+    for i, a in ipairs(sunObj.prom) do
+        for j, b in ipairs(sunObj.prom) do
+            if i < j then
+                local d = math.abs((a.angle - b.angle + math.pi) % (2 * math.pi) - math.pi)
+                if d < math.rad(10) then gapOk = false end
+            end
+        end
+    end
+    check(gapOk, "prominences are spread round the edge (no two on top of each other)")
+end
 local E
 for _, b in ipairs(S.bodies) do if b.name == "Mars" then E = b end end
 root.Position = E.center + V3(0, E.size / 2 + 10, 0)
@@ -438,6 +502,38 @@ do
     check(S.coverGui == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "re-entry: the cover and the heat streaks are gone once you land")
     check(crashes == 1 and notes[#notes]:find("Way out", 1, true), "re-entry: lands with the impact ring and dust")
     check(root.AssemblyLinearVelocity.Magnitude == 0, "re-entry: no speed left on landing (no fall damage)")
+    check(root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceTrailHead") == nil, "re-entry: the fireball trail is gone once you land")
+end
+-- the re-entry fireball trail (owner: "Last one could be used for re-entry")
+do
+    S.heat(root, true)
+    local bm = root:FindFirstChild("PuppySpaceTrail")
+    local head, tail = root:FindFirstChild("PuppySpaceTrailHead"), root:FindFirstChild("PuppySpaceTrailEnd")
+    local T = S.TRAIL
+    check(bm and bm.Texture == "rbxasset://space/reentry_trail_v1.png" and bm.Attachment0 == head and bm.Attachment1 == tail and bm.FaceCamera == true,
+        "the fireball picture as a camera-facing beam on your root")
+    check(head and near(head.Position.Y + T.head * T.length, T.feet, 1e-9) and tail.Position.Y > 15 and near(bm.Width0, T.aspect * T.length, 1e-9),
+        "its white-hot head at your feet, the smoke trailing up behind you")
+    check(root:FindFirstChild("PuppySpaceHeat") ~= nil, "the heat streaks still burn with it")
+    local fa = S.trailAt(0, 0)
+    local fb = S.trailAt(0.3, 0.5)
+    local fc = S.trailAt(0.69, 1)
+    check(fa == 0 and fb == 1 and fc < 0.01, "the trail flares up at once and fades as you slow down")
+    root.Position = V3(0, 50, 0)
+    S.trailStep(root, 0.3, 0.5)
+    check(bm.Transparency.v == 0 and bm.CurveSize0 ~= nil, "during the drop: fully there, swaying")
+    root.Position = V3(0, 1, 0) -- the camera (at 0, 0, 0 here) is in your head: first person
+    S.trailStep(root, 0.3, 0.5)
+    check(bm.Transparency.v == 1, "first person: the trail is hidden (the camera would be inside it)")
+    S.heat(root, false)
+    check(root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceTrailHead") == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "heat off: trail, its ends and the streaks all go")
+    local saved = env.UIAPI.RealSun.tex.trail
+    env.UIAPI.RealSun.tex.trail = nil
+    S.heat(root, true)
+    check(root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceHeat") ~= nil, "picture not downloaded: the streaks alone, as before")
+    S.heat(root, false)
+    env.UIAPI.RealSun.tex.trail = saved
+    check(#ARTS == 4, "the pictures were downloaded once only")
 end
 -- lag spike / render fixes (owner: "space doesn't load properly unless you alter graphics settings";
 -- "when exiting and reentering there is a major lag spike")
@@ -565,6 +661,43 @@ for _, V in ipairs({ 1200, 2500, 4000, 20000 }) do
 end
 check(allRight, "space Sun from 1,200 to 20,000 studs: the photosphere covers exactly the disc, the flares twice it, all in front of the surface")
 check(RSun.frameSizes(1040, 1000) == nil and RSun.frameSizes(900, 1000) == nil, "on (or in) the Sun: the layers are off, nothing blankets the screen")
+-- the corona ring's dark disc sits on the ball (its bright edge 1 % inside the ball's edge) at any distance
+local coronaOk = true
+for _, V in ipairs({ 1060, 1200, 2500, 20000 }) do
+    local z, sz = RSun.frameSizes(V, 1000)
+    local holeHalf = sz.Corona * RSun.CORONA_HOLE / 2 / (V - z)
+    if not near(holeHalf, 0.99 * math.tan(math.asin(1000 / V)), 1e-9) then coronaOk = false end
+end
+check(coronaOk, "the corona's hole fits the ball from 1,060 to 20,000 studs (no dark gap up close)")
+local xf = RSun.crossFade
+check(xf(0) == 1 and near(xf(0.5), 0) and near((1 - xf(0.2)) + (1 - xf(0.7)), 1, 1e-9), "two corona particles half a life apart always add up to one (steady glow)")
+do
+    local fail = 0
+    local c = V3(10, -20, 30)
+    for _, cam0 in ipairs({ V3(0, 0, 3000), V3(1500, 2500, -800), V3(-1100, 30, 40), V3(0, 4000, 0) }) do
+        local camP = c + cam0
+        local lc, lr, n, e1, e2 = RSun.limbFrame(c, camP, 1000, V3(0, 1, 0))
+        if not lc then fail = fail + 1 else
+            for _, ang in ipairs({ 0, 1, 2.5, 4 }) do
+                local A, B, L = RSun.promEnds(c, 1000, lc, lr, e1, e2, ang, 0.3, 0, 0.1)
+                local P = A + (B - A) * 0.1 -- the edge point (10 % of the beam is inside)
+                local onBall = near((P - c).Magnitude, 1000, 1e-6)
+                local tangent = near((P - camP):Dot(P - c), 0, 1e-3 * (P - camP).Magnitude * 1000)
+                local square = near((B - A).Unit:Dot((P - camP).Unit), 0, 1e-9)
+                if not (onBall and tangent and square and near(L, 300 / 0.9, 1e-9)) then fail = fail + 1 end
+            end
+        end
+    end
+    check(fail == 0, "prominences stand on the edge your sight just touches, straight up from the surface and square to your sight (never foreshortened)")
+    check(RSun.limbFrame(c, c + V3(0, 0, 1040), 1000, V3(0, 1, 0)) == nil, "no edge on (or in) the ball")
+    local _, _, _, e1 = RSun.limbFrame(c, c + V3(0, 3000, 0), 1000, V3(0, 1, 0))
+    check(e1 and near(e1.Magnitude, 1, 1e-9), "looking straight down at the Sun with the camera's up along the view: still a direction across it")
+end
+local f0 = RSun.promLook(0, 20)
+local fm, sm = RSun.promLook(10, 20)
+local fe = RSun.promLook(19.99, 20)
+check(f0 == 0 and fm == 1 and fe < 0.01 and sm > 0.8 and sm < 1.1 and RSun.promLook(-1, 20) == 0 and RSun.promLook(20, 20) == 0, "a prominence fades in, holds, fades out, and rises a little as it lives")
+check(near(RSun.pixelRadius(2000, 10, 90, 1000), 500 * math.tan(math.asin(10 / 2000)), 1e-9), "the Sun's radius on screen in pixels")
 local zs, ss = RSun.frameSizes(320, 11.15)
 check(zs > 11.15 and near(onScreen(ss.Photosphere, 320 - zs), math.asin(11.15 / 320), 1e-6), "the sky sun is framed the same way")
 gameSky.SunAngularSize = 21

@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.08-137" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-138" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19573,7 +19573,8 @@ end)()
                 local RSun = UIAPI.RealSun
                 if RSun and RSun.build then
                     ball.Transparency = 1
-                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true }) -- the sky sun's effects too
+                    -- the sky sun's effects too, plus the space-only detail (corona ring, prominences)
+                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true, detail = true })
                 else
                     ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
                 end
@@ -19673,9 +19674,15 @@ end)()
         if S.coverGui then pcall(function() S.coverGui:Destroy() end) end
         S.coverGui, S.coverFrame = nil, nil
     end
-    -- heat streaks while you drop through the air: fire left behind in the world as you fall (local)
+    -- heat streaks while you drop through the air: fire left behind in the world as you fall (local), and
+    -- the owner's fireball picture as a trail (owner: "Last one could be used for re-entry"; texture loaded
+    -- with the Sun's pictures, UIAPI.RealSun.tex.trail): a camera-facing Beam from under your feet up
+    -- behind you, its white-hot head at your feet (make_space_art.py measured the head at 13 % of the
+    -- picture's length), swaying a little. No picture yet = the streaks alone, as before.
+    S.TRAIL = { length = 26, head = 0.131, aspect = 0.438, feet = -2.6, sway = 1.2 }
     function S.heat(root, on)
-        if S.heatAtt then pcall(function() S.heatAtt:Destroy() end); S.heatAtt = nil end
+        for _, x in ipairs(S.heatBits or {}) do pcall(function() x:Destroy() end) end
+        S.heatBits, S.heatAtt, S.trail = nil, nil, nil
         if not (on and root and I.emitter) then return end
         local att = Instance.new("Attachment")
         att.Name = "PuppySpaceHeat"
@@ -19686,14 +19693,55 @@ end)()
         I.emitter({ name = "Glow", tex = "glow", rate = 20, life = 0.2, size = 7, transp = { { 0, 0.55 }, { 1, 1 } },
             color = Color3.fromRGB(255, 150, 70), emission = 1, locked = true }, att)
         att.Parent = root
-        S.heatAtt = att
+        S.heatAtt, S.heatBits = att, { att }
+        local RSun = UIAPI.RealSun
+        local tex = RSun and RSun.tex and RSun.tex.trail
+        if tex then
+            local T = S.TRAIL
+            local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+            a0.Name, a1.Name = "PuppySpaceTrailHead", "PuppySpaceTrailEnd"
+            a0.Position = Vector3.new(0, T.feet - T.head * T.length, 0)
+            a1.Position = Vector3.new(0, T.feet + (1 - T.head) * T.length, 0)
+            local bm = Instance.new("Beam")
+            bm.Name = "PuppySpaceTrail"
+            bm.Texture = tex
+            bm.TextureMode, bm.TextureLength, bm.TextureSpeed = Enum.TextureMode.Stretch, 1, 0
+            bm.FaceCamera, bm.Segments = true, 12
+            bm.LightEmission, bm.LightInfluence = 1, 0
+            pcall(function() bm.Brightness = 1.6 end)
+            bm.Width0, bm.Width1 = T.aspect * T.length, T.aspect * T.length
+            bm.Color = ColorSequence.new(Color3.new(1, 1, 1))
+            bm.Transparency = NumberSequence.new(1)
+            bm.Attachment0, bm.Attachment1 = a0, a1
+            a0.Parent, a1.Parent = root, root
+            bm.Parent = root
+            S.trail = bm
+            table.insert(S.heatBits, bm); table.insert(S.heatBits, a0); table.insert(S.heatBits, a1)
+        end
+    end
+    -- pure: the trail at k (0..1 of the drop), t seconds in: opacity (quickly in, out from half-way as you
+    -- slow down) and the sway (Bezier curve sizes, studs)
+    function S.trailAt(k, t)
+        local out = math.clamp((k - 0.5) / 0.18, 0, 1)
+        local f = math.clamp(k / 0.06, 0, 1) * (1 - out * out * (3 - 2 * out))
+        return f, math.sin(t * 6.3) * S.TRAIL.sway, -math.sin(t * 4.1 + 1) * S.TRAIL.sway
+    end
+    function S.trailStep(root, k, t)
+        local bm = S.trail
+        if not (bm and bm.Parent) then return end
+        local f, c0, c1 = S.trailAt(k, t)
+        local cam = workspace.CurrentCamera
+        -- first person: the camera would sit inside the trail
+        if cam and (cam.CFrame.Position - root.Position).Magnitude < 3.5 then f = 0 end
+        bm.Transparency = NumberSequence.new(1 - f)
+        bm.CurveSize0, bm.CurveSize1 = c0, c1
     end
     -- the way back down (Earth, a way-out ring, WAY OUT, `spaceout`): cloud-white over the screen, space
     -- taken down under it, then you drop from S.REENTRY.drop studs over where you last stood, through a haze
     -- that clears, with heat streaks, and land with a ring of dust. Moved by CFrame with no speed left
     -- over, so games with fall damage do not hurt you; others see you come down. `Cfg.space.cinematic`
     -- (default on) = this; off = straight back as before.
-    S.REENTRY = { drop = 320, time = 2.6, whiteIn = 0.3, hazeShare = 0.55, heatShare = 0.6 }
+    S.REENTRY = { drop = 320, time = 2.6, whiteIn = 0.3, hazeShare = 0.55, heatShare = 0.7 }
     function S.dropHeight(k) -- pure: studs left above the ground, k = 0..1 of the drop (fast, then easing in)
         return S.REENTRY.drop * (1 - k) ^ 2.2
     end
@@ -19725,6 +19773,7 @@ end)()
                     root.CFrame = cf + Vector3.new(0, S.dropHeight(k) + 0.5, 0)
                     root.AssemblyLinearVelocity = Vector3.zero
                     if S.coverFrame then S.coverFrame.BackgroundTransparency = math.clamp(k / S.REENTRY.hazeShare, 0, 1) ^ 0.7 end
+                    if S.trail then pcall(S.trailStep, root, k, os.clock() - t0) end
                     if k > S.REENTRY.heatShare and S.heatAtt then S.heat(root, false) end
                     if k >= 1 then landed = true; break end
                     RunService.Heartbeat:Wait()
@@ -19897,6 +19946,7 @@ end)()
     function S.enter()
         if S.inSpace then return end
         S.inSpace = true
+        pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end)
         -- the map vanishes under a dark cover that clears once it is all hidden (at most 3 s)
         local hiding = S.cfg().hideWorld
         S.coverUntil(S.COVER_SPACE, function() return not hiding or S.hideDone or not S.inSpace end, 3, 0.6)
@@ -20503,6 +20553,9 @@ end)()
         I.att, I.lv, I.ao, I.vel = att, lv, ao, Vector3.new(0, 15, 0)
         I.animSet("Floating")
         I.pad(true)
+        -- the space Sun's and the re-entry's pictures: downloaded now (once a session, off this thread) so
+        -- they are in before you reach space
+        if S.cfg().on then pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end) end
         return true
     end
     function I.stop(quiet, land)
@@ -21692,7 +21745,7 @@ end)()
         local att = Instance.new("Attachment")
         att.Name = "Particles"
         att.Parent = ball
-        local sun = { model = m, ball = ball, emitters = {}, lights = {} }
+        local sun = { model = m, ball = ball, emitters = {}, lights = {}, center = center, r = diameter / 2 }
         for _, L in ipairs(RS.LAYERS) do
             local e = Instance.new("ParticleEmitter")
             e.Name = L.name
@@ -21748,6 +21801,8 @@ end)()
         end
         m.Parent = parent
         RS.parts[#RS.parts + 1] = sun
+        -- the space Sun only: the corona ring and prominences from the owner's pictures (RS.addDetail)
+        if opts.detail then sun.wantDetail = true; pcall(RS.addDetail, sun) end
         return sun
     end
     -- VFX framing (owner: "fix vfx framing"). The model places its layers with fixed ZOffsets made
@@ -21758,6 +21813,10 @@ end)()
     -- 40 studs: the photosphere covers the disc, the heat wave is a corona round it, the flares about
     -- twice its width). On or inside the surface the layers are off (only the glowing ball shows).
     RS.ANG = { Photosphere = 1.0, Heatwave = 1.35, Flare = 1.9, Flare2 = 1.9 }
+    -- the space Sun's corona ring (the owner's eclipse picture, RS.ART): its dark disc is fitted onto the
+    -- ball exactly (not by angle share, which leaves a dark gap up close), the ring's bright edge 1 %
+    -- inside the ball's edge; the hole's share of the picture is measured by tools/make_space_art.py
+    RS.CORONA_HOLE, RS.CORONA_FIT = 0.7153, 0.99
     -- pure: (camera distance from the centre, radius) -> ZOffset, { layer = size in studs }; nil on / in the ball
     function RS.frameSizes(V, r)
         if not (V and r) or V <= r * 1.05 then return nil end
@@ -21766,6 +21825,7 @@ end)()
         local ang = math.asin(math.min(1, r / V))
         local out = {}
         for name, a in pairs(RS.ANG) do out[name] = 2 * D * math.tan(math.min(1.45, a * ang)) end
+        out.Corona = 2 * D * math.tan(ang) * RS.CORONA_FIT / RS.CORONA_HOLE
         return z, out
     end
     local function maxOf(points) local m = 0; for _, p in ipairs(points) do if p[2] > m then m = p[2] end end; return m end
@@ -21795,7 +21855,215 @@ end)()
             local s = RS.parts[i]
             if not s.model.Parent then table.remove(RS.parts, i)
             elseif s.ball.Parent then
-                if cp then pcall(RS.frame, s, cp) end
+                if cp then
+                    pcall(RS.frame, s, cp)
+                    if s.prom then pcall(RS.frameDetail, s, cp, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
+                end
+            end
+        end
+    end
+
+    ---------------------------------------------------------------- the space Sun's detail
+    -- (owner: "Would the first 3 be able to be used for the sun and we make it so the sun is more detailed
+    -- only in space. Last one could be used for re-entry"). The owner's four pictures, made into see-through
+    -- textures by tools/make_space_art.py (assets/space/*_v1.png, about 1.6 MB together), downloaded once
+    -- (urlImageAsset caches them on disk) as soon as Invincible fly starts, so they are in before space.
+    -- Only the space Sun (S.spawnPlanets, opts.detail) gets them; the sky sun stays as it was:
+    --  * corona: the eclipse ring as a camera-facing particle framed onto the ball (RS.frameSizes "Corona");
+    --    two at a time cross-fade (sin^2 + cos^2 = 1, so the glow holds steady) at different turns, so the
+    --    threads and loops round the edge keep changing slowly;
+    --  * prominences: the twisted column and the arch as Beams standing on the Sun's edge as you see it
+    --    (RS.limbFrame: the circle where your sight just touches the ball), base just inside the edge (the
+    --    ball hides it), along the surface's own up there (square to your sight, so never foreshortened),
+    --    each fading in, rising a little and fading out on its own clock, then coming back somewhere else.
+    -- Beams map the picture's width along their length (Attachment0 = the picture's left = the base);
+    -- whether getcustomasset textures work on particles / beams in a live game is unverified.
+    RS.ART = {
+        corona = "assets/space/sun_corona_v1.png",
+        column = "assets/space/sun_prominence_column_v1.png",
+        arch = "assets/space/sun_prominence_arch_v1.png",
+        trail = "assets/space/reentry_trail_v1.png", -- Space: the re-entry fireball (S.heat)
+    }
+    RS.tex = {}
+    RS.CORONA_LIFE = 12
+    -- aspect = width / length of the picture (make_space_art.py); height = share of the Sun's radius above
+    -- the edge; sink = share of the beam inside the edge
+    RS.PROM_KINDS = {
+        column = { aspect = 0.537, height = { 0.28, 0.5 }, sink = 0.08 },
+        arch = { aspect = 1.628, height = { 0.14, 0.26 }, sink = 0.12 },
+    }
+    RS.PROM = { count = 5, life = { 16, 28 }, gap = 40, lean = 0.25, minPx = 28, brightness = 1.4 }
+
+    -- downloads the four pictures once (off the calling thread); suns waiting for them get them after
+    function RS.loadArt()
+        if RS.artLoading then return end
+        RS.artLoading = true
+        task.spawn(function()
+            local base = SETTINGS and SETTINGS.Auras and SETTINGS.Auras.assetBase
+            if base and type(urlImageAsset) == "function" then
+                for _, name in ipairs({ "corona", "column", "arch", "trail" }) do
+                    local ok, id = pcall(urlImageAsset, base .. RS.ART[name], "space")
+                    if ok and type(id) == "string" and id ~= "" then RS.tex[name] = id end
+                end
+            end
+            RS.artDone = true
+            for _, s in ipairs(RS.parts) do
+                if s.wantDetail and not s.detailed and s.model.Parent then pcall(RS.addDetail, s) end
+            end
+        end)
+    end
+
+    -- pure: the corona's transparency over a particle's life: sin^2 in, sin^2 out (two particles half a life
+    -- apart always add up to one)
+    function RS.crossFade(t) return 1 - math.sin(math.pi * t) ^ 2 end
+    function RS.addDetail(sun)
+        if sun.detailed then return end
+        if not RS.artDone then RS.loadArt(); return end -- comes back here when the pictures are in
+        sun.detailed = true
+        local att = sun.ball:FindFirstChild("Particles")
+        if RS.tex.corona and att then
+            local kp = {}
+            for i = 0, 8 do kp[#kp + 1] = NumberSequenceKeypoint.new(i / 8, RS.crossFade(i / 8)) end
+            local e = Instance.new("ParticleEmitter")
+            e.Name = "Corona"
+            e.Texture = RS.tex.corona
+            e.Color = ColorSequence.new(Color3.new(1, 1, 1))
+            e.Transparency = NumberSequence.new(kp)
+            e.Size = NumberSequence.new(1) -- RS.frame sizes it
+            e.Brightness, e.LightEmission, e.LightInfluence = 1.2, 1, 0
+            e.Rate = 2 / RS.CORONA_LIFE
+            e.Lifetime = NumberRange.new(RS.CORONA_LIFE)
+            e.Speed = NumberRange.new(0)
+            e.Rotation = NumberRange.new(0, 360)
+            e.RotSpeed = NumberRange.new(-1.5, 1.5)
+            e.LockedToPart = true
+            e.Orientation = Enum.ParticleOrientation.FacingCamera
+            e.Parent = att
+            pcall(function() e:Emit(1) end)
+            sun.emitters[#sun.emitters + 1] = { e = e, base = Color3.new(1, 1, 1), layer = { name = "Corona", size = { { 0, 1 }, { 1, 1 } } } }
+            -- the model's heat wave (a strong yellow haze in the same place) would blur the ring's threads
+            for _, em in ipairs(sun.emitters) do
+                if em.layer.name == "Heatwave" then pcall(function() em.e.Transparency = ns({ { 0, 1 }, { 0.2, 0.9 }, { 1, 1 } }) end) end
+            end
+        end
+        if RS.tex.column or RS.tex.arch then
+            sun.prom = {}
+            for i = 1, RS.PROM.count do sun.prom[i] = RS.newProm(sun, i) end
+        end
+    end
+
+    -- pure: the Sun's edge as seen from the camera (c = centre, cam = camera position, r = radius,
+    -- up = the camera's up): the edge circle's centre and radius, the direction to the camera and two
+    -- directions across the view (e1 = screen up, e2 = n x e1). nil on / in the ball.
+    function RS.limbFrame(c, cam, r, up)
+        local toCam = cam - c
+        local d = toCam.Magnitude
+        if not (d > r * 1.05) then return nil end
+        local n = toCam * (1 / d)
+        local e1 = up - n * up:Dot(n)
+        if e1.Magnitude < 1e-3 then
+            local ref = math.abs(n.X) < 0.9 and Vector3.new(1, 0, 0) or Vector3.new(0, 1, 0)
+            e1 = ref - n * ref:Dot(n)
+        end
+        e1 = e1.Unit
+        return c + n * (r * r / d), r * math.sqrt(1 - (r / d) ^ 2), n, e1, n:Cross(e1)
+    end
+    -- pure: one prominence's two beam ends. angle = around the edge (0 = screen up), height = share of the
+    -- radius above the edge, lean = tilt along the edge, sink = share of the beam inside it. Returns
+    -- Attachment0's and Attachment1's world positions and the beam's length.
+    function RS.promEnds(c, r, lc, lr, e1, e2, angle, height, lean, sink)
+        local out = e1 * math.cos(angle) + e2 * math.sin(angle)
+        local P = lc + out * lr -- on the edge: your sight just touches the ball here
+        local N = (P - c) * (1 / r) -- the surface's up there, square to your sight
+        local T = e2 * math.cos(angle) - e1 * math.sin(angle) -- along the edge
+        local axis = (N + T * lean).Unit
+        local L = height * r / (1 - sink)
+        return P - axis * (sink * L), P + axis * ((1 - sink) * L), L
+    end
+    -- pure: a prominence at `age` of `life` seconds: opacity (in over the first 20 %, out over the last
+    -- 30 %, smoothed) and size (rising from 0.8 to 1.1 as it lives)
+    function RS.promLook(age, life)
+        if not (age >= 0 and age < life) then return 0, 1 end
+        local k = age / life
+        local f = 1
+        if k < 0.2 then f = k / 0.2 elseif k > 0.7 then f = (1 - k) / 0.3 end
+        return f * f * (3 - 2 * f), 0.8 + 0.3 * k
+    end
+    -- pure: the Sun's radius on screen in pixels
+    function RS.pixelRadius(V, r, fovDeg, viewH)
+        return (viewH / 2) * math.tan(math.asin(math.min(1, r / V))) / math.tan(math.rad(fovDeg) / 2)
+    end
+    -- an angle round the edge at least RS.PROM.gap degrees from the others (the widest gap found otherwise)
+    function RS.freeAngle(sun, self)
+        local best, bestGap = math.random() * 2 * math.pi, -1
+        for _ = 1, 16 do
+            local a = math.random() * 2 * math.pi
+            local g = math.huge
+            for _, q in ipairs(sun.prom or {}) do
+                if q ~= self and q.angle then
+                    local d = math.abs((a - q.angle + math.pi) % (2 * math.pi) - math.pi)
+                    if d < g then g = d end
+                end
+            end
+            if g >= math.rad(RS.PROM.gap) then return a end
+            if g > bestGap then best, bestGap = a, g end
+        end
+        return best
+    end
+    -- a new look for a prominence: picture, place, height, tilt and life (first = start part-way through)
+    function RS.promReset(sun, p, now, first)
+        local kind = (RS.tex.arch and (not RS.tex.column or math.random() < 0.6)) and "arch" or "column"
+        local K = RS.PROM_KINDS[kind]
+        p.kind = kind
+        p.angle = nil
+        p.angle = RS.freeAngle(sun, p)
+        p.height = K.height[1] + (K.height[2] - K.height[1]) * math.random()
+        p.lean = (math.random() * 2 - 1) * RS.PROM.lean
+        p.life = RS.PROM.life[1] + (RS.PROM.life[2] - RS.PROM.life[1]) * math.random()
+        p.t0 = first and (now - math.random() * p.life) or now
+        p.fade, p.w = -1, nil
+        p.beam.Texture = RS.tex[kind]
+    end
+    function RS.newProm(sun, i)
+        local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+        a0.Name, a1.Name = "PuppyProminence" .. i .. "Base", "PuppyProminence" .. i .. "Tip"
+        a0.Parent, a1.Parent = sun.ball, sun.ball
+        local b = Instance.new("Beam")
+        b.Name = "PuppyProminence" .. i
+        b.TextureMode = Enum.TextureMode.Stretch
+        b.TextureLength, b.TextureSpeed = 1, 0
+        b.FaceCamera, b.Segments = true, 1
+        b.LightEmission, b.LightInfluence = 1, 0
+        pcall(function() b.Brightness = RS.PROM.brightness end)
+        b.Color = ColorSequence.new(Color3.new(1, 1, 1))
+        b.Transparency = NumberSequence.new(1)
+        b.Attachment0, b.Attachment1 = a0, a1
+        b.Enabled = false
+        b.Parent = sun.ball
+        local p = { beam = b, a0 = a0, a1 = a1 }
+        RS.promReset(sun, p, os.clock(), true)
+        return p
+    end
+    -- every frame: each prominence on the edge as seen from where the camera is now (the ball is never
+    -- turned, so attachment positions are offsets from the centre); off when the Sun is only a few pixels
+    function RS.frameDetail(sun, camPos, camUp, fov, viewH)
+        local c, r = sun.center, sun.r
+        local lc, lr, _, e1, e2 = RS.limbFrame(c, camPos, r, camUp)
+        local show = lc ~= nil and RS.pixelRadius((camPos - c).Magnitude, r, fov or 70, viewH or 720) >= RS.PROM.minPx
+        local now = os.clock()
+        for _, p in ipairs(sun.prom) do
+            local age = now - p.t0
+            if age >= p.life then RS.promReset(sun, p, now); age = 0 end
+            local f, s = RS.promLook(age, p.life)
+            local on = show and f > 0.01
+            if p.beam.Enabled ~= on then p.beam.Enabled = on end
+            if on then
+                local K = RS.PROM_KINDS[p.kind]
+                local A, B, L = RS.promEnds(c, r, lc, lr, e1, e2, p.angle, p.height * s, p.lean, K.sink)
+                p.a0.Position, p.a1.Position = A - c, B - c
+                local w = K.aspect * L
+                if not p.w or math.abs(w - p.w) > w * 0.01 then p.w = w; p.beam.Width0, p.beam.Width1 = w, w end
+                if math.abs(f - p.fade) > 0.02 then p.fade = f; p.beam.Transparency = NumberSequence.new(1 - f) end
             end
         end
     end
