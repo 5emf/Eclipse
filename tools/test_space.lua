@@ -290,8 +290,33 @@ local L = S.layout(0, 0, 0)
 local byName = {}
 for _, b in ipairs(L) do byName[b.name] = b end
 check(#L == 10 and byName.Sun.sun and byName.Sun.size == 2000 and byName.Sun.x == 0, "the Sun (2000 studs) and nine bodies from the owner's planets")
-check(near(byName.Earth.size, 127.56) and near(byName.Jupiter.size, 1398.2) and near(byName.Saturn.size, 1205.36), "planets 10x their real diameters (thousands of km)")
-check(near(byName.Moon.x, byName.Earth.x + 170 + byName.Earth.size / 2) and byName.Moon.z == byName.Earth.z, "the Moon sits beside the Earth")
+check(byName.Earth.size == 560 and byName.Jupiter.size == 1300 and byName.Saturn.size == 1230 and byName.Moon.size == 360,
+    "bigger planets (owner: \"more fitting sizes\"): Earth 560, Jupiter 1300, Saturn 1230, the Moon 360")
+do
+    local formulaOk, smallest, biggest = true, 1e9, 0
+    for _, b in ipairs(L) do
+        if not b.sun then
+            local want = math.floor(230.67 * b.body.d ^ 0.35 / 10 + 0.5) * 10
+            if b.size ~= want then formulaOk = false end
+            smallest, biggest = math.min(smallest, b.size), math.max(biggest, b.size)
+        end
+    end
+    check(formulaOk, "every size = 230.67 x (real diameter in thousands of km)^0.35, rounded to 10 (real order kept, range squeezed)")
+    check(smallest >= 350 and biggest < byName.Sun.size, "every planet is big enough to walk round, and the Sun is still the biggest")
+    local E0, M0 = byName.Earth, byName.Moon
+    local ex, ez = E0.x - byName.Sun.x, E0.z - byName.Sun.z
+    local mx, mz = M0.x - E0.x, M0.z - E0.z
+    local gap = math.sqrt(mx * mx + mz * mz) - E0.size / 2 - M0.size / 2
+    check(near(gap, 650, 1e-6) and ex * mx + ez * mz > 0 and math.sqrt(mx * mx + mz * mz) - M0.size / 2 > S.reach(E0.size),
+        "the Moon is on Earth's far side from the Sun, 650 studs of space between them, outside Earth's pull")
+    local overlap = false
+    for i, a in ipairs(L) do
+        for j, b in ipairs(L) do
+            if i < j and math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) < a.size / 2 + b.size / 2 + 300 then overlap = false or true end
+        end
+    end
+    check(not overlap, "no two bodies within 300 studs of each other")
+end
 do
     local lowest = 90
     for _, b in ipairs(L) do
@@ -323,7 +348,7 @@ local objs = workspace:FindFirstChild("PuppySpaceObjects")
 local earth = objs and objs:FindFirstChild("PuppySpaceEarth")
 local mesh = earth and earth:FindFirstChildOfClass("SpecialMesh")
 check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunVisual") and objs:FindFirstChild("PuppySpaceSun").Transparency == 1 and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "the realistic sun (visual) over an invisible ball you stand on, planets and way-out rings are built")
-check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 127.56 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size")
+check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 560 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size to 560 studs")
 local labels = 0
 for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
 check(labels == 10 and S.labels[4].text.Text:find("Earth", 1, true) and S.labels[4].text.Text:find("studs", 1, true), "a name / distance / gravity label over every body")
@@ -668,12 +693,14 @@ do
             end
             Inst.__newindex(o, k, v)
         end })
+    local cfNewOld = env.CFrame.new
+    env.CFrame.new = function(a, ...) if getmetatable(a) == V3mt and select("#", ...) == 0 then return pcf(a) end return cfNewOld(a, ...) end
     local function noteHas(text) for _, n in ipairs(notes) do if n:find(text, 1, true) then return true end end return false end
     local function standOnMap(pos)
         if I.flying then H.unifly() end
         hum.FloorMaterial, hum.PlatformStand = "Plastic", false
         root.CFrame = pcf(pos or V3(0, 3, 0)); root.AssemblyLinearVelocity = V3(0, 0, 0)
-        hb:Fire(0.25)
+        hb:Fire(0.25); hb:Fire(0.25) -- (the first tick may still be ending an earlier trip)
     end
     local function flyUp(pos)
         H.ifly({ "on" })
@@ -684,11 +711,17 @@ do
     workspace.FallenPartsDestroyHeight = -500
     S.setKey("travel", "void"); S.setKey("cinematic", false); S.setKey("walk", false)
     standOnMap()
-    check(S.baseY == 3 and not S.inSpace, "void: standing on the map first")
+    check(S.baseY == 3 and not S.inSpace and S.groundCF and near(S.groundCF.Position.Y, 3), "void: standing on the map first (that is the way home)")
     Lighting.FogStart, Lighting.FogColor, Lighting.FogEnd = 0, colour(0.7, 0.7, 0.7), 500 -- the game's fog
     flyUp()
     check(S.inSpace and S.travelNow == "void", "past the edge with Invincible fly: into the void")
-    check(near(root.Position.X, 80010) and near(root.Position.Y, 110 - 30000) and near(root.Position.Z, 20), "moved 80,000 out and 30,000 down, under the dark cover")
+    local top = S.earthTop(S.origin) + S.shiftV
+    local E0 = S.homeBody(S.origin)
+    check(near(root.Position.X, top.X) and near(root.Position.Y, top.Y) and near(root.Position.Z, top.Z) and near(S.shiftV.X, 80000) and near(S.shiftV.Y, -30000),
+        "out of the space Earth (owner: \"like hyperions\"): 80,000 out and 30,000 down, just over Earth's top")
+    check(near(top.Y - (E0.y + S.shiftV.Y) - E0.size / 2, S.EXIT.clear) and S.EXIT.clear < env.UIAPI.SpaceAir.topOf(E0.size, 0.09),
+        "inside Earth's thin air, " .. S.EXIT.clear .. " studs over its surface")
+    check(root.AssemblyLinearVelocity.Y == S.EXIT.speed and I.exitUntil and I.exitUntil > os.clock(), "rising out of it")
     check(workspace.FallenPartsDestroyHeight == -math.huge and S.savedKill == -500, "anti-void: the kill height is down (Novoline's -math.huge), the game's own saved")
     check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and nameTag.Enabled == true and S.hiddenCount() == 0,
         "the map is not touched at all (nothing hidden, nothing to catch up on)")
@@ -700,14 +733,17 @@ do
         "the atmospheres' light (held every frame) keeps the same fog" .. (okL and "" or (": " .. tostring(held))))
     local sunB = S.bodies and S.bodies[1]
     check(sunB and sunB.sun and near(sunB.x, S.origin.X + 80000) and near(sunB.y, S.origin.Y - 30000), "the solar system is built out there (the same sky, moved)")
-    check(near(S.alt, 107), "your height is still measured over the map (" .. tostring(S.alt) .. ")")
+    check(S.alt and S.alt > S.cfg().height, "out there your height (over the map's frame) never sends you back by itself (" .. tostring(S.alt) .. ")")
     check(S.travelText():find("In the void", 1, true) ~= nil and S.travelText():find("kill height off", 1, true) ~= nil, "the window says where you are: " .. S.travelText())
     hb:Fire(0.25)
     check(S.inSpace, "and you stay in space out there")
-    root.CFrame = pcf(root.Position + V3(0, -200, 0)) -- flying back down past the edge
+    root.CFrame = pcf(root.Position + V3(2500, -400, 0)) -- away from Earth and down a little: still in space (no edge out here)
     hb:Fire(0.25)
-    check(not S.inSpace and near(root.Position.X, 10) and near(root.Position.Y, -90) and near(root.Position.Z, 20),
-        "flying down past the edge: back over the map, at the same place in its sky")
+    check(S.inSpace, "flying down a bit out there (away from Earth) does not end space")
+    root.CFrame = pcf(V3(root.Position.X, S.floorY() - 10, root.Position.Z)) -- dropped out of the solar system
+    hb:Fire(0.25)
+    check(not S.inSpace and near(root.Position.X, 0) and near(root.Position.Y, 6) and noteHas("You fell back to Earth"),
+        "falling out of the solar system: back on the ground you last stood on")
     check(workspace.FallenPartsDestroyHeight == -500 and S.savedKill == nil, "the game's kill height is back")
     check(Lighting.FogEnd == 500 and Lighting.FogStart == 0 and Lighting.FogColor ~= S.VOID_FOG, "the game's fog is back")
     check(workspace:FindFirstChild("PuppySpaceObjects") == nil, "the planets are gone")
@@ -720,6 +756,17 @@ do
     plr.CharacterAdded:Fire()
     check(not S.inSpace and near(root.Position.X, 5) and near(root.Position.Y, 3) and workspace.FallenPartsDestroyHeight == -500,
         "respawning on the map while out there: space ends, the new body stays where it spawned, the kill height is back")
+
+    -- flying back into the space Earth: home
+    standOnMap()
+    flyUp()
+    check(S.inSpace and S.travelNow == "void", "up again")
+    local Eb
+    for _, b in ipairs(S.bodies) do if b.home then Eb = b end end
+    rawset(root, "Position", Eb.center + V3(0, Eb.size / 2 + 2, 0))
+    hb:Fire(0.05)
+    check(not S.inSpace and near(root.Position.Y, 6) and workspace.FallenPartsDestroyHeight == -500 and noteHas("Earth pulled you back down"),
+        "flying back into the space Earth: home (the ground you last stood on), kill height back")
 
     -- plain way out from the void: space ends first (back over the map), then you are put down
     standOnMap()
@@ -735,8 +782,7 @@ do
     S.killNow = -50000
     rawset(root, "Position", V3(80010, -49800, 20))
     S.voidGuard()
-    local placed = rawget(root, "_cf")
-    check(placed and placed[1] and near(placed[1].Y, S.voidAt.Y + 50), "sinking near a clamped kill height: put back up where you arrived")
+    check(near(root.Position.Y, S.voidAt.Y + 50), "sinking near a clamped kill height: put back up where you arrived")
     rawset(root, "Position", S.voidAt)
     S.leave(true, true)
     check(not S.inSpace and workspace.FallenPartsDestroyHeight == -500, "leave at once (shutdown): kill height back")
@@ -750,7 +796,9 @@ do
         __index = function(o, k) if k == "FallenPartsDestroyHeight" then return fpdh end return Inst.__index(o, k) end,
         __newindex = function(o, k, v) if k == "FallenPartsDestroyHeight" then return end Inst.__newindex(o, k, v) end })
     flyUp(V3(0, 110, 0))
-    check(S.inSpace and S.travelNow == "far" and near(root.Position.X, 100000) and near(root.Position.Y, 110), "kill height refused: far out at the map's height, no void")
+    local topF = S.earthTop(S.origin)
+    check(S.inSpace and S.travelNow == "far" and near(root.Position.X, topF.X + 100000) and near(root.Position.Y, topF.Y) and near(root.Position.Z, topF.Z),
+        "kill height refused: far out at the map's height (no void), still over the space Earth")
     check(noteHas("would not lower its kill height") and S.travelText():find("Far out", 1, true) ~= nil, "and it says why (note and window)")
     -- the cinematic way down from out there lands you back on the map
     S.setKey("cinematic", true)
@@ -771,6 +819,7 @@ do
     if I.flying then H.unifly() end
 
     -- back to the plain test root and the old way for the rest of the file
+    env.CFrame.new = cfNewOld
     setmetatable(root, Inst)
     rawset(root, "_cf", nil)
     rawset(root, "CFrame", savedCF or CF())
@@ -914,7 +963,7 @@ local dark = A.shadow(0, 0, 0, 1000, 0, 0, 100, { { 500, 0, 0, 50 } })
 local behind = A.shadow(0, 0, 0, 1000, 0, 0, 100, { { -500, 0, 0, 50 } })
 check(full == 1 and dark == 0 and behind == 1, "a planet between you and the Sun puts you in its shadow; one behind you does not")
 check(A.fmtTemp(-63.4) == "-63C" and A.fmtPressure(0) == "vacuum" and A.fmtPressure(92) == "92 atm" and A.fmtPressure(0.006) == "0.0060 atm", "readout formats")
-check(A.topOf(127.56, 0.09) == 40 and near(A.topOf(1398.2, 0.06), 41.946, 1e-3), "every planet with air gets at least 40 studs of it")
+check(A.topOf(560, 0.09) == 40 and near(A.topOf(1398.2, 0.06), 41.946, 1e-3), "every planet with air gets at least 40 studs of it")
 -- planet walk (UIAPI.PlanetWalk): pure maths
 check(W.wants(30, false) and not W.wants(50, false) and W.wants(50, true) and not W.wants(80, true), "no reach known: walking starts 40 studs over a surface and stops at 70")
 check(W.wants(900, false, 1000) and not W.wants(1000, false, 1000), "with the body's reach: its whole gravity well walks you (land on any side)")

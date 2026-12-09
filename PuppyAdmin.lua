@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-139" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-140" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19533,16 +19533,22 @@ end)()
     -- (a script cannot set a MeshPart's mesh), every mesh 50 studs across natively (Earth's 199.6).
     -- g = surface gravity next to Earth's. Distances are from the Sun's centre, along a ring.
     S.SCALE = 10
+    -- sizes (owner: "Enlargen the Earth and all other planets to have more fitting sizes", build 140): at 10x their
+    -- real diameters the rocky planets were tiny next to you (Earth 128 studs, Mars 68, the Moon 35) while Jupiter
+    -- was 1398. Now `size` = 230.67 x d^0.35 (d = real diameter in thousands of km), rounded to 10: the order and
+    -- the feel of real sizes stay, the range is squeezed so every planet is big enough to walk round and Earth fills
+    -- the view as you come out of it, and Jupiter (1300) stays under the Sun (2000; Roblox parts stop at 2048).
     S.BODIES = {
-        { name = "Mercury", d = 4.878, mesh = 907872018, tex = 907872057, native = 50, g = 0.38, dist = 1800, angle = 0.3 },
-        { name = "Venus", d = 12.104, mesh = 907839299, tex = 907839353, native = 50, g = 0.9, dist = 2400, angle = 1.1 },
-        { name = "Earth", d = 12.756, mesh = 481781277, tex = 481781385, native = 199.6, g = 1, dist = 3100, angle = 1.9, home = true },
-        { name = "Moon", d = 3.4748, mesh = 907822498, tex = 907822528, native = 50, g = 0.165, dist = 3100, angle = 1.9, around = "Earth", offset = 170 },
-        { name = "Mars", d = 6.779, mesh = 907843392, tex = 907843446, native = 50, g = 0.38, dist = 3800, angle = 2.7 },
-        { name = "Jupiter", d = 139.82, mesh = 907848103, tex = 907848117, native = 50, g = 2.53, dist = 5300, angle = 3.6 },
-        { name = "Saturn", d = 120.536, mesh = 907848103, tex = 899575152, native = 50, g = 1.07, dist = 7400, angle = 4.5 },
-        { name = "Uranus", d = 50.724, mesh = 907854871, tex = 907854909, native = 50, g = 0.89, dist = 9200, angle = 5.3 },
-        { name = "Neptune", d = 49.244, mesh = 907858008, tex = 907858046, native = 50, g = 1.14, dist = 10600, angle = 6.0 },
+        { name = "Mercury", d = 4.878, size = 400, mesh = 907872018, tex = 907872057, native = 50, g = 0.38, dist = 1800, angle = 0.3 },
+        { name = "Venus", d = 12.104, size = 550, mesh = 907839299, tex = 907839353, native = 50, g = 0.9, dist = 2400, angle = 1.1 },
+        { name = "Earth", d = 12.756, size = 560, mesh = 481781277, tex = 481781385, native = 199.6, g = 1, dist = 3100, angle = 1.9, home = true },
+        -- the Moon on Earth's far side from the Sun, `offset` studs of space between the two surfaces (outside Earth's pull)
+        { name = "Moon", d = 3.4748, size = 360, mesh = 907822498, tex = 907822528, native = 50, g = 0.165, dist = 3100, angle = 1.9, around = "Earth", offset = 650 },
+        { name = "Mars", d = 6.779, size = 450, mesh = 907843392, tex = 907843446, native = 50, g = 0.38, dist = 3800, angle = 2.7 },
+        { name = "Jupiter", d = 139.82, size = 1300, mesh = 907848103, tex = 907848117, native = 50, g = 2.53, dist = 5300, angle = 3.6 },
+        { name = "Saturn", d = 120.536, size = 1230, mesh = 907848103, tex = 899575152, native = 50, g = 1.07, dist = 7400, angle = 4.5 },
+        { name = "Uranus", d = 50.724, size = 910, mesh = 907854871, tex = 907854909, native = 50, g = 0.89, dist = 9200, angle = 5.3 },
+        { name = "Neptune", d = 49.244, size = 900, mesh = 907858008, tex = 907858046, native = 50, g = 1.14, dist = 10600, angle = 6.0 },
     }
     -- the Sun: enlarged to 2000 studs (Roblox parts stop at 2048), neon, its pull capped at 4 g
     S.SUN = { name = "Sun", size = 2000, g = 4 }
@@ -19558,12 +19564,17 @@ end)()
         local at = {}
         local py = sy - S.PLANE_DROP
         for _, b in ipairs(S.BODIES) do
+            local size = b.size or b.d * S.SCALE
             local x, z = sx + math.cos(b.angle) * b.dist, sz + math.sin(b.angle) * b.dist
-            if b.around and at[b.around] then
+            if b.around and at[b.around] then -- a moon: on the far side of its planet from the Sun
                 local h = at[b.around]
-                x, z = h.x + b.offset + h.size / 2, h.z
+                local ox, oz = h.x - sx, h.z - sz
+                local m = math.sqrt(ox * ox + oz * oz)
+                if m < 1e-6 then ox, oz, m = 1, 0, 1 end
+                local d = h.size / 2 + b.offset + size / 2
+                x, z = h.x + ox / m * d, h.z + oz / m * d
             end
-            local e = { name = b.name, x = x, y = py, z = z, size = b.d * S.SCALE, g = b.g, body = b, home = b.home }
+            local e = { name = b.name, x = x, y = py, z = z, size = size, g = b.g, body = b, home = b.home }
             out[#out + 1] = e
             at[b.name] = e
         end
@@ -19621,18 +19632,44 @@ end)()
     end
     -- builds the Sun, the planets, their labels and their way-out rings (local parts: they collide for
     -- you only; kept visible by S.keepRoots)
+    -- where the Sun goes (the map's frame): once a session, ahead of and above where you first came up
+    function S.ensureOrigin(root)
+        if S.origin then return S.origin end
+        local p = root.Position - ((S.shiftV and S.inVoid(root)) and S.shiftV or Vector3.zero)
+        local look = workspace.CurrentCamera.CFrame.LookVector
+        local f = Vector3.new(look.X, 0, look.Z)
+        f = f.Magnitude > 0.1 and f.Unit or Vector3.new(0, 0, -1)
+        local edge = (S.baseY or p.Y) + S.cfg().height
+        S.origin = Vector3.new(p.X, edge + S.SUN_RISE, p.Z) + f * S.SUN_AHEAD
+        return S.origin
+    end
+    -- coming out of the space Earth (owner: "make you exit the space earth model to be like hyperions when you
+    -- enter space"): void / far out put you just over Earth's top, inside its thin air, rising out of it with
+    -- Earth filling the view below; you go home by falling back into Earth (its pull), through a way-out
+    -- ring / WAY OUT, or by dropping below the whole solar system (S.fellOut)
+    S.EXIT = { clear = 30, speed = 260, time = 1.0, floor = 3000 }
+    function S.homeBody(o)
+        for _, b in ipairs(S.layout(o.X, o.Y, o.Z)) do if b.home then return b end end
+    end
+    function S.earthTop(o) -- pure (given the Sun's centre): the point you come out at, over Earth's top
+        local e = S.homeBody(o)
+        if not e then return nil end
+        return Vector3.new(e.x, e.y + e.size / 2 + S.EXIT.clear, e.z)
+    end
+    -- below this (world height) you have fallen out of the solar system: back home
+    function S.floorY()
+        if not (S.origin and S.shiftV) then return nil end
+        return S.origin.Y + S.shiftV.Y - S.PLANE_DROP - S.EXIT.floor
+    end
+    function S.fellOut(root)
+        local f = S.floorY()
+        return f ~= nil and root ~= nil and root.Position.Y < f
+    end
     function S.spawnPlanets()
         S.clearPlanets()
         local root = myRoot()
         if not root then return end
-        if not S.origin then -- once per session, from where you first came up (over the map: the map's frame)
-            local p = root.Position - ((S.shiftV and S.inVoid(root)) and S.shiftV or Vector3.zero)
-            local look = workspace.CurrentCamera.CFrame.LookVector
-            local f = Vector3.new(look.X, 0, look.Z)
-            f = f.Magnitude > 0.1 and f.Unit or Vector3.new(0, 0, -1)
-            local edge = (S.baseY or p.Y) + S.cfg().height
-            S.origin = Vector3.new(p.X, edge + S.SUN_RISE, p.Z) + f * S.SUN_AHEAD
-        end
+        S.ensureOrigin(root)
         local folder = Instance.new("Folder")
         folder.Name = "PuppySpaceObjects"
         S.folder = folder -- set first: S.keepRoots must keep these before they reach the workspace
@@ -20051,8 +20088,14 @@ end)()
             -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
             S.coverUntil(S.COVER_SPACE, function() return S.folder ~= nil or not S.inSpace end, 1.5, 0.8, true)
             local okMove = pcall(function()
-                root.CFrame = root.CFrame + S.shiftV
+                -- out of the space Earth: over its top, rising out of its air (the scene is built around it)
+                local top = S.earthTop(S.ensureOrigin(root)) + S.shiftV
+                local rot = root.CFrame.Rotation
+                root.CFrame = CFrame.new(top) * rot
+                root.AssemblyLinearVelocity = Vector3.new(0, S.EXIT.speed, 0)
                 S.voidAt = root.Position
+                I.exitUntil = os.clock() + S.EXIT.time
+                if I.flying then I.vel = Vector3.new(0, S.EXIT.speed, 0) end
             end)
             if not (okMove and S.voidAt) then -- could not move you: the old way after all
                 S.shiftV, S.voidAt, S.travelNow, moved = nil, nil, "hide", false
@@ -20110,10 +20153,18 @@ end)()
             else S.coverUntil(S.COVER_CLOUD, S.restoreDone, 2.5, 1.0) end
         end
         if shifted then
-            -- back over the map, at the same place in its sky; then the kill height comes back up
+            -- out of the void: back on the ground you last stood on (the way out / re-entry put you down there
+            -- too); then the kill height comes back up
             local root = myRoot()
             if root and S.inVoid(root) then
-                pcall(function() root.CFrame = root.CFrame - S.shiftV end)
+                pcall(function()
+                    if S.groundCF then
+                        root.CFrame = S.groundCF + Vector3.new(0, 3, 0)
+                        root.AssemblyLinearVelocity = Vector3.zero
+                    else
+                        root.CFrame = root.CFrame - S.shiftV
+                    end
+                end)
                 local below = S.groundCF and S.groundCF.Position
                 if below then task.spawn(S.streamAround, below, 2) end
             end
@@ -20139,7 +20190,7 @@ end)()
     function S.tick()
         local c = S.cfg()
         if not c.on then
-            if S.inSpace then S.leave() end
+            if S.inSpace then if S.shiftV then S.wayOut("Space is off: back on the ground") else S.leave() end end
             if S.fadeT > 0 or S.atmoBase or S.thinCC then S.thin(0) end
             S.fadeT, S.alt = 0, nil
             return
@@ -20149,7 +20200,11 @@ end)()
         S.alt = alt
         local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
         -- only Invincible fly takes you out of the atmosphere (owner: "only ifly can go to space")
-        if want and not S.inSpace and I.flying then S.enter() elseif not want and S.inSpace then S.leave() end
+        if want and not S.inSpace and I.flying then S.enter()
+        elseif S.inSpace and S.shiftV then
+            -- void / far out: the map's height means nothing out here; falling out of the solar system takes you home
+            if S.fellOut(myRoot()) then S.wayOut("You fell back to Earth") end
+        elseif not want and S.inSpace then S.leave() end -- hide the map: flying back down, as before
         if t ~= S.fadeT or (t > 0 and not S.inSpace) then S.thin(t) end
         S.fadeT = t
         if S.inSpace and c.holdLight then S.applyLight() end -- day / night scripts keep changing Lighting
@@ -20771,8 +20826,11 @@ end)()
         if boost ~= I.boosting then I.boosting = boost; I.onBoost(boost, root) end
         local speed = I.speedFor(c, boost, S.inSpace)
         local move
+        local exiting = I.exitUntil ~= nil and os.clock() < I.exitUntil
         if I.climb then
             move = Vector3.new(0, speed, 0)
+        elseif exiting and fwd == 0 and side == 0 and not boost then
+            move = Vector3.new(0, S.EXIT.speed, 0) -- just out of the space Earth: still rising out of its air
         else
             local a, b = I.mix(boost, fwd, side)
             move = look * (a * speed) + right * (b * speed)
@@ -20993,7 +21051,7 @@ end)()
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
         label(body, { Position = UDim2.fromOffset(12, add(96)), Size = UDim2.fromOffset(IW, 92), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-            Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky and planets are your screen only; your flight is seen by everyone. Void / far out: you are moved far from the map (others see you vanish and come back); a game whose own scripts kill you under the map needs Far out, one that kicks you for leaving the map needs Hide the map." })
+            Text = "Only Invincible fly takes you past the edge (measured from the ground you last stood on); turn it off in open space and you come crashing down. Planets and the Sun pull you in and you can stand on them; fly through the ring over any of them (or press Way out) to go back down. The sky and planets are your screen only; your flight is seen by everyone. Void / far out: you come out over the space Earth, far from the map (others see you vanish and come back); fly back into Earth, through a ring, press Way out or drop below the planets to go home. A game whose own scripts kill you under the map needs Far out, one that kicks you for leaving the map needs Hide the map." })
         header("Sun")
         local RSun = UIAPI.RealSun
         local sunSw = uiSwitch(body, "Realistic sun (replaces Roblox's sun, follows the game's time)", UDim2.fromOffset(12, add(32)), IW,
@@ -21108,7 +21166,7 @@ end)()
         Neptune = { color = Color3.fromRGB(90, 140, 255), sunset = Color3.fromRGB(150, 110, 255), thick = 0.07, p0 = 1, t0 = -200, haze = 1.4 },
         Sun = { surface = 5505 },
     }
-    A.MIN_TOP = 40 -- small planets (Earth is 128 studs across) still get air you can fly through
+    A.MIN_TOP = 40 -- planets with a thin layer of air (Earth is 560 studs across) still get air you can fly through
     function A.topOf(size, thick) return math.max(size / 2 * thick, A.MIN_TOP) end
     A.TOP_T = -90 -- the top of an atmosphere is about this cold (unless it is colder below)
     A.SOUND = 1225 -- studs/s for the speed of sound at 15 C (343 m/s at about 0.28 m a stud)
