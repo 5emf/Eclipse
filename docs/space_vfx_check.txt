@@ -151,3 +151,21 @@ if L:FindFirstChild("PuppyVfxCheckBloom") then L.PuppyVfxCheckBloom:Destroy() en
 local s = game:GetService("StarterPlayer").StarterPlayerScripts:FindFirstChild("PuppyVfxCheck")
 if s then s:Destroy() end
 (The texture files and the .rbxmx / beamtest.png helpers in content\textures\puppyspace can stay or go.)
+
+Follow-up (build 141, 2026-12-09)
+---------------------------------
+- The questions above are about the build 138 Beam prominences and the v1 trail Beam. Build 141 replaces
+  them (the owner's flipbook sheets and re-entry clips, tools/make_space_flipbooks.js), so they no longer
+  need answers. The place was put back with the snippet above (Edit mode, not saved): every stashed
+  model, the Atmosphere, Bloom and Space Sky back, ClockTime 14.5, Brightness 3, PuppyVfxCheck and
+  PuppyVfxCheckBloom removed.
+- Measured in Play (client) with marked textures beside a 10-stud neon part:
+  * a ParticleEmitter draws its picture 2 x Size studs across (Size 10 = 20 studs);
+  * Rotation turns the picture counterclockwise on screen (+90: the left edge ends at the bottom);
+  * setting Transparency (or Size) on an emitter changes particles that are already alive;
+  * Grid4x4 flipbooks from rbxasset textures show one frame at a time (OneShot / PingPong / Random).
+  The build 138 corona was therefore drawn twice too big (its dark disc about 1.7x the ball); build 141
+  sizes it width / 2 and the ring now sits on the ball's edge.
+- Build 141 checked in Play with the real realistic-sun block (a 40-stud Sun seen from 99 studs): the
+  boiling corona flipbook on the edge, columns and erupting arches standing out from the edge at the right
+  turns; the fireball flipbook on a character: white-hot head at the feet, flames and violet smoke above.

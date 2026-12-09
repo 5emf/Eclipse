@@ -4,10 +4,16 @@ four pictures (assets/space/source/*.jpg, bright fire on black).
 Writes (assets/space/; bump the _v names when they change: Puppy Admin caches images by URL):
   sun_corona_v1.png             the eclipse ring: a camera-facing particle round the Sun's ball. The
                                 dark disc is cut out; its share of the width is printed (RS.CORONA_HOLE).
-  sun_prominence_column_v1.png  the twisted column, turned for a Beam: base on the left (Attachment0,
-                                on the Sun's edge), top on the right (Attachment1, out in space)
-  sun_prominence_arch_v1.png    the arch, turned the same way; the strip of surface under it fades out
-  reentry_trail_v1.png          the fireball: head on the left (Attachment0, at your feet), smoke to the right
+  sun_prominence_column_v1.png  the twisted column for a Beam (builds 138-140 only; since build 141 the
+  sun_prominence_arch_v1.png    prominences are flipbooks from tools/make_space_flipbooks.js), start on the left
+  reentry_trail_v2.png          the fireball: head at the top (Attachment0, at your feet), smoke below; since
+                                build 141 only used when the fireball flipbook (make_space_flipbooks.js) fails
+A Beam draws a picture's top row at Attachment0 and its bottom row at Attachment1, left to right across
+Width0 / Width1 (checked in Studio with a marked texture, docs/space_vfx_check.txt). The _v1 beam
+pictures had the start on the LEFT, so they showed turned 90 degrees and squashed; the _v2 ones are the
+same pictures turned a further 90 degrees clockwise when saved (save(..., beam=True); only the trail is
+still drawn by a Beam, so only it has a _v2). The printed
+"width / length" and "head at" numbers are unchanged by that turn.
 Alpha = brightness above the JPEG black level, colour unpremultiplied (brightest channel = 1), so a
 texture drawn with LightEmission 1 adds the picture back as it was. Every edge fades to nothing, so no
 rectangle shows. The numbers the script prints (hole share, the trail head's place) go into PuppyAdmin.lua.
@@ -72,7 +78,9 @@ def blur(img, sigma):
     return np.apply_along_axis(lambda m: np.convolve(m, k, mode="same"), 1, out)
 
 
-def save(name, col, a):
+def save(name, col, a, beam=False):
+    # beam=True: the picture was made with the beam's start on the left; it is turned 90 degrees clockwise
+    # here so the start is the top row (Attachment0), the way a Beam draws it
     # the detail is in the alpha (brightness); colour changes slowly, so it is smoothed (weighted by
     # alpha) and kept at 6 bits a channel: about 30 % smaller files, no banding (a 256-colour palette
     # banded the faint glow)
@@ -85,9 +93,11 @@ def save(name, col, a):
     rgb8 = np.round(np.clip(col, 0, 1) * 255).astype(np.uint8)
     rgb8[a8 == 0] = 0
     out = np.dstack([rgb8, a8])
+    if beam:
+        out = np.ascontiguousarray(np.rot90(out, k=-1))
     path = os.path.join(OUT, name)
     Image.fromarray(out, "RGBA").save(path, optimize=True)
-    h, w = a8.shape
+    h, w = out.shape[:2]
     print("%-30s %4d x %-4d %7d bytes" % (name, w, h, os.path.getsize(path)))
     return path
 
@@ -169,7 +179,7 @@ def trail():
     col, a = to_rgba(img)
     hh, ww = a.shape
     a = a * edge_fade(hh, ww, 0.015, 0.08, 0.10, 0.10)
-    save("reentry_trail_v1.png", col, a)
+    save("reentry_trail_v2.png", col, a, beam=True)
     # the fireball's head: the centre of the brightest blob, as a share of the length
     bright = a * (col.min(axis=2) > 0.8)
     ys, xs = np.where(bright > 0.9)
