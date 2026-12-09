@@ -305,10 +305,12 @@ do
     check(smallest >= 350 and biggest < byName.Sun.size, "every planet is big enough to walk round, and the Sun is still the biggest")
     local E0, M0 = byName.Earth, byName.Moon
     local ex, ez = E0.x - byName.Sun.x, E0.z - byName.Sun.z
-    local mx, mz = M0.x - E0.x, M0.z - E0.z
-    local gap = math.sqrt(mx * mx + mz * mz) - E0.size / 2 - M0.size / 2
-    check(near(gap, 650, 1e-6) and ex * mx + ez * mz > 0 and math.sqrt(mx * mx + mz * mz) - M0.size / 2 > S.reach(E0.size),
+    local mx, my, mz = M0.x - E0.x, M0.y - E0.y, M0.z - E0.z
+    local md = math.sqrt(mx * mx + my * my + mz * mz)
+    local gap = md - E0.size / 2 - M0.size / 2
+    check(near(gap, 650, 1e-6) and ex * mx + ez * mz > 0 and md - M0.size / 2 > S.reach(E0.size),
         "the Moon is on Earth's far side from the Sun, 650 studs of space between them, outside Earth's pull")
+    check(my ~= 0 and math.abs(my) <= md * math.sin(math.rad(5.14)) + 1e-6, "the Moon's orbit is tipped 5.14 degrees to the ecliptic")
     local overlap = false
     for i, a in ipairs(L) do
         for j, b in ipairs(L) do
@@ -317,17 +319,54 @@ do
     end
     check(not overlap, "no two bodies within 300 studs of each other")
 end
-do
-    local lowest = 90
+do -- real orbits (owner: "fix the planet height leveling making it accurate to real life")
+    local formula, within, lowest = true, true, 0
     for _, b in ipairs(L) do
-        if not b.sun then
-            check(b.y == -S.PLANE_DROP, b.name .. " orbits " .. S.PLANE_DROP .. " studs below the Sun")
-            local h = math.sqrt((b.x - byName.Sun.x) ^ 2 + (b.z - byName.Sun.z) ^ 2)
-            lowest = math.min(lowest, math.deg(math.atan(S.PLANE_DROP / h)))
+        if not b.sun and not b.body.around then
+            local want = b.body.dist * math.sin(math.rad(b.body.incl)) * math.sin(b.body.angle - math.rad(b.body.node))
+            if not near(b.y, want, 1e-6) then formula = false end
+            if math.abs(b.y) > b.body.dist * math.sin(math.rad(b.body.incl)) + 1e-6 then within = false end
         end
+        lowest = math.min(lowest, b.y - b.size / 2)
     end
-    check(lowest > 20, string.format("every planet sees the Sun at least 20 degrees up (lowest %.1f): no dawn / dusk lighting", lowest))
-    check(S.SUN_RISE - S.PLANE_DROP - byName.Jupiter.size / 2 > 500, "the biggest planet's underside stays well above the edge of the atmosphere")
+    check(formula and within, "every planet orbits in the Sun's plane, tipped by its real inclination about its real node: height = dist x sin(incl) x sin(angle - node)")
+    check(byName.Earth.y == 0 and byName.Mercury.body.incl == 7 and math.abs(byName.Mercury.y) > 100 and math.abs(byName.Jupiter.y) < 130,
+        "Earth lies exactly in the plane, Mercury rides well off it (7 degrees), Jupiter close to it (1.3)")
+    check(byName.Venus.tilt == 177.4 and byName.Uranus.tilt == 97.77 and byName.Earth.tilt == 23.44 and byName.Sun.tilt == 7.25, "real axial tilts on the bodies (Venus upside down, Uranus on its side)")
+    check(S.SUN_RISE + lowest > 500, string.format("the lowest underside (%.0f studs under the Sun's centre) stays well above the edge of the atmosphere", -lowest))
+end
+-- drawing far bodies: Roblox drops parts more than about 500 studs away at low graphics (measured in Studio)
+do
+    check(S.viewDist(100) == 100 and S.viewDist(S.VIEW.near) == S.VIEW.near, "near bodies are drawn where they are")
+    local a, b2, c = S.viewDist(1000), S.viewDist(10000), S.viewDist(13000)
+    check(a < b2 and b2 < c and c < S.VIEW.far and S.VIEW.far < 500, "far bodies come in, keep their order, and always stay under the 500-stud draw limit")
+    local cx, cy, cz, k = S.viewPlace(0, 0, 0, 0, 0, -5000, 1000, 0)
+    local s2 = -cz - 1000 * k
+    check(k < 1 and near(1000 * k / -cz, 1000 / 5000, 1e-9) and near(s2, S.viewDist(4000), 1e-6) and cx == 0 and cy == 0,
+        "a far body's copy covers exactly the same part of the screen, its surface at the eased distance")
+    local nx, ny, nz, nk = S.viewPlace(0, 0, 0, 0, 0, -300, 200, 0)
+    check(nk == 1 and nz == -300, "a body near you is itself (scale 1)")
+    check(S.behind(0, 0, 0, 0, 0, -1, 0, 0, -300, 200) == 505 and S.behind(0, 0, 0, 1, 0, 0, 0, 0, -300, 200) == 0,
+        "a copy behind a full-size body is pushed past its far side; a ray that misses it is not")
+    local _, _, pz, pk = S.viewPlace(0, 0, 0, 0, 0, -5000, 1000, 505)
+    check(near(-pz - 1000 * pk, 505, 1e-6), "the push puts the copy's surface behind the near body")
+    -- the Sun (big, nearer) and Uranus (small, far behind its edge), as in Studio
+    local function copy(x, z, r)
+        local d = math.sqrt(x * x + z * z)
+        local _, _, _, kk = S.viewPlace(0, 0, 0, x, 0, z, r, 0)
+        return { ux = x / d, uy = 0, uz = z / d, d = d, r = r, D = d * kk }
+    end
+    local sun, ura = copy(1003, -2934, 1000), copy(6103, -10591, 455)
+    local before = sun.D * (1 + sun.r / sun.d) > ura.D * (1 - ura.r / ura.d)
+    S.viewSolve({ sun, ura })
+    check(before and sun.D * (1 + sun.rho) <= ura.D * (1 - ura.rho) and ura.D == copy(6103, -10591, 455).D,
+        "a far copy that overlaps a nearer one on screen stays behind it: the nearer copy is pulled in, the far one is left where it was")
+    local side = copy(5000, 0, 455)
+    local sideD = side.D
+    local sun2 = copy(0, -5000, 1000)
+    local sunD = sun2.D
+    S.viewSolve({ sun2, side })
+    check(sun2.D == sunD and side.D == sideD, "copies that do not overlap on screen are left alone")
 end
 local ax, ay, az = S.pullAt(0, 100, 0, 0, 0, 0, 100, 1)
 check(ax == 0 and near(ay, -196.2) and az == 0, "over a planet's top: straight down at its gravity")
@@ -348,6 +387,10 @@ local objs = workspace:FindFirstChild("PuppySpaceObjects")
 local earth = objs and objs:FindFirstChild("PuppySpaceEarth")
 local mesh = earth and earth:FindFirstChildOfClass("SpecialMesh")
 check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunVisual") and objs:FindFirstChild("PuppySpaceSun").Transparency == 1 and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "the realistic sun (visual) over an invisible ball you stand on, planets and way-out rings are built")
+local earthLook = objs and objs:FindFirstChild("PuppySpaceEarthLook")
+mesh = earthLook and earthLook:FindFirstChildOfClass("SpecialMesh")
+check(earth and earth.Transparency == 1 and earthLook and earthLook.CanCollide == false and earthLook.CanQuery == false,
+    "every body: an invisible ball you collide with + a look part (no collision) that is drawn")
 check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 560 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size to 560 studs")
 local labels = 0
 for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
@@ -379,7 +422,17 @@ do
     check(proms == RSd.PROM.count, "five prominences: a flipbook particle each on a small see-through anchored part, locked to it, added light")
     local sunObj
     for _, sp in ipairs(RSd.parts) do if sp.prom then sunObj = sp end end
-    check(sunObj and sunObj.r == 1000 and sunObj.model == vis, "the space Sun keeps its centre and radius for the framing")
+    local sunB = S.bodies[1]
+    local vS = S.viewOf and S.viewOf.Sun
+    check(sunObj and sunObj.model == vis and sunObj.viewed and vS and vS.sun == sunObj and sunObj.r <= 1000 and near(sunObj.r, 1000 * vS.k, 1e-6),
+        "the space Sun is framed by the view step: its centre and radius are those of the copy that is drawn")
+    local starM = vis:FindFirstChild("Star"):FindFirstChild("Surface")
+    check(starM and starM.MeshId == "rbxassetid://907872018" and starM.TextureId == "rbxassetid://907866876" and starM.VertexColor.X == RSd.SURFACE.glow
+        and sunObj.mesh == starM and objs:FindFirstChild("PuppySpaceSun"):FindFirstChild("Hum") ~= nil,
+        "the space Sun's surface is the owner's Studio Sun (sphere mesh + sun texture, brightened); its hum stays at the real Sun")
+    local photo = vis:FindFirstChild("Star"):FindFirstChild("Particles"):FindFirstChild("Photosphere")
+    check(photo and photo.Transparency.v[1][2] == RSd.SURFACE.photosphere, "the photosphere is see-through over the surface (the effects stay)")
+    sunObj.center, sunObj.r = sunB.center, 1000 -- the prominence geometry below, at the real size
     -- framing from 3,000 studs: every prominence that shows stands on the edge as seen from the camera
     local camPos = sunObj.center + V3(0, 0, 3000)
     for _, p in ipairs(sunObj.prom) do p.t0 = os.clock() - p.life * 0.5 end -- all in the middle of their lives

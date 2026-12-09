@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-141" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-142" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19275,7 +19275,11 @@ end)()
     S.SKY = { SkyboxBk = "http://www.roblox.com/asset/?id=168387023", SkyboxDn = "http://www.roblox.com/asset/?id=168387089",
         SkyboxFt = "http://www.roblox.com/asset/?id=168387054", SkyboxLf = "http://www.roblox.com/asset/?id=168534432",
         SkyboxRt = "http://www.roblox.com/asset/?id=168387190", SkyboxUp = "http://www.roblox.com/asset/?id=168387135",
-        SunTextureId = "rbxassetid://0", MoonTextureId = "rbxasset://sky/moon.jpg", StarCount = 3000, CelestialBodiesShown = true }
+        SunTextureId = "rbxassetid://0", MoonTextureId = "rbxassetid://0", StarCount = 3000, CelestialBodiesShown = true }
+    -- (build 142: no moon sprite either; the solar system has its own Moon, and Roblox's drew a second one in the sky)
+    -- the space bloom: only what glows (the Sun, its effects, neon rings) should bloom. At the old threshold 0.9 a
+    -- character in full sunlight (Brightness 2) bloomed too: measured in Studio Play, its whole lit half went white
+    S.BLOOM = { intensity = 0.8, size = 40, threshold = 1.4 }
     local function ours(d) local n = d.Name; return type(n) == "string" and n:sub(1, 10) == "PuppySpace" end
     -- takes one Lighting / Terrain child out of the way while in space
     function S.stash(d)
@@ -19538,43 +19542,57 @@ end)()
     -- was 1398. Now `size` = 230.67 x d^0.35 (d = real diameter in thousands of km), rounded to 10: the order and
     -- the feel of real sizes stay, the range is squeezed so every planet is big enough to walk round and Earth fills
     -- the view as you come out of it, and Jupiter (1300) stays under the Sun (2000; Roblox parts stop at 2048).
+    -- real orbits (owner: "fix the planet height leveling making it accurate to real life", build 142): every
+    -- planet orbits in the Sun's own plane, tipped only by its real inclination to the ecliptic (incl, degrees)
+    -- about its real ascending node (node = longitude of the ascending node, degrees): height over the Sun's
+    -- centre = dist x sin(incl) x sin(angle - node), so Mercury rides up to 220 studs above / below the plane,
+    -- Earth sits exactly in it, the outer giants within a few hundred studs. tilt = the real axial tilt (degrees;
+    -- Venus turns upside down at 177, Uranus lies on its side at 98), shown on the visible ball only.
+    -- (Before build 142 the planets sat 4500 studs below the Sun to keep Roblox's light off the horizon; the
+    -- light is now lifted on its own, A.liftSun.)
     S.BODIES = {
-        { name = "Mercury", d = 4.878, size = 400, mesh = 907872018, tex = 907872057, native = 50, g = 0.38, dist = 1800, angle = 0.3 },
-        { name = "Venus", d = 12.104, size = 550, mesh = 907839299, tex = 907839353, native = 50, g = 0.9, dist = 2400, angle = 1.1 },
-        { name = "Earth", d = 12.756, size = 560, mesh = 481781277, tex = 481781385, native = 199.6, g = 1, dist = 3100, angle = 1.9, home = true },
-        -- the Moon on Earth's far side from the Sun, `offset` studs of space between the two surfaces (outside Earth's pull)
-        { name = "Moon", d = 3.4748, size = 360, mesh = 907822498, tex = 907822528, native = 50, g = 0.165, dist = 3100, angle = 1.9, around = "Earth", offset = 650 },
-        { name = "Mars", d = 6.779, size = 450, mesh = 907843392, tex = 907843446, native = 50, g = 0.38, dist = 3800, angle = 2.7 },
-        { name = "Jupiter", d = 139.82, size = 1300, mesh = 907848103, tex = 907848117, native = 50, g = 2.53, dist = 5300, angle = 3.6 },
-        { name = "Saturn", d = 120.536, size = 1230, mesh = 907848103, tex = 899575152, native = 50, g = 1.07, dist = 7400, angle = 4.5 },
-        { name = "Uranus", d = 50.724, size = 910, mesh = 907854871, tex = 907854909, native = 50, g = 0.89, dist = 9200, angle = 5.3 },
-        { name = "Neptune", d = 49.244, size = 900, mesh = 907858008, tex = 907858046, native = 50, g = 1.14, dist = 10600, angle = 6.0 },
+        { name = "Mercury", d = 4.878, size = 400, mesh = 907872018, tex = 907872057, native = 50, g = 0.38, dist = 1800, angle = 0.3, incl = 7.00, node = 48.33, tilt = 0.03 },
+        { name = "Venus", d = 12.104, size = 550, mesh = 907839299, tex = 907839353, native = 50, g = 0.9, dist = 2400, angle = 1.1, incl = 3.39, node = 76.68, tilt = 177.4 },
+        { name = "Earth", d = 12.756, size = 560, mesh = 481781277, tex = 481781385, native = 199.6, g = 1, dist = 3100, angle = 1.9, home = true, incl = 0, node = 0, tilt = 23.44 },
+        -- the Moon on Earth's far side from the Sun, offset studs of space between the two surfaces (outside Earth's
+        -- pull), its orbit tipped 5.14 degrees to the ecliptic
+        { name = "Moon", d = 3.4748, size = 360, mesh = 907822498, tex = 907822528, native = 50, g = 0.165, dist = 3100, angle = 1.9, around = "Earth", offset = 650, incl = 5.14, node = 125.08, tilt = 6.68 },
+        { name = "Mars", d = 6.779, size = 450, mesh = 907843392, tex = 907843446, native = 50, g = 0.38, dist = 3800, angle = 2.7, incl = 1.85, node = 49.56, tilt = 25.19 },
+        { name = "Jupiter", d = 139.82, size = 1300, mesh = 907848103, tex = 907848117, native = 50, g = 2.53, dist = 5300, angle = 3.6, incl = 1.30, node = 100.46, tilt = 3.13 },
+        { name = "Saturn", d = 120.536, size = 1230, mesh = 907848103, tex = 899575152, native = 50, g = 1.07, dist = 7400, angle = 4.5, incl = 2.49, node = 113.67, tilt = 26.73 },
+        { name = "Uranus", d = 50.724, size = 910, mesh = 907854871, tex = 907854909, native = 50, g = 0.89, dist = 9200, angle = 5.3, incl = 0.77, node = 74.01, tilt = 97.77 },
+        { name = "Neptune", d = 49.244, size = 900, mesh = 907858008, tex = 907858046, native = 50, g = 1.14, dist = 10600, angle = 6.0, incl = 1.77, node = 131.78, tilt = 28.32 },
     }
-    -- the Sun: enlarged to 2000 studs (Roblox parts stop at 2048), neon, its pull capped at 4 g
-    S.SUN = { name = "Sun", size = 2000, g = 4 }
-    -- the Sun's centre above the edge of the atmosphere and ahead of where you came up. The planets orbit
-    -- S.PLANE_DROP studs below it: Roblox lights the world from Lighting's sun direction, and with the Sun
-    -- level with the planets that direction sat on the horizon (dawn / dusk colours, and night lighting from
-    -- the opposite side whenever it dipped under). From 4500 studs below, even Neptune sees it 23 degrees up.
-    S.SUN_RISE, S.SUN_AHEAD, S.PLANE_DROP = 6000, 3200, 4500
+    -- the Sun: enlarged to 2000 studs (Roblox parts stop at 2048), its pull capped at 4 g, its axis tipped 7.25 degrees
+    S.SUN = { name = "Sun", size = 2000, g = 4, tilt = 7.25 }
+    -- the Sun's centre above the edge of the atmosphere and ahead of where you came up; with the planets level
+    -- with it the lowest underside (Saturn's) is about 940 studs under its centre, so 1600 keeps every planet
+    -- more than 500 studs over the edge (only the hide way, which builds space right over the map, needs that)
+    S.SUN_RISE, S.SUN_AHEAD = 1600, 3200
+    -- pure: a body's height over (+) / under (-) the Sun's plane at this angle (radians) and distance
+    function S.orbitHeight(dist, angle, incl, node)
+        return dist * math.sin(math.rad(incl or 0)) * math.sin(angle - math.rad(node or 0))
+    end
 
     -- pure: where every body goes, from the Sun's centre (x, y, z numbers); size = diameter in studs
     function S.layout(sx, sy, sz)
-        local out = { { name = S.SUN.name, x = sx, y = sy, z = sz, size = S.SUN.size, g = S.SUN.g, sun = true } }
+        local out = { { name = S.SUN.name, x = sx, y = sy, z = sz, size = S.SUN.size, g = S.SUN.g, sun = true, tilt = S.SUN.tilt } }
         local at = {}
-        local py = sy - S.PLANE_DROP
         for _, b in ipairs(S.BODIES) do
             local size = b.size or b.d * S.SCALE
             local x, z = sx + math.cos(b.angle) * b.dist, sz + math.sin(b.angle) * b.dist
-            if b.around and at[b.around] then -- a moon: on the far side of its planet from the Sun
+            local y = sy + S.orbitHeight(b.dist, b.angle, b.incl, b.node)
+            if b.around and at[b.around] then -- a moon: on the far side of its planet from the Sun, tipped by its own orbit
                 local h = at[b.around]
                 local ox, oz = h.x - sx, h.z - sz
                 local m = math.sqrt(ox * ox + oz * oz)
                 if m < 1e-6 then ox, oz, m = 1, 0, 1 end
                 local d = h.size / 2 + b.offset + size / 2
-                x, z = h.x + ox / m * d, h.z + oz / m * d
+                local up = S.orbitHeight(d, (math.atan2 or math.atan)(oz, ox), b.incl, b.node)
+                local flat = math.sqrt(math.max(0, d * d - up * up))
+                x, y, z = h.x + ox / m * flat, h.y + up, h.z + oz / m * flat
             end
-            local e = { name = b.name, x = x, y = py, z = z, size = size, g = b.g, body = b, home = b.home }
+            local e = { name = b.name, x = x, y = y, z = z, size = size, g = b.g, body = b, home = b.home, tilt = b.tilt or 0 }
             out[#out + 1] = e
             at[b.name] = e
         end
@@ -19620,8 +19638,9 @@ end)()
     function S.isCrash(prevVy, vy, grounded) return prevVy < -120 and vy > prevVy * 0.4 and grounded end
 
     function S.clearPlanets()
+        pcall(function() RunService:UnbindFromRenderStep("PuppySpaceView") end)
         if S.folder then pcall(function() S.folder:Destroy() end); S.folder = nil end
-        S.bodies, S.portals, S.labels = nil, nil, nil
+        S.bodies, S.portals, S.labels, S.view, S.viewOf = nil, nil, nil, nil, nil
     end
     local function part(props, parent)
         local p = Instance.new("Part")
@@ -19659,7 +19678,7 @@ end)()
     -- below this (world height) you have fallen out of the solar system: back home
     function S.floorY()
         if not (S.origin and S.shiftV) then return nil end
-        return S.origin.Y + S.shiftV.Y - S.PLANE_DROP - S.EXIT.floor
+        return S.origin.Y + S.shiftV.Y - S.EXIT.floor
     end
     function S.fellOut(root)
         local f = S.floorY()
@@ -19674,39 +19693,60 @@ end)()
         folder.Name = "PuppySpaceObjects"
         S.folder = folder -- set first: S.keepRoots must keep these before they reach the workspace
         S.bodies, S.portals, S.labels = {}, {}, {}
+        S.view, S.viewOf = {}, {}
         local o = S.origin + (S.shiftV or Vector3.zero) -- out in the void / far out: the same sky, moved there
         for _, b in ipairs(S.layout(o.X, o.Y, o.Z)) do
             local center = Vector3.new(b.x, b.y, b.z)
-            local ball = part({ Name = "PuppySpace" .. b.name, Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center) }, folder)
+            b.center = center
+            -- the ball you stand on / collide with, at its real place and size, never drawn; what you see is a
+            -- separate look part (S.viewAdd) that S.viewStep draws closer in and smaller when it is far away
+            local ball = part({ Name = "PuppySpace" .. b.name, Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center), Transparency = 1 }, folder)
+            local tilt = CFrame.Angles(0, 0, math.rad(b.tilt or 0))
+            local look
             if b.sun then
-                -- the owner's realistic sun (UIAPI.RealSun) at full size; this ball is only what you stand on
+                -- the owner's Studio Sun model as the surface (RS.SURFACE) with the realistic sun's effects, plus the
+                -- space-only detail (corona ring, prominences)
                 local RSun = UIAPI.RealSun
+                local ok, sun = false, nil
                 if RSun and RSun.build then
-                    ball.Transparency = 1
-                    -- the sky sun's effects too, plus the space-only detail (corona ring, prominences)
-                    pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true, detail = true })
+                    ok, sun = pcall(RSun.build, folder, center, b.size, { name = "PuppySpaceSunVisual", sound = true, far = true, detail = true, surface = RSun.SURFACE, tilt = b.tilt })
+                end
+                if ok and type(sun) == "table" and sun.ball then
+                    look = sun.ball
+                    sun.viewed = true -- framed by S.viewStep (after the copy is placed), not by RS.spin
+                    local hum = sun.ball:FindFirstChild("Hum")
+                    if hum then hum.Parent = ball end -- the hum stays at the real Sun, not at its nearer copy
+                    S.viewAdd(b, look, sun.mesh, tilt).sun = sun
                 else
-                    ball.Material, ball.Color = Enum.Material.Neon, Color3.fromRGB(255, 176, 60)
+                    look = part({ Name = "PuppySpaceSunLook", Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size), CFrame = CFrame.new(center),
+                        Material = Enum.Material.Neon, Color = Color3.fromRGB(255, 176, 60), CanCollide = false, CanQuery = false }, folder)
+                    S.viewAdd(b, look)
                 end
             else
+                look = part({ Name = "PuppySpace" .. b.name .. "Look", Shape = Enum.PartType.Ball, Size = Vector3.new(b.size, b.size, b.size),
+                    CFrame = CFrame.new(center) * tilt, CanCollide = false, CanQuery = false }, folder)
                 local m = Instance.new("SpecialMesh")
                 m.MeshType = Enum.MeshType.FileMesh
                 m.MeshId = "rbxassetid://" .. b.body.mesh
                 m.TextureId = "rbxassetid://" .. b.body.tex
                 local s = b.size / b.body.native
                 m.Scale = Vector3.new(s, s, s)
-                m.Parent = ball
-                ball.Transparency = 0
+                m.Parent = look
+                S.viewAdd(b, look, m, tilt)
                 if b.home then ball.CanCollide = false end -- Earth is not landed on: it pulls you home
             end
             -- the way out: a glowing ring over its top; fly through it to go back down
-            local top = center + Vector3.new(0, b.size / 2 + 45, 0)
+            local up = b.size / 2 + 45
+            local top = center + Vector3.new(0, up, 0)
+            local ringRot = CFrame.Angles(0, 0, math.pi / 2)
             local ring = part({ Name = "PuppySpaceWayOut" .. b.name, Shape = Enum.PartType.Cylinder, Size = Vector3.new(2, 34, 34),
-                CFrame = CFrame.new(top) * CFrame.Angles(0, 0, math.pi / 2), Material = Enum.Material.Neon,
+                CFrame = CFrame.new(top) * ringRot, Material = Enum.Material.Neon,
                 Color = Color3.fromRGB(120, 220, 255), Transparency = 0.35, CanCollide = false, CanQuery = false }, folder)
+            local v = S.viewAdd(b, ring, nil, ringRot, Vector3.new(0, up, 0))
             local bg = Instance.new("BillboardGui")
             bg.Name = "PuppySpaceLabel"
-            bg.Adornee, bg.AlwaysOnTop, bg.LightInfluence, bg.MaxDistance = ball, true, 0, 1e6
+            bg.Adornee, bg.AlwaysOnTop, bg.LightInfluence, bg.MaxDistance = look, true, 0, 1e6
+            v.label, v.labelUp = bg, b.size / 2 + 90
             bg.Size = UDim2.fromOffset(220, 46)
             bg.StudsOffsetWorldSpace = Vector3.new(0, b.size / 2 + 90, 0)
             local t = Instance.new("TextLabel")
@@ -19724,17 +19764,168 @@ end)()
             wt.TextColor3, wt.TextStrokeTransparency, wt.Text = Color3.fromRGB(150, 230, 255), 0.4, "WAY OUT"
             wt.Parent = wl
             wl.Parent = folder
-            b.center = center
+            v.wayLabel = wl
             S.bodies[#S.bodies + 1] = b
             S.portals[#S.portals + 1] = { pos = top, body = b }
             S.labels[#S.labels + 1] = { text = t, body = b }
         end
         folder.Parent = workspace
+        pcall(function()
+            RunService:BindToRenderStep("PuppySpaceView", Enum.RenderPriority.Camera.Value + 2, function() pcall(S.viewStep) end)
+        end)
+        pcall(S.viewStep)
         if not (S.bloom and S.bloom.Parent) then
             local bl = Instance.new("BloomEffect")
-            bl.Name, bl.Intensity, bl.Size, bl.Threshold = "PuppySpaceBloom", 0.8, 40, 0.9
+            bl.Name, bl.Intensity, bl.Size, bl.Threshold = "PuppySpaceBloom", S.BLOOM.intensity, S.BLOOM.size, S.BLOOM.threshold
             bl.Parent = Lighting
             S.bloom = bl
+        end
+    end
+
+    ------------------------------------------------------------ drawing far bodies (build 142)
+    -- (owner: "fix ... lighting/graphic rendering problems with space"; earlier: "space doesn't load properly
+    -- unless you alter graphics settings"). Measured in Studio Play: Roblox stops drawing a part whose nearest
+    -- surface is more than about 500 studs from the camera at the lowest graphics level, about 2000-2500 at
+    -- Automatic (and the limit moves as the automatic level moves), whatever the part's size; at level 21
+    -- everything draws. The bodies are 2000-13000 studs apart, so most of the solar system and the Sun were
+    -- simply not drawn until the player raised their graphics. Now what you see of each body (its look part, its
+    -- air rim, its way-out ring, the Sun's model) is apart from the invisible ball you collide with, and a body
+    -- whose surface is farther than S.VIEW.near studs is drawn as a smaller copy closer in along the same line of
+    -- sight, scaled to cover exactly the same part of the screen (S.viewPlace). The copy's surface distance grows
+    -- with the real one but never reaches S.VIEW.far (S.viewDist), so a nearer body stays in front of a farther
+    -- one; a copy that would sit inside a full-size body near you is pushed behind it (S.behind). Roblox lights
+    -- the whole world from one direction, so a copy is lit exactly like the real body.
+    S.VIEW = { near = 220, far = 430 }
+    -- pure: real surface distance -> drawn surface distance (the same up to near, then easing toward far)
+    function S.viewDist(s)
+        local n, f = S.VIEW.near, S.VIEW.far
+        if s <= n then return s end
+        return n + (f - n) * (1 - n / s)
+    end
+    -- pure: how far along a ray (origin p, unit dir, numbers) you must go to be past a ball (centre c, radius r);
+    -- 0 when the ray misses it or it is behind you
+    function S.behind(px, py, pz, dx, dy, dz, cx, cy, cz, r)
+        local mx, my, mz = px - cx, py - cy, pz - cz
+        local bq = mx * dx + my * dy + mz * dz
+        local disc = bq * bq - (mx * mx + my * my + mz * mz - r * r)
+        if disc <= 0 then return 0 end
+        local far = -bq + math.sqrt(disc)
+        return far > 0 and far + 5 or 0
+    end
+    -- pure: the copy of a ball (centre c, radius r) seen from p: its centre (numbers) and scale (1 = itself);
+    -- push = the least drawn surface distance (S.behind), nil for none
+    function S.viewPlace(px, py, pz, cx, cy, cz, r, push)
+        local dx, dy, dz = cx - px, cy - py, cz - pz
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local s = d - r
+        if s <= S.VIEW.near or d < 1e-6 then return cx, cy, cz, 1 end
+        local want = math.max(S.viewDist(s), push or 0)
+        local k = math.min(1, want / s)
+        local at = (s + r) * k
+        return px + dx / d * at, py + dy / d * at, pz + dz / d * at, k
+    end
+    -- pure: copies that overlap on screen must keep their real order, but squeezing every far body into a few
+    -- hundred studs can put a small far copy inside a big near one's depth (seen in Studio: Uranus drawn over the
+    -- Sun's edge). list = { { ux, uy, uz = unit direction, d = real centre distance, r = radius, D = drawn centre
+    -- distance } }; farthest first, a nearer copy that overlaps a farther one it really hides is pulled closer
+    -- (same share of the screen) until its back is in front of the farther one's front; never nearer than
+    -- S.VIEW.min. Only pulls in, so nothing is pushed past the draw limit.
+    S.VIEW.min = 40
+    function S.viewSolve(list)
+        local order = {}
+        for i, it in ipairs(list) do order[i] = it; it.rho = math.min(0.999, it.r / it.d) end
+        table.sort(order, function(a, b) return a.d > b.d end)
+        for i = 2, #order do
+            local a = order[i]
+            local ta = math.asin(a.rho)
+            for j = 1, i - 1 do
+                local b = order[j]
+                if b.d - b.r > a.d + a.r then -- b really lies wholly behind a
+                    local cosAng = math.clamp(a.ux * b.ux + a.uy * b.uy + a.uz * b.uz, -1, 1)
+                    if math.acos(cosAng) < ta + math.asin(b.rho) then
+                        local maxBack = b.D * (1 - b.rho) - 2
+                        if a.D * (1 + a.rho) > maxBack then
+                            a.D = math.max(S.VIEW.min / (1 - a.rho), maxBack / (1 + a.rho))
+                        end
+                    end
+                end
+            end
+        end
+        return list
+    end
+    -- adds one drawn part of a body: rot = its turn, off = its place from the body's centre (unscaled)
+    function S.viewAdd(b, p, mesh, rot, off)
+        if not (S.view and b and p) then return {} end
+        local v = S.viewOf[b.name]
+        if not v then
+            v = { body = b, items = {} }
+            S.viewOf[b.name], S.view[#S.view + 1] = v, v
+        end
+        v.items[#v.items + 1] = { part = p, mesh = mesh, size = p.Size, scale = mesh and mesh.Scale, rot = rot or CFrame.new(), off = off or Vector3.zero }
+        v.k = nil -- placed again next frame
+        return v
+    end
+    function S.viewApply(v, cx, cy, cz, k)
+        if v.k and math.abs(v.k - k) <= k * 0.0005 and math.abs(v.cx - cx) + math.abs(v.cy - cy) + math.abs(v.cz - cz) < 0.02 then return end
+        v.k, v.cx, v.cy, v.cz = k, cx, cy, cz
+        local c = Vector3.new(cx, cy, cz)
+        for _, it in ipairs(v.items) do
+            pcall(function()
+                it.part.Size = it.size * k
+                it.part.CFrame = CFrame.new(c + it.off * k) * it.rot
+                if it.mesh then it.mesh.Scale = it.scale * k end
+            end)
+        end
+        if v.label then pcall(function() v.label.StudsOffsetWorldSpace = Vector3.new(0, v.labelUp * k, 0) end) end
+        -- the WAY OUT label only by the real ring (it shows within 600 studs of its adornee)
+        if v.wayLabel then pcall(function() local on = k >= 0.999; if v.wayLabel.Enabled ~= on then v.wayLabel.Enabled = on end end) end
+        if v.sun then v.sun.center, v.sun.r = c, v.body.size / 2 * k end
+    end
+    -- every frame after the camera moved: full-size bodies first (the ones near you), then the copies
+    function S.viewStep()
+        local cam = workspace.CurrentCamera
+        if not (cam and S.view) then return end
+        local P = cam.CFrame.Position
+        local px, py, pz = P.X, P.Y, P.Z
+        local near = {}
+        for _, v in ipairs(S.view) do
+            local c = v.body.center
+            local dx, dy, dz = c.X - px, c.Y - py, c.Z - pz
+            v.d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if v.d - v.body.size / 2 <= S.VIEW.near then near[#near + 1] = v end
+        end
+        for _, v in ipairs(S.view) do
+            local c, r = v.body.center, v.body.size / 2
+            local push = 0
+            if v.d - r > S.VIEW.near and v.d > 1e-6 then
+                local dx, dy, dz = (c.X - px) / v.d, (c.Y - py) / v.d, (c.Z - pz) / v.d
+                for _, o in ipairs(near) do
+                    local oc = o.body.center
+                    push = math.max(push, S.behind(px, py, pz, dx, dy, dz, oc.X, oc.Y, oc.Z, o.body.size / 2))
+                end
+                local _, _, _, k = S.viewPlace(px, py, pz, c.X, c.Y, c.Z, r, push)
+                v.solve = { ux = dx, uy = dy, uz = dz, d = v.d, r = r, D = v.d * k }
+            else
+                v.solve = nil
+            end
+        end
+        local sl = {}
+        for _, v in ipairs(S.view) do if v.solve then sl[#sl + 1] = v.solve end end
+        pcall(S.viewSolve, sl)
+        for _, v in ipairs(S.view) do
+            local c = v.body.center
+            local cx, cy, cz, k = c.X, c.Y, c.Z, 1
+            local q = v.solve
+            if q then
+                k = math.min(1, q.D / q.d)
+                cx, cy, cz = px + q.ux * q.D, py + q.uy * q.D, pz + q.uz * q.D
+            end
+            S.viewApply(v, cx, cy, cz, k)
+            if v.sun then
+                local RSun = UIAPI.RealSun
+                pcall(RSun.frame, v.sun, P)
+                if v.sun.prom then pcall(RSun.frameDetail, v.sun, P, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
+            end
         end
     end
     -- name + distance + gravity over every body
@@ -21269,7 +21460,7 @@ end)()
 --  * the space HUD reads out the air pressure, temperature, height, speed and Mach where you are.
 -- Everything is local (your screen) and only while in space; leaving space puts the lighting back.
 ;(function()
-    local A = { shells = {}, light = nil }
+    local A = { shells = {}, shellR = {}, light = nil }
     UIAPI.SpaceAir = A
     local Lighting = game:GetService("Lighting")
 
@@ -21391,7 +21582,7 @@ end)()
         local S = UIAPI.Space
         if not (S and S.folder and S.bodies) then return end
         if A.shellFolder == S.folder then return end
-        A.shellFolder, A.shells = S.folder, {}
+        A.shellFolder, A.shells, A.shellR = S.folder, {}, {}
         for _, b in ipairs(S.bodies) do
             local air = A.AIR[b.name]
             if air and air.thick then
@@ -21406,7 +21597,8 @@ end)()
                 p.Color = air.color
                 p.Transparency = A.RIM_T
                 p.Parent = S.folder
-                A.shells[b.name] = p
+                A.shells[b.name], A.shellR[b.name] = p, d / 2
+                if S.viewAdd then S.viewAdd(b, p) end -- drawn with its body (a nearer, smaller copy when far)
             end
         end
     end
@@ -21563,7 +21755,7 @@ end)()
         for _, b in ipairs(S.bodies) do
             local p = A.shells[b.name]
             if p and p.Parent then
-                local want = A.rimFade((cp - b.center).Magnitude, p.Size.X / 2)
+                local want = A.rimFade((cp - b.center).Magnitude, A.shellR[b.name] or p.Size.X / 2)
                 if math.abs(p.Transparency - want) > 0.02 or (want == 1 and p.Transparency ~= 1) then p.Transparency = want end
             end
         end
@@ -21572,7 +21764,7 @@ end)()
         A.light, A.sampleNow, A.sky = nil, nil, nil
         if A.atmo then pcall(function() A.atmo:Destroy() end); A.atmo = nil end
         if A.heatCC then pcall(function() A.heatCC:Destroy() end); A.heatCC = nil end
-        A.shellFolder, A.shells = nil, {}
+        A.shellFolder, A.shells, A.shellR = nil, {}, {}
     end
 
     -- the HUD's second line
@@ -22073,6 +22265,18 @@ end)()
     }
     RS.LIGHTS = { { rgb(255, 245, 219), 2.5, 60 }, { rgb(255, 226, 158), 10, 9 }, { rgb(255, 226, 158), 1.5, 21 }, { rgb(255, 226, 158), 0.5, 27 } }
     RS.BALL = rgb(165, 109, 77)
+    -- the space Sun's surface = the owner's Studio "Sun" model (build 142; owner: "Use the sun model i just dropped
+    -- in studio for the one in space ... Keep the vfx but replace the sun model in space only"): a Neon MeshPart
+    -- with the sphere mesh 907872018 (50 studs natively) and its "sun texture" 907866876, a white PointLight
+    -- 7.2 / 60 and an invisible collision copy. A script cannot set a MeshPart's mesh, so it is built like the
+    -- planets: the ball Part + a SpecialMesh with the same mesh and texture. Checked in Studio Play under the space
+    -- light: the side you see faces away from Roblox's light (the light comes FROM the Sun toward you), so at
+    -- VertexColor 1 the texture shows almost black; VertexColor 3 (glow) shows it orange and mottled like the
+    -- model. The PointLight is left out (a light reaches 120 studs: from the centre of a 2000-stud ball it lights
+    -- nothing). The effects stay, tuned by eye in Studio Play so the surface reads through them: the photosphere
+    -- (which covered the whole disc) is see-through to photosphere, and the flares keep the model's own faint
+    -- transparency (the sky sun's stronger ones washed the disc white). The sky sun keeps its plain neon ball.
+    RS.SURFACE = { mesh = "rbxassetid://907872018", tex = "rbxassetid://907866876", native = 50, glow = 3, photosphere = 0.8 }
     RS.SOUND = "rbxassetid://303632290"
 
     -- builds the sun at `diameter` studs; returns { model, ball, emitters, lights }
@@ -22085,7 +22289,7 @@ end)()
         ball.Name = "Star"
         ball.Shape = Enum.PartType.Ball
         ball.Size = Vector3.new(diameter, diameter, diameter)
-        ball.CFrame = CFrame.new(center)
+        ball.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(opts.tilt or 0))
         ball.Anchored, ball.CastShadow = true, false
         ball.CanCollide = opts.solid == true
         ball.CanQuery = opts.solid == true
@@ -22093,10 +22297,23 @@ end)()
         ball.Material, ball.Color = Enum.Material.Neon, RS.BALL
         ball.TopSurface, ball.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
         ball.Parent = m
+        local sun = { model = m, ball = ball, emitters = {}, lights = {}, center = center, r = diameter / 2 }
+        local surf = opts.surface
+        if surf then
+            ball.Color = Color3.new(1, 1, 1)
+            local sm = Instance.new("SpecialMesh")
+            sm.Name = "Surface"
+            sm.MeshType = Enum.MeshType.FileMesh
+            sm.MeshId, sm.TextureId = surf.mesh, surf.tex
+            local s = diameter / surf.native
+            sm.Scale = Vector3.new(s, s, s)
+            sm.VertexColor = Vector3.new(surf.glow, surf.glow, surf.glow)
+            sm.Parent = ball
+            sun.mesh = sm
+        end
         local att = Instance.new("Attachment")
         att.Name = "Particles"
         att.Parent = ball
-        local sun = { model = m, ball = ball, emitters = {}, lights = {}, center = center, r = diameter / 2 }
         for _, L in ipairs(RS.LAYERS) do
             local e = Instance.new("ParticleEmitter")
             e.Name = L.name
@@ -22104,7 +22321,9 @@ end)()
             -- sizes and offsets are set every frame by RS.frame from the camera's distance; far = the sky
             -- sun, whose faint flares are made a little stronger to show in a daytime sky
             local size, z, transp = L.size, L.z * k, L.transp
-            if opts.far and (L.name == "Flare" or L.name == "Flare2") then transp = { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
+            -- (not over the owner's surface: in Studio those stronger flares washed the whole disc and the sky round it white)
+            if opts.far and not surf and (L.name == "Flare" or L.name == "Flare2") then transp = { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
+            if surf and L.name == "Photosphere" then transp = { { 0, surf.photosphere }, { 1, surf.photosphere } } end
             e.Size = ns(size, k)
             e.Color = ColorSequence.new(L.color)
             e.Transparency = ns(transp)
@@ -22211,7 +22430,7 @@ end)()
         for i = #RS.parts, 1, -1 do
             local s = RS.parts[i]
             if not s.model.Parent then table.remove(RS.parts, i)
-            elseif s.ball.Parent then
+            elseif s.ball.Parent and not s.viewed then -- viewed = the space Sun, framed by Space's S.viewStep
                 if cp then
                     pcall(RS.frame, s, cp)
                     if s.prom then pcall(RS.frameDetail, s, cp, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
