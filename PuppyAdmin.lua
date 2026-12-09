@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-144" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.09-145" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -404,6 +404,7 @@ local Cfg = {
     altWhitelist = {}, -- players (name -> true) allowed to drive your alts by chat
     altLimbRagdoll = true, -- separate alt limbs by firing the game's ragdoll remote, not full reanim
     altRagdollName = "rod", -- the name of that ragdoll RemoteEvent (owner's game uses "rod")
+    vfx = {},           -- VFX packs: worn effect ids, sky preset, low effects (UIAPI.Vfx)
     shaders = {},       -- shaders window: on + the slider values (UIAPI.Fx)
     vcGain = 3,         -- VC booster volume (0.1 - 3)
     rewindKey = "R",    -- rewind: hold this key to go back in time
@@ -1338,6 +1339,12 @@ function Aura.register(name, desc, build, opts)
     if not Aura.defs[name] then table.insert(Aura.order, name) end
     Aura.defs[name] = { name = name, desc = desc, build = build, ownColors = opts and opts.ownColors or false }
 end
+-- a registered aura, or a VFX-pack effect ("vfx_<id>", registered on first use by UIAPI.VfxAura)
+function Aura.lookup(name)
+    local d = Aura.defs[name]
+    if not d and type(name) == "string" and UIAPI.VfxAura then d = UIAPI.VfxAura(name) end
+    return d
+end
 
 -- Aura textures live in the repository (SETTINGS.Auras.assetBase .. file);
 -- each copy downloads them once and loads them with getcustomasset.
@@ -1523,7 +1530,7 @@ end
 function Aura.build(player, char, name)
     local st = Aura.state[player.UserId]
     local entry = st and st[name]
-    local def = Aura.defs[name]
+    local def = Aura.lookup(name)
     if not entry or not def then return end
     auraDestroyObjs(entry)
     local root = char:FindFirstChild("HumanoidRootPart")
@@ -1535,7 +1542,7 @@ function Aura.build(player, char, name)
 end
 
 function Aura.apply(player, name, color)
-    if not Aura.defs[name] then return false end
+    if not Aura.lookup(name) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -2732,7 +2739,7 @@ do
         end
         for uid, set in pairs(new) do
             for name, c in pairs(set) do
-                local def = Aura.defs[name]
+                local def = Aura.lookup(name)
                 if def then
                     local was = old[uid] and old[uid][name]
                     local same = old[uid] and old[uid][name] ~= nil and HttpService:JSONEncode({ was }) == HttpService:JSONEncode({ c })
@@ -5226,7 +5233,7 @@ function H.aura(a)
     if not canEditTags() then note("Aura", "Only tag managers can give out auras", RED); return end
     local name = a[1] and a[1]:lower()
     if not name then note("Aura", "Usage: aura [name] [players] [color] - see 'auras'"); return end
-    if not Aura.defs[name] then note("Aura", "Unknown aura '" .. name .. "' - see 'auras'", RED); return end
+    if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras' (VFX effects: vfx_<id>)", RED); return end
     local r, g, b = parseColorArgs(a, 3)
     local color = r and { r, g, b } or nil
     local who = a[2] or "me"
@@ -13963,6 +13970,7 @@ local function buildPanels(screenGui)
     B.scriptusers = function() UIAPI.buildScriptUsersPanel(screenGui) end
     B.evade = function() UIAPI.buildEvadePanel(screenGui) end
     B.ifly = function() UIAPI.buildIFlyPanel(screenGui) end
+    B.vfx = function() UIAPI.buildVfxPanel(screenGui) end
     B.rewind = function() UIAPI.buildRewindPanel(screenGui) end
     B.animbundle = function() UIAPI.buildAnimBundlePanel(screenGui) end
 end
@@ -22876,6 +22884,708 @@ end)()
     ALIASES.sun = "realsun"
 end)()
 
+-- VFX library (`UIAPI.Vfx` = X; owner: "I made a bunch of vfx purchases ... tell me how I can incorporate these",
+-- then "The licenses on the store pages allow usage ... specifically made for reuse"). The owner's purchased packs
+-- (Mike's Auras, Anime aura packs 1 + 2, VFX StartUp, VFX Mega Pack, Naruto pack, Galaxy BlackWhole) were turned
+-- into data by tools/vfx_import.py (assets/vfx/<pack>_v1.json + index_v1.json; Luminos -> skies_v1.json): no pack
+-- script is ever run here, what their scripts did (spin, re-emit) and their EmitCount / EmitDelay / tween
+-- attributes are data. X.build rebuilds an effect: worn on a character (effects from the packs' R6 dummies go on
+-- the matching limb, R15 limbs mapped; other parts follow the HumanoidRootPart, anchored and moved every frame)
+-- or placed at a spot (bursts fire once, continuous effects run X.HOLD seconds). Wearing is local (`Cfg.vfx.worn`,
+-- back after respawn); tag managers can share one through the aura system as `vfx_<id>` (auras.json, every Puppy
+-- Admin user draws it). Window "VFX" (`vfx`), skies (`sky`). Textures are the packs' own Roblox asset ids.
+;(function()
+    local X = { live = {}, packs = {}, byId = {}, loading = {}, worn = {}, skySaved = nil }
+    UIAPI.Vfx = X
+    local Lighting = game:GetService("Lighting")
+    local TweenService = game:GetService("TweenService")
+    X.HOLD, X.BURST_EVERY = 3, 2.5
+    X.R15 = { Torso = "UpperTorso", ["Left Arm"] = "LeftUpperArm", ["Right Arm"] = "RightUpperArm",
+        ["Left Leg"] = "LeftUpperLeg", ["Right Leg"] = "RightUpperLeg" }
+    -- a standard R6 body, for body effects played at a spot (offset from the root, size)
+    X.R6 = { HumanoidRootPart = { 0, 0, 0, 2, 2, 1 }, Torso = { 0, 0, 0, 2, 2, 1 }, Head = { 0, 1.5, 0, 2, 1, 1 },
+        ["Left Arm"] = { -1.5, 0, 0, 1, 2, 1 }, ["Right Arm"] = { 1.5, 0, 0, 1, 2, 1 },
+        ["Left Leg"] = { -0.5, -2, 0, 1, 2, 1 }, ["Right Leg"] = { 0.5, -2, 0, 1, 2, 1 } }
+    X.ENUMS = { EmissionDirection = "NormalId", Face = "NormalId", Orientation = "ParticleOrientation",
+        ShapeInOut = "ParticleEmitterShapeInOut", ShapeStyle = "ParticleEmitterShapeStyle", FlipbookLayout = "ParticleFlipbookLayout",
+        FlipbookMode = "ParticleFlipbookMode", TextureMode = "TextureMode", MeshType = "MeshType", Material = "Material" }
+    X.SEQ = { Size = true, Transparency = true, Squash = true, WidthScale = true }
+    X.RANGE = { Lifetime = true, Speed = true, Rotation = true, RotSpeed = true, FlipbookFramerate = true }
+    X.V3 = { Acceleration = true, Scale = true, Offset = true, VertexColor = true }
+
+    function X.cfg()
+        if type(Cfg.vfx) ~= "table" then Cfg.vfx = {} end
+        local c = Cfg.vfx
+        if type(c.worn) ~= "table" then c.worn = {} end
+        if type(c.sky) ~= "string" then c.sky = "" end
+        if type(c.low) ~= "boolean" then c.low = false end
+        return c
+    end
+
+    ------------------------------------------------------------------ data
+    -- downloads an assets/vfx file once (kept in PuppyAdmin/vfx), decoded; yields
+    function X.fetch(file)
+        local path = "PuppyAdmin/vfx/" .. file
+        local body
+        pcall(function() if isfile and isfile(path) then body = readfile(path) end end)
+        if type(body) ~= "string" or #body < 2 then
+            body = nil
+            local ok, b = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "assets/vfx/" .. file) end)
+            if ok and type(b) == "string" and #b > 2 and b:sub(1, 1) ~= "4" then
+                body = b
+                pcall(function()
+                    if makefolder and isfolder and not isfolder("PuppyAdmin/vfx") then makefolder("PuppyAdmin/vfx") end
+                    writefile(path, b)
+                end)
+            end
+        end
+        if not body then return nil end
+        local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
+        return ok and d or nil
+    end
+    -- runs fn(data) once the file is in (at once when it already is); one download per file
+    function X.need(file, fn)
+        if X.packs[file] ~= nil then if X.packs[file] then fn(X.packs[file]) end return end
+        local w = X.loading[file]
+        if w then w[#w + 1] = fn; return end
+        X.loading[file] = { fn }
+        task.spawn(function()
+            local d = X.fetch(file)
+            X.packs[file] = d or false
+            local waiting = X.loading[file]
+            X.loading[file] = nil
+            if not d then note("VFX", "Could not download " .. file, RED); return end
+            if type(d.effects) == "table" then
+                for _, e in ipairs(d.effects) do if e.id then X.byId[e.id] = e end end
+            end
+            for _, f in ipairs(waiting) do pcall(f, d) end
+        end)
+    end
+    X.INDEX, X.SKIES = "index_v1.json", "skies_v1.json"
+    function X.index() local d = X.packs[X.INDEX]; return type(d) == "table" and d or nil end
+    function X.entry(id)
+        for _, e in ipairs(X.index() or {}) do if e.id == id then return e end end
+    end
+    -- the effect itself (its pack downloaded first); fn(effect) or nothing when it cannot be had
+    function X.effect(id, fn)
+        if X.byId[id] then fn(X.byId[id]); return end
+        X.need(X.INDEX, function()
+            local e = X.entry(id)
+            if not e then return end
+            X.need(e.file, function() if X.byId[id] then fn(X.byId[id]) end end)
+        end)
+    end
+    -- pure: the best match for what someone typed (exact id, exact name, then names containing it)
+    function X.find(list, q)
+        q = tostring(q or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if q == "" then return nil end
+        for _, e in ipairs(list) do if e.id == q or e.name:lower() == q then return e end end
+        for _, e in ipairs(list) do if e.name:lower():find(q, 1, true) then return e end end
+    end
+    -- pure: index rows that pass the window's filters (kind: all / auras / bursts / body)
+    function X.filter(list, q, pack, kind)
+        q = tostring(q or ""):lower()
+        local out = {}
+        for _, e in ipairs(list or {}) do
+            local ok = (pack == nil or pack == "" or e.pack == pack) and (q == "" or e.name:lower():find(q, 1, true) ~= nil)
+            if ok and kind == "worn" then ok = e.body or not e.burst end
+            if ok and kind == "bursts" then ok = e.burst end
+            if ok and kind == "body" then ok = e.body end
+            if ok then out[#out + 1] = e end
+        end
+        return out
+    end
+
+    ------------------------------------------------------------------ values
+    function X.cf(t)
+        if type(t) ~= "table" or #t < 12 then return CFrame.new() end
+        return CFrame.new(t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], t[12])
+    end
+    X.enumCache = {}
+    function X.enum(kind, v)
+        local c = X.enumCache[kind]
+        if not c then
+            c = {}
+            pcall(function() for _, it in ipairs(Enum[kind]:GetEnumItems()) do c[it.Value] = it end end)
+            X.enumCache[kind] = c
+        end
+        return c[v]
+    end
+    local function seq(t)
+        local kp = {}
+        for _, k in ipairs(t) do kp[#kp + 1] = NumberSequenceKeypoint.new(k[1], k[2], k[3] or 0) end
+        return NumberSequence.new(kp)
+    end
+    local function cseq(t)
+        local kp = {}
+        for _, k in ipairs(t) do kp[#kp + 1] = ColorSequenceKeypoint.new(k[1], Color3.new(k[2], k[3], k[4])) end
+        return ColorSequence.new(kp)
+    end
+    -- one property from the data -> the Roblox value (nil = leave it)
+    function X.value(class, key, v)
+        if key == "Color" then
+            if type(v) == "table" and type(v[1]) == "table" then return cseq(v) end
+            if type(v) == "table" then
+                if class == "Part" then return Color3.fromRGB(v[1], v[2], v[3]) end
+                if v[1] > 1 or v[2] > 1 or v[3] > 1 then return Color3.fromRGB(v[1], v[2], v[3]) end
+                return Color3.new(v[1], v[2], v[3])
+            end
+            return nil
+        end
+        if X.SEQ[key] and type(v) == "table" then return seq(v) end
+        if X.RANGE[key] and type(v) == "table" then return NumberRange.new(v[1], v[2] or v[1]) end
+        if key == "SpreadAngle" and type(v) == "table" then return Vector2.new(v[1], v[2]) end
+        if X.V3[key] and type(v) == "table" then return Vector3.new(v[1], v[2], v[3]) end
+        if key == "Shape" and type(v) == "number" then
+            return X.enum(class == "Part" and "PartType" or "ParticleEmitterShape", v)
+        end
+        if X.ENUMS[key] and type(v) == "number" then return X.enum(X.ENUMS[key], v) end
+        return v
+    end
+    function X.setProps(inst, class, props)
+        for k, v in pairs(props or {}) do
+            local val = X.value(class, k, v)
+            if val ~= nil then pcall(function() inst[k] = val end) end
+        end
+    end
+
+    ------------------------------------------------------------------ building
+    local function limbOf(char, name)
+        return char:FindFirstChild(name) or (X.R15[name] and char:FindFirstChild(X.R15[name])) or char:FindFirstChild("HumanoidRootPart")
+    end
+    local function newPart(h, pn, folder)
+        local p = Instance.new("Part")
+        p.Name = "PuppyVfxPart"
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow, p.Massless = true, false, false, false, false, true
+        local s = pn.size or { 1, 1, 1 }
+        p.Size = Vector3.new(math.max(s[1], 0.001), math.max(s[2], 0.001), math.max(s[3], 0.001))
+        p.Transparency = 1
+        X.setProps(p, "Part", pn.look)
+        if pn.mesh then
+            local m = Instance.new("SpecialMesh")
+            m.MeshType = Enum.MeshType.FileMesh
+            m.MeshId, m.TextureId = pn.mesh.MeshId or "", pn.mesh.TextureId or ""
+            local sc = pn.mesh.Scale or { 1, 1, 1 }
+            m.Scale = Vector3.new(sc[1], sc[2], sc[3])
+            m.Parent = p
+            h.meshes[p] = m
+        end
+        p.Parent = folder
+        return p
+    end
+    -- an effect child (attachment / emitter / beam / light / mesh) under parent
+    local function child(h, node, parent, onBody)
+        local c = node.c
+        local inst
+        if c == "Attachment" then
+            inst = Instance.new("Attachment")
+            inst.Name = "PuppyVfx" .. (node.n or "")
+            inst.CFrame = X.cf(node.cf)
+            if node.id then h.atts[node.id] = inst end
+        else
+            local ok, made = pcall(Instance.new, c)
+            if not ok then return end
+            inst = made
+            inst.Name = "PuppyVfx" .. (node.n or c)
+            X.setProps(inst, c, node.p)
+            if c == "ParticleEmitter" then
+                local at = node.at or {}
+                local rec = { e = inst, count = tonumber(at.EmitCount) or 0, delay = tonumber(at.EmitDelay) or 0,
+                    on = node.p and node.p.Enabled ~= false, loop = node.loop, rate = inst.Rate }
+                if X.cfg().low then pcall(function() inst.Rate = rec.rate * 0.5 end) end
+                inst.Enabled = false -- started by X.start
+                h.emitters[#h.emitters + 1] = rec
+                local life = node.p and node.p.Lifetime
+                if type(life) == "table" then h.maxLife = math.max(h.maxLife, (life[2] or life[1] or 1) + rec.delay) end
+            elseif c == "Beam" or c == "Trail" then
+                h.links[#h.links + 1] = { inst = inst, a0 = node.a0, a1 = node.a1 }
+            end
+        end
+        inst.Parent = parent
+        if onBody then h.objs[#h.objs + 1] = inst end
+        for _, k in ipairs(node.k or {}) do child(h, k, inst, false) end
+        return inst
+    end
+    -- opt = { char = a character to wear it on } or { cf = where to place it }; returns the handle
+    function X.build(eff, opt)
+        local h = { eff = eff, objs = {}, emitters = {}, atts = {}, links = {}, moved = {}, meshes = {}, maxLife = 1, t0 = os.clock() }
+        local folder = Instance.new("Folder")
+        folder.Name = "PuppyVfx " .. tostring(eff.name)
+        h.folder = folder
+        h.objs[1] = folder
+        local char = opt.char
+        h.char = char
+        h.hrp = char and char:FindFirstChild("HumanoidRootPart")
+        h.base = opt.cf or (h.hrp and h.hrp.CFrame) or CFrame.new()
+        for _, pn in ipairs(eff.parts or {}) do
+            local target, onBody
+            if pn.limb and char then
+                target, onBody = limbOf(char, pn.limb), true
+            elseif pn.limb then -- a body effect played at a spot: see-through stand-in limbs
+                local r = X.R6[pn.limb] or X.R6.Torso
+                target = newPart(h, { size = { r[4], r[5], r[6] }, look = { Transparency = 1 } }, folder)
+                h.moved[#h.moved + 1] = { part = target, rel = CFrame.new(r[1], r[2], r[3]) }
+            else
+                target = newPart(h, pn, folder)
+                h.moved[#h.moved + 1] = { part = target, rel = X.cf(pn.cf), spin = pn.spin, at = pn.at, size = pn.size }
+            end
+            if target then
+                for _, k in ipairs(pn.k or {}) do child(h, k, target, onBody) end
+            end
+        end
+        for _, l in ipairs(h.links) do
+            local a0, a1 = h.atts[l.a0], h.atts[l.a1]
+            if a0 and a1 then l.inst.Attachment0, l.inst.Attachment1 = a0, a1 else pcall(function() l.inst:Destroy() end) end
+        end
+        folder.Parent = Aura.getFolder()
+        X.place(h, 0)
+        X.live[#X.live + 1] = h
+        return h
+    end
+    -- pure: where a moved part goes (base * its offset * its spin so far)
+    function X.partCF(base, rel, spin, t)
+        if spin and spin ~= 0 then return base * rel * CFrame.Angles(0, spin * t, 0) end
+        return base * rel
+    end
+    function X.place(h, t)
+        if h.char then
+            if not (h.hrp and h.hrp.Parent) then return end
+            h.base = h.hrp.CFrame
+        end
+        local parts, cfs = {}, {}
+        for _, m in ipairs(h.moved) do
+            if h.char or m.spin then
+                parts[#parts + 1] = m.part
+                cfs[#cfs + 1] = X.partCF(h.base, m.rel, m.spin, t)
+            elseif t == 0 then
+                parts[#parts + 1] = m.part
+                cfs[#cfs + 1] = h.base * m.rel
+            end
+        end
+        if #parts == 0 then return end
+        local ok = pcall(function() workspace:BulkMoveTo(parts, cfs, Enum.BulkMoveMode.FireCFrameChanged) end)
+        if not ok then for i, p in ipairs(parts) do pcall(function() p.CFrame = cfs[i] end) end end
+    end
+    -- starts the effect: worn = continuous (bursts repeat every X.BURST_EVERY s); once = play it one time
+    function X.start(h, once)
+        h.once = once
+        local low = X.cfg().low
+        for _, r in ipairs(h.emitters) do
+            local n = r.count > 0 and math.max(1, math.floor(r.count * (low and 0.5 or 1) + 0.5)) or 0
+            r.n = n
+            if r.loop then
+                r.next = os.clock() + r.delay
+            elseif n > 0 then
+                r.next = os.clock() + r.delay
+            elseif r.on then
+                if r.delay > 0 then r.next = os.clock() + r.delay else pcall(function() r.e.Enabled = true end) end
+            end
+        end
+        if once then
+            -- tweens the packs keep as attributes (Naruto's growing meshes)
+            for _, m in ipairs(h.moved) do
+                local at = m.at
+                if at and tonumber(at.Duration) then
+                    task.delay(tonumber(at.EmitDelay) or 0, function()
+                        if not m.part.Parent then return end
+                        local info = TweenInfo.new(tonumber(at.Duration), Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+                        local goal = {}
+                        if tonumber(at.Transparency) then goal.Transparency = tonumber(at.Transparency) end
+                        pcall(function() TweenService:Create(m.part, info, goal):Play() end)
+                        local mesh = h.meshes[m.part]
+                        if mesh and type(at.Size) == "table" and m.size then
+                            local s = mesh.Scale
+                            local g = Vector3.new(s.X * at.Size[1] / math.max(m.size[1], 1e-3), s.Y * at.Size[2] / math.max(m.size[2], 1e-3), s.Z * at.Size[3] / math.max(m.size[3], 1e-3))
+                            pcall(function() TweenService:Create(mesh, info, { Scale = g }):Play() end)
+                        end
+                    end)
+                end
+            end
+            h.endAt = os.clock() + X.HOLD
+            h.dieAt = h.endAt + h.maxLife + 0.5
+        end
+    end
+    -- pure: should an emitter fire now? -> fire, next time (nil = done)
+    function X.due(r, now, once, endAt)
+        if not r.next or now < r.next then return false, r.next end
+        if r.loop then
+            local nxt = now + (r.loop[2] or 1)
+            if once and nxt > endAt then nxt = nil end
+            return true, nxt
+        end
+        if r.n and r.n > 0 then
+            return true, (not once) and (now + X.BURST_EVERY) or nil
+        end
+        return "on", nil -- a delayed continuous emitter: switch it on
+    end
+    function X.stepOne(h, now)
+        X.place(h, now - h.t0)
+        for _, r in ipairs(h.emitters) do
+            local fire, nxt = X.due(r, now, h.once, h.endAt or math.huge)
+            if fire == "on" then pcall(function() r.e.Enabled = true end)
+            elseif fire then pcall(function() r.e:Emit(r.loop and r.loop[1] or r.n) end) end
+            r.next = nxt
+        end
+        if h.once and now >= h.endAt and not h.stopped then
+            h.stopped = true
+            for _, r in ipairs(h.emitters) do pcall(function() r.e.Enabled = false end) end
+        end
+        if h.once and now >= h.dieAt then X.destroy(h) end
+    end
+    function X.destroy(h)
+        h.dead = true
+        for _, o in ipairs(h.objs) do pcall(function() o:Destroy() end) end
+    end
+    function X.step()
+        local now = os.clock()
+        for i = #X.live, 1, -1 do
+            local h = X.live[i]
+            if h.dead or not h.folder.Parent or (h.char and not (h.hrp and h.hrp.Parent)) then
+                if not h.dead then X.destroy(h) end
+                table.remove(X.live, i)
+            else
+                pcall(X.stepOne, h, now)
+            end
+        end
+    end
+    table.insert(conns, RunService.RenderStepped:Connect(function() pcall(X.step) end))
+
+    ------------------------------------------------------------------ playing / wearing (yours, local)
+    local function root() local ch = plr.Character; return ch and ch:FindFirstChild("HumanoidRootPart"), ch end
+    -- where = "me" (on you), "front" (8 studs ahead of you) or a CFrame
+    function X.play(id, where)
+        X.effect(id, function(eff)
+            local hrp, ch = root()
+            if not hrp then return end
+            local h
+            if where == "me" then h = X.build(eff, { char = ch })
+            else
+                local cf = typeof(where) == "CFrame" and where or (hrp.CFrame * CFrame.new(0, 0, -8))
+                h = X.build(eff, { cf = CFrame.new(cf.Position) * (hrp.CFrame - hrp.Position) })
+            end
+            X.start(h, true)
+        end)
+    end
+    function X.wear(id, on)
+        local c = X.cfg()
+        if X.worn[id] then X.destroy(X.worn[id]); X.worn[id] = nil end
+        local keep = {}
+        for _, w in ipairs(c.worn) do if w ~= id then keep[#keep + 1] = w end end
+        if on then keep[#keep + 1] = id end
+        c.worn = keep
+        cfgSave()
+        if on then X.effect(id, function(eff)
+            local _, ch = root()
+            if not ch or X.worn[id] then return end
+            local h = X.build(eff, { char = ch })
+            X.start(h, false)
+            X.worn[id] = h
+        end) end
+    end
+    function X.wearAll()
+        for id, h in pairs(X.worn) do X.destroy(h); X.worn[id] = nil end
+        for _, id in ipairs(X.cfg().worn) do
+            X.effect(id, function(eff)
+                local _, ch = root()
+                if not ch or X.worn[id] then return end
+                local h = X.build(eff, { char = ch })
+                X.start(h, false)
+                X.worn[id] = h
+            end)
+        end
+    end
+    function X.takeAllOff()
+        for id, h in pairs(X.worn) do X.destroy(h); X.worn[id] = nil end
+        X.cfg().worn = {}
+        cfgSave()
+    end
+    table.insert(conns, plr.CharacterAdded:Connect(function(ch)
+        task.defer(function()
+            ch:WaitForChild("HumanoidRootPart", 10)
+            for id in pairs(X.worn) do X.worn[id] = nil end
+            X.wearAll()
+        end)
+    end))
+    -- click-to-place: the next click in the world plays it there
+    function X.armPlace(id)
+        X.placing = id
+        note("VFX", "Click where to play it (Esc cancels)", LIGHT)
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input, processed)
+        if not X.placing then return end
+        if input.KeyCode == Enum.KeyCode.Escape then X.placing = nil; return end
+        if processed then return end
+        local t = input.UserInputType
+        if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+        local id = X.placing
+        X.placing = nil
+        local cam = workspace.CurrentCamera
+        local pos = input.Position
+        local ray = cam:ViewportPointToRay(pos.X, pos.Y)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { plr.Character, Aura.getFolder(), cam }
+        local hit = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+        if hit then X.play(id, CFrame.new(hit.Position + Vector3.new(0, 3, 0))) end
+    end))
+
+    ------------------------------------------------------------------ shared through the aura system
+    -- "vfx_<id>" names: registered the first time anything asks (a shared auras.json entry, `aura vfx_...`)
+    function X.auraName(id) return "vfx_" .. id end
+    function X.auraDef(name)
+        local id = type(name) == "string" and name:match("^vfx_([%w_]+)$")
+        if not id then return nil end
+        if Aura.defs[name] then return Aura.defs[name] end
+        if X.index() and not X.entry(id) then return nil end
+        if not X.index() then X.need(X.INDEX, function() end) end
+        local e = X.entry(id)
+        Aura.register(name, "VFX: " .. (e and e.name or id), function(ctx)
+            local eff = X.byId[id]
+            if not eff then
+                X.effect(id, function()
+                    for uid, st in pairs(Aura.state) do
+                        if st[name] then
+                            local p = Players:GetPlayerByUserId(uid)
+                            if p and p.Character then Aura.build(p, p.Character, name) end
+                        end
+                    end
+                end)
+                return nil
+            end
+            local h = X.build(eff, { char = ctx.char })
+            X.start(h, false)
+            return { objs = h.objs }
+        end, { ownColors = true })
+        return Aura.defs[name]
+    end
+    UIAPI.VfxAura = X.auraDef
+
+    ------------------------------------------------------------------ skies (Luminos)
+    X.LIT = { Ambient = "LightingAmbient", Brightness = "LightingBrightness", ColorShift_Bottom = "LightingBottomShift",
+        ColorShift_Top = "LightingTopShift", EnvironmentDiffuseScale = "LightingDiffuseScale", EnvironmentSpecularScale = "LightingSpecularScale",
+        GlobalShadows = "LightingGlobalShadows", OutdoorAmbient = "LightingOutdoorAmbient", ClockTime = "LightingTime",
+        GeographicLatitude = "LightingLatitude", ExposureCompensation = "LightingExposure" }
+    local function c3(v) return type(v) == "table" and Color3.fromRGB(v[1], v[2], v[3]) or nil end
+    function X.skyList() local d = X.packs[X.SKIES]; return type(d) == "table" and d or nil end
+    function X.skyOff()
+        local s = X.skySaved
+        X.skySaved, X.skyOn = nil, nil
+        for _, n in ipairs({ "PuppyVfxSky", "PuppyVfxAtmosphere", "PuppyVfxCC", "PuppyVfxSunRays" }) do
+            local o = Lighting:FindFirstChild(n)
+            if o then pcall(function() o:Destroy() end) end
+        end
+        if not s then return end
+        for k, v in pairs(s.lit) do pcall(function() Lighting[k] = v end) end
+        for _, m in ipairs(s.moved) do pcall(function() m[1].Parent = m[2] end) end
+    end
+    function X.skyApply(p)
+        if UIAPI.Space and UIAPI.Space.inSpace then note("Sky", "Not while you are in space", RED); return end
+        X.skyOff()
+        local s = { lit = {}, moved = {} }
+        for k in pairs(X.LIT) do pcall(function() s.lit[k] = Lighting[k] end) end
+        for _, d in ipairs(Lighting:GetChildren()) do
+            if d:IsA("Sky") or d:IsA("Atmosphere") then s.moved[#s.moved + 1] = { d, d.Parent }; d.Parent = nil end
+        end
+        X.skySaved, X.skyOn = s, p
+        X.skyHold()
+        local sky = Instance.new("Sky")
+        sky.Name = "PuppyVfxSky"
+        local faces = { SkyboxBk = "SkySBBk", SkyboxDn = "SkySBDn", SkyboxFt = "SkySBFt", SkyboxLf = "SkySBLf", SkyboxRt = "SkySBRt", SkyboxUp = "SkySBUp" }
+        for k, v in pairs(faces) do if type(p[v]) == "string" and p[v] ~= "" then pcall(function() sky[k] = p[v] end) end end
+        pcall(function()
+            sky.StarCount = p.SkyStarCount or 3000
+            sky.CelestialBodiesShown = p.SkyCelestialBodies ~= false
+            sky.SunAngularSize = p.SkySunSize or 21
+            sky.MoonAngularSize = p.SkyMoonSize or 11
+            if type(p.SkySunTexture) == "string" and p.SkySunTexture ~= "" then sky.SunTextureId = p.SkySunTexture end
+            if type(p.SkyMoonTexture) == "string" and p.SkyMoonTexture ~= "" then sky.MoonTextureId = p.SkyMoonTexture end
+        end)
+        sky.Parent = Lighting
+        local a = Instance.new("Atmosphere")
+        a.Name = "PuppyVfxAtmosphere"
+        pcall(function()
+            a.Density, a.Offset, a.Glare, a.Haze = p.AtmosphereDensity or 0, p.AtmosphereOffset or 0, p.AtmosphereGlare or 0, p.AtmosphereHaze or 0
+            a.Color, a.Decay = c3(p.AtmosphereColor) or a.Color, c3(p.AtmosphereDecay) or a.Decay
+        end)
+        a.Parent = Lighting
+        if p.CCEnabled then
+            local cc = Instance.new("ColorCorrectionEffect")
+            cc.Name = "PuppyVfxCC"
+            pcall(function() cc.Brightness, cc.Contrast, cc.Saturation, cc.TintColor = p.CCBrightness or 0, p.CCContrast or 0, p.CCSaturation or 0, c3(p.CCTint) or Color3.new(1, 1, 1) end)
+            cc.Parent = Lighting
+        end
+        if p.SunRaysEnabled then
+            local sr = Instance.new("SunRaysEffect")
+            sr.Name = "PuppyVfxSunRays"
+            pcall(function() sr.Intensity, sr.Spread = p.SunRaysIntensity or 0.1, p.SunRaysSpread or 0.5 end)
+            sr.Parent = Lighting
+        end
+    end
+    -- the preset's lighting, held against the game's day / night script
+    function X.skyHold()
+        local p = X.skyOn
+        if not p or (UIAPI.Space and UIAPI.Space.inSpace) then return end
+        for k, key in pairs(X.LIT) do
+            local v = p[key]
+            if type(v) == "table" then v = c3(v) end
+            if v ~= nil then pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+        end
+    end
+    do
+        local acc = 0
+        table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+            acc = acc + dt
+            if acc < 1 then return end
+            acc = 0
+            if X.skyOn then pcall(X.skyHold) end
+        end))
+    end
+    function X.sky(name, fn)
+        X.need(X.SKIES, function(list)
+            local c = X.cfg()
+            if name == nil or name == "" or tostring(name):lower() == "off" then
+                X.skyOff(); c.sky = ""; cfgSave()
+                if fn then fn(true, "The game's own sky is back") end
+                return
+            end
+            local q = tostring(name):lower()
+            for _, p in ipairs(list) do
+                if p.Name:lower() == q or p.Name:lower():find(q, 1, true) then
+                    X.skyApply(p); c.sky = p.Name; cfgSave()
+                    if fn then fn(true, "Sky: " .. p.Name) end
+                    return
+                end
+            end
+            if fn then fn(false, "No sky called " .. tostring(name)) end
+        end)
+    end
+
+    table.insert(cleanups, function()
+        for _, h in ipairs(X.live) do pcall(X.destroy, h) end
+        X.live, X.worn = {}, {}
+        pcall(X.skyOff)
+    end)
+    -- start-up: what you wore and the sky you picked come back
+    task.delay(3, function()
+        if genv.PuppyAdminActive ~= true then return end
+        local c = X.cfg()
+        if #c.worn > 0 then X.need(X.INDEX, function() X.wearAll() end) end
+        if c.sky ~= "" then X.sky(c.sky) end
+    end)
+
+    ------------------------------------------------------------------ commands
+    function H.vfx(a)
+        local w = string.lower(tostring(a and a[1] or ""))
+        local rest = table.concat(a or {}, " ", 2)
+        if w == "" or w == "ui" then UIAPI.togglePanel("vfx"); return end
+        if w == "off" then X.takeAllOff(); note("VFX", "Took every effect off", LIGHT); return end
+        if w == "low" then local c = X.cfg(); c.low = not c.low; cfgSave(); note("VFX", "Low effects " .. (c.low and "on" or "off"), LIGHT); return end
+        local q = (w == "play" or w == "wear" or w == "here" or w == "front") and rest or table.concat(a, " ")
+        X.need(X.INDEX, function(list)
+            local e = X.find(list, q)
+            if not e then note("VFX", "No effect called '" .. q .. "' (open the VFX window to browse)", RED); return end
+            if w == "wear" then X.wear(e.id, not X.worn[e.id]); note("VFX", (X.worn[e.id] and "Took off " or "Wearing ") .. e.name, LIGHT)
+            elseif w == "front" then X.play(e.id, "front"); note("VFX", e.name, LIGHT)
+            else X.play(e.id, (e.body or w == "here") and "me" or "front"); note("VFX", e.name, LIGHT) end
+        end)
+    end
+    function H.sky(a)
+        local q = table.concat(a or {}, " ")
+        if q == "" then UIAPI.togglePanel("vfx"); return end
+        X.sky(q, function(ok, msg) note("Sky", msg, ok and LIGHT or RED) end)
+    end
+    for _, n in ipairs({ "vfx", "sky" }) do table.insert(cmds, n) end
+    ALIASES.effects = "vfx"
+    ALIASES.skies = "sky"
+    cmdDocs.vfx = "vfx [name | play <name> | wear <name> | front <name> | off | low] - The purchased VFX packs: 507 effects to play or wear (opens the window without a name)"
+    cmdDocs.sky = "sky <preset|off> - Luminos sky and lighting presets (Another Planet, Blue Nebula, Cold Sunset ...)"
+
+    ------------------------------------------------------------------ window
+    function UIAPI.buildVfxPanel(screenGui)
+        local W, HGT = 480, 600
+        local f = uiWindow(screenGui, "vfx", "VFX", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local IW = W - 32
+        local y = 46
+        local search = uiBox(f, UDim2.fromOffset(16, y), UDim2.fromOffset(IW, 30), "Search effects", "")
+        y = y + 38
+        local packs = { "All packs", "Mike's Auras", "Anime aura", "Anime aura II", "StartUp", "Mega", "Naruto", "Galaxy" }
+        local kinds = { "Everything", "Wearable", "Bursts", "On the body" }
+        local KIND = { "", "worn", "bursts", "body" }
+        local packI, kindI = 1, 1
+        local half = (IW - 8) / 2
+        local render
+        uiDropdown(f, "Pack: ", UDim2.fromOffset(half, 28), UDim2.fromOffset(16, y), packs, 1, function(i) packI = i; render() end)
+        uiDropdown(f, "Show: ", UDim2.fromOffset(half, 28), UDim2.fromOffset(16 + half + 8, y), kinds, 1, function(i) kindI = i; render() end)
+        y = y + 36
+        local list = make("ScrollingFrame", { Position = UDim2.fromOffset(16, y), Size = UDim2.new(0, IW, 0, 250), BackgroundColor3 = PAL.CARD,
+            BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+        corner(list, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, list)
+        y = y + 258
+        local info = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 34), TextWrapped = true, TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "Pick an effect." })
+        y = y + 38
+        local sel
+        local third = (IW - 16) / 3
+        uiButton(f, "Play on me", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function() if sel then X.play(sel.id, "me") end end)
+        uiButton(f, "Play in front", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function() if sel then X.play(sel.id, "front") end end)
+        uiButton(f, "Click to place", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() if sel then X.armPlace(sel.id) end end)
+        y = y + 36
+        local wearBtn = uiButton(f, "Wear", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function()
+            if not sel then return end
+            X.wear(sel.id, not X.worn[sel.id])
+            task.delay(0.1, function() if render then render() end end)
+        end)
+        uiButton(f, "Share (aura)", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function()
+            if not sel then return end
+            if not canEditTags() then note("VFX", "Only tag managers can share auras", RED); return end
+            X.auraDef(X.auraName(sel.id))
+            AuraSync.give({ plr.UserId }, X.auraName(sel.id), nil)
+            note("VFX", sel.name .. " shared: Puppy Admin users see it on you", LIGHT)
+        end)
+        uiButton(f, "Take all off", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() X.takeAllOff(); render() end, true)
+        y = y + 38
+        uiSwitch(f, "Low effects (half the particles)", UDim2.fromOffset(16, y), IW, X.cfg().low, function(v) X.cfg().low = v; cfgSave() end)
+        y = y + 34
+        local skyNames = { "Game's own sky" }
+        local skyDd
+        skyDd = uiDropdown(f, "Sky: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, y), function() return skyNames end, 1, function(i)
+            X.sky(i == 1 and "off" or skyNames[i], function(ok, msg) note("Sky", msg, ok and LIGHT or RED) end)
+        end)
+        local rows, shown = {}, 0
+        render = function()
+            local idx = X.index()
+            if not idx then info.Text = "Downloading the effect list..."; return end
+            local items = X.filter(idx, search.Text, packI > 1 and packs[packI] or "", KIND[kindI])
+            for _, r in ipairs(rows) do r:Destroy() end
+            rows = {}
+            shown = math.min(#items, 150)
+            for i = 1, shown do
+                local e = items[i]
+                local tag = (X.worn[e.id] and "[worn] " or "") .. e.name
+                local b = uiButton(list, tag .. "   " .. e.pack .. (e.burst and " | burst" or "") .. (e.body and " | body" or ""), UDim2.new(1, 0, 0, 26), UDim2.new(), function()
+                    sel = e
+                    info.Text = e.name .. "  (" .. e.pack .. ", " .. e.n .. " emitters" .. (e.body and ", on the body" or "") .. (e.burst and ", bursts" or "") .. ")"
+                    wearBtn.Text = X.worn[e.id] and "Take off" or "Wear"
+                end)
+                b.TextXAlignment = Enum.TextXAlignment.Left
+                b.LayoutOrder = i
+                rows[#rows + 1] = b
+            end
+            if not sel then info.Text = #items .. " effects" .. (#items > shown and (" (first " .. shown .. " shown: search to narrow)") or "") .. ". Pick one." end
+        end
+        search:GetPropertyChangedSignal("Text"):Connect(function() render() end)
+        X.need(X.INDEX, function() render() end)
+        X.need(X.SKIES, function(sl)
+            skyNames = { "Game's own sky" }
+            for _, p in ipairs(sl) do skyNames[#skyNames + 1] = p.Name end
+            for i, n in ipairs(skyNames) do if n == X.cfg().sky then skyDd.set(i) end end
+        end)
+        render()
+    end
+end)()
+
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
 -- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
 -- denied = a refusal or an error (red notes). Built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3,
@@ -23878,6 +24588,7 @@ do
             { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
             { "Evade movement", "evade", "Momentum, jump-built speed and trimps that everyone sees." },
             { "Invincible fly & space", "ifly", "Fly like a superhero; past the edge of the atmosphere you reach space." },
+            { "VFX", "vfx", "507 effects from the VFX packs to play or wear, and sky presets." },
             { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
@@ -24192,7 +24903,7 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun", "vfx", "sky" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders" },
         Reanim = { "reanim", "anim", "limbs" },
@@ -24239,7 +24950,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", evade = "evade",
-        ifly = "ifly", space = "ifly",
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -25010,7 +25721,7 @@ local function createUI()
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
         { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Script users", "scriptusers" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
-        { "Invincible fly & space", "ifly" },
+        { "Invincible fly & space", "ifly" }, { "VFX", "vfx" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3

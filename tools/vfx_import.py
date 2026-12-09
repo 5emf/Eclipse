@@ -1,0 +1,473 @@
+"""Turns the owner's purchased VFX packs (Roblox .rbxl / .rbxm files; licences allow reuse) into effect
+data Puppy Admin rebuilds in game (UIAPI.Vfx). Nothing from the packs' scripts is run: what their scripts
+did (spin a part, re-emit every second) and their EmitCount / EmitDelay / tween attributes become data.
+
+Usage: python3 tools/vfx_import.py <folder with the packs> [out folder, default assets/vfx]
+Needs: pip install lz4 zstandard. Writes <out>/<pack>_v1.json (one per pack, downloaded on demand) and
+<out>/index_v1.json (every effect: id, name, pack, kind). Bump the _v names when the output changes:
+Puppy Admin caches the files on the player's device.
+
+An effect is { name, body, burst, n, parts = [...] }. body = it was built on an R6 dummy: the dummy's
+limbs are not drawn, their effects go on the player's own limb (part.limb), every other part is placed
+relative to the dummy's HumanoidRootPart. Otherwise parts are relative to the effect's own pivot (its
+PrimaryPart, else the part carrying the most effects). A part = { cf (12 numbers: x, y, z, R00..R22),
+size, look props, kids }. Kids = attachments (cf), emitters, beams / trails (a0 / a1 = attachment
+numbers within the effect), lights, meshes. Enums are stored as numbers (looked up by Value in game).
+"""
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rbxbin  # noqa: E402
+
+R6 = ["HumanoidRootPart", "Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg"]
+R15 = ["UpperTorso", "LowerTorso", "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm", "LeftHand",
+       "RightHand", "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg", "LeftFoot", "RightFoot"]
+BODY = set(R6) | set(R15)
+FX = ("ParticleEmitter", "Beam", "Trail")
+PARTS = ("Part", "MeshPart", "UnionOperation", "WedgePart")
+JOINTS = ("Motor6D", "Weld", "Snap", "WeldConstraint", "ManualWeld", "Motor", "Glue")
+
+PROPS = {
+    "ParticleEmitter": ["Acceleration", "Brightness", "Color", "Drag", "EmissionDirection", "Enabled", "FlipbookFramerate",
+                        "FlipbookLayout", "FlipbookMode", "FlipbookStartRandom", "Lifetime", "LightEmission", "LightInfluence",
+                        "LockedToPart", "Orientation", "Rate", "RotSpeed", "Rotation", "Shape", "ShapeInOut", "ShapePartial",
+                        "ShapeStyle", "Size", "Speed", "SpreadAngle", "Squash", "Texture", "TimeScale", "Transparency",
+                        "VelocityInheritance", "ZOffset", "WindAffectsDrag"],
+    "Beam": ["Brightness", "Color", "CurveSize0", "CurveSize1", "Enabled", "FaceCamera", "LightEmission", "LightInfluence",
+             "Segments", "Texture", "TextureLength", "TextureMode", "TextureSpeed", "Transparency", "Width0", "Width1", "ZOffset"],
+    "Trail": ["Brightness", "Color", "Enabled", "FaceCamera", "Lifetime", "LightEmission", "LightInfluence", "MaxLength",
+              "MinLength", "Texture", "TextureLength", "TextureMode", "Transparency", "WidthScale"],
+    "PointLight": ["Brightness", "Color", "Range", "Enabled"],
+    "SpotLight": ["Brightness", "Color", "Range", "Enabled", "Angle", "Face"],
+    "SurfaceLight": ["Brightness", "Color", "Range", "Enabled", "Angle", "Face"],
+    "SpecialMesh": ["MeshType", "MeshId", "TextureId", "Scale", "Offset", "VertexColor"],
+    "Decal": ["Texture", "Face", "Transparency"],
+    "Texture": ["Texture", "Face", "Transparency", "StudsPerTileU", "StudsPerTileV"],
+}
+PART_PROPS = ["Transparency", "Material", "Reflectance"]
+ATTRS = ("EmitCount", "EmitDelay", "Duration", "Size", "Transparency", "Width0", "Width1", "TimeBeforeReset")
+
+
+def r4(x):
+    if isinstance(x, float):
+        if not math.isfinite(x):
+            return 0
+        return float("%.4g" % x)
+    return x
+
+
+def clean(v):
+    if isinstance(v, (list, tuple)):
+        return [clean(x) for x in v]
+    if isinstance(v, str):
+        m = re.match(r"^\s*(?:https?://(?:www\.)?roblox\.com/asset/?\?id=|rbxassetid://)(\d+)\s*$", v, re.I)
+        if m:
+            return "rbxassetid://" + m.group(1)
+        return v
+    return r4(v)
+
+
+# ------------------------------------------------------------------ CFrame maths (x, y, z, R00..R22)
+def cf_mul(a, b):
+    ra, rb = a[3:], b[3:]
+    rot = [sum(ra[i * 3 + k] * rb[k * 3 + j] for k in range(3)) for i in range(3) for j in range(3)]
+    pos = [a[i] + sum(ra[i * 3 + k] * b[k] for k in range(3)) for i in range(3)]
+    return pos + rot
+
+
+def cf_inv(a):
+    r = a[3:]
+    rt = [r[j * 3 + i] for i in range(3) for j in range(3)]
+    pos = [-sum(rt[i * 3 + k] * a[k] for k in range(3)) for i in range(3)]
+    return pos + rt
+
+
+IDENT = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+
+class Pack:
+    def __init__(self, path):
+        self.inst = rbxbin.load(path)
+        self.kids = {}
+        for x, d in self.inst.items():
+            self.kids.setdefault(d["parent"], []).append(x)
+        self.joints = []
+        for x, d in self.inst.items():
+            if d["ClassName"] in JOINTS:
+                a, b = d["props"].get("Part0"), d["props"].get("Part1")
+                if a in self.inst and b in self.inst:
+                    self.joints.append((a, b))
+
+    def desc(self, x):
+        out, st = [], [x]
+        while st:
+            y = st.pop()
+            out.append(y)
+            st.extend(self.kids.get(y, []))
+        return out
+
+    def cls(self, x): return self.inst[x]["ClassName"]
+    def name(self, x): return self.inst[x]["Name"]
+    def p(self, x): return self.inst[x]["props"]
+
+    def has_fx(self, x):
+        return any(self.cls(y) in FX for y in self.desc(x))
+
+    def count_fx(self, x):
+        return sum(1 for y in self.desc(x) if self.cls(y) in FX)
+
+    def script_behaviour(self, x):
+        """What a pack script under x did, as data: spin (rad/s about Y) or an emit loop."""
+        out = {}
+        for y in self.kids.get(x, []):
+            if self.cls(y) not in ("Script", "LocalScript"):
+                continue
+            src = self.p(y).get("Source", "")
+            m = re.search(r"fromEulerAnglesXYZ\(\s*0\s*,\s*([\d.]+)\s*,\s*0\s*\)", src)
+            if m:
+                w = re.search(r"wait\(\s*([\d.]*)\s*\)", src)
+                dt = float(w.group(1)) if w and w.group(1) else 1 / 30
+                out["spin"] = r4(float(m.group(1)) / max(dt, 1 / 60))
+            m = re.search(r":Emit\(\s*(\d+)\s*\)", src)
+            if m and "while" in src:
+                w = re.search(r"wait\(\s*([\d.]*)\s*\)", src)
+                out["loop"] = [int(m.group(1)), float(w.group(1)) if w and w.group(1) else 1.0]
+        return out
+
+
+def node(pk, x, attIndex):
+    """An effect child (attachment / emitter / beam / light / mesh) -> dict, or None."""
+    c = pk.cls(x)
+    pr = pk.p(x)
+    if c == "Attachment":
+        kids = [n for n in (node(pk, y, attIndex) for y in pk.kids.get(x, [])) if n]
+        if not kids and not any(pk.cls(y) in ("Beam", "Trail") for y in pk.desc(x)) and x not in attIndex:
+            # an empty attachment still matters when a beam / trail points at it
+            pass
+        d = {"c": "Attachment", "n": pk.name(x), "cf": clean(pr.get("CFrame", IDENT))}
+        if x in attIndex:
+            d["id"] = attIndex[x]
+        if kids:
+            d["k"] = kids
+        return d
+    if c not in PROPS:
+        return None
+    d = {"c": c, "n": pk.name(x)}
+    p = {}
+    for k in PROPS[c]:
+        if k in pr:
+            p[k] = clean(pr[k])
+    if c in ("Beam", "Trail"):
+        for k, kk in (("Attachment0", "a0"), ("Attachment1", "a1")):
+            ref = pr.get(k)
+            if ref in attIndex:
+                d[kk] = attIndex[ref]
+    attrs = rbxbin.attributes(pr.get("AttributesSerialize", ""))
+    a = {k: clean(v) for k, v in attrs.items() if k in ATTRS}
+    if a:
+        d["at"] = a
+    beh = pk.script_behaviour(x)
+    if beh:
+        d.update(beh)
+    d["p"] = p
+    return d
+
+
+def part_node(pk, x, anchor_inv, attIndex, limb=None):
+    pr = pk.p(x)
+    cf = list(pr.get("CFrame", IDENT))
+    d = {"c": "Part", "n": pk.name(x), "cf": clean(cf_mul(anchor_inv, cf))}
+    if limb:
+        d["limb"] = limb
+    else:
+        size = pr.get("size") or pr.get("Size") or (1, 1, 1)
+        d["size"] = clean(list(size))
+        look = {}
+        for k in PART_PROPS:
+            if k in pr:
+                look[k] = clean(pr[k])
+        if "Color3uint8" in pr:
+            look["Color"] = list(pr["Color3uint8"])
+        if "shape" in pr and pk.cls(x) == "Part":
+            look["Shape"] = pr["shape"]
+        if pk.cls(x) == "MeshPart" and pr.get("MeshId"):
+            init = pr.get("InitialSize") or size
+            d["mesh"] = {"MeshId": clean(pr["MeshId"]), "TextureId": clean(pr.get("TextureID", "")),
+                         "Scale": clean([size[i] / init[i] if init[i] else 1 for i in range(3)])}
+        if pk.cls(x) == "UnionOperation":
+            look["Transparency"] = 1  # a union's shape cannot be rebuilt by a script: only its effects are kept
+        d["look"] = look
+        attrs = rbxbin.attributes(pr.get("AttributesSerialize", ""))
+        a = {k: clean(v) for k, v in attrs.items() if k in ATTRS}
+        if a:
+            d["at"] = a
+        d.update(pk.script_behaviour(x))
+    kids = []
+    for y in pk.kids.get(x, []):
+        if limb and pk.cls(y) in ("Decal", "SpecialMesh", "Texture"):
+            continue  # the dummy's face / head mesh: the player's own body is used
+        if pk.cls(y) in PARTS:
+            continue
+        n = node(pk, y, attIndex)
+        if n:
+            kids.append(n)
+    if kids:
+        d["k"] = kids
+    return d
+
+
+def effect(pk, items, label):
+    """items = instance ids that make one effect (a model / part, or limbs joined by joints)."""
+    allx = []
+    for it in items:
+        allx.extend(pk.desc(it))
+    parts = [x for x in allx if pk.cls(x) in PARTS]
+    if not parts:
+        return None
+    by_name = {}
+    for x in parts:
+        by_name.setdefault(pk.name(x), x)
+    body = sum(1 for x in parts if pk.name(x) in BODY) >= 4
+    if body:
+        anchor = by_name.get("HumanoidRootPart") or by_name.get("Torso") or by_name.get("UpperTorso")
+    else:
+        anchor = None
+        for it in items:
+            prim = pk.p(it).get("PrimaryPart")
+            if prim in pk.inst:
+                anchor = prim
+        if anchor is None:
+            anchor = max(parts, key=lambda x: sum(1 for y in pk.desc(x) if pk.cls(y) in FX))
+    acf = list(pk.p(anchor).get("CFrame", IDENT))
+    # stand-up anchor: only the anchor's position and its turn about Y count (effects are placed upright)
+    ainv = cf_inv(acf)
+    attIndex = {}
+    for x in allx:
+        if pk.cls(x) == "Attachment":
+            attIndex[x] = len(attIndex) + 1
+    out = []
+    for x in parts:
+        if not any(pk.cls(y) in FX or pk.cls(y) in ("PointLight", "SpotLight", "SurfaceLight") for y in pk.kids.get(x, [])) \
+                and not any(pk.cls(y) == "Attachment" and pk.kids.get(y) for y in pk.kids.get(x, [])):
+            # a part with no effects of its own: kept only when it is visible (a glowing orb, a mesh) and not a limb
+            pr = pk.p(x)
+            if body and pk.name(x) in BODY:
+                continue
+            if pr.get("Transparency", 0) >= 0.99:
+                continue
+        limb = pk.name(x) if body and pk.name(x) in BODY else None
+        out.append(part_node(pk, x, ainv, attIndex, limb))
+    used = set()
+    for pn in out:
+        for kid in pn.get("k", []):
+            for k in ("a0", "a1"):
+                if k in kid:
+                    used.add(kid[k])
+    n = sum(1 for x in allx if pk.cls(x) in FX)
+    burst = any(rbxbin.attributes(pk.p(x).get("AttributesSerialize", "")).get("EmitCount") for x in allx if pk.cls(x) == "ParticleEmitter")
+    return {"name": label, "body": body, "burst": bool(burst), "n": n, "parts": out}
+
+
+GENERIC = {"", "part", "model", "particle", "particles", "d", "yes", "agagsadg", "meshpart", "r6", "dummy", "ball", "stuff", "hit"}
+
+
+def nice_name(pk, items, fallback):
+    nm = pk.name(items[0]).strip()
+    if nm in BODY or nm == "Humanoid" or nm.isdigit():
+        return fallback  # an ungrouped dummy (the anime packs): numbered in the pack's order
+    if nm.lower() in GENERIC or len(items) > 1:
+        names = [pk.name(y) for it in items for y in pk.desc(it) if pk.cls(y) in FX and pk.name(y) not in ("ParticleEmitter", "Beam", "Trail")]
+        common = {}
+        for s in names:
+            common[s] = common.get(s, 0) + 1
+        if common and nm.lower() in GENERIC:
+            best = max(common, key=common.get)
+            if best.lower() not in GENERIC and len(best) <= 24:
+                return (nm + " " + best).strip() if nm and nm.lower() not in ("part", "model", "") else best
+        return fallback if nm.lower() in ("", "part", "model") else nm
+    return nm
+
+
+def collect(pk, packname):
+    roots = []
+    ws = [x for x, d in pk.inst.items() if d["ClassName"] == "Workspace"]
+    if ws:
+        top = [x for x in pk.kids.get(ws[0], [])]
+    else:
+        top = []
+        for x in pk.kids.get(-1, []):
+            if pk.cls(x) in ("Model", "Folder") and len([y for y in pk.kids.get(x, []) if pk.has_fx(y)]) > 1 and not any(pk.name(y) in BODY for y in pk.kids.get(x, [])):
+                top.extend(pk.kids.get(x, []))  # a pack model holding many effects (Mike's Auras)
+            else:
+                top.append(x)
+    # split big collections into their own effects
+    def expand(x):
+        if pk.cls(x) in ("Folder", "Model") and pk.count_fx(x) > 30:
+            sub = [y for y in pk.kids.get(x, []) if pk.has_fx(y)]
+            parts_in = [y for y in pk.desc(x) if pk.cls(y) in PARTS and pk.name(y) in BODY]
+            if len(sub) > 1 and len(parts_in) < 4:
+                out = []
+                for y in sub:
+                    out.extend(expand(y))
+                return out
+        return [x]
+    items = []
+    for x in top:
+        if pk.has_fx(x):
+            items.extend(expand(x))
+        elif pk.cls(x) in PARTS:
+            items.append(x)  # a limb with no effects can still join a dummy through its joints
+    # join items connected by joints (the anime packs' ungrouped dummies)
+    owner = {}
+    for it in items:
+        for y in pk.desc(it):
+            owner[y] = it
+    parent = {it: it for it in items}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for a, b in pk.joints:
+        ia, ib = owner.get(a), owner.get(b)
+        if ia is not None and ib is not None and ia != ib:
+            parent[find(ia)] = find(ib)
+    groups = {}
+    for it in items:
+        groups.setdefault(find(it), []).append(it)
+    out = []
+    for g in groups.values():
+        if not any(pk.has_fx(it) for it in g):
+            continue
+        g.sort(key=lambda it: (pk.name(it) not in ("HumanoidRootPart", "Torso"), it))
+        out.append(g)
+    # left to right in the showcase (x of the first part), so numbering follows the place
+    def xof(g):
+        for it in g:
+            for y in pk.desc(it):
+                if pk.cls(y) in PARTS:
+                    return pk.p(y).get("CFrame", IDENT)[0]
+        return 0
+    out.sort(key=xof)
+    return out
+
+
+def import_pack(path, key, title):
+    pk = Pack(path)
+    effects, seen, names, ids = [], set(), {}, set()
+    for i, g in enumerate(collect(pk, title)):
+        label = nice_name(pk, g, title + " " + str(i + 1))
+        if label.strip().isdigit():
+            label = title + " " + str(i + 1)
+        e = effect(pk, g, label)
+        if not e or e["n"] == 0:
+            continue
+        sig = hashlib.sha1(json.dumps(e["parts"], sort_keys=True).encode()).hexdigest()
+        if sig in seen:
+            continue  # the packs show most effects twice
+        seen.add(sig)
+        base = e["name"]
+        names[base] = names.get(base, 0) + 1
+        if names[base] > 1:
+            e["name"] = base + " " + str(names[base])
+        eid = key + "_" + re.sub(r"[^a-z0-9]+", "_", e["name"].lower()).strip("_")
+        n = 1
+        while eid + ("_" + str(n) if n > 1 else "") in ids:  # "Star" and "star" are two effects
+            n += 1
+        e["id"] = eid + ("_" + str(n) if n > 1 else "")
+        ids.add(e["id"])
+        effects.append(e)
+    return effects
+
+
+PACKS = [  # (file name pattern, key, title)
+    ("Mikes_Auras", "mike", "Mike's Auras"),
+    ("AnimeVFX Pack 1", "anime1", "Anime aura"),
+    ("Anime VFX pack two", "anime2", "Anime aura II"),
+    ("VFX StartUp", "startup", "StartUp"),
+    ("VFX Bundle Pack", "mega", "Mega"),
+    ("Naruto VFX pack", "naruto", "Naruto"),
+    ("Galaxy BlackWhole", "galaxy", "Galaxy"),
+]
+
+
+def import_luminos(path):
+    """Luminos (.rbxmx): every preset ModuleScript's settings table -> one sky preset (data only)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot()
+    out = []
+
+    def val(v):
+        v = v.strip().rstrip(",")
+        m = re.match(r"color\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)", v)
+        if m:
+            return [int(float(x)) for x in m.groups()]
+        if v in ("true", "false"):
+            return v == "true"
+        if v.startswith('"') and v.endswith('"'):
+            return clean(v[1:-1])
+        try:
+            return r4(float(v))
+        except ValueError:
+            return None
+    for item in root.iter("Item"):
+        if item.get("class") != "ModuleScript":
+            continue
+        props = item.find("Properties")
+        name = props.find("string[@name='Name']").text
+        src = props.find("ProtectedString[@name='Source']").text or ""
+        if "presentSettings = {" not in src or "LightingBrightness" not in src:
+            continue
+        d = {}
+        for k, v in re.findall(r'\["(\w+)"\]\s*=\s*([^\n]+)', src):
+            x = val(v)
+            if x is not None:
+                d[k] = x
+        d["Name"] = name
+        out.append(d)
+    out.sort(key=lambda d: d["Name"] != "Default")
+    return out
+
+
+def main():
+    src = sys.argv[1]
+    outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "vfx")
+    os.makedirs(outdir, exist_ok=True)
+    files = []
+    for root, _, fs in os.walk(src):
+        for f in fs:
+            if f.endswith((".rbxm", ".rbxl")):
+                files.append(os.path.join(root, f))
+    index = []
+    for pat, key, title in PACKS:
+        hit = [f for f in files if pat.lower() in os.path.basename(f).lower()]
+        if not hit:
+            print("missing pack:", pat)
+            continue
+        effects = import_pack(hit[0], key, title)
+        fname = key + "_v1.json"
+        with open(os.path.join(outdir, fname), "w") as fh:
+            json.dump({"pack": title, "effects": effects}, fh, separators=(",", ":"))
+        size = os.path.getsize(os.path.join(outdir, fname))
+        print("%-14s %3d effects  %8d bytes" % (key, len(effects), size))
+        for e in effects:
+            index.append({"id": e["id"], "name": e["name"], "pack": title, "file": fname, "body": e["body"], "burst": e["burst"], "n": e["n"]})
+    lum = [f for f in [os.path.join(r, f) for r, _, fs in os.walk(src) for f in fs] if f.endswith(".rbxmx") and "luminos" in f.lower()]
+    if lum:
+        skies = import_luminos(lum[0])
+        with open(os.path.join(outdir, "skies_v1.json"), "w") as fh:
+            json.dump(skies, fh, separators=(",", ":"))
+        print("skies         ", len(skies), "presets:", ", ".join(d["Name"] for d in skies))
+    with open(os.path.join(outdir, "index_v1.json"), "w") as fh:
+        json.dump(index, fh, separators=(",", ":"))
+    print("index:", len(index), "effects")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,7 @@
 -- world all put back), and a flight on a fake character (movers, boost, landing).
 local src = io.open(arg[1]):read("a"):gsub("\r\n", "\n")
 local a = assert(src:find("-- Space + Invincible fly (`UIAPI.Space`", 1, true))
-local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
+local b = assert(src:find("-- VFX library (`UIAPI.Vfx`", a, true) or src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0
