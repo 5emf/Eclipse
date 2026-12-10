@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-157" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-158" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3242,8 +3242,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "edc7c2355f"
-local ENGINE_BYTES = 731108
+local ENGINE_VERSION = "57e0f254d7"
+local ENGINE_BYTES = 732732
 local ENGINE_DIR = "PuppyAdmin/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
