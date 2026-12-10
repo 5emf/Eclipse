@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-154" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-155" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -24176,11 +24176,13 @@ end)()
     function BH.clear()
         if BH.fx then pcall(UIAPI.Vfx.destroy, BH.fx) end
         BH.letGo()
+        pcall(BH.cardHide)
         BH.fx, BH.center, BH.view, BH.texts, BH.look, BH.caught, BH.lastStep = nil, nil, nil, nil, nil, false, nil
     end
     function BH.spawn()
         BH.clear()
         if not (S.folder and S.origin) then return end
+        pcall(BH.cardArt) -- the title card's pictures, ready before you get close
         local o = S.origin + (S.shiftV or Vector3.zero)
         local x, y, z = BH.place(o.X, o.Y, o.Z)
         local c = Vector3.new(x, y, z)
@@ -24286,10 +24288,246 @@ end)()
         return clear0(...)
     end
 
+    -- The title card while the black hole pulls you in (owner: a glint GIF as the idea, "a darker theme where text
+    -- appears reading; Eclipsed Moments... / Will Still Come To Light... in glitchy text colored after the black hole";
+    -- build 155). Local screen overlay, only you see it. As you come within BH.CARD.at x its reach the screen darkens
+    -- (vignette + dim), an eight-point glint flashes big and shrinks to a small turning twinkle with a black disc over
+    -- its core (an eclipse), growing as you are pulled closer; the two lines type in, glitching, in the hole's own
+    -- colours (the Galaxy BlackWhole effect's orange, red and blue: orange text, red and blue ghosts); now and then a
+    -- spike throws coloured glitch blocks across the screen, and being swallowed bursts them all with the star flaring
+    -- (like the GIF's ending). Fades out when you get away (past BH.CARD.reset x the reach) or leave space.
+    -- Art (original, drawn by tools/make_blackhole_card_art.js): assets/space/blackhole_star_v1.png (white, tinted),
+    -- blackhole_vignette_v1.png.
+    BH.CARD = { at = 1.15, reset = 1.5, cps = 16, line2 = 2.4, fade = 0.8, burst = 0.7,
+        lines = { "Eclipsed Moments...", "Will Still Come To Light..." },
+        star = "assets/space/blackhole_star_v1.png", vignette = "assets/space/blackhole_vignette_v1.png" }
+    BH.COL = { text = Color3.fromRGB(255, 120, 40), red = Color3.fromRGB(255, 43, 43), blue = Color3.fromRGB(46, 126, 255),
+        glow = Color3.fromRGB(255, 85, 0), core = Color3.fromRGB(150, 185, 255), rim = Color3.fromRGB(255, 205, 160) }
+    -- pure: "show" when within the card's distance, "hide" once shown and far enough away, else nil
+    function BH.cardNear(d, r, reach, shown)
+        local R = r * reach
+        if not shown and d < R * BH.CARD.at then return "show" end
+        if shown and d > R * BH.CARD.reset then return "hide" end
+        return nil
+    end
+    -- pure: how close, 0 at the card's edge .. 1 at the hole's edge
+    function BH.cardClose(d, r, reach)
+        local far = r * reach * BH.CARD.at
+        return math.max(0, math.min(1, (far - d) / (far - r)))
+    end
+    -- pure: a line typed in at cps letters a second t seconds after it starts; the newest letters are still glitch
+    -- glyphs, then `amount` of the rest flicker. Returns the text (same number of letters) and how many show.
+    function BH.reveal(text, t, cps, amount, rnd)
+        local chars = {}
+        for ch in text:gmatch(utf8.charpattern) do chars[#chars + 1] = ch end
+        local n = math.max(0, math.min(#chars, math.floor(t * cps)))
+        for i = 1, #chars do
+            local ch = chars[i]
+            if ch ~= " " and i <= n and (i > n - 3 and n < #chars or rnd() < amount) then
+                chars[i] = BH.GLYPHS[math.floor(rnd() * #BH.GLYPHS) + 1]
+            end
+        end
+        return table.concat(chars), n
+    end
+    -- pure: the star's size (share of the screen height), turn (degrees) and transparency at t seconds, k = closeness
+    function BH.starLook(t, k)
+        if t < 0.5 then
+            local e = 1 - (1 - t / 0.5) ^ 3
+            return 0.9 + (0.16 - 0.9) * e, t * 40, 0
+        end
+        local base = 0.16 + 0.34 * k
+        local tw = 1 + 0.08 * math.sin(t * 9) + 0.05 * math.sin(t * 23.7)
+        return base * tw, 20 + t * 6 + 4 * math.sin(t * 1.3), 0.08 + 0.1 * (0.5 + 0.5 * math.sin(t * 13.1))
+    end
+
+    function BH.cardArt()
+        if BH.cardTex or BH.cardLoading then return end
+        BH.cardLoading = true
+        task.spawn(function()
+            local base = SETTINGS and SETTINGS.Auras and SETTINGS.Auras.assetBase
+            local tex = {}
+            if base and type(urlImageAsset) == "function" then
+                for _, k in ipairs({ "star", "vignette" }) do
+                    local ok, id = pcall(urlImageAsset, base .. BH.CARD[k], "space")
+                    if ok and type(id) == "string" and id ~= "" then tex[k] = id end
+                end
+            end
+            BH.cardTex, BH.cardLoading = tex, false
+            local c = BH.card
+            if c then
+                if tex.star then c.glow.Image, c.core.Image = tex.star, tex.star end
+                if tex.vignette then c.vig.Image = tex.vignette end
+            end
+        end)
+    end
+    local function cardText(parent, y, size)
+        local holder = Instance.new("Frame")
+        holder.BackgroundTransparency, holder.AnchorPoint = 1, Vector2.new(0.5, 0.5)
+        holder.Position, holder.Size = UDim2.fromScale(0.5, y), UDim2.fromScale(0.9, size)
+        holder.Parent = parent
+        local labels = {}
+        for i, col in ipairs({ BH.COL.red, BH.COL.blue, BH.COL.text }) do
+            local t = Instance.new("TextLabel")
+            t.Name = i == 3 and "Text" or ("Ghost" .. i)
+            t.BackgroundTransparency, t.Size, t.Font, t.TextScaled = 1, UDim2.fromScale(1, 1), Enum.Font.Antique, true
+            t.TextColor3, t.TextTransparency, t.ZIndex, t.Text = col, 1, 10 + i, ""
+            t.TextStrokeColor3, t.TextStrokeTransparency = Color3.new(0, 0, 0), 1
+            t:SetAttribute("PuppyNoContrast", true)
+            t.Parent = holder
+            labels[i] = t
+        end
+        return labels
+    end
+    function BH.cardBuild()
+        local g = Instance.new("ScreenGui")
+        g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "PuppyBlackHoleCard", true, false, 46 -- over the space cover (45)
+        local dim = Instance.new("Frame")
+        dim.Name, dim.Size, dim.BorderSizePixel, dim.BackgroundColor3, dim.BackgroundTransparency = "Dim", UDim2.fromScale(1, 1), 0, Color3.new(0, 0, 0), 1
+        dim.Parent = g
+        local vig = Instance.new("ImageLabel")
+        vig.Name, vig.Size, vig.BackgroundTransparency, vig.ImageTransparency, vig.ZIndex = "Vignette", UDim2.fromScale(1, 1), 1, 1, 2
+        vig.Parent = g
+        local holder = Instance.new("Frame")
+        holder.Name, holder.BackgroundTransparency, holder.AnchorPoint = "Star", 1, Vector2.new(0.5, 0.5)
+        holder.Position = UDim2.fromScale(0.5, 0.38)
+        holder.Parent = g
+        local ar = Instance.new("UIAspectRatioConstraint")
+        ar.AspectRatio = 1
+        ar.Parent = holder
+        local glow = Instance.new("ImageLabel")
+        glow.Name, glow.Size, glow.BackgroundTransparency, glow.ImageColor3, glow.ImageTransparency, glow.ZIndex = "Glow", UDim2.fromScale(1, 1), 1, BH.COL.glow, 1, 5
+        glow.Parent = holder
+        local core = Instance.new("ImageLabel")
+        core.Name, core.AnchorPoint, core.Position, core.Size = "Core", Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.55, 0.55)
+        core.BackgroundTransparency, core.ImageColor3, core.ImageTransparency, core.ZIndex = 1, BH.COL.core, 1, 6
+        core.Parent = holder
+        local disc = Instance.new("Frame") -- the eclipse over the core
+        disc.Name, disc.AnchorPoint, disc.Position, disc.Size = "Eclipse", Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.05, 0.05)
+        disc.BackgroundColor3, disc.BackgroundTransparency, disc.BorderSizePixel, disc.ZIndex = Color3.new(0, 0, 0), 1, 0, 7
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0.5, 0)
+        corner.Parent = disc
+        local rim = Instance.new("UIStroke") -- the thin ring of light round the eclipse
+        rim.Name, rim.Color, rim.Thickness, rim.Transparency = "Rim", BH.COL.rim, 1.5, 1
+        rim.Parent = disc
+        disc.Parent = holder
+        local blocks = {}
+        for i = 1, 12 do
+            local b = Instance.new("Frame")
+            b.Name, b.BorderSizePixel, b.Visible, b.ZIndex = "Glitch" .. i, 0, false, 20
+            b.Parent = g
+            blocks[i] = b
+        end
+        local c = { gui = g, dim = dim, vig = vig, star = holder, glow = glow, core = core, disc = disc, blocks = blocks,
+            l1 = cardText(g, 0.6, 0.075), l2 = cardText(g, 0.69, 0.06), t0 = os.clock(), m = 0, k = 0, textAt = 0 }
+        local tex = BH.cardTex
+        if tex and tex.star then glow.Image, core.Image = tex.star, tex.star end
+        if tex and tex.vignette then vig.Image = tex.vignette end
+        local ok, host = pcall(function() return gethui and gethui() end)
+        g.Parent = (ok and host) or CoreGui
+        return c
+    end
+    function BH.cardShow()
+        if BH.card and not BH.card.closing then return end
+        if BH.card then pcall(function() BH.card.gui:Destroy() end) end
+        BH.cardArt()
+        local ok, c = pcall(BH.cardBuild)
+        if not ok then return end
+        BH.card = c
+        pcall(function()
+            RunService:BindToRenderStep("PuppyBlackHoleCard", Enum.RenderPriority.Last.Value, function() pcall(BH.cardStep) end)
+        end)
+    end
+    function BH.cardHide(now)
+        local c = BH.card
+        if not c then return end
+        if now then
+            BH.card = nil
+            pcall(function() RunService:UnbindFromRenderStep("PuppyBlackHoleCard") end)
+            pcall(function() c.gui:Destroy() end)
+        elseif not c.closing then
+            c.closing = os.clock()
+        end
+    end
+    function BH.cardBurst()
+        if not BH.card then BH.cardShow() end
+        if BH.card then BH.card.burst = os.clock(); BH.card.closing = nil end
+    end
+    local function fadeT(base, m) return 1 - (1 - base) * m end
+    local BLOCK_COLS = { "glow", "red", "blue", "text" }
+    function BH.cardStep()
+        local c = BH.card
+        if not c then return end
+        local now = os.clock()
+        local t = now - c.t0
+        -- fade in over 0.6 s, out over BH.CARD.fade once closing
+        local m = math.min(1, t / 0.6)
+        if c.closing then
+            m = m * math.max(0, 1 - (now - c.closing) / BH.CARD.fade)
+            if m <= 0 then BH.cardHide(true); return end
+        end
+        local bt = c.burst and (now - c.burst) or nil
+        local bursting = bt and bt < BH.CARD.burst
+        c.dim.BackgroundTransparency = fadeT(bursting and 0.2 or 0.45, m)
+        c.vig.ImageTransparency = fadeT(0.05, m)
+        local size, rot, tr = BH.starLook(t, c.k or 0)
+        if bursting then size, tr = size + 2.4 * (bt / BH.CARD.burst) ^ 0.5, 0 end
+        local vh = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 720
+        c.star.Size = UDim2.fromOffset(size * vh, size * vh)
+        c.star.Rotation = rot
+        c.glow.ImageTransparency = fadeT(tr, m)
+        c.core.ImageTransparency = fadeT(tr + 0.15, m)
+        c.disc.BackgroundTransparency = fadeT(0, m)
+        local rim = c.disc:FindFirstChild("Rim")
+        if rim then rim.Transparency = fadeT(0.15 + tr, m) end
+        -- the words and the glitch, 20 times a second
+        if now - c.textAt < 0.05 then return end
+        c.textAt = now
+        local spike = bursting or math.random() < 0.08
+        local amount = bursting and 0.6 or (spike and 0.3 or 0.03)
+        for li, labels in ipairs({ c.l1, c.l2 }) do
+            local start = li == 1 and 0.7 or 0.7 + BH.CARD.line2
+            local text = BH.CARD.lines[li]
+            local shown, n = BH.reveal(text, t - start, BH.CARD.cps, amount, math.random)
+            for i, lab in ipairs(labels) do
+                local ghost = i < 3
+                lab.Text = ghost and BH.glitch(shown, amount, math.random) or shown
+                lab.MaxVisibleGraphemes = n
+                lab.TextTransparency = fadeT(ghost and 0.45 or ((math.random() < 0.05) and 0.6 or 0), m)
+                lab.TextStrokeTransparency = ghost and 1 or fadeT(0.4, m)
+                if ghost then
+                    local j = spike and 10 or 2
+                    lab.Position = UDim2.fromOffset((i == 1 and -1 or 1) * math.random(0, j), math.random(-1, 1))
+                end
+            end
+        end
+        local count = bursting and #c.blocks or (spike and math.random(1, 3) or 0)
+        for i, b in ipairs(c.blocks) do
+            if i <= count then
+                b.Visible = true
+                b.BackgroundColor3 = BH.COL[BLOCK_COLS[math.random(1, #BLOCK_COLS)]]
+                b.BackgroundTransparency = fadeT(0.15 + math.random() * 0.4, m)
+                local w, h = 0.05 + math.random() * (bursting and 0.4 or 0.2), 0.02 + math.random() * (bursting and 0.25 or 0.08)
+                b.Size = UDim2.fromScale(w, h)
+                b.Position = UDim2.fromScale(math.random() * (1 - w), math.random() * (1 - h))
+            else
+                b.Visible = false
+            end
+        end
+    end
+    -- from the 12 Hz label step: show / hide by distance, closeness for the star's size
+    function BH.cardUpdate(d)
+        local r = BH.SIZE / 2
+        local act = BH.cardNear(d, r, BH.REACH, BH.card ~= nil and not BH.card.closing)
+        if act == "show" then BH.cardShow() elseif act == "hide" then BH.cardHide() end
+        if BH.card then BH.card.k = BH.cardClose(d, r, BH.REACH) end
+    end
+
     -- swallowed: a glitch flash, then the way back down
     function BH.swallow()
         if BH.eating then return end
         BH.eating = true
+        pcall(BH.cardBurst) -- the title card bursts into glitch blocks over the black (it sits above the cover)
         pcall(S.cover, Color3.new(0, 0, 0), 0, 0, 0)
         note("???", BH.glitch("Something swallowed you whole", 0.25, math.random), RED)
         BH.letGo()
@@ -24311,6 +24549,7 @@ end)()
                 local d = (BH.center - root.Position).Magnitude
                 local _, _, _, _, g = BH.pullAt(0, 0, 0, d, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
                 local text = BH.labelText(d - BH.SIZE / 2, g)
+                pcall(BH.cardUpdate, d)
                 local spike = math.random() < 0.12
                 local amount = spike and 0.35 or 0.05
                 for i, t in ipairs(BH.texts) do
@@ -24329,6 +24568,7 @@ end)()
     end)
     table.insert(cleanups, function() pcall(function() RunService:UnbindFromRenderStep("PuppyBlackHoleFx") end) end)
     table.insert(cleanups, BH.clear)
+    table.insert(cleanups, function() pcall(BH.cardHide, true) end)
 end)()
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and

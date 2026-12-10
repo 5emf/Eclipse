@@ -162,7 +162,12 @@ math.randomseed(20261209) -- prominences pick random places / sizes: the same ru
 -- the owner's space pictures (assets/space): a fake download that counts and names what it fetched
 local ARTS = {}
 env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
-env.urlImageAsset = function(url, tag) ARTS[#ARTS + 1] = url; return "rbxasset://" .. tag .. "/" .. url:match("[^/]+$") end
+local CARD_ARTS = {} -- the black hole's title card pictures (build 155), counted apart from the Sun's
+env.urlImageAsset = function(url, tag)
+    local list = url:find("/blackhole_", 1, true) and CARD_ARTS or ARTS
+    list[#list + 1] = url
+    return "rbxasset://" .. tag .. "/" .. url:match("[^/]+$")
+end
 assert(load(block, "space", "t", env))()
 local S, I = env.UIAPI.Space, env.UIAPI.IFly
 
@@ -1314,6 +1319,38 @@ do -- the black hole far out (UIAPI.BlackHole)
         check(BH.nearDist(405, 400) == nil and BH.nearDist(100, 400) == nil, "black hole fx: on / in the ball it stays at the centre")
     end
     check(not src:find("Material.ForceField", src:find("UIAPI.BlackHole = BH", 1, true), true), "black hole: no ForceField shell (it drew as a solid orange planet over the hole in Studio)")
+    -- build 155: the title card while it pulls you in ("Eclipsed Moments..." / "Will Still Come To Light...")
+    do
+        local r, R = 400, 400 * BH.REACH
+        check(BH.cardNear(R * 1.2, r, BH.REACH, false) == nil and BH.cardNear(R * 1.1, r, BH.REACH, false) == "show",
+            "title card: shows as you come within " .. BH.CARD.at .. " x its reach")
+        check(BH.cardNear(R * 1.3, r, BH.REACH, true) == nil and BH.cardNear(R * 1.6, r, BH.REACH, true) == "hide",
+            "title card: stays while you hover near the edge of it, fades once you get away")
+        check(BH.cardClose(R * BH.CARD.at, r, BH.REACH) == 0 and BH.cardClose(r, r, BH.REACH) == 1 and BH.cardClose(R * 3, r, BH.REACH) == 0,
+            "title card: closeness 0 at its edge .. 1 at the hole's edge")
+        local seq = { 0.99, 0.5, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99 }
+        local i = 0
+        local function rnd() i = i % #seq + 1; return seq[i] end
+        local txt, n = BH.reveal("Eclipsed Moments...", 0, 16, 0, rnd)
+        check(n == 0 and txt == "Eclipsed Moments...", "title card: nothing shows before the line starts")
+        txt, n = BH.reveal("Eclipsed Moments...", 100, 16, 0, rnd)
+        check(n == 19 and txt == "Eclipsed Moments...", "title card: the whole line once typed, clean when there is no glitch")
+        txt, n = BH.reveal("Will Still Come To Light...", 0.5, 16, 0, function() return 0 end)
+        local count = 0
+        for _ in txt:gmatch(utf8.charpattern) do count = count + 1 end
+        check(n == 8 and count == 27 and txt:sub(1, 5) == "Will " and txt:sub(6, 6) ~= "S",
+            "title card: typing in, the newest letters are glitch glyphs, the letter count never changes (no jumping text)")
+        local s0 = BH.starLook(0, 0)
+        local s1 = BH.starLook(0.5, 0)
+        local sFar, sNear = BH.starLook(5, 0), BH.starLook(5, 1)
+        check(s0 > s1 * 4 and sNear > sFar * 2.5, "title card: the glint flashes big, shrinks to a twinkle, grows as you are pulled closer")
+        check(src:find("blackhole_star_v1.png", 1, true) and src:find("pcall(BH.cardBurst)", 1, true) and src:find("pcall(BH.cardUpdate, d)", 1, true),
+            "title card: its art, the burst when swallowed and the distance check are wired in")
+    BH.cardTex, BH.cardLoading = nil, false
+    BH.cardArt(); BH.cardArt()
+    check(#CARD_ARTS >= 2 and BH.cardTex and BH.cardTex.star == "rbxasset://space/blackhole_star_v1.png" and BH.cardTex.vignette ~= nil,
+        "title card: its two pictures are fetched from the repo (once per session)")
+    end
     -- built with the space scene
     S.origin = S.origin or V3(0, 3000, 0)
     S.spawnPlanets()
