@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-149" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-150" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20196,6 +20196,7 @@ end)()
     end
     function S.reentry(root, hum, cf, msg)
         S.reentering = true
+        S.quietPause(12)
         local hid = S.travelNow == "hide" -- only the hidden map needs the render rebuilt
         -- from the white the dive already built up (S.diveCover), else a quick fade to white
         local from = (S.diving and S.coverFrame) and S.coverFrame.BackgroundTransparency or 1
@@ -20214,7 +20215,7 @@ end)()
                 local w0 = os.clock()
                 local streamed = false
                 task.spawn(function() S.streamAround(cf.Position, 1.5); streamed = true end)
-                while (not S.restoreDone() or not streamed) and os.clock() - w0 < 1.5 and root.Parent do
+                while (not S.restoreDone() or not streamed or S.paused()) and os.clock() - w0 < 3 and root.Parent do
                     root.CFrame = cf + Vector3.new(0, S.dropHeight(0) + 0.5, 0)
                     root.AssemblyLinearVelocity = Vector3.zero
                     RunService.Heartbeat:Wait()
@@ -20324,6 +20325,15 @@ end)()
             hx, hy, hz, gone = BH.pullFor(p)
             if gone then BH.swallow(); return end
             if body then hx = nil end
+            -- inside its reach it cuts Invincible fly and will not let it start again (owner: "make it disable
+            -- ifly to pull you in"); out of its reach you are free
+            if hx and not BH.caught then
+                BH.caught = true
+                if I.flying then pcall(I.stop, true) end
+                note("???", BH.glitch("Your flight cut out. Something is pulling you in", 0.15, math.random), RED)
+            elseif not hx then
+                BH.caught = false
+            end
         end
         S.holePull = hx ~= nil
         -- Earth is home (owner: "instead of earth being a landable planet, it pulls you down back into the
@@ -20335,6 +20345,7 @@ end)()
         elseif S.diving then
             pcall(S.diveCover, nil)
         end
+        if I.flying and hx then pcall(I.stop, true) end
         if I.flying or not (body or hx) or otherMover(root, hum) then S.gravityOff(); return end
         -- close to a planet or the Sun: walk all the way round it (UIAPI.PlanetWalk)
         local W = UIAPI.PlanetWalk
@@ -20451,7 +20462,9 @@ end)()
         if moved then
             -- dark cover first, then the jump under it; it clears once the planets are built (no render rebuild:
             -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
-            S.coverUntil(S.COVER_SPACE, function() return S.folder ~= nil or not S.inSpace end, 1.5, 0.8, true)
+            S.coverUntil(S.COVER_SPACE, function() return (S.folder ~= nil and not S.paused()) or not S.inSpace end, 4, 0.8, true)
+            S.quietPause(8)
+            pcall(function() S.streamAround(S.earthTop(S.ensureOrigin(root)) + S.shiftV, 1.5) end) -- load where you land first
             local okMove = pcall(function()
                 -- out of the space Earth: over its top, rising out of its air (the scene is built around it)
                 local top = S.earthTop(S.ensureOrigin(root)) + S.shiftV
@@ -20508,13 +20521,37 @@ end)()
         if not (ok and on) then return end
         pcall(function() plr:RequestStreamAroundAsync(pos, t or 2) end)
     end
+    -- "Gameplay Paused" (owner: "The transition between exiting and reentering gives 'gameplay paused'"): in a streaming
+    -- game that pauses outside the loaded area (Workspace.StreamingIntegrityMode), jumping 80,000 studs into the void or
+    -- back to the map before the area there is loaded pauses your physics and Roblox shows its notice. Now every jump
+    -- first asks for the area it lands in (S.streamAround, under the cover), the cover stays up while S.paused(), and
+    -- Roblox's own notice is switched off for the trip (S.quietPause; back on once you are no longer paused).
+    function S.paused()
+        local ok, v = pcall(function() return plr.GameplayPaused end)
+        return ok and v == true
+    end
+    S.pauseQuietUntil = 0
+    function S.quietPause(seconds)
+        S.pauseQuietUntil = math.max(S.pauseQuietUntil, os.clock() + (seconds or 8))
+        if S.pauseMuted then return end
+        S.pauseMuted = pcall(function() game:GetService("GuiService"):SetGameplayPausedNotificationEnabled(false) end)
+    end
+    function S.pauseNoteBack()
+        if not S.pauseMuted then return end
+        S.pauseMuted = false
+        pcall(function() game:GetService("GuiService"):SetGameplayPausedNotificationEnabled(true) end)
+    end
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        if S.pauseMuted and os.clock() > S.pauseQuietUntil and not S.paused() then S.pauseNoteBack() end
+    end))
+    table.insert(cleanups, function() S.pauseNoteBack() end)
     function S.leave(quiet, now)
         if not S.inSpace then return end
         S.inSpace = false
         local shifted = S.shiftV ~= nil
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
         if not S.cinematic and not now then
-            if shifted then S.coverUntil(S.COVER_CLOUD, function() return true end, 0.25, 1.0, true)
+            if shifted then S.coverUntil(S.COVER_CLOUD, function() return not S.paused() end, 4, 1.0, true)
             else S.coverUntil(S.COVER_CLOUD, S.restoreDone, 2.5, 1.0) end
         end
         if shifted then
@@ -20522,6 +20559,11 @@ end)()
             -- too); then the kill height comes back up
             local root = myRoot()
             if root and S.inVoid(root) then
+                -- the ground is loaded BEFORE you are put on it (it used to be asked for after, which paused gameplay)
+                if not now and S.groundCF then
+                    S.quietPause(8)
+                    S.streamAround(S.groundCF.Position, 2)
+                end
                 pcall(function()
                     if S.groundCF then
                         root.CFrame = S.groundCF + Vector3.new(0, 3, 0)
@@ -20530,8 +20572,6 @@ end)()
                         root.CFrame = root.CFrame - S.shiftV
                     end
                 end)
-                local below = S.groundCF and S.groundCF.Position
-                if below then task.spawn(S.streamAround, below, 2) end
             end
             S.shiftV, S.voidAt = nil, nil
             S.antiVoid(false)
@@ -21115,6 +21155,8 @@ end)()
     function I.start()
         local root, hum, ch = myRoot()
         if not (root and hum) or hum.Health <= 0 then note("Invincible fly", "No character to fly with", RED); return false end
+        local BH = UIAPI.BlackHole
+        if BH and BH.caught then note("Invincible fly", "Something is holding you: it will not start", RED); return false end
         I.removeMovers()
         I.flying, I.boosting, I.climb, I.char = true, false, false, ch
         pcall(function() hum.PlatformStand = true end)
@@ -23935,12 +23977,14 @@ end)()
     function BH.place(sx, sy, sz)
         return sx + math.cos(BH.ANGLE) * BH.DIST, sy + BH.RISE, sz + math.sin(BH.ANGLE) * BH.DIST
     end
-    -- pure: the pull at a point (x, y, z accelerations toward the centre), whether you are past its edge, the pull in g
+    -- pure: the pull at a point (x, y, z accelerations toward the centre), whether you are past its edge, the pull in g.
+    -- It falls off with distance (r / d), not its square: at the edge of its reach (8 radii) that is still 0.75 g, so it
+    -- really drags you in once your flight is cut (about 6 s from the edge of its reach)
     function BH.pullAt(px, py, pz, cx, cy, cz, r, g, reach)
         local dx, dy, dz = cx - px, cy - py, cz - pz
         local d = math.sqrt(dx * dx + dy * dy + dz * dz)
         if d <= r then return 0, 0, 0, true, g end
-        local gHere = g * (r / d) ^ 2
+        local gHere = g * (r / d)
         if d > r * reach then return nil, nil, nil, false, gHere end
         local a = gHere * 196.2
         return dx / d * a, dy / d * a, dz / d * a, false, gHere
@@ -23976,7 +24020,7 @@ end)()
     end
     function BH.clear()
         if BH.fx then pcall(UIAPI.Vfx.destroy, BH.fx) end
-        BH.fx, BH.center, BH.view, BH.texts, BH.look = nil, nil, nil, nil, nil
+        BH.fx, BH.center, BH.view, BH.texts, BH.look, BH.caught = nil, nil, nil, nil, nil, false
     end
     function BH.spawn()
         BH.clear()
@@ -24071,7 +24115,7 @@ end)()
         pcall(S.cover, Color3.new(0, 0, 0), 0, 0, 0)
         note("???", BH.glitch("Something swallowed you whole", 0.25, math.random), RED)
         task.delay(0.35, function()
-            BH.eating = false
+            BH.eating, BH.caught = false, false
             pcall(S.wayOut, "The black hole spat you back out")
         end)
     end

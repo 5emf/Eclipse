@@ -828,6 +828,13 @@ do
     S.setKey("travel", "void"); S.setKey("cinematic", false); S.setKey("walk", false)
     standOnMap()
     check(S.baseY == 3 and not S.inSpace and S.groundCF and near(S.groundCF.Position.Y, 3), "void: standing on the map first (that is the way home)")
+    -- a streaming game (owner: "gives 'gameplay paused'"): the place you land is asked for BEFORE you are moved there
+    local STREAMS, PAUSENOTE = {}, {}
+    workspace.StreamingEnabled = true
+    plr.RequestStreamAroundAsync = function(_, pos) STREAMS[#STREAMS + 1] = { pos = pos, rootY = root.Position.Y } end
+    local gsOld = env.game.GetService
+    local guiSvc = { SetGameplayPausedNotificationEnabled = function(_, on) PAUSENOTE[#PAUSENOTE + 1] = on end }
+    env.game.GetService = function(g, n) if n == "GuiService" then return guiSvc end return gsOld(g, n) end
     Lighting.FogStart, Lighting.FogColor, Lighting.FogEnd = 0, colour(0.7, 0.7, 0.7), 500 -- the game's fog
     flyUp()
     check(S.inSpace and S.travelNow == "void", "past the edge with Invincible fly: into the void")
@@ -838,6 +845,8 @@ do
     check(near(top.Y - (E0.y + S.shiftV.Y) - E0.size / 2, S.EXIT.clear) and S.EXIT.clear < env.UIAPI.SpaceAir.topOf(E0.size, 0.09),
         "inside Earth's thin air, " .. S.EXIT.clear .. " studs over its surface")
     check(root.AssemblyLinearVelocity.Y == S.EXIT.speed and I.exitUntil and I.exitUntil > os.clock(), "rising out of it")
+    check(#STREAMS >= 1 and near(STREAMS[1].pos.Y, top.Y) and math.abs(STREAMS[1].rootY - top.Y) > 10000, "streaming: the spot in the void is loaded before the jump")
+    check(PAUSENOTE[1] == false and S.pauseMuted, "streaming: Roblox's 'Gameplay Paused' notice is off for the trip")
     check(workspace.FallenPartsDestroyHeight == -math.huge and S.savedKill == -500, "anti-void: the kill height is down (Novoline's -math.huge), the game's own saved")
     check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and nameTag.Enabled == true and S.hiddenCount() == 0,
         "the map is not touched at all (nothing hidden, nothing to catch up on)")
@@ -860,6 +869,14 @@ do
     hb:Fire(0.25)
     check(not S.inSpace and near(root.Position.X, 0) and near(root.Position.Y, 6) and noteHas("You fell back to Earth"),
         "falling out of the solar system: back on the ground you last stood on")
+    local last = STREAMS[#STREAMS]
+    check(last and near(last.pos.Y, 3) and last.rootY < -10000, "streaming: the ground is loaded BEFORE you are put back on it (it used to be after)")
+    S.pauseQuietUntil = 0
+    hb:Fire(0.25)
+    check(not S.pauseMuted and PAUSENOTE[#PAUSENOTE] == true, "streaming: the notice comes back once you are home and not paused")
+    plr.GameplayPaused = true
+    check(S.paused(), "streaming: a paused game is seen (the cover waits for it)")
+    plr.GameplayPaused = nil
     check(workspace.FallenPartsDestroyHeight == -500 and S.savedKill == nil, "the game's kill height is back")
     check(Lighting.FogEnd == 500 and Lighting.FogStart == 0 and Lighting.FogColor ~= S.VOID_FOG, "the game's fog is back")
     check(workspace:FindFirstChild("PuppySpaceObjects") == nil, "the planets are gone")
@@ -1205,7 +1222,9 @@ do -- the black hole far out (UIAPI.BlackHole)
     local x, y, z = BH.place(0, 0, 0)
     check(near(math.sqrt(x * x + z * z), BH.DIST) and y == BH.RISE and BH.DIST > 10600 + 900 + BH.SIZE, "black hole: far past Neptune's orbit")
     local ax, ay, az, gone, g = BH.pullAt(BH.SIZE * 2, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
-    check(not gone and ax < 0 and near(g, BH.G / 16, 1e-9) and near(-ax, g * 196.2, 1e-6), "black hole: pull falls off with distance squared, toward the centre")
+    check(not gone and ax < 0 and near(g, BH.G / 4, 1e-9) and near(-ax, g * 196.2, 1e-6), "black hole: pull falls off with distance (r / d), toward the centre")
+    local _, _, _, _, gEdge = BH.pullAt(BH.SIZE / 2 * BH.REACH - 1, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
+    check(gEdge > 0.7, "black hole: still about 0.75 g at the edge of its reach (it really drags you in)")
     check(select(4, BH.pullAt(10, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)) == true, "black hole: past its edge you are taken")
     local fx = BH.pullAt(BH.SIZE * BH.REACH, 0, 0, 0, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
     check(fx == nil, "black hole: no pull past its reach")
@@ -1231,17 +1250,23 @@ do -- the black hole far out (UIAPI.BlackHole)
     camV.ViewportSize = camV.ViewportSize or { X = 1280, Y = 720 }
     local okV, errV = pcall(S.viewStep)
     check(okV and hole.Size.X < BH.SIZE, "black hole: far away it is drawn as a smaller copy closer in")
-    -- its pull in open space
+    -- its pull in open space: it cuts Invincible fly first (owner: "make it disable ifly to pull you in")
     local wasIn, wasFly = S.inSpace, I.flying
     S.inSpace = true
-    I.flying = false
     hum.Sit, root.Anchored, hum.Health = false, false, 100
+    root.Position = BH.center + V3(BH.SIZE * 20, 0, 0)
+    if not I.flying then I.start() end
+    check(I.flying, "black hole: flying toward it with Invincible fly")
+    pcall(S.gravityStep)
+    check(I.flying and not BH.caught, "black hole: out of its reach your flight is yours")
     root.Position = BH.center + V3(BH.SIZE * 2, 0, 0)
     root.AssemblyLinearVelocity = V3(0, 0, 0)
     local okG, errG = pcall(S.gravityStep)
     local ga = root:FindFirstChild("PuppySpaceGravAtt")
     local f = ga and ga:FindFirstChild("PuppySpaceGravity")
     check(okG and f and f.Force.X < 0 and S.holePull, "black hole: pulls you toward it in open space" .. (okG and "" or (": " .. tostring(errG))))
+    check(not I.flying and BH.caught, "black hole: inside its reach your flight is cut")
+    check(I.start() == false and not I.flying, "black hole: Invincible fly will not start while it holds you")
     local outs = {}
     local wo = S.wayOut
     S.wayOut = function(m) outs[#outs + 1] = m end
