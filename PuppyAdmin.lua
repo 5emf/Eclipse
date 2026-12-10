@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-152" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-153" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20351,7 +20351,8 @@ end)()
         -- close to a planet or the Sun: walk all the way round it (UIAPI.PlanetWalk)
         local W = UIAPI.PlanetWalk
         local walkF, walkUp
-        if W and body then walkF, walkUp = W.step(root, hum, plr.Character, body, dist) end
+        if W and body then walkF, walkUp = W.step(root, hum, plr.Character, body, dist)
+        elseif W and W.on then pcall(W.stop) end -- caught by the black hole straight off a planet: walking ends
         local ax, ay, az
         if not body then
             -- caught: the hole takes over your speed (BH.captureVelocity) instead of a pull that bent your sideways speed
@@ -22421,6 +22422,7 @@ end)()
         local att = Instance.new("Attachment")
         att.Name = "Particles"
         att.Parent = ball
+        sun.att = att
         for _, L in ipairs(RS.LAYERS) do
             local e = Instance.new("ParticleEmitter")
             e.Name = L.name
@@ -22512,19 +22514,41 @@ end)()
         return z, out
     end
     local function maxOf(points) local m = 0; for _, p in ipairs(points) do if p[2] > m then m = p[2] end end; return m end
+    -- Measured in Studio (build 153): at graphics level 1 Roblox skips EVERY ParticleEmitter more than about 420 studs
+    -- from the camera (410 drew, 440 did not), however big its particles and wherever its ZOffset draws them; at level
+    -- 10 they draw past 900. The space Sun's copy sits up to 430 studs out (S.VIEW) with its layers on the centre, so
+    -- on low graphics only the bare ball showed. Now the layers' attachment rides your line of sight at the drawn
+    -- distance (never past RS.PNEAR), with ZOffset 0 and sizes x (its distance / the centre's). Also measured (A/B in
+    -- Studio): ZOffset changes only what draws over what, NOT the size on screen, so the old layers showed at size / V
+    -- (V = the centre's distance) and that is the look the owner approved (build 143); size x L / V at L studs is the
+    -- same picture, still in front of the ball. pure: drawn distance D, centre distance V -> emitter distance, factor
+    RS.PNEAR, RS.PROM_NEAR = 300, 360
+    function RS.nearFactor(D, V)
+        if not (D and V) or V <= 0 then return D, 1 end
+        local L = math.min(D, RS.PNEAR)
+        return L, L / V
+    end
     function RS.frame(sun, camPos)
-        local V = (sun.ball.Position - camPos).Magnitude
+        local bp = sun.ball.Position
+        local V = (bp - camPos).Magnitude
         local z, sizes = RS.frameSizes(V, sun.ball.Size.X / 2)
         sun.inside = z == nil
+        local f = 1
+        if not sun.inside and sun.att then
+            local L
+            L, f = RS.nearFactor(V - z, V)
+            pcall(function() sun.att.WorldPosition = camPos + (bp - camPos) * (L / V) end)
+        end
         for _, em in ipairs(sun.emitters) do
             local on = not sun.inside and not sun.dim
             if em.e.Enabled ~= on then em.e.Enabled = on end
             if not sun.inside then
-                local want = sizes[em.layer.name] or 0
-                if not em.size or math.abs(want - em.size) > em.size * 0.03 or math.abs(z - (em.z or 0)) > math.max(1, z * 0.03) then
-                    em.size, em.z = want, z
+                local want = (sizes[em.layer.name] or 0) * f
+                local zz = sun.att and 0 or z
+                if not em.size or math.abs(want - em.size) > em.size * 0.03 or math.abs(zz - (em.z or 0)) > math.max(1, zz * 0.03) then
+                    em.size, em.z = want, zz
                     em.e.Size = ns(em.layer.size, want / maxOf(em.layer.size))
-                    em.e.ZOffset = z
+                    em.e.ZOffset = zz
                 end
             end
         end
@@ -22802,6 +22826,15 @@ end)()
                 local K = RS.PROM_KINDS[p.kind]
                 local A, B, L = RS.promEnds(c, r, lc, lr, e1, e2, p.angle, p.height * s, p.lean, K.sink)
                 local size, mid = RS.promParticle(A, (B - A).Unit, L, K.fill)
+                -- past RS.PROM_NEAR the emitter would be skipped on low graphics (see RS.PNEAR): drawn as a perspective
+                -- copy that close instead (same on screen; a little farther than the layers so the photosphere still
+                -- draws over its base)
+                local toMid = mid - camPos
+                local dm = toMid.Magnitude
+                if dm > RS.PROM_NEAR then
+                    local k = RS.PROM_NEAR / dm
+                    mid, size = camPos + toMid * k, size * k
+                end
                 p.part.CFrame = CFrame.new(mid)
                 if not p.size or math.abs(size - p.size) > size * 0.01 then p.size = size; p.e.Size = NumberSequence.new(size) end
             end
@@ -23019,17 +23052,24 @@ end)()
         X.loading[file] = { fn }
         task.spawn(function()
             local d = X.fetch(file)
-            X.packs[file] = d or false
             local waiting = X.loading[file]
             X.loading[file] = nil
-            if not d then note("VFX", "Could not download " .. file, RED); return end
+            if not d then
+                -- not kept as failed for good (it was: one dropped download meant no VFX until a re-execute); the
+                -- next use tries again, at most once every X.RETRY seconds
+                X.packs[file] = false
+                task.delay(X.RETRY, function() if X.packs[file] == false then X.packs[file] = nil end end)
+                note("VFX", "Could not download " .. file .. " (tries again in " .. X.RETRY .. " s)", RED)
+                return
+            end
+            X.packs[file] = d
             if type(d.effects) == "table" then
                 for _, e in ipairs(d.effects) do if e.id then X.byId[e.id] = e end end
             end
             for _, f in ipairs(waiting) do pcall(f, d) end
         end)
     end
-    X.INDEX, X.SKIES = "index_v2.json", "skies_v1.json"
+    X.INDEX, X.SKIES, X.RETRY = "index_v2.json", "skies_v1.json", 20
     function X.index() local d = X.packs[X.INDEX]; return type(d) == "table" and d or nil end
     function X.entry(id)
         for _, e in ipairs(X.index() or {}) do if e.id == id then return e end end
@@ -23101,7 +23141,7 @@ end)()
             return nil
         end
         if X.SEQ[key] and type(v) == "table" then return seq(v) end
-        if X.RANGE[key] and type(v) == "table" then return NumberRange.new(v[1], v[2] or v[1]) end
+        if X.RANGE[key] and type(v) == "table" then return X.range(v[1], v[2]) end
         if key == "SpreadAngle" and type(v) == "table" then return Vector2.new(v[1], v[2]) end
         if X.V3[key] and type(v) == "table" then return Vector3.new(v[1], v[2], v[3]) end
         if key == "Shape" and type(v) == "number" then
@@ -23110,10 +23150,18 @@ end)()
         if X.ENUMS[key] and type(v) == "number" then return X.enum(X.ENUMS[key], v) end
         return v
     end
+    -- pure-ish: a NumberRange from two numbers in either order (Mega's fire_12 saves RotSpeed as 1, 0: a saved file
+    -- may hold min > max, NumberRange.new refuses it and the whole effect failed to build; checked in Studio)
+    function X.range(a, b)
+        a = tonumber(a) or 0
+        b = tonumber(b) or a
+        return NumberRange.new(math.min(a, b), math.max(a, b))
+    end
+    -- one bad value (a conversion that throws) only loses that property, never the effect
     function X.setProps(inst, class, props)
         for k, v in pairs(props or {}) do
-            local val = X.value(class, k, v)
-            if val ~= nil then pcall(function() inst[k] = val end) end
+            local okV, val = pcall(X.value, class, k, v)
+            if okV and val ~= nil then pcall(function() inst[k] = val end) end
         end
     end
 
@@ -23292,7 +23340,7 @@ end)()
                     for i, k in ipairs(p.Size) do t[i] = { k[1], k[2] * s, (k[3] or 0) * s } end
                     r.e.Size = X.value("ParticleEmitter", "Size", t)
                 end
-                if type(p.Speed) == "table" then r.e.Speed = NumberRange.new(p.Speed[1] * s, (p.Speed[2] or p.Speed[1]) * s) end
+                if type(p.Speed) == "table" then r.e.Speed = X.range(p.Speed[1] * s, (p.Speed[2] or p.Speed[1]) * s) end
                 if type(p.Acceleration) == "table" then r.e.Acceleration = Vector3.new(p.Acceleration[1] * s, p.Acceleration[2] * s, p.Acceleration[3] * s) end
             end)
         end
@@ -24115,10 +24163,13 @@ end)()
             Material = Enum.Material.Neon, Color = Color3.new(0, 0, 0) }, S.folder)
         BH.look = look
         local v = S.viewAdd(body, look)
-        local ring = part({ Name = "PuppySpaceBlackHoleRing", Shape = Enum.PartType.Ball, Size = Vector3.new(D * 1.12, D * 1.12, D * 1.12), CFrame = CFrame.new(c),
-            Material = Enum.Material.ForceField, Color = Color3.fromRGB(255, 160, 80), Transparency = 0 }, S.folder)
-        S.viewAdd(body, ring)
+        -- (build 153: the ForceField "photon ring" shell is gone. Checked in Studio at graphics levels 1 and 10: a 900-stud
+        -- ForceField ball draws as a solid, lit orange planet that hid the black ball and the effect; the owner's
+        -- Galaxy BlackWhole effect draws its own black disc ringed with glowing smoke)
         BH.view = v
+        -- the effect's anchor: moved along your line of sight every frame by BH.frame
+        local anchor = part({ Name = "PuppySpaceBlackHoleFx", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(c), Transparency = 1 }, S.folder)
+        BH.anchor = anchor
         -- the glitching label
         local bg = Instance.new("BillboardGui")
         bg.Name = "PuppySpaceBlackHoleLabel"
@@ -24144,7 +24195,7 @@ end)()
         if X then
             X.effect(BH.FX, function(eff)
                 if BH.look ~= look or not look.Parent then return end
-                local h = X.build(eff, { cf = look.CFrame, follow = look, lock = true, scale = BH.fxScale(1), parent = S.folder })
+                local h = X.build(eff, { cf = look.CFrame, follow = anchor, lock = true, scale = BH.fxScale(1), parent = S.folder })
                 X.start(h, false, true)
                 BH.fx = h
                 pcall(BH.frame)
@@ -24163,18 +24214,37 @@ end)()
         local z = math.min(r * BH.RING * 1.02, math.max(0, d - BH.NEAR))
         return z, (d - z) / d
     end
+    -- Build 153, measured in Studio: at graphics level 1 Roblox skips every ParticleEmitter more than about 420 studs from
+    -- the camera, whatever its ZOffset or particle size (at level 10 they draw past 900). The effect sat on the drawn
+    -- copy's centre, 400+ studs inside it, so on low graphics it never showed (BH.depth's ZOffset only moves where the
+    -- particles are drawn, not where Roblox measures from). Now it hangs on its own anchor, moved every frame along your
+    -- line of sight to BH.nearDist studs and shrunk by that distance / the centre's: a perspective copy that covers the
+    -- same part of the screen, wholly in front of the ball. pure: anchor distance for camera distance d, drawn radius
+    -- r (nil = on / in the ball: the effect stays at the centre)
+    BH.PNEAR, BH.FX_R = 300, 1.35
+    function BH.nearDist(d, r)
+        if not (d and r) or d <= r * 1.02 then return nil end
+        local room = (d - r) / (1 + BH.FX_R * r / d) -- the shrunk effect (radius FX_R r x L / d) ends before the ball
+        return math.max(0.5, math.min(BH.PNEAR, room * 0.9))
+    end
     -- every frame after the far-body copies are placed (S.viewStep at Camera+2)
     function BH.frame()
-        local X, v, h, look = UIAPI.Vfx, BH.view, BH.fx, BH.look
-        if not (X and h and v and v.k and look and look.Parent) then return end
+        local X, v, h, look, anchor = UIAPI.Vfx, BH.view, BH.fx, BH.look, BH.anchor
+        if not (X and h and v and v.k and look and look.Parent and anchor) then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
-        local r = look.Size.X / 2
-        local z, comp = BH.depth((cam.CFrame.Position - look.Position).Magnitude, r)
-        local want = BH.fxScale(v.k) * comp
-        local zmoved = math.abs((h.zoff or 0) - z) > r * 0.005 + 0.02
-        h.zoff = z
-        if math.abs(want / h.scale - 1) > 0.02 then X.rescale(h, want) elseif zmoved then X.setZ(h) end
+        local cp, lp = cam.CFrame.Position, look.Position
+        local off = lp - cp
+        local d = off.Magnitude
+        local L = BH.nearDist(d, look.Size.X / 2)
+        local s = L and L / d or 1
+        anchor.CFrame = CFrame.new(L and (cp + off * s) or lp)
+        h.zoff = 0
+        local want = BH.fxScale(v.k) * s
+        if math.abs(want / h.scale - 1) > 0.02 then X.rescale(h, want) end
+        -- placed now, with this frame's camera (X.step may already have run this frame: at boost speed a frame late
+        -- would put a 300-stud-away effect 25 studs off)
+        X.place(h, os.clock() - h.t0)
     end
 
     local spawn0, clear0 = S.spawnPlanets, S.clearPlanets

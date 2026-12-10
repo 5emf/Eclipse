@@ -164,7 +164,8 @@ local env = setmetatable({
     Color3 = { new = function(r, g, b) return { r, g, b } end, fromRGB = function(r, g, b) return { r / 255, g / 255, b / 255 } end },
     NumberSequenceKeypoint = { new = function(t, v, e) return { t, v, e } end }, NumberSequence = { new = function(k) return { kp = k } end },
     ColorSequenceKeypoint = { new = function(t, c) return { t, c } end }, ColorSequence = { new = function(k) return { kp = k } end },
-    NumberRange = { new = function(a, b) return { Min = a, Max = b } end },
+    -- like Roblox: min > max is refused (Mega's fire_12 saves RotSpeed as 1, 0; checked in Studio)
+    NumberRange = { new = function(a, b) b = b or a; if a > b then error("NumberRange: invalid range") end return { Min = a, Max = b } end },
     Enum = setmetatable({ BulkMoveMode = { FireCFrameChanged = 1 }, MeshType = { FileMesh = "FileMesh" }, HumanoidRigType = { R15 = "R15", R6 = "R6" } }, { __index = enumKinds }),
     typeof = function(v) return getmetatable(v) == CF and "CFrame" or type(v) end,
 }, { __index = _G })
@@ -198,6 +199,13 @@ check(X.value("ParticleEmitter", "Size", { { 0, 1, 0 }, { 1, 2, 0 } }).kp[2][2] 
 check(X.value("ParticleEmitter", "Color", { { 0, 1, 0.5, 0, 0 }, { 1, 0, 0, 1, 0 } }).kp[1][2][2] == 0.5, "colour sequences")
 check(X.value("Part", "Color", { 255, 0, 0 })[1] == 1, "part colours are 0-255")
 check(X.value("ParticleEmitter", "Lifetime", { 1, 2 }).Max == 2, "ranges")
+do
+    local r = X.value("ParticleEmitter", "RotSpeed", { 1, 0 })
+    check(r.Min == 0 and r.Max == 1, "a range saved backwards (Mega fire_12's RotSpeed 1, 0) is put in order instead of failing the whole effect")
+    local inst = {}
+    X.setProps(inst, "ParticleEmitter", { Color = { "bad", 0, 0 }, Rate = 5 })
+    check(inst.Rate == 5 and inst.Color == nil, "a value whose conversion throws loses only that property")
+end
 check(X.value("ParticleEmitter", "Shape", 1).EnumType == "ParticleEmitterShape" and X.value("Part", "Shape", 0).EnumType == "PartType", "Shape: emitter and part enums")
 check(X.value("Beam", "TextureMode", 2).EnumType == "TextureMode", "enums by value")
 
@@ -503,6 +511,21 @@ do
     check(#notes > n0 and notes[#notes]:find("tag manager", 1, true), "take all off tells a non-manager why a shared one stays")
     tagManager = true
     X.takeAllOff()
+end
+
+-- a download that fails is tried again later (it used to stay failed until a re-execute)
+do
+    local delayed = {}
+    local d0 = env.task.delay
+    env.task.delay = function(t, f) delayed[#delayed + 1] = { t, f } end
+    local got = false
+    X.need("missing_v1.json", function() got = true end)
+    check(X.packs["missing_v1.json"] == false and not got and notes[#notes]:find("tries again", 1, true), "a failed download says it will try again")
+    X.need("missing_v1.json", function() got = true end)
+    check(not got and X.loading["missing_v1.json"] == nil, "meanwhile it does not try on every use")
+    for _, d in ipairs(delayed) do if d[1] == X.RETRY then d[2]() end end
+    check(X.packs["missing_v1.json"] == nil, "after X.RETRY seconds the next use downloads again")
+    env.task.delay = d0
 end
 
 -- commands

@@ -447,11 +447,17 @@ do
         if near(p.e.Transparency.v, 0, 1e-9) then
             shown = shown + 1
             local K = RSd.PROM_KINDS[p.kind]
-            local mid = rawget(p.part.CFrame, 1)
-            local size = p.e.Size.v
+            local midD = rawget(p.part.CFrame, 1)
+            local sizeD = p.e.Size.v
             local lc, lr, _, e1, e2 = RSd.limbFrame(c0, camPos, 1000, V3(0, 1, 0))
             local _, s = RSd.promLook(os.clock() - p.t0, p.life)
             local A, B, L = RSd.promEnds(c0, 1000, lc, lr, e1, e2, p.angle, p.height * s, p.lean, K.sink)
+            -- build 153: drawn as a perspective copy RSd.PROM_NEAR studs out (low graphics skip emitters past ~420);
+            -- undo it (the same factor on the size and the distance) and check the real geometry
+            if not ((midD - camPos).Magnitude <= RSd.PROM_NEAR + 1e-6) then okEnds = false end
+            local kk = sizeD / (L / K.fill / RSd.SPAN)
+            local mid = camPos + (midD - camPos) * (1 / kk)
+            local size = sizeD / kk
             local base = mid - (B - A).Unit * (size * RSd.SPAN * (0.5 - RSd.PROM_PAD))
             if not (mid and (mid - c0).Magnitude > 1000 and (base - c0).Magnitude < 1000) then okEnds = false end
             local base2 = mid - (B - A).Unit * (size * RSd.SPAN * (0.5 - RSd.PROM_PAD))
@@ -997,6 +1003,14 @@ for _, V in ipairs({ 1060, 1200, 2500, 20000 }) do
     if not near(holeHalf, 0.99 * math.tan(math.asin(1000 / V)), 1e-9) then coronaOk = false end
 end
 check(coronaOk, "the corona's hole fits the ball from 1,060 to 20,000 studs (no dark gap up close)")
+-- build 153: low graphics skip emitters past ~420 studs, so the layers ride the line of sight at the drawn distance
+-- (never past RSun.PNEAR) at size x L / V, the same picture the centre-mounted layers gave (ZOffset never changed size)
+do
+    local L, f = RSun.nearFactor(250, 1300)
+    local L2, f2 = RSun.nearFactor(2000, 3000)
+    check(L == 250 and near(f, 250 / 1300, 1e-12) and L2 == RSun.PNEAR and near(f2, RSun.PNEAR / 3000, 1e-12) and RSun.PNEAR < 420 and RSun.PROM_NEAR < 420,
+        "space Sun layers: within " .. RSun.PNEAR .. " studs of the camera, sized x their distance / the centre's")
+end
 local xf = RSun.crossFade
 check(xf(0) == 1 and near(xf(0.5), 0) and near((1 - xf(0.2)) + (1 - xf(0.7)), 1, 1e-9), "two corona particles half a life apart always add up to one (steady glow)")
 do
@@ -1264,12 +1278,30 @@ do -- the black hole far out (UIAPI.BlackHole)
     z, comp = BH.depth(420, 400)
     check(near(z, 420 - BH.NEAR, 1e-9) and comp > 0 and comp < 0.01, "black hole fx: never closer than BH.NEAR studs to the camera")
     check(src:find("parent = S.folder", 1, true) and src:find("X.start(h, false, true)", 1, true), "black hole fx: kept with the space scene, always-on emitters running")
+    -- build 153: on low graphics Roblox skips emitters past ~420 studs (measured in Studio), so the effect rides an
+    -- anchor on your line of sight, shrunk by L / d (the same on screen), wholly in front of the ball
+    do
+        local okN = true
+        for _, d in ipairs({ 430, 700, 1500, 5000, 30000 }) do
+            local r = 400
+            local L = BH.nearDist(d, r)
+            if not (L and L <= BH.PNEAR and L > 0) then okN = false
+            else
+                local fxR = BH.FX_R * r * L / d -- the shrunk effect's reach round the anchor
+                if not (L + fxR < d - r) then okN = false end
+            end
+        end
+        check(okN, "black hole fx: the anchor stays within " .. BH.PNEAR .. " studs (low graphics draw it) and the shrunk effect ends before the ball")
+        check(BH.nearDist(405, 400) == nil and BH.nearDist(100, 400) == nil, "black hole fx: on / in the ball it stays at the centre")
+    end
+    check(not src:find("Material.ForceField", src:find("UIAPI.BlackHole = BH", 1, true), true), "black hole: no ForceField shell (it drew as a solid orange planet over the hole in Studio)")
     -- built with the space scene
     S.origin = S.origin or V3(0, 3000, 0)
     S.spawnPlanets()
     local hole = S.folder and S.folder:FindFirstChild("PuppySpaceBlackHole")
     check(hole ~= nil and BH.center ~= nil and S.folder:FindFirstChild("PuppySpaceBlackHoleLabel") ~= nil, "black hole: built in the space scene with its label")
-    check(S.viewOf and S.viewOf["???"] and #S.viewOf["???"].items == 2, "black hole: drawn through the far-body copies (horizon + photon ring)")
+    check(S.viewOf and S.viewOf["???"] and #S.viewOf["???"].items == 1, "black hole: drawn through the far-body copies (the horizon)")
+    check(S.folder:FindFirstChild("PuppySpaceBlackHoleFx") ~= nil and BH.anchor ~= nil, "black hole: its effect has its own anchor")
     local camV = workspace.CurrentCamera
     camV.ViewportSize = camV.ViewportSize or { X = 1280, Y = 720 }
     local okV, errV = pcall(S.viewStep)
