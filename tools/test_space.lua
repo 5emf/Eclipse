@@ -1003,6 +1003,25 @@ for _, V in ipairs({ 1060, 1200, 2500, 20000 }) do
     if not near(holeHalf, 0.99 * math.tan(math.asin(1000 / V)), 1e-9) then coronaOk = false end
 end
 check(coronaOk, "the corona's hole fits the ball from 1,060 to 20,000 studs (no dark gap up close)")
+-- build 154 (owner: "conform to its shape"): the space Sun's layers are a fixed share of the disc ON SCREEN at any
+-- distance. A particle draws 2 x Size studs wide (RSun.SPAN), so at the emitter's distance L its half-width in
+-- screen units is Size / L; RS.frame gives it Size = fitSizes * L / V
+do
+    local fitOk = true
+    for _, V in ipairs({ 1060, 1500, 4000, 30000 }) do
+        local z, sz = RSun.fitSizes(V, 1000)
+        local disc = math.tan(math.asin(1000 / V))
+        for _, L in ipairs({ 40, 300 }) do
+            local function half(name) return sz[name] * (L / V) * RSun.SPAN / 2 / L end
+            if not (near(half("Photosphere") * 0.96, disc, disc * 1e-9) and near(half("Heatwave") * 0.9, 1.3 * disc, disc * 1e-9)
+                and near(half("Flare") * 0.3, 0.85 * disc, disc * 1e-9)
+                and near(half("Corona") * (RSun.coronaHole or RSun.CORONA_HOLE), RSun.CORONA_FIT * disc, disc * 1e-9)) then fitOk = false end
+        end
+        if not (z and z > 1000 and z < V) then fitOk = false end
+    end
+    check(fitOk, "space Sun fitted to its shape: the surface on the disc, the haze 1.3 radii, the flare's core over the middle, the ring's hole on the edge, at every distance")
+    check(RSun.fitSizes(1040, 1000) == nil and RSun.FIT_T.Heatwave >= 0.98 and RSun.FIT_T.Flare2 >= 0.98, "fitted: off on the Sun; the haze and soft glow only a trace (they washed the surface white)")
+end
 -- build 153: low graphics skip emitters past ~420 studs, so the layers ride the line of sight at the drawn distance
 -- (never past RSun.PNEAR) at size x L / V, the same picture the centre-mounted layers gave (ZOffset never changed size)
 do

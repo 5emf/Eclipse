@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-153" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-154" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22433,6 +22433,10 @@ end)()
             -- (not over the owner's surface: in Studio those stronger flares washed the whole disc and the sky round it white)
             if opts.far and not surf and (L.name == "Flare" or L.name == "Flare2") then transp = { { 0, 1 }, { 0.4, 0.8 }, { 1, 1 } } end
             if surf and L.name == "Photosphere" then transp = { { 0, surf.photosphere }, { 1, surf.photosphere } } end
+            -- the space Sun fitted to its shape (RS.FIT): the heat haze (normal blending at brightness 5) and the soft
+            -- round glow sit over the whole disc and washed its turning surface white in Studio, even at 0.95; at a
+            -- trace they still flicker without hiding it (the owner's screenshot: textured disc, white core, ring)
+            if opts.detail and RS.FIT_T[L.name] then transp = { { 0, 1 }, { 0.25, RS.FIT_T[L.name] }, { 1, 1 } } end
             e.Size = ns(size, k)
             e.Color = ColorSequence.new(L.color)
             e.Transparency = ns(transp)
@@ -22481,7 +22485,7 @@ end)()
         m.Parent = parent
         RS.parts[#RS.parts + 1] = sun
         -- the space Sun only: the corona ring and prominences from the owner's pictures (RS.addDetail)
-        if opts.detail then sun.wantDetail = true; pcall(RS.addDetail, sun) end
+        if opts.detail then sun.wantDetail, sun.fit = true, true; pcall(RS.addDetail, sun) end
         return sun
     end
     -- VFX framing (owner: "fix vfx framing"). The model places its layers with fixed ZOffsets made
@@ -22513,6 +22517,31 @@ end)()
         out.Corona = 2 * D * math.tan(ang) * RS.CORONA_FIT / (RS.coronaHole or RS.CORONA_HOLE) / RS.SPAN
         return z, out
     end
+    -- The space Sun's layers fitted to the ball's shape (owner, build 154: "tweak the vfx of the sun in space to
+    -- conform to its shape"). frameSizes above assumed ZOffset sizes a layer by its drawn distance and that a
+    -- particle is Size studs wide; measured in Studio, neither holds (ZOffset never changes the size on screen, a
+    -- particle draws 2 x Size), so every layer's share of the disc changed with distance: from 900 studs the corona's
+    -- fire ring sat at 0.75 of the radius, hidden under the disc, and the photosphere spread to 1.3 radii. Now
+    -- every layer's ON-SCREEN size is a fixed share of the ball's (tan of its angular radius), at any distance.
+    -- Each texture's own fill was measured in Studio (one particle at a known size on black): the photosphere's
+    -- turning sphere fills 0.96 of the particle, the heat haze about 0.9, the flare's white core 0.3 (its streak
+    -- 0.95), the soft flare 0.78 (half bright at 0.45). RS.FIT = wanted radius in disc radii / that fill:
+    -- photosphere = the disc, heat haze just past the edge (1.3), flare core over the middle (0.85) with its streak
+    -- out to 2.8 radii, the soft glow fading by 2.2 radii; the corona's hole on the edge (RS.CORONA_FIT, as before)
+    -- with its fire 1.1 radii out (the ring's peak sits at 1.14 x the hole in sun_corona_flip_v1).
+    RS.FIT = { Photosphere = 1 / 0.96, Heatwave = 1.3 / 0.9, Flare = 0.85 / 0.3, Flare2 = 2.2 / 0.78 }
+    RS.FIT_T = { Heatwave = 0.985, Flare2 = 0.985 } -- their peak transparency on the fitted Sun (see RS.build)
+    -- pure: like frameSizes, but each size is the Size an emitter needs AT THE CENTRE'S DISTANCE V (RS.frame then
+    -- multiplies by L / V for the emitter's real distance L)
+    function RS.fitSizes(V, r)
+        if not (V and r) or V <= r * 1.05 then return nil end
+        local z = math.min(r * 1.02, V - 0.5)
+        local t = math.tan(math.asin(math.min(1, r / V)))
+        local out = {}
+        for name, m in pairs(RS.FIT) do out[name] = V * t * m end
+        out.Corona = V * t * RS.CORONA_FIT / (RS.coronaHole or RS.CORONA_HOLE)
+        return z, out
+    end
     local function maxOf(points) local m = 0; for _, p in ipairs(points) do if p[2] > m then m = p[2] end end; return m end
     -- Measured in Studio (build 153): at graphics level 1 Roblox skips EVERY ParticleEmitter more than about 420 studs
     -- from the camera (410 drew, 440 did not), however big its particles and wherever its ZOffset draws them; at level
@@ -22531,7 +22560,7 @@ end)()
     function RS.frame(sun, camPos)
         local bp = sun.ball.Position
         local V = (bp - camPos).Magnitude
-        local z, sizes = RS.frameSizes(V, sun.ball.Size.X / 2)
+        local z, sizes = (sun.fit and RS.fitSizes or RS.frameSizes)(V, sun.ball.Size.X / 2)
         sun.inside = z == nil
         local f = 1
         if not sun.inside and sun.att then
@@ -22678,7 +22707,7 @@ end)()
             sun.emitters[#sun.emitters + 1] = { e = e, base = Color3.new(1, 1, 1), layer = { name = "Corona", size = { { 0, 1 }, { 1, 1 } } } }
             -- the model's heat wave (a strong yellow haze in the same place) would blur the ring's threads
             for _, em in ipairs(sun.emitters) do
-                if em.layer.name == "Heatwave" then pcall(function() em.e.Transparency = ns({ { 0, 1 }, { 0.2, 0.9 }, { 1, 1 } }) end) end
+                if em.layer.name == "Heatwave" and not sun.fit then pcall(function() em.e.Transparency = ns({ { 0, 1 }, { 0.2, 0.9 }, { 1, 1 } }) end) end
             end
         end
         if RS.tex.column or RS.tex.arch then
