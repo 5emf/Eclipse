@@ -1235,6 +1235,30 @@ do -- the black hole far out (UIAPI.BlackHole)
     local gl = BH.glitch("??? | 12 | 1G", 0.2, rnd)
     check(gl ~= "??? | 12 | 1G" and select(2, gl:gsub("|", "")) == 2 and select(2, gl:gsub(" ", "")) == 4, "black hole: glitch swaps letters, keeps the bars and spaces (" .. gl .. ")")
     check(BH.glitch("abc", 0, math.random) == "abc", "black hole: no glitch at 0")
+    -- caught flying past it fast and sideways (owner: "Instead of pulling you in, the blackhole poorly orbits you"):
+    -- the sideways speed dies away and you fall in, no orbit
+    do
+        local r = BH.SIZE / 2
+        local px, py, pz = r * BH.REACH * 0.9, 0, 0
+        local vx, vy, vz = 0, 0, 1500 -- boosting past it
+        local t, minD, turned, sideAt1 = 0, math.huge, 0, nil
+        local lastAng = math.atan(pz, px)
+        while t < 30 do
+            vx, vy, vz = BH.captureVelocity(px, py, pz, 0, 0, 0, vx, vy, vz, r, BH.REACH, 1 / 60)
+            px, py, pz = px + vx / 60, py + vy / 60, pz + vz / 60
+            t = t + 1 / 60
+            local d = math.sqrt(px * px + py * py + pz * pz)
+            local ang = math.atan(pz, px)
+            local da = ang - lastAng
+            if da > math.pi then da = da - 2 * math.pi elseif da < -math.pi then da = da + 2 * math.pi end
+            turned, lastAng = turned + math.abs(da), ang
+            if not sideAt1 and t >= 1 then sideAt1 = math.abs(vz) end
+            if d <= r then break end
+        end
+        check(t < 12, string.format("black hole: caught at full boost, swallowed in %.1f s", t))
+        check(turned < math.pi / 2, string.format("black hole: no orbit, it went round only %.0f degrees", math.deg(turned)))
+        check(sideAt1 and sideAt1 < 1500 * 0.1, "black hole: the sideways speed is nearly gone after a second")
+    end
     local z, comp = BH.depth(5000, 400)
     check(near(z, 400 * BH.RING * 1.02, 1e-9) and near(comp, (5000 - z) / 5000, 1e-12), "black hole fx: drawn just in front of the ring, shrunk to keep its size on screen")
     z, comp = BH.depth(420, 400)
@@ -1264,7 +1288,8 @@ do -- the black hole far out (UIAPI.BlackHole)
     local okG, errG = pcall(S.gravityStep)
     local ga = root:FindFirstChild("PuppySpaceGravAtt")
     local f = ga and ga:FindFirstChild("PuppySpaceGravity")
-    check(okG and f and f.Force.X < 0 and S.holePull, "black hole: pulls you toward it in open space" .. (okG and "" or (": " .. tostring(errG))))
+    check(okG and f and root.AssemblyLinearVelocity.X < 0 and S.holePull, "black hole: takes you toward it in open space" .. (okG and "" or (": " .. tostring(errG))))
+    check(near(f.Force.Y, workspace.Gravity * root.AssemblyMass, 1e-6) and hum.PlatformStand == true, "black hole: the force only cancels gravity, the Humanoid stands aside")
     check(not I.flying and BH.caught, "black hole: inside its reach your flight is cut")
     check(I.start() == false and not I.flying, "black hole: Invincible fly will not start while it holds you")
     local outs = {}

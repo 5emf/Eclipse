@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-151" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-152" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20334,6 +20334,7 @@ end)()
             elseif not hx then
                 BH.caught = false
             end
+            if not hx then BH.lastStep = nil; BH.letGo() end
         end
         S.holePull = hx ~= nil
         -- Earth is home (owner: "instead of earth being a landable planet, it pulls you down back into the
@@ -20353,7 +20354,18 @@ end)()
         if W and body then walkF, walkUp = W.step(root, hum, plr.Character, body, dist) end
         local ax, ay, az
         if not body then
-            ax, ay, az = hx, hy, hz
+            -- caught: the hole takes over your speed (BH.captureVelocity) instead of a pull that bent your sideways speed
+            -- into an orbit (owner: "Instead of pulling you in, the blackhole poorly orbits you"); the force only
+            -- cancels the game's gravity
+            ax, ay, az = 0, 0, 0
+            local now = os.clock()
+            local dt = math.clamp(now - (BH.lastStep or (now - 1 / 60)), 0, 0.1)
+            BH.lastStep = now
+            local v = root.AssemblyLinearVelocity
+            local c = BH.center
+            local nx, ny, nz = BH.captureVelocity(p.X, p.Y, p.Z, c.X, c.Y, c.Z, v.X, v.Y, v.Z, BH.SIZE / 2, BH.REACH, dt)
+            pcall(function() root.AssemblyLinearVelocity = Vector3.new(nx, ny, nz) end)
+            if not hum.PlatformStand then pcall(function() hum.PlatformStand = true end); BH.stood = hum end
         elseif walkUp then -- pulled to its centre, whichever side you stand on
             local g = body.g * 196.2
             ax, ay, az = -walkUp.X * g, -walkUp.Y * g, -walkUp.Z * g
@@ -24031,6 +24043,30 @@ end)()
         local a = gHere * 196.2
         return dx / d * a, dy / d * a, dz / d * a, false, gHere
     end
+    -- pure: your new velocity while it holds you: the sideways part dies away (BH.SWIRL_KEEP of it left per second, so a
+    -- short spiral), and the inward speed is set from how deep in you are: BH.IN_MIN at the edge of its reach up to
+    -- BH.IN_MAX at its edge (eased in over BH.IN_EASE per second, so it does not snap)
+    BH.IN_MIN, BH.IN_MAX, BH.SWIRL_KEEP, BH.IN_EASE = 120, 900, 0.05, 3
+    function BH.captureVelocity(px, py, pz, cx, cy, cz, vx, vy, vz, r, reach, dt)
+        local dx, dy, dz = cx - px, cy - py, cz - pz
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d < 1e-6 then return 0, 0, 0 end
+        local ux, uy, uz = dx / d, dy / d, dz / d
+        local vin = vx * ux + vy * uy + vz * uz
+        local tx, ty, tz = vx - ux * vin, vy - uy * vin, vz - uz * vin
+        local keep = BH.SWIRL_KEEP ^ dt
+        local depth = math.clamp(1 - (d - r) / math.max(1, r * reach - r), 0, 1)
+        local want = BH.IN_MIN + (BH.IN_MAX - BH.IN_MIN) * depth * depth
+        local k = math.min(1, BH.IN_EASE * dt)
+        local inward = math.max(vin, 0) + (want - math.max(vin, 0)) * k
+        return ux * inward + tx * keep, uy * inward + ty * keep, uz * inward + tz * keep
+    end
+    -- PlatformStand given back when it lets you go (the Humanoid would otherwise fight the pull)
+    function BH.letGo()
+        local h = BH.stood
+        BH.stood = nil
+        if h then pcall(function() if not (UIAPI.IFly and UIAPI.IFly.flying) then h.PlatformStand = false end end) end
+    end
     function BH.pullFor(p)
         if not BH.center then return nil end
         local c = BH.center
@@ -24062,7 +24098,8 @@ end)()
     end
     function BH.clear()
         if BH.fx then pcall(UIAPI.Vfx.destroy, BH.fx) end
-        BH.fx, BH.center, BH.view, BH.texts, BH.look, BH.caught = nil, nil, nil, nil, nil, false
+        BH.letGo()
+        BH.fx, BH.center, BH.view, BH.texts, BH.look, BH.caught, BH.lastStep = nil, nil, nil, nil, nil, false, nil
     end
     function BH.spawn()
         BH.clear()
@@ -24156,6 +24193,7 @@ end)()
         BH.eating = true
         pcall(S.cover, Color3.new(0, 0, 0), 0, 0, 0)
         note("???", BH.glitch("Something swallowed you whole", 0.25, math.random), RED)
+        BH.letGo()
         task.delay(0.35, function()
             BH.eating, BH.caught = false, false
             pcall(S.wayOut, "The black hole spat you back out")
