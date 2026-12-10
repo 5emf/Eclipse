@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-155" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-156" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -24154,11 +24154,12 @@ end)()
         return string.format("??? | %s studs | %.2fG", S.commas(math.max(0, math.floor(dist + 0.5))), g)
     end
     -- pure: text with some letters swapped for glitch glyphs (rnd() in [0, 1)); the "|" stay
-    function BH.glitch(text, amount, rnd)
+    function BH.glitch(text, amount, rnd, glyphs)
+        glyphs = glyphs or BH.GLYPHS
         local out = {}
         for ch in text:gmatch(utf8.charpattern) do
             if ch ~= " " and ch ~= "|" and rnd() < amount then
-                out[#out + 1] = BH.GLYPHS[math.floor(rnd() * #BH.GLYPHS) + 1]
+                out[#out + 1] = glyphs[math.floor(rnd() * #glyphs) + 1]
             else
                 out[#out + 1] = ch
             end
@@ -24302,7 +24303,28 @@ end)()
         lines = { "Eclipsed Moments...", "Will Still Come To Light..." },
         star = "assets/space/blackhole_star_v1.png", vignette = "assets/space/blackhole_vignette_v1.png" }
     BH.COL = { text = Color3.fromRGB(255, 120, 40), red = Color3.fromRGB(255, 43, 43), blue = Color3.fromRGB(46, 126, 255),
-        glow = Color3.fromRGB(255, 85, 0), core = Color3.fromRGB(150, 185, 255), rim = Color3.fromRGB(255, 205, 160) }
+        glow = Color3.fromRGB(255, 85, 0), core = Color3.fromRGB(150, 185, 255), rim = Color3.fromRGB(255, 205, 160),
+        -- the "???" label's own glitch colours (white text, red and cyan copies)
+        white = Color3.new(1, 1, 1), gRed = Color3.fromRGB(255, 40, 70), gCyan = Color3.fromRGB(40, 230, 255) }
+    -- the big lines skip the shade / block glyphs: in a large serif font they draw as solid slabs, not a glitch
+    BH.LINE_GLYPHS = {}
+    for _, g in ipairs(BH.GLYPHS) do if #g == 1 then BH.LINE_GLYPHS[#BH.LINE_GLYPHS + 1] = g end end
+    BH.now = os.clock -- the card's clock (a fixed one lets a preview be recorded frame by frame)
+    -- pure: a glitch fragment like the "???" label's: a piece of src (the label's own words) with letters swapped,
+    -- or a short run of glitch glyphs
+    function BH.fragText(src, rnd)
+        if src and src ~= "" and rnd() < 0.6 then
+            local chars = {}
+            for ch in BH.glitch(src, 0.35, rnd):gmatch(utf8.charpattern) do chars[#chars + 1] = ch end
+            local len = math.min(#chars, 3 + math.floor(rnd() * 10))
+            local s = 1 + math.floor(rnd() * (#chars - len + 1))
+            return table.concat(chars, "", s, s + len - 1)
+        end
+        local out = {}
+        for i = 1, 2 + math.floor(rnd() * 6) do out[i] = BH.GLYPHS[math.floor(rnd() * #BH.GLYPHS) + 1] end
+        if rnd() < 0.3 then out[#out + 1] = "???" end
+        return table.concat(out)
+    end
     -- pure: "show" when within the card's distance, "hide" once shown and far enough away, else nil
     function BH.cardNear(d, r, reach, shown)
         local R = r * reach
@@ -24324,7 +24346,7 @@ end)()
         for i = 1, #chars do
             local ch = chars[i]
             if ch ~= " " and i <= n and (i > n - 3 and n < #chars or rnd() < amount) then
-                chars[i] = BH.GLYPHS[math.floor(rnd() * #BH.GLYPHS) + 1]
+                chars[i] = BH.LINE_GLYPHS[math.floor(rnd() * #BH.LINE_GLYPHS) + 1]
             end
         end
         return table.concat(chars), n
@@ -24355,7 +24377,7 @@ end)()
             BH.cardTex, BH.cardLoading = tex, false
             local c = BH.card
             if c then
-                if tex.star then c.glow.Image, c.core.Image = tex.star, tex.star end
+                if tex.star then c.glow.Image, c.core.Image = tex.star, tex.star; for _, s in ipairs(c.ghosts) do s.Image = tex.star end end
                 if tex.vignette then c.vig.Image = tex.vignette end
             end
         end)
@@ -24411,17 +24433,48 @@ end)()
         rim.Name, rim.Color, rim.Thickness, rim.Transparency = "Rim", BH.COL.rim, 1.5, 1
         rim.Parent = disc
         disc.Parent = holder
-        local blocks = {}
-        for i = 1, 12 do
-            local b = Instance.new("Frame")
-            b.Name, b.BorderSizePixel, b.Visible, b.ZIndex = "Glitch" .. i, 0, false, 20
-            b.Parent = g
-            blocks[i] = b
+        -- the glitches (build 156; owner: "glitches that are similar to how the text is for ??? and similarly styled to
+        -- the black hole vfx"): fragments of the label's words in its Code font, white with red and cyan copies; black
+        -- slices edged in the hole's glowing orange (its smoke ring) or blue (its sparks); red / cyan copies of the star
+        local frags = {}
+        for i = 1, 10 do
+            local f = Instance.new("Frame")
+            f.Name, f.BackgroundTransparency, f.Visible, f.AnchorPoint = "GlitchText" .. i, 1, false, Vector2.new(0.5, 0.5)
+            f.Size = UDim2.fromOffset(400, 30)
+            local labs = {}
+            for j, col in ipairs({ BH.COL.gRed, BH.COL.gCyan, BH.COL.white }) do
+                local t = Instance.new("TextLabel")
+                t.BackgroundTransparency, t.Size, t.Font, t.TextSize, t.TextColor3 = 1, UDim2.fromScale(1, 1), Enum.Font.Code, 20, col
+                t.TextStrokeTransparency, t.ZIndex, t.Text = j == 3 and 0.3 or 1, 21 + j, ""
+                t:SetAttribute("PuppyNoContrast", true)
+                t.Parent = f
+                labs[j] = t
+            end
+            f.Parent = g
+            frags[i] = { f = f, labs = labs }
         end
-        local c = { gui = g, dim = dim, vig = vig, star = holder, glow = glow, core = core, disc = disc, blocks = blocks,
-            l1 = cardText(g, 0.6, 0.075), l2 = cardText(g, 0.69, 0.06), t0 = os.clock(), m = 0, k = 0, textAt = 0 }
+        local bars = {}
+        for i = 1, 8 do
+            local b = Instance.new("Frame")
+            b.Name, b.BorderSizePixel, b.Visible, b.ZIndex = "GlitchSlice" .. i, 0, false, 20
+            b.BackgroundColor3 = Color3.new(0, 0, 0)
+            local st = Instance.new("UIStroke")
+            st.Thickness, st.Color = 1.5, BH.COL.glow
+            st.Parent = b
+            b.Parent = g
+            bars[i] = { f = b, stroke = st }
+        end
+        local ghosts = {}
+        for i, col in ipairs({ BH.COL.gRed, BH.COL.gCyan }) do
+            local s = Instance.new("ImageLabel")
+            s.Name, s.Size, s.BackgroundTransparency, s.ImageColor3, s.ImageTransparency, s.ZIndex = "StarGhost" .. i, UDim2.fromScale(1, 1), 1, col, 1, 4
+            s.Parent = holder
+            ghosts[i] = s
+        end
+        local c = { gui = g, dim = dim, vig = vig, star = holder, glow = glow, core = core, disc = disc, frags = frags, bars = bars, ghosts = ghosts,
+            l1 = cardText(g, 0.6, 0.075), l2 = cardText(g, 0.69, 0.06), t0 = BH.now(), m = 0, k = 0, textAt = -1 }
         local tex = BH.cardTex
-        if tex and tex.star then glow.Image, core.Image = tex.star, tex.star end
+        if tex and tex.star then glow.Image, core.Image = tex.star, tex.star; for _, s in ipairs(ghosts) do s.Image = tex.star end end
         if tex and tex.vignette then vig.Image = tex.vignette end
         local ok, host = pcall(function() return gethui and gethui() end)
         g.Parent = (ok and host) or CoreGui
@@ -24446,19 +24499,18 @@ end)()
             pcall(function() RunService:UnbindFromRenderStep("PuppyBlackHoleCard") end)
             pcall(function() c.gui:Destroy() end)
         elseif not c.closing then
-            c.closing = os.clock()
+            c.closing = BH.now()
         end
     end
     function BH.cardBurst()
         if not BH.card then BH.cardShow() end
-        if BH.card then BH.card.burst = os.clock(); BH.card.closing = nil end
+        if BH.card then BH.card.burst = BH.now(); BH.card.closing = nil end
     end
     local function fadeT(base, m) return 1 - (1 - base) * m end
-    local BLOCK_COLS = { "glow", "red", "blue", "text" }
     function BH.cardStep()
         local c = BH.card
         if not c then return end
-        local now = os.clock()
+        local now = BH.now()
         local t = now - c.t0
         -- fade in over 0.6 s, out over BH.CARD.fade once closing
         local m = math.min(1, t / 0.6)
@@ -24475,11 +24527,13 @@ end)()
         local vh = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 720
         c.star.Size = UDim2.fromOffset(size * vh, size * vh)
         c.star.Rotation = rot
-        c.glow.ImageTransparency = fadeT(tr, m)
-        c.core.ImageTransparency = fadeT(tr + 0.15, m)
-        c.disc.BackgroundTransparency = fadeT(0, m)
+        -- the star opens at full strength (the glint's flash), it only fades out with the card
+        local ms = c.closing and m or 1
+        c.glow.ImageTransparency = fadeT(tr, ms)
+        c.core.ImageTransparency = fadeT(tr + 0.15, ms)
+        c.disc.BackgroundTransparency = fadeT(0, ms)
         local rim = c.disc:FindFirstChild("Rim")
-        if rim then rim.Transparency = fadeT(0.15 + tr, m) end
+        if rim then rim.Transparency = fadeT(0.15 + tr, ms) end
         -- the words and the glitch, 20 times a second
         if now - c.textAt < 0.05 then return end
         c.textAt = now
@@ -24491,7 +24545,7 @@ end)()
             local shown, n = BH.reveal(text, t - start, BH.CARD.cps, amount, math.random)
             for i, lab in ipairs(labels) do
                 local ghost = i < 3
-                lab.Text = ghost and BH.glitch(shown, amount, math.random) or shown
+                lab.Text = ghost and BH.glitch(shown, amount, math.random, BH.LINE_GLYPHS) or shown
                 lab.MaxVisibleGraphemes = n
                 lab.TextTransparency = fadeT(ghost and 0.45 or ((math.random() < 0.05) and 0.6 or 0), m)
                 lab.TextStrokeTransparency = ghost and 1 or fadeT(0.4, m)
@@ -24501,23 +24555,58 @@ end)()
                 end
             end
         end
-        local count = bursting and #c.blocks or (spike and math.random(1, 3) or 0)
-        for i, b in ipairs(c.blocks) do
-            if i <= count then
-                b.Visible = true
-                b.BackgroundColor3 = BH.COL[BLOCK_COLS[math.random(1, #BLOCK_COLS)]]
-                b.BackgroundTransparency = fadeT(0.15 + math.random() * 0.4, m)
-                local w, h = 0.05 + math.random() * (bursting and 0.4 or 0.2), 0.02 + math.random() * (bursting and 0.25 or 0.08)
-                b.Size = UDim2.fromScale(w, h)
-                b.Position = UDim2.fromScale(math.random() * (1 - w), math.random() * (1 - h))
+        -- glitch fragments: pieces of the "???" label's words, jittering like it (white, red / cyan copies)
+        local nf = bursting and #c.frags or (spike and math.random(2, 4) or (math.random() < 0.25 and 1 or 0))
+        for i, fr in ipairs(c.frags) do
+            if i <= nf then
+                fr.f.Visible = true
+                fr.f.Position = UDim2.fromScale(0.08 + math.random() * 0.84, 0.06 + math.random() * 0.88)
+                local size = math.random(14, bursting and 34 or 24)
+                local text = BH.fragText(c.src or "???", math.random)
+                for j, lab in ipairs(fr.labs) do
+                    lab.TextSize = size
+                    lab.Text = j == 3 and text or BH.glitch(text, 0.3, math.random)
+                    lab.TextTransparency = fadeT(j == 3 and ((math.random() < 0.15) and 0.7 or 0.05) or 0.35, m)
+                    if j < 3 then
+                        local jj = (spike or bursting) and 6 or 2
+                        lab.Position = UDim2.fromOffset((j == 1 and -1 or 1) * math.random(1, jj), math.random(-1, 1))
+                    end
+                end
             else
-                b.Visible = false
+                fr.f.Visible = false
+            end
+        end
+        -- slices: thin black tears edged in the hole's orange glow or blue sparks
+        local nb = bursting and #c.bars or (spike and math.random(1, 3) or 0)
+        for i, bar in ipairs(c.bars) do
+            if i <= nb then
+                local w = (bursting and 0.3 or 0.15) + math.random() * (bursting and 0.7 or 0.45)
+                local h = 0.003 + math.random() * (bursting and 0.03 or 0.012)
+                bar.f.Visible = true
+                bar.f.Size = UDim2.fromScale(w, h)
+                bar.f.Position = UDim2.fromScale(math.random() * (1 - w), math.random() * (1 - h))
+                bar.f.BackgroundTransparency = fadeT(0.05, m)
+                bar.stroke.Color = math.random() < 0.7 and BH.COL.glow or BH.COL.blue
+                bar.stroke.Transparency = fadeT(0.1, m)
+            else
+                bar.f.Visible = false
+            end
+        end
+        -- the star splits into red / cyan copies on a glitch
+        for i, s in ipairs(c.ghosts) do
+            if spike or bursting then
+                local j = bursting and 30 or 10
+                s.Position = UDim2.fromOffset((i == 1 and -1 or 1) * math.random(3, j), math.random(-3, 3))
+                s.ImageTransparency = fadeT(0.45, m)
+            else
+                s.ImageTransparency = 1
             end
         end
     end
     -- from the 12 Hz label step: show / hide by distance, closeness for the star's size
-    function BH.cardUpdate(d)
+    function BH.cardUpdate(d, src)
         local r = BH.SIZE / 2
+        if BH.card and src then BH.card.src = src end
         local act = BH.cardNear(d, r, BH.REACH, BH.card ~= nil and not BH.card.closing)
         if act == "show" then BH.cardShow() elseif act == "hide" then BH.cardHide() end
         if BH.card then BH.card.k = BH.cardClose(d, r, BH.REACH) end
@@ -24549,7 +24638,7 @@ end)()
                 local d = (BH.center - root.Position).Magnitude
                 local _, _, _, _, g = BH.pullAt(0, 0, 0, d, 0, 0, BH.SIZE / 2, BH.G, BH.REACH)
                 local text = BH.labelText(d - BH.SIZE / 2, g)
-                pcall(BH.cardUpdate, d)
+                pcall(BH.cardUpdate, d, text)
                 local spike = math.random() < 0.12
                 local amount = spike and 0.35 or 0.05
                 for i, t in ipairs(BH.texts) do

@@ -1344,10 +1344,38 @@ do -- the black hole far out (UIAPI.BlackHole)
         local s1 = BH.starLook(0.5, 0)
         local sFar, sNear = BH.starLook(5, 0), BH.starLook(5, 1)
         check(s0 > s1 * 4 and sNear > sFar * 2.5, "title card: the glint flashes big, shrinks to a twinkle, grows as you are pulled closer")
-        check(src:find("blackhole_star_v1.png", 1, true) and src:find("pcall(BH.cardBurst)", 1, true) and src:find("pcall(BH.cardUpdate, d)", 1, true),
+        check(src:find("blackhole_star_v1.png", 1, true) and src:find("pcall(BH.cardBurst)", 1, true) and src:find("pcall(BH.cardUpdate, d", 1, true),
             "title card: its art, the burst when swallowed and the distance check are wired in")
+        -- glitches in the style of the "???" label (build 156)
+        local label = "??? | 12,345 studs | 0.40G"
+        local first = true
+        local piece = BH.fragText(label, function() if first then first = false; return 0 end return 0.99 end)
+        local pc = 0
+        for _ in piece:gmatch(utf8.charpattern) do pc = pc + 1 end
+        check(pc == 12 and label:find(piece, 1, true) ~= nil, "glitches: a piece of the ??? label (3-12 letters of it)")
+        local seqG = { 0.9, 0.0, 0.0, 0.0, 0.1 }
+        local gi = 0
+        local glyphy = BH.fragText(label, function() gi = gi % #seqG + 1; return seqG[gi] end)
+        check(glyphy:sub(-3) == "???" and #glyphy >= 5, "glitches: otherwise a run of glitch glyphs, sometimes ending in ???")
+        check(BH.fragText(nil, function() return 0.5 end) ~= "", "glitches: something shows before the label text is known")
+        local wide = false
+        for _, g in ipairs(BH.LINE_GLYPHS) do if #g > 1 then wide = true end end
+        check(#BH.LINE_GLYPHS > 10 and not wide, "glitches: the big lines never use the solid shade / block glyphs")
+        check(BH.COL.gRed and BH.COL.gCyan and src:find("pcall(BH.cardUpdate, d, text)", 1, true),
+            "glitches: the label's red / cyan ghost colours, and the card is handed the label's text")
     BH.cardTex, BH.cardLoading = nil, false
     BH.cardArt(); BH.cardArt()
+    do -- the card builds and steps (fragments, slices, star ghosts) with stand-in GUI objects
+        local okC, errC = pcall(function()
+            BH.cardShow()
+            BH.cardUpdate(400 * 3, "??? | 800 studs | 1.00G")
+            for _ = 1, 30 do BH.cardStep() end
+            BH.cardBurst()
+            for _ = 1, 10 do BH.cardStep() end
+            BH.cardHide(true)
+        end)
+        check(okC, "title card: builds, steps through the glitches and the burst, and goes away (" .. tostring(errC) .. ")")
+    end
     check(#CARD_ARTS >= 2 and BH.cardTex and BH.cardTex.star == "rbxasset://space/blackhole_star_v1.png" and BH.cardTex.vignette ~= nil,
         "title card: its two pictures are fetched from the repo (once per session)")
     end
