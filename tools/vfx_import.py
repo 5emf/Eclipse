@@ -435,6 +435,110 @@ def import_luminos(path):
     return out
 
 
+
+# ------------------------------------------------------------------ Mike's poses (KeyframeSequences on his R6 dummies)
+POSE_PARTS = ("Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg")
+
+
+def mat_quat(r):
+    m00, m01, m02, m10, m11, m12, m20, m21, m22 = r
+    t = m00 + m11 + m22
+    if t > 0:
+        s = math.sqrt(t + 1) * 2
+        return [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s / 4]
+    if m00 > m11 and m00 > m22:
+        s = math.sqrt(1 + m00 - m11 - m22) * 2
+        return [s / 4, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+    if m11 > m22:
+        s = math.sqrt(1 + m11 - m00 - m22) * 2
+        return [(m01 + m10) / s, s / 4, (m12 + m21) / s, (m02 - m20) / s]
+    s = math.sqrt(1 + m22 - m00 - m11) * 2
+    return [(m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s]
+
+
+def quat_mat(q):
+    x, y, z, w = q
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+
+
+def cf_lerp(a, b, k):
+    qa, qb = mat_quat(a[3:]), mat_quat(b[3:])
+    d = sum(x * y for x, y in zip(qa, qb))
+    if d < 0:
+        qb, d = [-x for x in qb], -d
+    if d > 0.9995:
+        q = [x + (y - x) * k for x, y in zip(qa, qb)]
+    else:
+        th = math.acos(min(1, d))
+        sa, sb = math.sin((1 - k) * th) / math.sin(th), math.sin(k * th) / math.sin(th)
+        q = [x * sa + y * sb for x, y in zip(qa, qb)]
+    n = math.sqrt(sum(x * x for x in q)) or 1
+    q = [x / n for x in q]
+    return [a[i] + (b[i] - a[i]) * k for i in range(3)] + quat_mat(q)
+
+
+def export_poses(path, key):
+    """Body poses of every KeyframeSequence in a pack, as frames [[time, {part: cf12}]] with every body part
+    filled in at every key (per-part tracks, slerped; Constant easing held; Cubic and the rest linear)."""
+    inst = rbxbin.load(path)
+    kids = {}
+    for r, i in inst.items():
+        kids.setdefault(i["parent"], []).append(r)
+    out = []
+    for r, i in inst.items():
+        if i["ClassName"] != "KeyframeSequence":
+            continue
+        tracks = {}
+        length = 0.0
+        for k in kids.get(r, []):
+            if inst[k]["ClassName"] != "Keyframe":
+                continue
+            t = float(inst[k]["props"].get("Time", 0) or 0)
+            length = max(length, t)
+            stack = list(kids.get(k, []))
+            while stack:
+                x = stack.pop()
+                if inst[x]["ClassName"] != "Pose":
+                    continue
+                stack.extend(kids.get(x, []))
+                pp = inst[x]["props"]
+                n = inst[x]["Name"]
+                cf = list(pp.get("CFrame") or IDENT)
+                if n in POSE_PARTS and (float(pp.get("Weight", 1) or 0) > 0 or any(abs(a - b) > 1e-6 for a, b in zip(cf, IDENT))):
+                    tracks.setdefault(n, []).append((t, cf, int(pp.get("EasingStyle", 0) or 0)))
+        if not tracks:
+            continue
+        for n in tracks:
+            tracks[n].sort(key=lambda e: e[0])
+        times = sorted({e[0] for tr in tracks.values() for e in tr} | {0.0, length})
+        # a Constant key holds its value until the next key of that part
+        extra = set()
+        for tr in tracks.values():
+            for a, b in zip(tr, tr[1:]):
+                if a[2] == 1 and b[0] - a[0] > 0.004:
+                    extra.add(round(b[0] - 0.002, 4))
+        times = sorted(set(times) | extra)
+
+        def at(tr, t):
+            if t <= tr[0][0]:
+                return tr[0][1]
+            for a, b in zip(tr, tr[1:]):
+                if t <= b[0]:
+                    if a[2] == 1 or b[0] <= a[0]:
+                        return a[1] if t < b[0] else b[1]
+                    return cf_lerp(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
+            return tr[-1][1]
+
+        frames = [[r4(t), {n: [r4(v) for v in at(tr, t)] for n, tr in sorted(tracks.items())}] for t in times]
+        parts = rbxbin.path(inst, r).split(".")
+        model = parts[1] if len(parts) > 2 else parts[-1]
+        out.append({"id": key + "_" + re.sub(r"[^a-z0-9]+", "_", model.lower()).strip("_"), "name": model, "anim": i["Name"],
+                    "loop": bool(i["props"].get("Loop", True)), "length": r4(length), "frames": frames})
+    out.sort(key=lambda e: e["name"])
+    return out
+
 def main():
     src = sys.argv[1]
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "vfx")
@@ -458,6 +562,12 @@ def main():
         print("%-14s %3d effects  %8d bytes" % (key, len(effects), size))
         for e in effects:
             index.append({"id": e["id"], "name": e["name"], "pack": title, "file": fname, "body": e["body"], "burst": e["burst"], "n": e["n"]})
+    mike = [f for f in files if "mikes_auras" in os.path.basename(f).lower()]
+    if mike:
+        poses = export_poses(mike[0], "mike")
+        with open(os.path.join(outdir, "mike_poses_v1.json"), "w") as fh:
+            json.dump(poses, fh, separators=(",", ":"))
+        print("poses         ", len(poses), ":", ", ".join(p["name"] for p in poses))
     lum = [f for f in [os.path.join(r, f) for r, _, fs in os.walk(src) for f in fs] if f.endswith(".rbxmx") and "luminos" in f.lower()]
     if lum:
         skies = import_luminos(lum[0])

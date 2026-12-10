@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.09-146" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-147" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22932,6 +22932,7 @@ end)()
         if type(c.worn) ~= "table" then c.worn = {} end
         if type(c.sky) ~= "string" then c.sky = "" end
         if type(c.low) ~= "boolean" then c.low = false end
+        if type(c.poses) ~= "boolean" then c.poses = true end
         return c
     end
 
@@ -23329,6 +23330,146 @@ end)()
             X.start(h, true)
         end)
     end
+    ------------------------------------------------------------------ Mike's poses (owner: "Add Mike's poses from his pack")
+    -- His dummies play a looping body animation with each aura (KeyframeSequences in his pack; the uploaded ids his
+    -- scripts load belong to him and would not load here). tools/vfx_import.py exported the body poses into
+    -- assets/vfx/mike_poses_v1.json (every body part at every key, Constant keys held, the rest linear); they are posed
+    -- DIRECTLY like ifly's flight poses: each joint's Motor6D.Transform every PreSimulation / Stepped, R15 bodies through
+    -- UIAPI.IFly.toR15. Only you see it (others see it on your reanim body while reanimated). It steps aside while
+    -- Invincible fly flies.
+    X.POSES = "mike_poses_v1.json"
+    X.pose = { id = nil, frames = nil, t = 0, loop = true, char = nil, motors = nil, touched = {} }
+    function X.poseList() local d = X.packs[X.POSES]; return type(d) == "table" and d or nil end
+    function X.poseFor(id)
+        for _, p in ipairs(X.poseList() or {}) do if p.id == id then return p end end
+    end
+    -- pure: the file's frames -> { Time, Data = { part = CFrame } } (one-key poses get a second key)
+    function X.poseFrames(p)
+        local out = {}
+        for _, f in ipairs(p.frames or {}) do
+            local d = {}
+            for part, c in pairs(f[2]) do d[part] = X.cf(c) end
+            out[#out + 1] = { Time = f[1], Data = d }
+        end
+        if #out == 1 then out[2] = { Time = 1, Data = out[1].Data } end
+        return out
+    end
+    -- pure: the pose at time t (blend between the two keys around it; loops or holds the last)
+    function X.poseSample(frames, t, loop)
+        local n = #frames
+        if n == 0 then return {} end
+        local len = frames[n].Time
+        if loop and len > 0 then t = t % len else t = math.min(math.max(t, 0), len) end
+        local a, b = frames[1], frames[n]
+        for i = 1, n - 1 do
+            if t <= frames[i + 1].Time then a, b = frames[i], frames[i + 1]; break end
+        end
+        local span = b.Time - a.Time
+        local k = span > 0 and (t - a.Time) / span or 0
+        local out = {}
+        for part, ca in pairs(a.Data) do out[part] = ca:Lerp(b.Data[part] or ca, k) end
+        for part, cb in pairs(b.Data) do if not out[part] then out[part] = cb end end
+        return out
+    end
+    local function motorsOf(ch)
+        local m = {}
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = d end
+        end
+        return m
+    end
+    function X.poseStop()
+        local P = X.pose
+        for m in pairs(P.touched or {}) do pcall(function() m.Transform = CFrame.new() end) end
+        P.id, P.frames, P.touched, P.motors, P.char, P.auto = nil, nil, {}, nil, nil, nil
+    end
+    -- auto = started because you wear its aura (stops when you take it off); false = picked by hand
+    function X.poseStart(id, auto)
+        X.need(X.POSES, function()
+            local p = X.poseFor(id)
+            if not p then return end
+            local _, ch = root()
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not hum then return end
+            local frames = X.poseFrames(p)
+            local r15 = false
+            pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
+            if r15 then
+                local I = UIAPI.IFly
+                local ok, f15 = pcall(function() return I.toR15(frames) end)
+                if not ok or type(f15) ~= "table" then note("VFX", "Could not turn " .. p.name .. "'s pose into R15", RED); return end
+                frames = f15
+            end
+            X.poseStop()
+            local P = X.pose
+            P.id, P.frames, P.t, P.loop, P.auto = id, frames, 0, p.loop ~= false, auto and true or false
+        end)
+    end
+    function X.poseStep(dt)
+        local P = X.pose
+        if not P.frames then return end
+        if UIAPI.IFly and UIAPI.IFly.flying then return end
+        local _, ch = root()
+        if not ch then return end
+        if P.char ~= ch or not P.motors then P.char, P.motors, P.touched = ch, motorsOf(ch), {} end
+        P.t = P.t + dt
+        for part, cf in pairs(X.poseSample(P.frames, P.t, P.loop)) do
+            local m = P.motors[part]
+            if m and m.Parent then
+                pcall(function() m.Transform = cf end)
+                P.touched[m] = true
+            end
+        end
+    end
+    do
+        local ev = RunService.PreSimulation or RunService.Stepped
+        if ev then table.insert(conns, ev:Connect(function(a, b) pcall(X.poseStep, tonumber(b) or tonumber(a) or 1 / 60) end)) end
+    end
+    -- the pose of the last worn aura that has one (switch "play their pose while worn")
+    function X.posesForWorn()
+        if not X.cfg().poses then return end
+        local list = X.cfg().worn
+        X.need(X.POSES, function()
+            for i = #list, 1, -1 do
+                if X.poseFor(list[i]) then
+                    if X.pose.id ~= list[i] then X.poseStart(list[i], true) end
+                    return
+                end
+            end
+            if X.pose.id and X.pose.auto then X.poseStop() end
+        end)
+    end
+
+    ------------------------------------------------------------------ shared (aura) on you
+    function X.sharedOnMe(id)
+        local set = AuraSync and AuraSync.shared and AuraSync.shared[tostring(plr.UserId)]
+        return set ~= nil and set[X.auraName(id)] ~= nil
+    end
+    -- share / unshare on yourself (tag managers); returns ok, message
+    function X.share(id, on)
+        if not canEditTags() then return false, "Only tag managers can share or unshare auras" end
+        local name = X.auraName(id)
+        if on then
+            X.auraDef(name)
+            if X.worn[id] then X.wear(id, false) end -- the shared copy shows it to you too
+            AuraSync.give({ plr.UserId }, name, nil)
+            return true, "Shared: Puppy Admin users see it on you"
+        end
+        AuraSync.take({ plr.UserId }, name)
+        return true, "Unshared"
+    end
+    -- every vfx_ aura shared on you (to take them all off)
+    function X.sharedIds()
+        local out = {}
+        local set = AuraSync and AuraSync.shared and AuraSync.shared[tostring(plr.UserId)]
+        for name in pairs(set or {}) do
+            local id = type(name) == "string" and name:match("^vfx_([%w_]+)$")
+            if id then out[#out + 1] = id end
+        end
+        table.sort(out)
+        return out
+    end
+
     function X.wear(id, on)
         local c = X.cfg()
         if X.worn[id] then X.destroy(X.worn[id]); X.worn[id] = nil end
@@ -23344,6 +23485,13 @@ end)()
             X.start(h, false)
             X.worn[id] = h
         end) end
+        if not on and X.pose.id == id and X.pose.auto then X.poseStop() end
+        X.poseAuto()
+    end
+    function X.poseAuto() X.posesForWorn() end
+    function X.isWorn(id)
+        for _, w in ipairs(X.cfg().worn) do if w == id then return true end end
+        return false
     end
     function X.wearAll()
         for id, h in pairs(X.worn) do X.destroy(h); X.worn[id] = nil end
@@ -23357,16 +23505,27 @@ end)()
             end)
         end
     end
+    -- local effects off, the pose stops, and (tag managers) every VFX aura shared on you is unshared
     function X.takeAllOff()
         for id, h in pairs(X.worn) do X.destroy(h); X.worn[id] = nil end
         X.cfg().worn = {}
         cfgSave()
+        X.poseStop()
+        local shared = X.sharedIds()
+        if #shared > 0 then
+            if canEditTags() then
+                for _, id in ipairs(shared) do AuraSync.take({ plr.UserId }, X.auraName(id)) end
+            else
+                note("VFX", #shared .. " shared VFX aura(s) on you: only a tag manager can remove them (unaura vfx_<id>)", RED)
+            end
+        end
     end
     table.insert(conns, plr.CharacterAdded:Connect(function(ch)
         task.defer(function()
             ch:WaitForChild("HumanoidRootPart", 10)
             for id in pairs(X.worn) do X.worn[id] = nil end
             X.wearAll()
+            if X.pose.id then X.pose.char, X.pose.motors = nil, nil end
         end)
     end))
     -- click-to-place: the next click in the world plays it there
@@ -23526,13 +23685,14 @@ end)()
     table.insert(cleanups, function()
         for _, h in ipairs(X.live) do pcall(X.destroy, h) end
         X.live, X.worn = {}, {}
+        pcall(X.poseStop)
         pcall(X.skyOff)
     end)
     -- start-up: what you wore and the sky you picked come back
     task.delay(3, function()
         if genv.PuppyAdminActive ~= true then return end
         local c = X.cfg()
-        if #c.worn > 0 then X.need(X.INDEX, function() X.wearAll() end) end
+        if #c.worn > 0 then X.need(X.INDEX, function() X.wearAll(); X.poseAuto() end) end
         if c.sky ~= "" then X.sky(c.sky) end
     end)
 
@@ -23543,11 +23703,40 @@ end)()
         if w == "" or w == "ui" then UIAPI.togglePanel("vfx"); return end
         if w == "off" then X.takeAllOff(); note("VFX", "Took every effect off", LIGHT); return end
         if w == "low" then local c = X.cfg(); c.low = not c.low; cfgSave(); note("VFX", "Low effects " .. (c.low and "on" or "off"), LIGHT); return end
-        local q = (w == "play" or w == "wear" or w == "here" or w == "front") and rest or table.concat(a, " ")
+        if w == "pose" then
+            local q = rest:lower()
+            if q == "" or q == "off" then X.poseStop(); note("VFX", "Pose off", LIGHT); return end
+            X.need(X.POSES, function(list)
+                for _, p in ipairs(list) do
+                    if p.id == q or p.name:lower() == q or p.name:lower():find(q, 1, true) then
+                        X.poseStart(p.id, false)
+                        note("VFX", "Pose: " .. p.name, LIGHT)
+                        return
+                    end
+                end
+                note("VFX", "No pose called '" .. rest .. "'", RED)
+            end)
+            return
+        end
+        if w == "unshare" then
+            if rest:lower() == "all" or rest == "" then
+                local n = 0
+                for _, id in ipairs(X.sharedIds()) do if X.share(id, false) then n = n + 1 end end
+                note("VFX", "Unshared " .. n, LIGHT)
+                return
+            end
+        end
+        local q = (w == "play" or w == "wear" or w == "here" or w == "front" or w == "share" or w == "unshare") and rest or table.concat(a, " ")
         X.need(X.INDEX, function(list)
             local e = X.find(list, q)
             if not e then note("VFX", "No effect called '" .. q .. "' (open the VFX window to browse)", RED); return end
-            if w == "wear" then X.wear(e.id, not X.worn[e.id]); note("VFX", (X.worn[e.id] and "Took off " or "Wearing ") .. e.name, LIGHT)
+            if w == "share" or w == "unshare" then
+                local ok, msg = X.share(e.id, w == "share")
+                note("VFX", e.name .. ": " .. msg, ok and LIGHT or RED)
+            elseif w == "wear" then
+                local on = not X.isWorn(e.id)
+                X.wear(e.id, on)
+                note("VFX", (on and "Wearing " or "Took off ") .. e.name, LIGHT)
             elseif w == "front" then X.play(e.id, "front"); note("VFX", e.name, LIGHT)
             else X.play(e.id, (e.body or w == "here") and "me" or "front"); note("VFX", e.name, LIGHT) end
         end)
@@ -23560,12 +23749,12 @@ end)()
     for _, n in ipairs({ "vfx", "sky" }) do table.insert(cmds, n) end
     ALIASES.effects = "vfx"
     ALIASES.skies = "sky"
-    cmdDocs.vfx = "vfx [name | play <name> | wear <name> | front <name> | off | low] - The purchased VFX packs: 507 effects to play or wear (opens the window without a name)"
+    cmdDocs.vfx = "vfx [name | play <name> | wear <name> | front <name> | share / unshare <name|all> | pose <name|off> | off | low] - The purchased VFX packs: 507 effects to play or wear, Mike's poses (opens the window without a name)"
     cmdDocs.sky = "sky <preset|off> - Luminos sky and lighting presets (Another Planet, Blue Nebula, Cold Sunset ...)"
 
     ------------------------------------------------------------------ window
     function UIAPI.buildVfxPanel(screenGui)
-        local W, HGT = 480, 600
+        local W, HGT = 480, 668
         local f = uiWindow(screenGui, "vfx", "VFX", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         local IW = W - 32
         local y = 46
@@ -23597,19 +23786,29 @@ end)()
         y = y + 36
         local wearBtn = uiButton(f, "Wear", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function()
             if not sel then return end
-            X.wear(sel.id, not X.worn[sel.id])
+            X.wear(sel.id, not X.isWorn(sel.id))
             task.delay(0.1, function() if render then render() end end)
         end)
-        uiButton(f, "Share (aura)", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function()
+        local shareBtn
+        shareBtn = uiButton(f, "Share (aura)", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function()
             if not sel then return end
-            if not canEditTags() then note("VFX", "Only tag managers can share auras", RED); return end
-            X.auraDef(X.auraName(sel.id))
-            AuraSync.give({ plr.UserId }, X.auraName(sel.id), nil)
-            note("VFX", sel.name .. " shared: Puppy Admin users see it on you", LIGHT)
+            local ok, msg = X.share(sel.id, not X.sharedOnMe(sel.id))
+            note("VFX", sel.name .. ": " .. msg, ok and LIGHT or RED)
+            task.delay(0.1, function() if render then render() end end)
         end)
         uiButton(f, "Take all off", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() X.takeAllOff(); render() end, true)
         y = y + 38
         uiSwitch(f, "Low effects (half the particles)", UDim2.fromOffset(16, y), IW, X.cfg().low, function(v) X.cfg().low = v; cfgSave() end)
+        y = y + 34
+        uiSwitch(f, "Mike's auras: play their pose while worn", UDim2.fromOffset(16, y), IW, X.cfg().poses, function(v)
+            X.cfg().poses = v; cfgSave()
+            if v then X.poseAuto() elseif X.pose.auto then X.poseStop() end
+        end)
+        y = y + 34
+        local poseNames, poseIds = { "No pose" }, { false }
+        local poseDd = uiDropdown(f, "Pose: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, y), function() return poseNames end, 1, function(i)
+            if i == 1 then X.poseStop() else X.poseStart(poseIds[i], false) end
+        end)
         y = y + 34
         local skyNames = { "Game's own sky" }
         local skyDd
@@ -23626,11 +23825,12 @@ end)()
             shown = math.min(#items, 150)
             for i = 1, shown do
                 local e = items[i]
-                local tag = (X.worn[e.id] and "[worn] " or "") .. e.name
+                local tag = (X.isWorn(e.id) and "[worn] " or "") .. (X.sharedOnMe(e.id) and "[shared] " or "") .. e.name
                 local b = uiButton(list, tag .. "   " .. e.pack .. (e.burst and " | burst" or "") .. (e.body and " | body" or ""), UDim2.new(1, 0, 0, 26), UDim2.new(), function()
                     sel = e
                     info.Text = e.name .. "  (" .. e.pack .. ", " .. e.n .. " emitters" .. (e.body and ", on the body" or "") .. (e.burst and ", bursts" or "") .. ")"
-                    wearBtn.Text = X.worn[e.id] and "Take off" or "Wear"
+                    wearBtn.Text = X.isWorn(e.id) and "Take off" or "Wear"
+                    shareBtn.Text = X.sharedOnMe(e.id) and "Unshare" or "Share (aura)"
                 end)
                 b.TextXAlignment = Enum.TextXAlignment.Left
                 b.LayoutOrder = i
@@ -23640,6 +23840,10 @@ end)()
         end
         search:GetPropertyChangedSignal("Text"):Connect(function() render() end)
         X.need(X.INDEX, function() render() end)
+        X.need(X.POSES, function(pl)
+            for _, p in ipairs(pl) do poseNames[#poseNames + 1] = p.name; poseIds[#poseIds + 1] = p.id end
+            pcall(function() poseDd.refresh() end)
+        end)
         X.need(X.SKIES, function(sl)
             skyNames = { "Game's own sky" }
             for _, p in ipairs(sl) do skyNames[#skyNames + 1] = p.Name end

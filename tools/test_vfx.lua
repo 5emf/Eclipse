@@ -68,6 +68,13 @@ Inst.__newindex = function(o, k, v)
     rawset(o, k, v)
 end
 function Inst:GetChildren() return { table.unpack(self._kids) } end
+function Inst:GetDescendants()
+    local out = {}
+    local function walk(o) for _, c in ipairs(o._kids) do out[#out + 1] = c; walk(c) end end
+    walk(self)
+    return out
+end
+function Inst:FindFirstChildOfClass(c) for _, k in ipairs(self._kids) do if k.ClassName == c then return k end end end
 function Inst:FindFirstChild(n) for _, c in ipairs(self._kids) do if c.Name == n then return c end end end
 function Inst:IsA(c) return self.ClassName == c end
 function Inst:Destroy() self.Parent = nil; rawset(self, "destroyed", true) end
@@ -86,6 +93,7 @@ local CF = {}
 CF.__index = CF
 CF.__mul = function(x, y) return setmetatable({ Position = vec(x.Position.X + y.Position.X, x.Position.Y + y.Position.Y, x.Position.Z + y.Position.Z) }, CF) end
 CF.__sub = function(x) return setmetatable({ Position = vec() }, CF) end
+function CF.Lerp(a, b, k) return setmetatable({ Position = vec(a.Position.X + (b.Position.X - a.Position.X) * k, a.Position.Y + (b.Position.Y - a.Position.Y) * k, a.Position.Z + (b.Position.Z - a.Position.Z) * k) }, CF) end
 local function cfAt(x, y, z) return setmetatable({ Position = vec(x, y, z) }, CF) end
 local CFrame = { new = function(x, y, z) if type(x) == "table" then return cfAt(x.X, x.Y, x.Z) end return cfAt(x, y, z) end,
     Angles = function() return cfAt() end }
@@ -106,11 +114,25 @@ local function body(rig)
     local names = rig == "R15" and { "HumanoidRootPart", "Head", "UpperTorso", "LowerTorso", "LeftUpperArm", "RightUpperArm", "LeftUpperLeg", "RightUpperLeg" }
         or { "HumanoidRootPart", "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
     for _, n in ipairs(names) do local p = new("Part", n); p.CFrame = cfAt(0, 10, 0); p.Parent = ch end
+    local hum = new("Humanoid", "Humanoid"); hum.RigType = rig == "R15" and "R15" or "R6"; hum.Parent = ch
+    if rig ~= "R15" then
+        local torso = ch:FindFirstChild("Torso")
+        for _, n in ipairs({ "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }) do
+            local m = new("Motor6D", n .. " joint"); m.Part1 = ch:FindFirstChild(n); m.Parent = torso
+        end
+        local rj = new("Motor6D", "RootJoint"); rj.Part1 = torso; rj.Parent = ch:FindFirstChild("HumanoidRootPart")
+    end
     ch.Parent = workspace
     return ch
 end
 local me = { UserId = 1, Name = "Me", CharacterAdded = signal(), Character = body("R6") }
 local renders = signal()
+local presim = signal()
+local given = {}
+tagManager = true
+local AuraSync = { shared = {} }
+function AuraSync.give(uids, n) given[#given + 1] = n; for _, u in ipairs(uids) do local k = tostring(u); AuraSync.shared[k] = AuraSync.shared[k] or {}; AuraSync.shared[k][n] = false end end
+function AuraSync.take(uids, n) for _, u in ipairs(uids) do local set = AuraSync.shared[tostring(u)]; if set then if n then set[n] = nil else for k in pairs(set) do set[k] = nil end end end end end
 local Aura = { defs = {}, order = {}, state = {}, folder = new("Folder", "PuppyAdminAuras") }
 Aura.folder.Parent = workspace
 function Aura.getFolder() return Aura.folder end
@@ -132,8 +154,8 @@ local env = setmetatable({
     readfile = function(p) local f = assert(io.open(dir .. p:match("[^/]+$"))); local s = f:read("a"); f:close(); files[#files + 1] = p; return s end,
     writefile = function() end,
     HttpService = { JSONDecode = function(_, s) return decode(s) end },
-    RunService = { RenderStepped = renders, Heartbeat = signal() }, UserInputService = { InputBegan = signal() },
-    workspace = workspace, Aura = Aura, AuraSync = { give = function(u, n) given[#given + 1] = n end }, canEditTags = function() return true end,
+    RunService = { RenderStepped = renders, Heartbeat = signal(), PreSimulation = presim }, UserInputService = { InputBegan = signal() },
+    workspace = workspace, Aura = Aura, AuraSync = AuraSync, canEditTags = function() return tagManager end,
     genv = { PuppyAdminActive = true }, note = function(t, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     task = { spawn = function(f, ...) f(...) end, delay = function() end, defer = function(f, ...) f(...) end, wait = function() end },
     Instance = { new = function(c) return new(c) end }, CFrame = CFrame,
@@ -142,7 +164,7 @@ local env = setmetatable({
     NumberSequenceKeypoint = { new = function(t, v, e) return { t, v, e } end }, NumberSequence = { new = function(k) return { kp = k } end },
     ColorSequenceKeypoint = { new = function(t, c) return { t, c } end }, ColorSequence = { new = function(k) return { kp = k } end },
     NumberRange = { new = function(a, b) return { Min = a, Max = b } end },
-    Enum = setmetatable({ BulkMoveMode = { FireCFrameChanged = 1 }, MeshType = { FileMesh = "FileMesh" } }, { __index = enumKinds }),
+    Enum = setmetatable({ BulkMoveMode = { FireCFrameChanged = 1 }, MeshType = { FileMesh = "FileMesh" }, HumanoidRigType = { R15 = "R15", R6 = "R6" } }, { __index = enumKinds }),
     typeof = function(v) return getmetatable(v) == CF and "CFrame" or type(v) end,
 }, { __index = _G })
 assert(load(block, "vfx", "t", env))()
@@ -307,6 +329,65 @@ X.sky("off", function(o) okSky = o end)
 check(okSky and lighting:FindFirstChild("PuppyVfxSky") == nil and gameSky.Parent == lighting and lighting.ClockTime == 14 and Cfg.vfx.sky == "", "sky off: the game's sky and lighting are back")
 X.sky("nope", function(o) okSky = o end)
 check(okSky == false, "an unknown sky is refused")
+
+-- Mike's poses
+do
+    me.Character = body("R6")
+    local list
+    X.need(X.POSES, function(d) list = d end)
+    check(type(list) == "table" and #list == 13, "poses: 13 of Mike's auras have a body pose (" .. tostring(list and #list) .. ")")
+    local solar = X.poseFor("mike_solar")
+    local fr = X.poseFrames(solar)
+    check(#fr == 121 and fr[1].Data.Torso ~= nil and fr[#fr].Time == 2, "poses: Solar has 121 keys over 2 s, every body part")
+    local a = X.poseSample(fr, 0.5, true)
+    local b = X.poseSample(fr, 2.5, true)
+    check(a.Torso.Position.X == b.Torso.Position.X and a.Torso.Position.Y == b.Torso.Position.Y, "poses: loop")
+    for _, e in ipairs(idx) do if X.byId[e.id] == nil then X.effect(e.id, function() end) end end
+    X.wear("mike_solar", true)
+    check(X.pose.id == "mike_solar" and X.pose.auto == true, "poses: wearing Solar plays its pose")
+    presim.fns[1](0, 1 / 60)
+    local torso = me.Character:FindFirstChild("HumanoidRootPart"):FindFirstChild("RootJoint")
+    local la = me.Character:FindFirstChild("Torso"):FindFirstChild("Left Arm joint")
+    check(torso.Transform ~= nil and la.Transform ~= nil, "poses: the joints are posed directly (Motor6D.Transform)")
+    X.wear("mike_solar", false)
+    check(X.pose.id == nil and la.Transform.Position.X == 0, "poses: taking the aura off stops the pose and lets go of the joints")
+    H.vfx({ "pose", "sound" })
+    check(X.pose.id == "mike_soundninja" and X.pose.auto == false, "poses: vfx pose <name> plays one by hand")
+    X.wear("mike_poison", true)
+    X.wear("mike_poison", false)
+    check(X.pose.id == "mike_soundninja", "poses: a pose picked by hand stays when auras change")
+    X.cfg().poses = false
+    H.vfx({ "pose", "off" })
+    X.wear("mike_solar", true)
+    check(X.pose.id == nil, "poses: switch off = auras worn without their pose")
+    X.cfg().poses = true
+    X.takeAllOff()
+end
+
+-- sharing can be undone (owner: "when sharing vfx it makes it unable to be removed")
+do
+    local uid = tostring(me.UserId)
+    X.wear("mike_fire", true)
+    local ok = X.share("mike_fire", true)
+    check(ok and X.sharedOnMe("mike_fire") and not X.isWorn("mike_fire"), "share: on you through the aura list, the local copy taken off (no double)")
+    ok = X.share("mike_fire", false)
+    check(ok and not X.sharedOnMe("mike_fire"), "unshare: gone from the shared list")
+    X.share("mike_fire", true); X.share("mike_quake", true)
+    X.takeAllOff()
+    check(#X.sharedIds() == 0, "take all off also unshares every VFX aura on you")
+    X.share("mike_fire", true)
+    H.vfx({ "unshare", "all" })
+    check(#X.sharedIds() == 0, "vfx unshare all")
+    X.share("mike_fire", true)
+    tagManager = false
+    local ok2, why = X.share("mike_fire", false)
+    check(not ok2 and why:find("tag managers", 1, true) and X.sharedOnMe("mike_fire"), "only tag managers can unshare, and they are told")
+    local n0 = #notes
+    X.takeAllOff()
+    check(#notes > n0 and notes[#notes]:find("tag manager", 1, true), "take all off tells a non-manager why a shared one stays")
+    tagManager = true
+    X.takeAllOff()
+end
 
 -- commands
 H.vfx({})
