@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-158" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-159" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4705,12 +4705,46 @@ do
         changed()
     end
 
+    -- Step log for the owner to send back (PuppyAdmin/vcb_log.txt, rewritten each run):
+    -- which top-bar mic nodes were found, how the unmute was seen, how many StateChanged
+    -- handlers Roblox had and where each came from (script paths only, never ids or names).
+    VCB.LOG = "PuppyAdmin/vcb_log.txt"
+    VCB.FIRST_DISABLED = 7
+    function VCB.log(text, fresh)
+        pcall(function()
+            if not isfolder("PuppyAdmin") then makefolder("PuppyAdmin") end
+            local line = os.date("%H:%M:%S") .. " " .. tostring(text) .. "\n"
+            if fresh or not isfile(VCB.LOG) then writefile(VCB.LOG, line)
+            elseif appendfile then appendfile(VCB.LOG, line)
+            else writefile(VCB.LOG, readfile(VCB.LOG) .. line) end
+        end)
+    end
+    -- which StateChanged handlers the bypass switches off (pure): every one from the 7th on
+    function VCB.handlerPlan(count)
+        local out = {}
+        for i = VCB.FIRST_DISABLED, count do out[#out + 1] = i end
+        return out
+    end
+    function VCB.sourceOf(c)
+        local okF, fn = pcall(function() return c.Function end)
+        if not okF then fn = nil end
+        if type(fn) ~= "function" then return "(no Lua function: C or other-VM handler)" end
+        local ok, src = pcall(function() return debug.info(fn, "s") end)
+        if ok and src then return tostring(src) end
+        if type(getinfo) == "function" then
+            local ok2, info = pcall(getinfo, fn)
+            if ok2 and type(info) == "table" then return tostring(info.source or info.short_src) end
+        end
+        return "(source unknown)"
+    end
+
     function VCB.run()
         if VCB.state ~= "idle" then
             note("Anti VC Ban", VCB.state == "active" and "Already bypassed" or "Already running")
             return
         end
         setState("running")
+        VCB.log("Anti VC ban run, build " .. tostring(SCRIPT_BUILD), true)
         task.spawn(function()
             local ok, err = pcall(function()
                 local voiceService = softService("VoiceChatService")
@@ -4736,24 +4770,41 @@ do
 
                 findMicNodes()
                 if not micToggle then
+                    VCB.log("no toggle_mic_mute in CoreGui yet: joinVoice, look again")
                     task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
                     task.wait(1.5)
                     findMicNodes()
                 end
+                VCB.log(("mic nodes: toggle_mic_mute %s, IntegrationIcon %s, RedVoiceDot %s"):format(
+                    micToggle and "found" or "MISSING", iconHolder and "found" or "MISSING", redDot and "found" or "missing"))
 
                 note("Anti VC Ban", "Unmute your mic to continue")
                 local function iconImage()
                     local img = iconHolder and iconHolder:FindFirstChild("1")
                     return img and img.Image or nil
                 end
+                -- Without the top bar's mic icon (Roblox renamed or moved it), voice's own
+                -- publish state says whether the mic is open.
+                local function publishOpen()
+                    local okP, paused = pcall(function() return voiceInternal:IsPublishPaused() end)
+                    return okP and paused == false
+                end
                 local waited = 0
                 while true do
                     local image = iconImage()
                     if image and image ~= MUTED_ICON and image ~= "" then
                         talkingIcon = image
+                        VCB.log("unmute seen on the top bar icon")
                         break
                     end
-                    if waited >= 60 then error("timed out waiting for your mic to unmute") end
+                    if not image and publishOpen() then
+                        VCB.log("unmute seen through IsPublishPaused (no top bar icon to read)")
+                        break
+                    end
+                    if waited >= 60 then
+                        error(iconHolder and "timed out waiting for your mic to unmute"
+                            or "timed out: Roblox's top bar mic was not found and voice never reported your mic open")
+                    end
                     task.wait(0.5)
                     waited = waited + 0.5
                 end
@@ -4762,11 +4813,27 @@ do
                 task.spawn(function() pcall(function() voiceService:leaveVoice() end) end)
                 task.wait(2)
                 if type(getconnections) == "function" then
-                    pcall(function()
-                        for index, connection in ipairs(getconnections(voiceInternal.StateChanged)) do
-                            if index >= 7 and connection then pcall(function() connection:Disable() end) end
+                    local okC, list = pcall(getconnections, voiceInternal.StateChanged)
+                    list = okC and type(list) == "table" and list or {}
+                    VCB.log(("StateChanged handlers: %d (%s)"):format(#list, okC and "read" or ("getconnections failed: " .. tostring(list))))
+                    local off = {}
+                    for _, i in ipairs(VCB.handlerPlan(#list)) do off[i] = true end
+                    local disabled = 0
+                    for index, connection in ipairs(list) do
+                        local done = false
+                        if off[index] and connection then
+                            done = pcall(function() connection:Disable() end)
+                            if done then disabled = disabled + 1 end
                         end
-                    end)
+                        VCB.log(("  #%d %s %s"):format(index, off[index] and (done and "DISABLED" or "disable FAILED") or "kept", VCB.sourceOf(connection)))
+                    end
+                    if #list < VCB.FIRST_DISABLED then
+                        note("Anti VC Ban", ("Roblox's voice handlers changed (%d found, the bypass expects %d+); it may not hold. Send PuppyAdmin/vcb_log.txt"):format(#list, VCB.FIRST_DISABLED), RED)
+                    end
+                    VCB.log("disabled " .. disabled)
+                else
+                    VCB.log("no getconnections in this executor: nothing disabled")
+                    note("Anti VC Ban", "Your executor has no getconnections, so the bypass cannot hold", RED)
                 end
                 task.wait(2)
                 task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
@@ -4820,10 +4887,12 @@ do
             end)
             if ok then
                 setState("active")
+                VCB.log("active")
                 note("Anti VC Ban", "Bypassed - use the mic button to mute and unmute", LIGHT)
             else
                 setState("idle")
-                note("Anti VC Ban", "Bypass failed: " .. tostring(err):sub(1, 70), RED)
+                VCB.log("FAILED: " .. tostring(err))
+                note("Anti VC Ban", "Bypass failed: " .. tostring(err):gsub("^.-:%d+: ", ""):sub(1, 90) .. " (log: PuppyAdmin/vcb_log.txt)", RED)
             end
         end)
     end
