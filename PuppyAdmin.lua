@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-148" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-149" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -23158,7 +23158,7 @@ end)()
             local a0, a1 = h.atts[l.a0], h.atts[l.a1]
             if a0 and a1 then l.inst.Attachment0, l.inst.Attachment1 = a0, a1 else pcall(function() l.inst:Destroy() end) end
         end
-        folder.Parent = Aura.getFolder()
+        folder.Parent = opt.parent or Aura.getFolder()
         if eff.anim then X.joints(h, eff.anim) end
         if opt.scale and opt.scale ~= 1 then X.rescale(h, opt.scale) end
         if h.joints then X.animate(h, 0) end
@@ -23220,6 +23220,14 @@ end)()
         return base * rel
     end
     -- grows / shrinks a built effect (sizes, speeds, offsets, beam widths, light ranges) to s x its own size
+    -- each emitter's depth offset: its own ZOffset grown with the effect, plus h.zoff (studs toward the camera; the
+    -- black hole puts its effect in front of its own ball with it)
+    function X.setZ(h)
+        for _, r in ipairs(h.emitters) do
+            local z = (tonumber(r.p.ZOffset) or 0) * (h.scale or 1) + (h.zoff or 0)
+            pcall(function() r.e.ZOffset = z end)
+        end
+    end
     function X.rescale(h, s)
         h.scale = s
         for _, r in ipairs(h.emitters) do
@@ -23234,6 +23242,7 @@ end)()
                 if type(p.Acceleration) == "table" then r.e.Acceleration = Vector3.new(p.Acceleration[1] * s, p.Acceleration[2] * s, p.Acceleration[3] * s) end
             end)
         end
+        X.setZ(h)
         for _, a in ipairs(h.attBase) do pcall(function() a.inst.CFrame = scaledCF(a.cf, s) end) end
         for _, l in ipairs(h.lights) do pcall(function() l.inst.Range = math.min(60, l.range * s) end) end
         for _, w in ipairs(h.widths) do
@@ -23281,7 +23290,8 @@ end)()
         if not ok then for i, p in ipairs(parts) do pcall(function() p.CFrame = cfs[i] end) end end
     end
     -- starts the effect: worn = continuous (bursts repeat every X.BURST_EVERY s); once = play it one time
-    function X.start(h, once)
+    -- all = an always-on object (the black hole): emitters the pack has switched on run all the time, bursts on top
+    function X.start(h, once, all)
         h.once = once
         local low = X.cfg().low
         for _, r in ipairs(h.emitters) do
@@ -23291,6 +23301,7 @@ end)()
                 r.next = os.clock() + r.delay
             elseif n > 0 then
                 r.next = os.clock() + r.delay
+                if all and r.on then pcall(function() r.e.Enabled = true end) end
             elseif r.on then
                 if r.delay > 0 then r.next = os.clock() + r.delay else pcall(function() r.e.Enabled = true end) end
             end
@@ -24010,14 +24021,38 @@ end)()
         if X then
             X.effect(BH.FX, function(eff)
                 if BH.look ~= look or not look.Parent then return end
-                local h = X.build(eff, { cf = look.CFrame, follow = look, lock = true, scale = BH.fxScale(1) })
-                X.start(h, false)
+                local h = X.build(eff, { cf = look.CFrame, follow = look, lock = true, scale = BH.fxScale(1), parent = S.folder })
+                X.start(h, false, true)
                 BH.fx = h
+                pcall(BH.frame)
             end)
         end
     end
     -- pure: the effect's scale for the drawn copy's scale k
     function BH.fxScale(k) return BH.SIZE * BH.FX_FIT / BH.FX_SPAN * k end
+    -- The effect sits at the hole's centre, inside an opaque ball (and the photon ring): drawn there it was hidden
+    -- (owner: "Blackhole vfx do not appear"). Every emitter gets a ZOffset that draws it just in front of the ring
+    -- (never closer than BH.NEAR studs to the camera), and the effect is shrunk by (d - z) / d so it covers the same
+    -- part of the screen it would at the centre. pure: z, size factor for a camera d studs from the centre, radius r.
+    BH.NEAR, BH.RING = 3, 1.12
+    function BH.depth(d, r)
+        if d <= 0 then return 0, 1 end
+        local z = math.min(r * BH.RING * 1.02, math.max(0, d - BH.NEAR))
+        return z, (d - z) / d
+    end
+    -- every frame after the far-body copies are placed (S.viewStep at Camera+2)
+    function BH.frame()
+        local X, v, h, look = UIAPI.Vfx, BH.view, BH.fx, BH.look
+        if not (X and h and v and v.k and look and look.Parent) then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local r = look.Size.X / 2
+        local z, comp = BH.depth((cam.CFrame.Position - look.Position).Magnitude, r)
+        local want = BH.fxScale(v.k) * comp
+        local zmoved = math.abs((h.zoff or 0) - z) > r * 0.005 + 0.02
+        h.zoff = z
+        if math.abs(want / h.scale - 1) > 0.02 then X.rescale(h, want) elseif zmoved then X.setZ(h) end
+    end
 
     local spawn0, clear0 = S.spawnPlanets, S.clearPlanets
     function S.spawnPlanets(...)
@@ -24041,7 +24076,7 @@ end)()
         end)
     end
 
-    -- the label (12 Hz) and the effect's size (it follows the drawn copy)
+    -- the glitching label, 12 times a second
     local acc = 0
     table.insert(conns, RunService.Heartbeat:Connect(function(dt)
         acc = acc + dt
@@ -24064,13 +24099,12 @@ end)()
                 end
                 BH.texts[3].TextTransparency = (math.random() < 0.06) and 0.7 or 0
             end
-            local X, v = UIAPI.Vfx, BH.view
-            if X and BH.fx and v and v.k then
-                local want = BH.fxScale(v.k)
-                if math.abs(want / BH.fx.scale - 1) > 0.03 then X.rescale(BH.fx, want) end
-            end
         end)
     end))
+    pcall(function()
+        RunService:BindToRenderStep("PuppyBlackHoleFx", Enum.RenderPriority.Camera.Value + 3, function() pcall(BH.frame) end)
+    end)
+    table.insert(cleanups, function() pcall(function() RunService:UnbindFromRenderStep("PuppyBlackHoleFx") end) end)
     table.insert(cleanups, BH.clear)
 end)()
 

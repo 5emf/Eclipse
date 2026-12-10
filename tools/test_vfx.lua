@@ -302,10 +302,20 @@ do
     check(hg.scale == 10 and math.abs(r1.e.Size.kp[1][2] - base * 10) < 1e-6 and r1.e.LockedToPart == true, "scale: particle sizes x10, locked to the part")
     local sp = r1.p.Speed and r1.p.Speed[1]
     check(sp == nil or math.abs(r1.e.Speed.Min - sp * 10) < 1e-6, "scale: speeds x10")
+    local zr
+    for _, r in ipairs(hg.emitters) do if tonumber(r.p.ZOffset) and r.p.ZOffset ~= 0 then zr = r end end
+    check(zr and math.abs(zr.e.ZOffset - zr.p.ZOffset * 10) < 1e-6, "scale: depth offsets grow with the effect")
+    hg.zoff = 50
+    X.setZ(hg)
+    check(math.abs(zr.e.ZOffset - (zr.p.ZOffset * 10 + 50)) < 1e-6, "setZ: extra depth toward the camera on every emitter")
+    hg.zoff = nil
     X.rescale(hg, 2)
     check(math.abs(r1.e.Size.kp[1][2] - base * 2) < 1e-6 and hg.moved[1].part.Size.X == 10, "rescale: sizes and parts follow (" .. tostring(hg.moved[1].part.Size.X) .. ")")
     holder.CFrame = cfAt(500, 0, 0)
-    X.start(hg, false)
+    X.start(hg, false, true)
+    local burstOn = 0
+    for _, r in ipairs(hg.emitters) do if r.count > 0 and r.on and r.e.Enabled then burstOn = burstOn + 1 end end
+    check(burstOn > 0, "always-on start: emitters the pack switched on run even when they also burst (" .. burstOn .. ")")
     renders.fns[1]()
     check(hg.moved[1].part.CFrame.Position.X == 500, "follow: moves with the part")
     holder.Parent = nil
