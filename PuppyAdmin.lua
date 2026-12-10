@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-147" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-148" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22975,7 +22975,7 @@ end)()
             for _, f in ipairs(waiting) do pcall(f, d) end
         end)
     end
-    X.INDEX, X.SKIES = "index_v1.json", "skies_v1.json"
+    X.INDEX, X.SKIES = "index_v2.json", "skies_v1.json"
     function X.index() local d = X.packs[X.INDEX]; return type(d) == "table" and d or nil end
     function X.entry(id)
         for _, e in ipairs(X.index() or {}) do if e.id == id then return e end end
@@ -23128,7 +23128,7 @@ end)()
     -- opt = { char = a character to wear it on } or { cf = where to place it }; returns the handle
     function X.build(eff, opt)
         local h = { eff = eff, objs = {}, emitters = {}, atts = {}, links = {}, moved = {}, meshes = {}, maxLife = 1, t0 = os.clock(),
-            attBase = {}, widths = {}, lights = {}, scale = 1, follow = opt.follow, lock = opt.lock }
+            attBase = {}, widths = {}, lights = {}, scale = 1, follow = opt.follow, lock = opt.lock, partMove = {} }
         local folder = Instance.new("Folder")
         folder.Name = "PuppyVfx " .. tostring(eff.name)
         h.folder = folder
@@ -23137,7 +23137,7 @@ end)()
         h.char = char
         h.hrp = char and char:FindFirstChild("HumanoidRootPart")
         h.base = opt.cf or (h.hrp and h.hrp.CFrame) or CFrame.new()
-        for _, pn in ipairs(eff.parts or {}) do
+        for pi, pn in ipairs(eff.parts or {}) do
             local target, onBody
             if pn.limb and char then
                 target, onBody = limbOf(char, pn.limb), true
@@ -23148,6 +23148,7 @@ end)()
             else
                 target = newPart(h, pn, folder)
                 h.moved[#h.moved + 1] = { part = target, rel = X.cf(pn.cf), rel0 = X.cf(pn.cf), spin = pn.spin, at = pn.at, size = pn.size, own = true }
+                h.partMove[pi] = h.moved[#h.moved]
             end
             if target then
                 for _, k in ipairs(pn.k or {}) do child(h, k, target, onBody) end
@@ -23158,10 +23159,60 @@ end)()
             if a0 and a1 then l.inst.Attachment0, l.inst.Attachment1 = a0, a1 else pcall(function() l.inst:Destroy() end) end
         end
         folder.Parent = Aura.getFolder()
+        if eff.anim then X.joints(h, eff.anim) end
         if opt.scale and opt.scale ~= 1 then X.rescale(h, opt.scale) end
+        if h.joints then X.animate(h, 0) end
         X.place(h, 0)
         X.live[#X.live + 1] = h
         return h
+    end
+    -- the effect parts' own animations (Mike's spinning clouds, orbiting parts, the opening cube, books, the bisento):
+    -- tools/vfx_import.py exported each animated part's Motor6D (parent, C0, C1) and pose keys; every frame its offset
+    -- from the root = parent's offset * C0 * pose(t) * C1^-1, parents first. A joint hung on a body limb follows your
+    -- posed limb on an R6 body (Mike's poses), else the limb's place in his model.
+    local function scaledCF(cf, s) return CFrame.new(cf.Position * s) * (cf - cf.Position) end
+    function X.joints(h, anim)
+        local js = {}
+        for _, j in ipairs(anim.joints or {}) do
+            local keys = {}
+            for _, k in ipairs(j.keys or {}) do keys[#keys + 1] = { k[1], X.cf(k[2]) } end
+            if #keys > 0 then
+                js[#js + 1] = { p = j.p, base = j.base and X.cf(j.base), limb = j.limb, c0 = X.cf(j.c0), c1i = X.cf(j.c1i), keys = keys,
+                    len = tonumber(j.len) or 0, loop = j.loop ~= false, m = j.i and h.partMove[j.i] or nil }
+                if js[#js].m then js[#js].m.anim = true end
+            end
+        end
+        h.joints = #js > 0 and js or nil
+    end
+    -- pure: a joint's pose at time t (blend between its keys; loops over len or holds the last)
+    function X.jointAt(keys, t, len, loop)
+        local n = #keys
+        if n == 1 then return keys[1][2] end
+        if loop and len > 0 then t = t % len end
+        if t <= keys[1][1] then return keys[1][2] end
+        for i = 1, n - 1 do
+            local a, b = keys[i], keys[i + 1]
+            if t <= b[1] then
+                local span = b[1] - a[1]
+                return span > 0 and a[2]:Lerp(b[2], (t - a[1]) / span) or b[2]
+            end
+        end
+        return keys[n][2]
+    end
+    function X.animate(h, t)
+        local rels = {}
+        local r6 = h.char and h.hrp and h.char:FindFirstChild("Torso") ~= nil
+        for i, J in ipairs(h.joints) do
+            local parent = J.p and rels[J.p]
+            if not parent and J.limb and r6 then
+                local lp = h.char:FindFirstChild(J.limb)
+                if lp then parent = h.hrp.CFrame:ToObjectSpace(lp.CFrame) end
+            end
+            parent = parent or J.base or CFrame.new()
+            local rel = parent * J.c0 * X.jointAt(J.keys, t, J.len, J.loop) * J.c1i
+            rels[i] = rel
+            if J.m then J.m.rel = (h.scale ~= 1) and scaledCF(rel, h.scale) or rel end
+        end
     end
     -- pure: where a moved part goes (base * its offset * its spin so far)
     function X.partCF(base, rel, spin, t)
@@ -23169,7 +23220,6 @@ end)()
         return base * rel
     end
     -- grows / shrinks a built effect (sizes, speeds, offsets, beam widths, light ranges) to s x its own size
-    local function scaledCF(cf, s) return CFrame.new(cf.Position * s) * (cf - cf.Position) end
     function X.rescale(h, s)
         h.scale = s
         for _, r in ipairs(h.emitters) do
@@ -23218,7 +23268,7 @@ end)()
         end
         local parts, cfs = {}, {}
         for _, m in ipairs(h.moved) do
-            if h.char or h.follow or m.spin then
+            if h.char or h.follow or m.spin or m.anim then
                 parts[#parts + 1] = m.part
                 cfs[#cfs + 1] = X.partCF(h.base, m.rel, m.spin, t)
             elseif t == 0 then
@@ -23283,6 +23333,7 @@ end)()
         return "on", nil -- a delayed continuous emitter: switch it on
     end
     function X.stepOne(h, now)
+        if h.joints then X.animate(h, now - h.t0) end
         X.place(h, now - h.t0)
         for _, r in ipairs(h.emitters) do
             local fire, nxt = X.due(r, now, h.once, h.endAt or math.huge)

@@ -93,6 +93,7 @@ local CF = {}
 CF.__index = CF
 CF.__mul = function(x, y) return setmetatable({ Position = vec(x.Position.X + y.Position.X, x.Position.Y + y.Position.Y, x.Position.Z + y.Position.Z) }, CF) end
 CF.__sub = function(x) return setmetatable({ Position = vec() }, CF) end
+function CF.ToObjectSpace(a, b) return setmetatable({ Position = vec(b.Position.X - a.Position.X, b.Position.Y - a.Position.Y, b.Position.Z - a.Position.Z) }, CF) end
 function CF.Lerp(a, b, k) return setmetatable({ Position = vec(a.Position.X + (b.Position.X - a.Position.X) * k, a.Position.Y + (b.Position.Y - a.Position.Y) * k, a.Position.Z + (b.Position.Z - a.Position.Z) * k) }, CF) end
 local function cfAt(x, y, z) return setmetatable({ Position = vec(x, y, z) }, CF) end
 local CFrame = { new = function(x, y, z) if type(x) == "table" then return cfAt(x.X, x.Y, x.Z) end return cfAt(x, y, z) end,
@@ -329,6 +330,68 @@ X.sky("off", function(o) okSky = o end)
 check(okSky and lighting:FindFirstChild("PuppyVfxSky") == nil and gameSky.Parent == lighting and lighting.ClockTime == 14 and Cfg.vfx.sky == "", "sky off: the game's sky and lighting are back")
 X.sky("nope", function(o) okSky = o end)
 check(okSky == false, "an unknown sky is refused")
+
+-- the effect parts' own animations (Mike's spinners, orbits, the cube, books, the bisento)
+do
+    local animated = 0
+    for id, eff in pairs(X.byId) do if eff.anim then animated = animated + 1 end end
+    check(animated == 16, "effect-part animations: 16 of Mike's auras (" .. animated .. ")")
+    check(X.jointAt({ { 0, cfAt(0, 0, 0) }, { 2, cfAt(4, 0, 0) } }, 1, 2, true).Position.X == 2, "jointAt: blends between keys")
+    check(X.jointAt({ { 0, cfAt(0, 0, 0) }, { 2, cfAt(4, 0, 0) } }, 3, 2, true).Position.X == 2, "jointAt: loops over the length")
+    check(X.jointAt({ { 0, cfAt(7, 0, 0) } }, 9, 14, true).Position.X == 7, "jointAt: one key holds")
+    -- a joint whose keys move (translation): its part moves over time
+    local pickId, pickJ
+    for id, eff in pairs(X.byId) do
+        for _, j in ipairs(eff.anim and eff.anim.joints or {}) do
+            if j.i and #j.keys > 1 then
+                local x0 = j.keys[1][2]
+                for _, k in ipairs(j.keys) do
+                    if math.abs(k[2][1] - x0[1]) + math.abs(k[2][2] - x0[2]) + math.abs(k[2][3] - x0[3]) > 0.5 and not j.limb then pickId, pickJ = id, j end
+                end
+            end
+        end
+        if pickId then break end
+    end
+    check(pickId ~= nil, "some animated part moves (" .. tostring(pickId) .. ")")
+    local h = X.build(X.byId[pickId], { cf = cfAt(0, 0, 0) })
+    check(h.joints ~= nil and h.partMove[pickJ.i].anim, "built with its joints, the part marked animated")
+    local m = h.partMove[pickJ.i]
+    local seen = {}
+    for _, k in ipairs(pickJ.keys) do
+        X.animate(h, k[1])
+        seen[#seen + 1] = m.rel.Position.X + m.rel.Position.Y * 100 + m.rel.Position.Z * 10000
+    end
+    local moved = false
+    for i = 2, #seen do if math.abs(seen[i] - seen[1]) > 1e-3 then moved = true end end
+    check(moved, "the part follows its keys")
+    X.destroy(h)
+    -- a joint hung on a limb follows your posed limb (R6)
+    me.Character = body("R6")
+    local hq = X.build(X.byId.mike_quake, { char = me.Character })
+    local J
+    for _, j in ipairs(hq.joints or {}) do if j.limb == "Right Arm" and j.m then J = j end end
+    check(J ~= nil, "Quake: the bisento hangs on the right arm")
+    X.animate(hq, 0)
+    local x1 = J.m.rel.Position.X
+    me.Character:FindFirstChild("Right Arm").CFrame = cfAt(5, 10, 0)
+    X.animate(hq, 0)
+    check(math.abs(J.m.rel.Position.X - x1 - 5) < 1e-6, "Quake: the bisento follows the arm")
+    X.destroy(hq)
+    -- played at a spot: animated parts keep moving
+    local hp = X.build(X.byId[pickId], { cf = cfAt(0, 0, 0) })
+    X.start(hp, true)
+    local before = hp.partMove[pickJ.i].part.CFrame.Position
+    local b0 = before.X + before.Y * 100 + before.Z * 10000
+    local moved2 = false
+    for _, k in ipairs(pickJ.keys) do
+        hp.t0 = os.clock() - k[1]
+        X.stepOne(hp, os.clock())
+        local p = hp.partMove[pickJ.i].part.CFrame.Position
+        if math.abs(p.X + p.Y * 100 + p.Z * 10000 - b0) > 1e-3 then moved2 = true end
+    end
+    check(moved2, "played at a spot: the animated part moves in the world")
+    X.destroy(hp)
+end
 
 -- Mike's poses
 do

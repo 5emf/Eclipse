@@ -251,6 +251,7 @@ def effect(pk, items, label):
         if pk.cls(x) == "Attachment":
             attIndex[x] = len(attIndex) + 1
     out = []
+    out_src = []
     for x in parts:
         if not any(pk.cls(y) in FX or pk.cls(y) in ("PointLight", "SpotLight", "SurfaceLight") for y in pk.kids.get(x, [])) \
                 and not any(pk.cls(y) == "Attachment" and pk.kids.get(y) for y in pk.kids.get(x, [])):
@@ -262,15 +263,113 @@ def effect(pk, items, label):
                 continue
         limb = pk.name(x) if body and pk.name(x) in BODY else None
         out.append(part_node(pk, x, ainv, attIndex, limb))
+        out_src.append(x)
     used = set()
     for pn in out:
         for kid in pn.get("k", []):
             for k in ("a0", "a1"):
                 if k in kid:
                     used.add(kid[k])
+    anim = effect_anim(pk, allx, parts, ainv, out_src, body)
     n = sum(1 for x in allx if pk.cls(x) in FX)
     burst = any(rbxbin.attributes(pk.p(x).get("AttributesSerialize", "")).get("EmitCount") for x in allx if pk.cls(x) == "ParticleEmitter")
-    return {"name": label, "body": body, "burst": bool(burst), "n": n, "parts": out}
+    e = {"name": label, "body": body, "burst": bool(burst), "n": n, "parts": out}
+    if anim:
+        e["anim"] = anim
+    return e
+
+
+
+def pose_tracks(pk, ks):
+    """name -> sorted [(time, cf, easing)] of every pose that counts in a KeyframeSequence, and its length."""
+    tracks, length = {}, 0.0
+    for k in pk.kids.get(ks, []):
+        if pk.cls(k) != "Keyframe":
+            continue
+        t = float(pk.p(k).get("Time", 0) or 0)
+        length = max(length, t)
+        stack = list(pk.kids.get(k, []))
+        while stack:
+            x = stack.pop()
+            if pk.cls(x) != "Pose":
+                continue
+            stack.extend(pk.kids.get(x, []))
+            pp = pk.p(x)
+            cf = list(pp.get("CFrame") or IDENT)
+            if float(pp.get("Weight", 1) or 0) > 0 or any(abs(a - b) > 1e-6 for a, b in zip(cf, IDENT)):
+                tracks.setdefault(pk.name(x), []).append((t, cf, int(pp.get("EasingStyle", 0) or 0)))
+    for tr in tracks.values():
+        tr.sort(key=lambda e: e[0])
+    return tracks, length
+
+
+def track_keys(tr):
+    """[(time, cf, easing)] -> [[time, cf12]] with a Constant key held by an extra key just before the next."""
+    out = []
+    for i, (t, cf, ease) in enumerate(tr):
+        out.append([r4(t), clean(cf)])
+        if ease == 1 and i + 1 < len(tr) and tr[i + 1][0] - t > 0.004:
+            out.append([r4(tr[i + 1][0] - 0.002), clean(cf)])
+    return out
+
+
+def effect_anim(pk, allx, parts, ainv, out_src, body):
+    """The effect parts' own animations (Mike's "Spiner", "Orbitaround", Cubic2, the extra parts in his body
+    animations): each animated part's Motor6D (parent, C0, C1) and pose keys, parents before children. A joint whose
+    parent is a body limb names it (limb), so it can follow the wearer's posed limb; base = the parent's rest
+    place from the anchor. i = the part's 1-based index in the effect's parts (absent = not drawn, only a parent)."""
+    seqs = [x for x in allx if pk.cls(x) == "KeyframeSequence"]
+    if not seqs:
+        return None
+    motor_of = {}
+    for x in allx:
+        if pk.cls(x) in ("Motor6D", "Motor") and pk.p(x).get("Part1") in pk.inst:
+            motor_of[pk.p(x)["Part1"]] = x
+    by_name = {}
+    for x in parts:
+        by_name.setdefault(pk.name(x), x)
+    want = {}
+    for ks in seqs:
+        tracks, length = pose_tracks(pk, ks)
+        loop = bool(pk.p(ks).get("Loop", True))
+        for nm, tr in tracks.items():
+            if nm in BODY or nm == "HumanoidRootPart" or nm not in by_name or nm in want:
+                continue
+            x = by_name[nm]
+            if x not in motor_of:
+                continue
+            want[nm] = (x, tr, length, loop)
+    if not want:
+        return None
+    joints, order = [], {}
+
+    def add(nm):
+        if nm in order:
+            return order[nm]
+        x, tr, length, loop = want[nm]
+        mp = pk.p(motor_of[x])
+        p0 = mp.get("Part0")
+        pname = pk.name(p0) if p0 in pk.inst else None
+        parent = add(pname) if pname in want and pname != nm else None
+        j = {"c0": clean(list(mp.get("C0", IDENT))), "c1i": clean(cf_inv(list(mp.get("C1", IDENT)))),
+             "keys": track_keys(tr), "len": r4(length), "loop": loop}
+        if parent is not None:
+            j["p"] = parent + 1
+        else:
+            j["base"] = clean(cf_mul(ainv, list(pk.p(p0).get("CFrame", IDENT)))) if p0 in pk.inst else clean(IDENT)
+            if body and pname in BODY and pname != "HumanoidRootPart":
+                j["limb"] = pname
+        if x in out_src:
+            j["i"] = out_src.index(x) + 1
+        joints.append(j)
+        order[nm] = len(joints) - 1
+        return order[nm]
+
+    for nm in sorted(want):
+        add(nm)
+    # (the saved part positions are not a check: Mike saved his models part-way through their animations, so a
+    # part sits where a frame of its animation put it; in a game the joint decides, which is what is exported)
+    return {"joints": joints}
 
 
 GENERIC = {"", "part", "model", "particle", "particles", "d", "yes", "agagsadg", "meshpart", "r6", "dummy", "ball", "stuff", "hit"}
@@ -386,6 +485,9 @@ def import_pack(path, key, title):
     return effects
 
 
+# a pack whose output changed gets a new file name (players keep downloaded files by name)
+VERSIONS = {"mike": 2}
+INDEX_FILE = "index_v2.json"
 PACKS = [  # (file name pattern, key, title)
     ("Mikes_Auras", "mike", "Mike's Auras"),
     ("AnimeVFX Pack 1", "anime1", "Anime aura"),
@@ -555,7 +657,7 @@ def main():
             print("missing pack:", pat)
             continue
         effects = import_pack(hit[0], key, title)
-        fname = key + "_v1.json"
+        fname = key + "_v" + str(VERSIONS.get(key, 1)) + ".json"
         with open(os.path.join(outdir, fname), "w") as fh:
             json.dump({"pack": title, "effects": effects}, fh, separators=(",", ":"))
         size = os.path.getsize(os.path.join(outdir, fname))
@@ -574,7 +676,7 @@ def main():
         with open(os.path.join(outdir, "skies_v1.json"), "w") as fh:
             json.dump(skies, fh, separators=(",", ":"))
         print("skies         ", len(skies), "presets:", ", ".join(d["Name"] for d in skies))
-    with open(os.path.join(outdir, "index_v1.json"), "w") as fh:
+    with open(os.path.join(outdir, INDEX_FILE), "w") as fh:
         json.dump(index, fh, separators=(",", ":"))
     print("index:", len(index), "effects")
 
