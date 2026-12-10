@@ -323,6 +323,49 @@ do
     check(hg.dead, "follow: gone with the part")
 end
 
+-- the window: no freeze on open (owner: "Game freezes for a long period of time upon opening vfx menu")
+do
+    local made, delays = 0, {}
+    local function widget(c) local o = new(c); o.GetPropertyChangedSignal = function() return { Connect = function(_, f) o.onText = f end } end; return o end
+    env.uiWindow = function() return widget("Frame") end
+    env.uiBox = function() local b = widget("TextBox"); b.Text = ""; return b end
+    env.uiButton = function(parent, text, size, pos, fn) made = made + 1; local b = widget("TextButton"); b.Text = text; b.click = fn; b.Parent = parent; return b end
+    env.uiSwitch = function() return widget("Frame") end
+    env.uiDropdown = function() return { set = function() end, refresh = function() end } end
+    env.label = function() return widget("TextLabel") end
+    env.make = function(c, props, parent) local o = widget(c); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
+    env.corner = function() end
+    env.PAL = { CARD = {} }
+    env.UDim2 = { new = function() return {} end, fromOffset = function() return {} end }
+    env.UDim = { new = function() return {} end }
+    env.Enum.TextXAlignment = { Left = "Left" }; env.Enum.TextYAlignment = { Top = "Top" }; env.Enum.SortOrder = { LayoutOrder = 1 }; env.Enum.AutomaticSize = { Y = "Y" }
+    local oldDelay = env.task.delay
+    env.task.delay = function(t, f) delays[#delays + 1] = f end
+    X.takeAllOff()
+    local okP, errP = pcall(UIAPI.buildVfxPanel, new("ScreenGui"))
+    check(okP, "VFX window builds" .. (okP and "" or (": " .. tostring(errP))))
+    local opened = made
+    check(opened <= X.PAGE + 12, "opening makes at most a page of rows (" .. opened .. " buttons, was 150+)")
+    -- typing: nothing until the pause, then the same buttons are reused
+    local box
+    for _, o in ipairs(all) do if o.ClassName == "TextBox" and o.onText then box = o end end
+    box.Text = "s"; box.onText(); box.Text = "so"; box.onText(); box.Text = "sol"; box.onText()
+    check(made == opened and #delays >= 3, "typing waits for a pause (no rebuild per key)")
+    for i = 1, #delays - 1 do delays[i]() end
+    check(made == opened, "only the last key's search runs")
+    delays[#delays]()
+    check(made == opened, "the search reuses the row buttons (none made)")
+    local more
+    for _, o in ipairs(all) do if o.ClassName == "TextButton" and type(o.Text) == "string" and o.Text:find("^Show more") then more = o end end
+    box.Text = ""; delays[#delays + 1] = nil; box.onText(); delays[#delays]()
+    check(more and more.Visible, "more than a page: a Show more button")
+    local before = made
+    more.click()
+    check(made - before == X.PAGE, "Show more adds one page of rows (" .. (made - before) .. ")")
+    check(X.rowText({ name = "Solar", pack = "Mike's Auras", body = true }, true, false) == "[worn] Solar   Mike's Auras | body", "row text")
+    env.task.delay = oldDelay
+end
+
 -- shared auras
 local def = X.auraDef("vfx_" .. LIMB)
 check(def and def.ownColors and Aura.defs["vfx_" .. LIMB], "vfx_<id> registers as an aura")

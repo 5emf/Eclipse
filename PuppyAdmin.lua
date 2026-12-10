@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-150" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-151" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -23857,6 +23857,12 @@ end)()
     cmdDocs.sky = "sky <preset|off> - Luminos sky and lighting presets (Another Planet, Blue Nebula, Cold Sunset ...)"
 
     ------------------------------------------------------------------ window
+    X.PAGE, X.ROWS_PER_FRAME, X.SEARCH_WAIT = 30, 8, 0.25
+    -- pure: one list row's text
+    function X.rowText(e, worn, shared)
+        return (worn and "[worn] " or "") .. (shared and "[shared] " or "") .. e.name .. "   " .. e.pack
+            .. (e.burst and " | burst" or "") .. (e.body and " | body" or "")
+    end
     function UIAPI.buildVfxPanel(screenGui)
         local W, HGT = 480, 668
         local f = uiWindow(screenGui, "vfx", "VFX", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
@@ -23891,14 +23897,14 @@ end)()
         local wearBtn = uiButton(f, "Wear", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function()
             if not sel then return end
             X.wear(sel.id, not X.isWorn(sel.id))
-            task.delay(0.1, function() if render then render() end end)
+            task.delay(0.1, function() if render then render(true) end end)
         end)
         local shareBtn
         shareBtn = uiButton(f, "Share (aura)", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function()
             if not sel then return end
             local ok, msg = X.share(sel.id, not X.sharedOnMe(sel.id))
             note("VFX", sel.name .. ": " .. msg, ok and LIGHT or RED)
-            task.delay(0.1, function() if render then render() end end)
+            task.delay(0.1, function() if render then render(true) end end)
         end)
         uiButton(f, "Take all off", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() X.takeAllOff(); render() end, true)
         y = y + 38
@@ -23919,30 +23925,66 @@ end)()
         skyDd = uiDropdown(f, "Sky: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, y), function() return skyNames end, 1, function(i)
             X.sky(i == 1 and "off" or skyNames[i], function(ok, msg) note("Sky", msg, ok and LIGHT or RED) end)
         end)
-        local rows, shown = {}, 0
-        render = function()
+        -- The list (owner: "Game freezes for a long period of time upon opening vfx menu"): it used to destroy and rebuild
+        -- up to 150 styled buttons on every open and every key typed in the search box (each button gets the theme,
+        -- contrast and font watchers, and the KH faces in that style). Now X.PAGE rows at a time with "Show more", the
+        -- row buttons are made once and reused (only their text changes), new ones a few a frame, and the search waits
+        -- for a short pause in typing.
+        local rows, rowEntry, items, limit, fillGen = {}, {}, {}, X.PAGE, 0
+        local function pick(e)
+            if not e then return end
+            sel = e
+            info.Text = e.name .. "  (" .. e.pack .. ", " .. e.n .. " emitters" .. (e.body and ", on the body" or "") .. (e.burst and ", bursts" or "") .. ")"
+            wearBtn.Text = X.isWorn(e.id) and "Take off" or "Wear"
+            shareBtn.Text = X.sharedOnMe(e.id) and "Unshare" or "Share (aura)"
+        end
+        local moreBtn = uiButton(list, "Show more", UDim2.new(1, 0, 0, 26), UDim2.new(), function()
+            limit = limit + X.PAGE
+            render(true)
+        end)
+        moreBtn.LayoutOrder, moreBtn.Visible = 1e6, false
+        local function fill()
+            fillGen = fillGen + 1
+            local my = fillGen
+            local n = math.min(#items, limit)
+            task.spawn(function()
+                local made = 0
+                for i = 1, n do
+                    if my ~= fillGen then return end
+                    local b = rows[i]
+                    if not b then
+                        if made >= X.ROWS_PER_FRAME then made = 0; task.wait() end
+                        if my ~= fillGen then return end
+                        local slot = i
+                        b = uiButton(list, "", UDim2.new(1, 0, 0, 26), UDim2.new(), function() pick(rowEntry[slot]) end)
+                        b.TextXAlignment = Enum.TextXAlignment.Left
+                        b.LayoutOrder = i
+                        rows[i] = b
+                        made = made + 1
+                    end
+                    rowEntry[i] = items[i]
+                    b.Text = X.rowText(items[i], X.isWorn(items[i].id), X.sharedOnMe(items[i].id))
+                    b.Visible = true
+                end
+                for i = n + 1, #rows do rows[i].Visible = false; rowEntry[i] = nil end
+                moreBtn.Visible = #items > n
+                moreBtn.Text = "Show more (" .. (#items - n) .. " left)"
+            end)
+        end
+        render = function(keepLimit)
             local idx = X.index()
             if not idx then info.Text = "Downloading the effect list..."; return end
-            local items = X.filter(idx, search.Text, packI > 1 and packs[packI] or "", KIND[kindI])
-            for _, r in ipairs(rows) do r:Destroy() end
-            rows = {}
-            shown = math.min(#items, 150)
-            for i = 1, shown do
-                local e = items[i]
-                local tag = (X.isWorn(e.id) and "[worn] " or "") .. (X.sharedOnMe(e.id) and "[shared] " or "") .. e.name
-                local b = uiButton(list, tag .. "   " .. e.pack .. (e.burst and " | burst" or "") .. (e.body and " | body" or ""), UDim2.new(1, 0, 0, 26), UDim2.new(), function()
-                    sel = e
-                    info.Text = e.name .. "  (" .. e.pack .. ", " .. e.n .. " emitters" .. (e.body and ", on the body" or "") .. (e.burst and ", bursts" or "") .. ")"
-                    wearBtn.Text = X.isWorn(e.id) and "Take off" or "Wear"
-                    shareBtn.Text = X.sharedOnMe(e.id) and "Unshare" or "Share (aura)"
-                end)
-                b.TextXAlignment = Enum.TextXAlignment.Left
-                b.LayoutOrder = i
-                rows[#rows + 1] = b
-            end
-            if not sel then info.Text = #items .. " effects" .. (#items > shown and (" (first " .. shown .. " shown: search to narrow)") or "") .. ". Pick one." end
+            items = X.filter(idx, search.Text, packI > 1 and packs[packI] or "", KIND[kindI])
+            if not keepLimit then limit = X.PAGE end
+            fill()
+            if not sel then info.Text = #items .. " effects. Pick one." end
         end
-        search:GetPropertyChangedSignal("Text"):Connect(function() render() end)
+        local searchGen = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            searchGen = searchGen + 1
+            local my = searchGen
+            task.delay(X.SEARCH_WAIT, function() if my == searchGen then render() end end)
+        end)
         X.need(X.INDEX, function() render() end)
         X.need(X.POSES, function(pl)
             for _, p in ipairs(pl) do poseNames[#poseNames + 1] = p.name; poseIds[#poseIds + 1] = p.id end
