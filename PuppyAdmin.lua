@@ -37,7 +37,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-156" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.10-157" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19158,7 +19158,7 @@ end)()
     local Lighting = game:GetService("Lighting")
 
     S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true,
-        travel = "void" }
+        travel = "above", travelVer = 0 }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19190,19 +19190,37 @@ end)()
     --     you under the map (Puppy Admin cannot stop those), and the fallback above;
     --  "hide": the old way (the map hidden on your screen).
     -- The map stays 85,000+ studs away behind a black fog that starts past the whole solar system.
-    S.VOID = { out = 80000, down = 30000, farOut = 100000, fogStart = 25000, fogEnd = 40000, room = 5000 }
+    --  "above" (default since build 157; owner: "Proceed with option that would be less likely to cause frame
+    --     throttling", after reading how Hyperion likely does its trip): the same scene S.VOID.up 50,000 studs
+    --     straight over where you left. No kill-height change, no void guard, the shortest jump of the three, and
+    --     you stay over the same part of the map (a game that keeps what it streamed in, Roblox's default, still
+    --     has the ground under you when you come back). The black fog (FogEnd 40,000) still hides the map below.
+    S.VOID = { out = 80000, down = 30000, farOut = 100000, up = 50000, fogStart = 25000, fogEnd = 40000, room = 5000 }
     S.VOID_FOG = Color3.new(0, 0, 0)
-    S.TRAVEL_NAMES = { void = "Void (under the map, far out)", far = "Far out (same height)", hide = "Hide the map (old way)" }
-    S.TRAVEL_ORDER = { "void", "far", "hide" }
+    S.TRAVEL_NAMES = { above = "Above the map (straight up)", void = "Void (under the map, far out)", far = "Far out (same height)",
+        hide = "Hide the map (old way)" }
+    S.TRAVEL_ORDER = { "above", "void", "far", "hide" }
     function S.travel()
         local t = S.cfg().travel
-        if t == "void" or t == "far" or t == "hide" then return t end
-        return "void"
+        if t == "above" or t == "void" or t == "far" or t == "hide" then return t end
+        return "above"
     end
+    -- once: a saved "void" was the old default, so it becomes "above" (chosen again by hand, it stays)
+    S.TRAVEL_VER = 1
+    function S.upgradeTravel()
+        if type(Cfg.space) ~= "table" then return end
+        local v = tonumber(Cfg.space.travelVer) or 0
+        if v >= S.TRAVEL_VER then return end
+        if Cfg.space.travel == "void" then Cfg.space.travel = "above" end
+        Cfg.space.travelVer = S.TRAVEL_VER
+        cfgSave()
+    end
+    pcall(S.upgradeTravel)
     -- pure: how far the space scene sits from the map (x, y, z studs) for a way of getting there;
     -- deepOk = the kill height went down far enough for the void
     function S.shiftFor(mode, deepOk)
         if mode == "hide" then return 0, 0, 0 end
+        if mode == "above" then return 0, S.VOID.up, 0 end
         if mode == "void" and deepOk then return S.VOID.out, -S.VOID.down, 0 end
         return S.VOID.farOut, 0, 0
     end
@@ -20468,7 +20486,8 @@ end)()
             local deepOk = mode == "void" and S.antiVoid(true, lowest)
             local x, y, z = S.shiftFor(mode, deepOk)
             S.shiftV = Vector3.new(x, y, z)
-            S.travelNow = deepOk and "void" or "far"
+            S.travelNow = mode == "above" and "above" or (deepOk and "void" or "far")
+            if not deepOk then S.killNow = nil end -- (the void guard only works for the void)
             S.voidRefused = mode == "void" and not deepOk
             moved = true
         end
@@ -20523,6 +20542,8 @@ end)()
             local h = S.killNow
             local kill = (type(h) ~= "number" or h ~= h or h == -math.huge) and "off" or string.format("at %d", math.floor(h))
             return string.format("In the void, %d studs under the map and %d out (anti-void: kill height %s).", S.VOID.down, S.VOID.out, kill)
+        elseif S.travelNow == "above" then
+            return string.format("Above the map, %d studs straight up from where you left (no kill-height change).", S.VOID.up)
         elseif S.travelNow == "far" then
             return string.format("Far out, %d studs from the map%s.", S.VOID.farOut, S.voidRefused and " (this game would not lower its kill height for the void)" or "")
         end
@@ -21447,7 +21468,8 @@ end)()
         local tIndex = 1
         for i, k in ipairs(S.TRAVEL_ORDER) do if k == S.travel() then tIndex = i end end
         uiDropdown(body, "Getting to space: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(36)), tNames, tIndex, function(i)
-            S.setKey("travel", S.TRAVEL_ORDER[i] or "void")
+            S.setKey("travel", S.TRAVEL_ORDER[i] or "above")
+            S.setKey("travelVer", S.TRAVEL_VER)
             if S.inSpace then note("Space", "Used from your next trip up", LIGHT) end
         end)
         uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)

@@ -799,7 +799,19 @@ do
     check(S.killHeightOk(-math.huge, -30000) and S.killHeightOk(0 / 0, -30000) and S.killHeightOk(-50000, -30000)
         and not S.killHeightOk(-500, -30000) and not S.killHeightOk(-33000, -30000) and not S.killHeightOk(nil, 0),
         "kill height: -inf / NaN / far below = safe; the game's own -500 or just under you = not")
-    check(S.travel() == "hide" and S.DEFAULTS.travel == "void", "the void is the default way (this test ran the old way so far)")
+    check(S.travel() == "hide" and S.DEFAULTS.travel == "above", "above the map is the default way (this test ran the old way so far)")
+    x, y, z = S.shiftFor("above", false)
+    check(x == 0 and y == S.VOID.up and z == 0 and S.VOID.up > S.VOID.fogEnd, "above: straight up, past the black fog")
+    do -- a saved "void" (the old default) becomes "above" once; chosen again by hand it stays
+        local sp = Cfg.space
+        Cfg.space = { travel = "void" }
+        S.upgradeTravel()
+        local a = Cfg.space.travel
+        Cfg.space.travel = "void"
+        S.upgradeTravel()
+        check(a == "above" and Cfg.space.travel == "void" and Cfg.space.travelVer == S.TRAVEL_VER, "the old default moves to above once, a later choice stays")
+        Cfg.space = sp
+    end
 
     -- you are moved by CFrame: in this section the root's Position follows its CFrame
     local PCF = {}
@@ -960,6 +972,21 @@ do
     setmetatable(workspace, wsMt)
     rawset(workspace, "FallenPartsDestroyHeight", fpdh)
     S.setKey("cinematic", false)
+    if I.flying then H.unifly() end
+
+    -- above the map (default since build 157): straight up, the kill height never touched
+    S.setKey("travel", "above")
+    workspace.FallenPartsDestroyHeight = -500
+    standOnMap()
+    flyUp(V3(0, 110, 0))
+    local topA = S.earthTop(S.origin)
+    check(S.inSpace and S.travelNow == "above" and near(root.Position.X, topA.X) and near(root.Position.Y, topA.Y + S.VOID.up) and near(root.Position.Z, topA.Z),
+        "above: out of the space Earth 50,000 studs straight over the map")
+    check(workspace.FallenPartsDestroyHeight == -500 and S.savedKill == nil and S.killNow == nil, "above: the game's kill height is never touched")
+    check(S.travelText():find("Above the map", 1, true) ~= nil and Lighting.FogEnd == S.VOID.fogEnd, "above: the window says so, the black fog hides the map")
+    root.CFrame = pcf(V3(root.Position.X, S.floorY() - 10, root.Position.Z))
+    hb:Fire(0.25)
+    check(not S.inSpace and near(root.Position.X, 0) and near(root.Position.Y, 6) and workspace.FallenPartsDestroyHeight == -500, "above: falling out of it puts you back on the ground")
     if I.flying then H.unifly() end
 
     -- back to the plain test root and the old way for the rest of the file
