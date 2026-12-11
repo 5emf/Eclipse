@@ -17,7 +17,7 @@ import urllib.request
 import uuid
 
 APP = "Pupdates"
-REPO = "5emf/PuppyAdmin"
+REPO = "5emf/Eclipse"
 BRANCH = "ccr-3b4dfcff-nyfy0w"
 LOADSTRING = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet('
               '"https://api.github.com/repos/%s/commits/%s")).sha end) loadstring(game:HttpGet('

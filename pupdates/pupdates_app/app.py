@@ -1973,7 +1973,7 @@ class PupdatesApp:
 
     def _tag_token_label(self):
         self.tag_token_lbl.configure(text="A token is saved (encrypted): you can save tag changes." if self.settings.secret("tags_token") else
-                                     "Anyone can load the tags. Saving needs a fine-grained GitHub token for 5emf/PuppyAdmin with "
+                                     "Anyone can load the tags. Saving needs a fine-grained GitHub token for 5emf/Eclipse with "
                                      "Contents: read and write (the same one Eclipse's tag sync uses).")
 
     def save_tag_token(self):

@@ -24,8 +24,8 @@ SELECT = "#2f4f7a"
 
 # What "Add Eclipse to auto-execute" writes: the usual Eclipse loadstring
 LOADER = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode('
-          'game:HttpGet("https://api.github.com/repos/5emf/PuppyAdmin/commits/ccr-3b4dfcff-nyfy0w")).sha end) '
-          'loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/PuppyAdmin/"..(ok and sha or '
+          'game:HttpGet("https://api.github.com/repos/5emf/Eclipse/commits/ccr-3b4dfcff-nyfy0w")).sha end) '
+          'loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/Eclipse/"..(ok and sha or '
           '"ccr-3b4dfcff-nyfy0w").."/Eclipse.lua"))()')
 
 COOKIE_HELP = ("Log in to that account in a private browser window, press F12, open Application > Cookies > "

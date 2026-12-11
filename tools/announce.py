@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "5emf/PuppyAdmin"
+REPO = "5emf/Eclipse"
 BRANCH = "ccr-3b4dfcff-nyfy0w"
 SCRIPT_FILE = "Eclipse.lua"
 PAYLOAD_FILE = "companion/puppy_companion/_payload.py"

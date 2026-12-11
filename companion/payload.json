@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "files": [
     {
       "path": "puppy_companion/__init__.py",
@@ -8,13 +8,13 @@
     },
     {
       "path": "puppy_companion/_payload.py",
-      "sha256": "05226cc3fcf3e18bf8896cbb02fd884a0c62c960ba3c610f2dc017fb156d87ff",
-      "size": 1652
+      "sha256": "1861cf87c31610c49ee29b3a9895fe1fab1fcb5fb000f51340a3850dc163daa9",
+      "size": 1649
     },
     {
       "path": "puppy_companion/app.py",
-      "sha256": "22c4837efedccd154e4887e1ecc7ab37c9c7ad73b0d741fa63ec6871030f09b6",
-      "size": 89961
+      "sha256": "4a9d50694c32a3b967da03af7727e4f58b43caca2f98d4d62684cfe66c0e0ee4",
+      "size": 89955
     },
     {
       "path": "puppy_companion/cursors/glove.cur",

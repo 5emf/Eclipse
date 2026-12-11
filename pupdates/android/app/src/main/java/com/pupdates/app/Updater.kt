@@ -18,7 +18,7 @@ import java.security.MessageDigest
  * (you confirm; Android only installs it over this app when it is signed with the same key).
  */
 object Updater {
-    const val BASE = "https://github.com/5emf/PuppyAdmin/releases/download/pupdates-android-latest/"
+    const val BASE = "https://github.com/5emf/Eclipse/releases/download/pupdates-android-latest/"
     const val ACTION_STATUS = "com.pupdates.app.INSTALL_STATUS"
 
     data class Info(val versionCode: Long, val versionName: String, val sha256: String, val size: Long)

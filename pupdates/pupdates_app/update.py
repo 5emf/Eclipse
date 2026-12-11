@@ -13,7 +13,7 @@ import urllib.request
 
 from . import _build
 
-BASE = "https://github.com/5emf/PuppyAdmin/releases/download/pupdates-windows-latest/"
+BASE = "https://github.com/5emf/Eclipse/releases/download/pupdates-windows-latest/"
 INFO, EXE = "pupdates-windows.json", "Pupdates.exe"
 
 

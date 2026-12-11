@@ -148,7 +148,7 @@ const ERRORS = {
 // ------------------------------------------------------------------ the Discord REST calls (with the bot's token)
 export function discord(env, fetcher = (...a) => fetch(...a)) {
   return async function call(method, path, body, reason) {
-    const headers = { authorization: "Bot " + env.DISCORD_BOT_TOKEN, "user-agent": "DiscordBot (https://github.com/5emf/PuppyAdmin, 2) Pupdates relay" };
+    const headers = { authorization: "Bot " + env.DISCORD_BOT_TOKEN, "user-agent": "DiscordBot (https://github.com/5emf/Eclipse, 2) Pupdates relay" };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (reason) headers["x-audit-log-reason"] = encodeURIComponent(String(reason).slice(0, 400));
     for (let attempt = 0; attempt < 3; attempt++) {

@@ -11,10 +11,10 @@ import org.json.JSONObject
  * Contents: read and write on the repository.
  */
 object Tags {
-    const val API = "https://api.github.com/repos/5emf/PuppyAdmin/contents/tags.json"
+    const val API = "https://api.github.com/repos/5emf/Eclipse/contents/tags.json"
     const val BRANCH = "main"
-    const val FILES_API = "https://api.github.com/repos/5emf/PuppyAdmin/contents/"
-    const val RAW = "https://raw.githubusercontent.com/5emf/PuppyAdmin/main/"
+    const val FILES_API = "https://api.github.com/repos/5emf/Eclipse/contents/"
+    const val RAW = "https://raw.githubusercontent.com/5emf/Eclipse/main/"
     val FONTS = listOf("GothamBold", "Gotham", "GothamSemibold", "Code", "Arcade", "SourceSansBold", "FredokaOne", "Bangers", "SciFi", "Fantasy")
     val PFP_MODES = listOf("none", "avatar", "custom")
     const val MAX_TAGS = 200
@@ -150,7 +150,7 @@ object Tags {
     }
 
     const val TOKEN_REFUSED = "GitHub refused the saved token (401): it expired, was revoked or is mistyped. The tags loaded without it; " +
-        "make a new fine-grained token (Contents: read and write on 5emf/PuppyAdmin) and save it to save changes."
+        "make a new fine-grained token (Contents: read and write on 5emf/Eclipse) and save it to save changes."
 
     /** (tags, sha). The repository is public, so a refused token (401) does not stop the read: it loads without it and adds TOKEN_REFUSED to warn. */
     fun load(http: Core.Http, token: String?, warn: MutableList<String>? = null): Pair<MutableList<JSONObject>, String?> {
@@ -172,15 +172,15 @@ object Tags {
 
     /** writes the list; returns the new sha */
     fun save(http: Core.Http, list: List<JSONObject>, sha: String?, token: String?, message: String = "Pupdates: update tags"): String? {
-        if (token.isNullOrEmpty()) throw Core.PupError("Saving tags needs a GitHub token (Contents: read and write on 5emf/PuppyAdmin)")
+        if (token.isNullOrEmpty()) throw Core.PupError("Saving tags needs a GitHub token (Contents: read and write on 5emf/Eclipse)")
         val body = JSONObject().put("message", message).put("branch", BRANCH)
             .put("content", Base64.getEncoder().encodeToString(encode(list).toByteArray(Charsets.UTF_8)))
         if (sha != null) body.put("sha", sha)
         val r = http.request("PUT", API, headers(token) + ("Content-Type" to "application/json"), body.toString().toByteArray(Charsets.UTF_8))
         return when (r.code) {
             200, 201 -> JSONObject(r.body).optJSONObject("content")?.optString("sha")
-            401 -> throw Core.PupError("GitHub refused the token (401): it expired, was revoked or is mistyped. Make a new fine-grained token (Contents: read and write on 5emf/PuppyAdmin) and save it")
-            403 -> throw Core.PupError("GitHub refused the token (403): it needs Contents: read and write on 5emf/PuppyAdmin")
+            401 -> throw Core.PupError("GitHub refused the token (401): it expired, was revoked or is mistyped. Make a new fine-grained token (Contents: read and write on 5emf/Eclipse) and save it")
+            403 -> throw Core.PupError("GitHub refused the token (403): it needs Contents: read and write on 5emf/Eclipse")
             409, 422 -> throw Core.PupError("The tags changed somewhere else since you loaded them: press Load, then make your change again")
             else -> throw Core.PupError("GitHub answered HTTP ${r.code}")
         }
@@ -188,12 +188,12 @@ object Tags {
 
     /** adds a file (an animated tag's sheet / still) and returns its raw link; names are content hashes, so 422 (already there) is done */
     fun putFile(http: Core.Http, path: String, data: ByteArray, token: String?, message: String = "Pupdates: animated tag picture"): String {
-        if (token.isNullOrEmpty()) throw Core.PupError("Uploading an animated picture needs the GitHub token (Contents: read and write on 5emf/PuppyAdmin)")
+        if (token.isNullOrEmpty()) throw Core.PupError("Uploading an animated picture needs the GitHub token (Contents: read and write on 5emf/Eclipse)")
         val body = JSONObject().put("message", message).put("branch", BRANCH).put("content", Base64.getEncoder().encodeToString(data))
         val r = http.request("PUT", FILES_API + path, headers(token) + ("Content-Type" to "application/json"), body.toString().toByteArray(Charsets.UTF_8))
         return when (r.code) {
             200, 201, 422 -> RAW + path
-            401, 403 -> throw Core.PupError("GitHub refused the token (${r.code}): it needs Contents: read and write on 5emf/PuppyAdmin")
+            401, 403 -> throw Core.PupError("GitHub refused the token (${r.code}): it needs Contents: read and write on 5emf/Eclipse")
             else -> throw Core.PupError("GitHub answered HTTP ${r.code} while uploading the picture")
         }
     }

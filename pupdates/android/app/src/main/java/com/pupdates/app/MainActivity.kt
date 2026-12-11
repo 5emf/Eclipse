@@ -1891,7 +1891,7 @@ class MainActivity : Activity() {
 
     private fun tagTokenLabel() {
         tagTokenLbl.text = if (store.secret("tags_token").isNotEmpty()) "A token is saved (encrypted): you can save tag changes."
-            else "Anyone can load the tags. Saving needs a fine-grained GitHub token for 5emf/PuppyAdmin with Contents: read and write."
+            else "Anyone can load the tags. Saving needs a fine-grained GitHub token for 5emf/Eclipse with Contents: read and write."
     }
 
     private fun saveTagToken() {

@@ -11,7 +11,7 @@ import java.util.UUID
 /** Everything Pupdates does that is not the screen (the same rules as the desktop app's core.py). */
 object Core {
     const val APP = "Pupdates"
-    const val REPO = "5emf/PuppyAdmin"
+    const val REPO = "5emf/Eclipse"
     const val BRANCH = "ccr-3b4dfcff-nyfy0w"
     val LOADSTRING = "local H=game:GetService(\"HttpService\") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet(" +
         "\"https://api.github.com/repos/$REPO/commits/$BRANCH\")).sha end) loadstring(game:HttpGet(" +

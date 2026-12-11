@@ -13,7 +13,7 @@ local Tags = {}
 local env = setmetatable({ Tags = Tags }, { __index = _G })
 assert(load(src:sub(a, b - 1), "taganim", "t", env))()
 
-local good = { sheet = "https://raw.githubusercontent.com/5emf/PuppyAdmin/main/tags/anim/abc.png", src = "https://x/still.png",
+local good = { sheet = "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/anim/abc.png", src = "https://x/still.png",
     cols = 4, rows = 3, frames = 10, w = 256, h = 200, delays = { 100, 50, 0, 99999, "x" } }
 local c = Tags.cleanAnim(good, "https://x/still.png")
 check(c ~= nil and c.frames == 10 and #c.delays == 10, "a valid animation is kept with one delay per frame")

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.11-163" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.11-164" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -78,7 +78,7 @@ local SETTINGS = {
     LegacyDir = "PuppyAdmin", LegacyConfig = "puppyadmin.json",
     -- Shared tags (see TagSync). Readers need the repository to be public.
     TagSync = {
-        owner = "5emf", repo = "PuppyAdmin", branch = "main", path = "tags.json",
+        owner = "5emf", repo = "Eclipse", branch = "main", path = "tags.json",
         tokenFile = "Eclipse/tagsync_token.txt", -- only on the machine that may write
         pollSeconds = 20, pushDelay = 4,
     },
@@ -94,7 +94,7 @@ local SETTINGS = {
     -- branch as tags) and where aura textures are downloaded from.
     Auras = {
         path = "auras.json",
-        assetBase = "https://raw.githubusercontent.com/5emf/PuppyAdmin/ccr-3b4dfcff-nyfy0w/",
+        assetBase = "https://raw.githubusercontent.com/5emf/Eclipse/ccr-3b4dfcff-nyfy0w/",
     },
 }
 

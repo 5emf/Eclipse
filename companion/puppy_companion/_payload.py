@@ -8,12 +8,12 @@ the only files the updater does not replace, so keep them small and stable.
 """
 
 # Bumped whenever the package changes. make_payload.py writes it into payload.json.
-PAYLOAD_VERSION = "1.8.0"
+PAYLOAD_VERSION = "1.8.1"
 
 # The repository the update is pulled from (raw files over HTTPS, same trust model
 # as the Lua loadstring). Point these at your fork/branch if you run your own.
 REPO_OWNER = "5emf"
-REPO_NAME = "PuppyAdmin"
+REPO_NAME = "Eclipse"
 REPO_BRANCH = "ccr-3b4dfcff-nyfy0w"
 
 # payload.json and the package files live under companion/ in the repository.

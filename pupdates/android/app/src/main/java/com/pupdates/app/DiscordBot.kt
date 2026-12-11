@@ -61,7 +61,7 @@ object DiscordBot {
 
         private fun call(method: String, path: String, body: JSONObject? = null, picture: Core.Picture? = null, tries: Int = 3): String {
             if (!validToken(token)) throw Core.PupError("That is not a bot token (Developer Portal > your app > Bot > Reset Token)")
-            val headers = mutableMapOf("Authorization" to "Bot $token", "User-Agent" to "DiscordBot (https://github.com/5emf/PuppyAdmin, 2) Pupdates")
+            val headers = mutableMapOf("Authorization" to "Bot $token", "User-Agent" to "DiscordBot (https://github.com/5emf/Eclipse, 2) Pupdates")
             var data: ByteArray? = null
             if (picture != null) {
                 val (d, type) = Core.multipart(listOf("payload_json" to (body ?: JSONObject()).toString()),

@@ -36,7 +36,7 @@
 
 import { adminMod, installCommands, interactionsRoute } from "./mod.js";
 
-export const LOADSTRING = 'local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet("https://api.github.com/repos/5emf/PuppyAdmin/commits/ccr-3b4dfcff-nyfy0w")).sha end) loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/PuppyAdmin/"..(ok and sha or "ccr-3b4dfcff-nyfy0w").."/Eclipse.lua"))()';
+export const LOADSTRING = 'local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet("https://api.github.com/repos/5emf/Eclipse/commits/ccr-3b4dfcff-nyfy0w")).sha end) loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/Eclipse/"..(ok and sha or "ccr-3b4dfcff-nyfy0w").."/Eclipse.lua"))()';
 export const MAX_IMAGE = 8 * 1024 * 1024;
 export const MAX_VIDEO = 50 * 1024 * 1024;
 export const RATE_PER_MINUTE = 10;
@@ -134,7 +134,7 @@ export function usesBot(env) {
 }
 
 function botHeaders(env, json) {
-  const h = { authorization: "Bot " + env.DISCORD_BOT_TOKEN, "user-agent": "DiscordBot (https://github.com/5emf/PuppyAdmin, 2) Pupdates relay" };
+  const h = { authorization: "Bot " + env.DISCORD_BOT_TOKEN, "user-agent": "DiscordBot (https://github.com/5emf/Eclipse, 2) Pupdates relay" };
   if (json) h["content-type"] = "application/json";
   return h;
 }

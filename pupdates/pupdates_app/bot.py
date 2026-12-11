@@ -16,7 +16,7 @@ import urllib.request
 from . import core
 
 API = "https://discord.com/api/v10"
-USER_AGENT = "DiscordBot (https://github.com/5emf/PuppyAdmin, 2) Pupdates"
+USER_AGENT = "DiscordBot (https://github.com/5emf/Eclipse, 2) Pupdates"
 TEXT, ANNOUNCEMENT, CATEGORY = 0, 5, 4
 # Posting: View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Mention Everyone;
 # moderation (the relay's slash commands): Kick, Ban, Manage Channels (slowmode), Manage Messages (purge),
