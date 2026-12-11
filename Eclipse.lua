@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.11-164" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.11-165" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1672,12 +1672,17 @@ local TAG_DEFAULTS = {
 }
 
 --// TAGGLITCH-BEGIN
--- Glitch text (`glitch = true` on a tag): the black hole's "???" label look. The text keeps its
--- colour, letters flicker into glitch glyphs (5 %, spikes of 35 % 12 % of the time) and a red and a
--- cyan copy jitter behind it, 12 times a second. One-byte glyphs only: wide block glyphs would make
--- the scaled text jump in size.
+-- Glitch text (`glitch = true` on a tag), after the black hole title card's lines (owner: "Use this as
+-- reference for how glitch should work on tags text", with the card's preview GIF): the text keeps its
+-- colour and reads clean most of the time (3 % of letters glitch), a red and a blue copy sit just behind
+-- it; on a glitch spike (8 % of ticks) 30 % of the letters break, the copies jump apart and a thin black
+-- slice edged in the hole's orange or blue cuts across the tag. 20 times a second, like the card.
+-- One-byte glyphs only: wide block glyphs would make the scaled text jump in size.
 Tags.GLITCH_GLYPHS = { "#", "%", "&", "@", "$", "!", "/", "\\", "<", ">", "_", "=", "+", "*", "?", "0", "1", "X", "Z" }
-Tags.GLITCH_RED, Tags.GLITCH_CYAN = { 255, 40, 70 }, { 40, 230, 255 }
+-- the card's colours: its red / blue line copies, the slices' orange glow / blue sparks
+Tags.GLITCH_RED, Tags.GLITCH_BLUE = { 255, 43, 43 }, { 46, 126, 255 }
+Tags.GLITCH_EDGE = { { 255, 85, 0 }, { 46, 126, 255 } }
+Tags.GLITCH = { spike = 0.08, calm = 0.03, burst = 0.3, jitter = 2, spikeJitter = 8, flicker = 0.05, hz = 20 }
 -- pure: text with `amount` of its letters (never spaces) swapped for glyphs; same letter count
 function Tags.glitchText(text, amount, rnd)
     local out = {}
@@ -1690,10 +1695,11 @@ function Tags.glitchText(text, amount, rnd)
     end
     return table.concat(out)
 end
--- pure: this tick's glitch: letter share, ghost jitter in px, whether the main text flickers
+-- pure: this tick's glitch: letter share, ghost jitter in px, whether the main text flickers, spike
 function Tags.glitchTick(rnd)
-    local spike = rnd() < 0.12
-    return spike and 0.35 or 0.05, spike and 6 or 2, rnd() < 0.06
+    local G = Tags.GLITCH
+    local spike = rnd() < G.spike
+    return spike and G.burst or G.calm, spike and G.spikeJitter or G.jitter, rnd() < G.flicker, spike
 end
 --// TAGGLITCH-END
 
@@ -2016,12 +2022,20 @@ function Tags.build(player, char)
         Visible = subText ~= "", ZIndex = 2,
     }, area)
     make("UITextSizeConstraint", { MaxTextSize = subSize, MinTextSize = 1 }, sub)
-    -- glitch text: a red and a cyan copy of the main line behind it (Tags.stepGlitch moves them)
-    local ghosts
+    -- glitch text: a red and a blue copy of the main line behind it and two slices for the spikes
+    -- (Tags.stepGlitch moves them)
+    local ghosts, slices
     if def.glitch then
         main.ZIndex = 3
-        ghosts = {}
-        for i, c in ipairs({ Tags.GLITCH_RED, Tags.GLITCH_CYAN }) do
+        ghosts, slices = {}, {}
+        for i = 1, 2 do
+            local sl = make("Frame", {
+                Name = "GlitchSlice" .. i, BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0),
+                BackgroundTransparency = 0.05, Visible = false, ZIndex = 4,
+            }, card)
+            slices[i] = { f = sl, stroke = make("UIStroke", { Thickness = 1, Transparency = 0.1 }, sl) }
+        end
+        for i, c in ipairs({ Tags.GLITCH_RED, Tags.GLITCH_BLUE }) do
             local gl = make("TextLabel", {
                 Name = "GlitchGhost" .. i, Size = main.Size, BackgroundTransparency = 1,
                 Text = text, Font = font, TextSize = size, TextScaled = true, TextColor3 = Color3.fromRGB(c[1], c[2], c[3]),
@@ -2046,7 +2060,7 @@ function Tags.build(player, char)
     parentGui(g)
     Tags.gui[player.UserId] = g
     if def.rainbow then Tags.rainbow[player.UserId] = { main, sub } end
-    if ghosts then Tags.glitchy[player.UserId] = { main = main, sub = sub, ghosts = ghosts, text = text, subText = subText, area = area } end
+    if ghosts then Tags.glitchy[player.UserId] = { main = main, sub = sub, ghosts = ghosts, slices = slices, text = text, subText = subText, area = area } end
     if #anims > 0 then Tags.anims[player.UserId] = anims end
     -- what Tags.step needs to switch between the full tag and the picture only
     Tags.view[player.UserId] = {
@@ -2116,20 +2130,33 @@ end
 -- glitch tags, 12 times a second; hidden tags and far (picture only) tags are skipped
 function Tags.stepGlitch(t)
     if next(Tags.glitchy) == nil then return end
-    if Tags.glitchAt and t - Tags.glitchAt < 1 / 12 and t >= Tags.glitchAt then return end
+    if Tags.glitchAt and t - Tags.glitchAt < 1 / Tags.GLITCH.hz and t >= Tags.glitchAt then return end
     Tags.glitchAt = t
     for uid, e in pairs(Tags.glitchy) do
         local g = Tags.gui[uid]
         if not g or not g.Parent or not e.main.Parent then
             Tags.glitchy[uid] = nil
         elseif g.Enabled and e.area.Visible then
-            local amount, j, flicker = Tags.glitchTick(math.random)
+            local amount, j, flicker, spike = Tags.glitchTick(math.random)
             e.main.Text = Tags.glitchText(e.text, amount, math.random)
             e.main.TextTransparency = flicker and 0.6 or 0
-            if e.subText ~= "" then e.sub.Text = Tags.glitchText(e.subText, amount * 0.6, math.random) end
+            if e.subText ~= "" then e.sub.Text = Tags.glitchText(e.subText, amount, math.random) end
             for i, gl in ipairs(e.ghosts) do
-                gl.Text = Tags.glitchText(e.text, amount * 2, math.random)
-                gl.Position = UDim2.fromOffset((i == 1 and -1 or 1) * math.random(1, j), math.random(-1, 1))
+                gl.Text = spike and Tags.glitchText(e.text, amount, math.random) or e.text
+                gl.Position = UDim2.fromOffset((i == 1 and -1 or 1) * math.random(0, j), math.random(-1, 1))
+            end
+            local n = spike and math.random(1, #e.slices) or 0
+            for i, sl in ipairs(e.slices) do
+                if i <= n then
+                    local w = 0.3 + math.random() * 0.6
+                    local edge = Tags.GLITCH_EDGE[math.random() < 0.7 and 1 or 2]
+                    sl.f.Size = UDim2.new(w, 0, 0, math.random(2, 4))
+                    sl.f.Position = UDim2.fromScale(math.random() * (1 - w), 0.1 + math.random() * 0.8)
+                    sl.stroke.Color = Color3.fromRGB(edge[1], edge[2], edge[3])
+                    sl.f.Visible = true
+                else
+                    sl.f.Visible = false
+                end
             end
         end
     end

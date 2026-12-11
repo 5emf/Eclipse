@@ -145,9 +145,10 @@ do
     local all1 = true
     for _, g in ipairs(Tags.GLITCH_GLYPHS) do if #g ~= 1 then all1 = false end end
     check(all1, "only one-byte glyphs (scaled text does not jump in size)")
-    local a1, j1 = Tags.glitchTick(function() return 0.05 end)
-    local a2, j2 = Tags.glitchTick(function() return 0.5 end)
-    check(a1 == 0.35 and j1 == 6 and a2 == 0.05 and j2 == 2, "spikes glitch more and jitter further")
+    local a1, j1, _, s1 = Tags.glitchTick(function() return 0.05 end)
+    local a2, j2, _, s2 = Tags.glitchTick(function() return 0.5 end)
+    check(a1 == 0.3 and j1 == 8 and s1 and a2 == 0.03 and j2 == 2 and not s2, "like the card: 3 % calm, 30 % on a spike (8 % of ticks), copies jump apart")
+    check(Tags.GLITCH_RED[1] == 255 and Tags.GLITCH_BLUE[3] == 255 and Tags.GLITCH.hz == 20, "the card's red / blue copies, 20 times a second")
     check(src:find("glitch = d.glitch == true", 1, true) ~= nil, "TagSync.sanitize keeps the glitch switch")
     check(src:find("def.glitch = glitchSw.get()", 1, true) ~= nil, "the in-game editor saves the glitch switch")
 
@@ -166,12 +167,21 @@ do
         if o.Name == "GlitchGhost1" or o.Name == "GlitchGhost2" then ghosts[#ghosts + 1] = o end
         if o.ClassName == "TextLabel" and o.Text == "Eclipse" and o.ZIndex == 3 then main = o end
     end
-    check(#ghosts == 2 and main ~= nil, "a glitch tag gets a red and a cyan copy behind the main line")
+    check(#ghosts == 2 and main ~= nil, "a glitch tag gets a red and a blue copy behind the main line")
     check(Tags.glitchy[7] ~= nil, "it is registered for the glitch step")
     Tags.gui[7].Parent, Tags.gui[7].Enabled = true, true
     Tags.glitchAt = nil
     Tags.stepGlitch(1)
     check(main.Text ~= "Eclipse" and ghosts[1].Position ~= nil, "a spike swaps letters and moves the copies")
+    local slice
+    for _, o in ipairs(made) do if o.Name == "GlitchSlice1" then slice = o end end
+    check(slice ~= nil and slice.Visible == true, "a spike cuts a slice across the tag, like the card")
+    check(ghosts[1].Text ~= "Eclipse", "on a spike the copies break up too")
+    benv.math.random = function(a2b, b2) if a2b then return a2b end return 0.5 end
+    Tags.glitchAt = nil
+    Tags.stepGlitch(2)
+    check(main.Text == "Eclipse" and ghosts[1].Text == "Eclipse" and slice.Visible == false, "calm ticks read clean with no slice")
+    benv.math.random = function(a2b, b2) if a2b then return a2b end return 0.05 end
     def.glitch = false
     made = {}
     Tags.glitchy = {}

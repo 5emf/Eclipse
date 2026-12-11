@@ -449,7 +449,7 @@ class TagPreviewTest(unittest.TestCase):
         self.assertEqual(tagpreview.text_colours(self.tag(rainbow=True), 4.0)[0], r0)
 
     @unittest.skipUnless(tagpreview.available(), "needs Pillow")
-    def test_glitch_draws_red_and_cyan_copies(self):
+    def test_glitch_draws_red_and_blue_copies(self):
         measure = tagpreview.measure_with_pillow
         def tinted(d):
             lay = tagpreview.layout(d, measure, False)
@@ -460,11 +460,11 @@ class TagPreviewTest(unittest.TestCase):
                 r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
                 if a > 40 and r > 150 and g < 110 and b < 140:
                     red += 1
-                if a > 40 and b > 150 and g > 150 and r < 120:
+                if a > 40 and b > 150 and r < 120:
                     cyan += 1
             return red, cyan
         red, cyan = tinted(self.tag(sub="", glitch=True))
-        self.assertTrue(red > 0 and cyan > 0, "a glitch tag shows its red and cyan copies")
+        self.assertTrue(red > 0 and cyan > 0, "a glitch tag shows its red and blue copies")
         self.assertEqual(tinted(self.tag(sub="", glitch=False)), (0, 0), "a plain white tag has neither")
         _, notes = tagpreview.plan(self.tag(glitch=True))
         self.assertTrue(any(n.startswith("Glitch") for n in notes), "the note says the in-game copies jitter")

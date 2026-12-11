@@ -314,7 +314,7 @@ def _stand_in_head(px):
     return img
 
 
-GLITCH_GHOSTS = ((255, 40, 70), (40, 230, 255))   # Eclipse's glitch tags: a red and a cyan copy behind the text
+GLITCH_GHOSTS = ((255, 43, 43), (46, 126, 255))   # Eclipse's glitch tags: a red and a blue copy behind the text
 GLITCH_SHIFT = 2                                   # their jitter in game is 1-2 px (spikes 6); the preview holds them still
 
 
@@ -531,7 +531,7 @@ def plan(d, first_wearer=None, wearer_name=None):
         else:
             notes.append("Backdrop image: not shown while the backdrop is off.")
     if d.get("glitch"):
-        notes.append("Glitch: in game the letters flicker and the red / cyan copies jitter (shown still here).")
+        notes.append("Glitch: in game a few letters flicker, and on glitch spikes the red / blue copies jump apart and a slice cuts across (shown still here).")
     _, info = font_entry(d.get("font") or "GothamBold")
     if info.get("standin"):
         notes.append("Font: %s is a free stand-in for Roblox's %s (close, not identical)." % (info["file"].rsplit(".", 1)[0], info["roblox"]))
