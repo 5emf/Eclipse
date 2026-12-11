@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.11-161" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.11-162" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -27188,7 +27188,7 @@ UIAPI.EclipseIntro = {
     -- the ending (owner: "Instead of it shrinking as the start up ends make it expand like this", with a GIF of the glint
     -- swelling over the screen): the star grows to OUT_SIZE x the screen height at full brightness and only fades over
     -- the last OUT_FADE of the ending
-    OUT_SIZE = 1.15, OUT_FADE = 0.4,
+    OUT_SIZE = 1.45, OUT_FADE = 0.4,
     STAR = "assets/space/blackhole_star_v1.png", VIGNETTE = "assets/space/blackhole_vignette_v1.png",
     SOUND = "assets/intro/kh_item_get.mp3",
     -- the black hole's colours (its Galaxy BlackWhole effect): orange glow, pale blue core, warm rim
