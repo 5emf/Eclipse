@@ -1,6 +1,7 @@
 --[[
-    Puppy Admin
-    (formerly Tool Orbit) - orbit/tail/wings cosmetics, chat commands with
+    Eclipse
+    (formerly Puppy Admin, before that Tool Orbit; files, folders and saved settings keep the PuppyAdmin
+    names so nothing players already have is lost) - orbit/tail/wings cosmetics, chat commands with
     editable prefixes, a settings window, hide/mute, auras/VFX, the built-in
     reanimation engine and Reanimate panel, movement commands,
     teleport and click-teleport, and an allowlisted nametag editor.
@@ -28,16 +29,16 @@ do
     local waited = 0
     while not Players.LocalPlayer and waited < 20 do waited = waited + (task.wait(0.25) or 0.25) end
     if not Players.LocalPlayer then
-        local msg = "Puppy Admin: you are not in a game (no player here). Join a game, then execute Puppy Admin again."
+        local msg = "Eclipse: you are not in a game (no player here). Join a game, then execute Eclipse again."
         warn(msg)
         pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Puppy Admin", Text = "Join a game first, then execute again.", Duration = 8 })
+            game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Eclipse", Text = "Join a game first, then execute again.", Duration = 8 })
         end)
         return
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.10-159" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.11-160" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -374,6 +375,7 @@ local Cfg = {
     tagClickTp = true, -- clicking someone else's tag teleports you to them
     tagsHidden = false, -- hide every nametag on your own screen (others still see theirs)
     skipIntro = false, -- start without the brand intro
+    brandVer = 0,      -- 1 = the Eclipse rebrand's one-time switch to the Eclipse theme has run (Theme.load)
     uiFont = "Default", -- Settings > Font (UIFont.choices())
     uiTextScale = 1,    -- Settings > Text size (0.5 - 2)
     cursor = "Default", -- Settings > Look > Cursor: Default, Glove, Light, Keyblade or Custom
@@ -467,7 +469,7 @@ do
             if s == nil then
                 if not told[k] then
                     told[k] = true
-                    warn("[Puppy Admin] setting '" .. tostring(k) .. "' could not be saved (not JSON); the file keeps its old value")
+                    warn("[Eclipse] setting '" .. tostring(k) .. "' could not be saved (not JSON); the file keeps its old value")
                 end
             elseif k == "puppyTime" then
                 local was = tonumber(base[k]) or 0
@@ -1612,13 +1614,39 @@ end)
 -- else's tag teleports you to them (Cfg.tagClickTp).
 local Presence -- who else is running the script in this server (set up after TagSync)
 local AuraSync, Moderation -- shared auras and the script blacklist (set up further down)
-local Tags = { gui = {}, view = {}, rainbow = {}, anims = {}, watch = {}, byUser = {}, assets = {}, pending = {}, ui = { current = nil } }  -- ui.current: tag open in the panels
+local Tags = { gui = {}, view = {}, rainbow = {}, glitchy = {}, anims = {}, watch = {}, byUser = {}, assets = {}, pending = {}, ui = { current = nil } }  -- ui.current: tag open in the panels
 
 local TAG_DEFAULTS = {
-    text = "", sub = "", color = { 255, 255, 255 }, rainbow = false, size = 22, offset = 3, font = "GothamBold",
+    text = "", sub = "", color = { 255, 255, 255 }, rainbow = false, glitch = false, size = 22, offset = 3, font = "GothamBold",
     backdrop = { on = false, color = { 18, 18, 22 }, transparency = 0.35, image = "", imageTransparency = 0.15, round = true },
     pfp = { mode = "none", image = "", round = true },
 }
+
+--// TAGGLITCH-BEGIN
+-- Glitch text (`glitch = true` on a tag): the black hole's "???" label look. The text keeps its
+-- colour, letters flicker into glitch glyphs (5 %, spikes of 35 % 12 % of the time) and a red and a
+-- cyan copy jitter behind it, 12 times a second. One-byte glyphs only: wide block glyphs would make
+-- the scaled text jump in size.
+Tags.GLITCH_GLYPHS = { "#", "%", "&", "@", "$", "!", "/", "\\", "<", ">", "_", "=", "+", "*", "?", "0", "1", "X", "Z" }
+Tags.GLITCH_RED, Tags.GLITCH_CYAN = { 255, 40, 70 }, { 40, 230, 255 }
+-- pure: text with `amount` of its letters (never spaces) swapped for glyphs; same letter count
+function Tags.glitchText(text, amount, rnd)
+    local out = {}
+    for ch in tostring(text):gmatch(utf8.charpattern) do
+        if ch ~= " " and rnd() < amount then
+            out[#out + 1] = Tags.GLITCH_GLYPHS[math.floor(rnd() * #Tags.GLITCH_GLYPHS) + 1]
+        else
+            out[#out + 1] = ch
+        end
+    end
+    return table.concat(out)
+end
+-- pure: this tick's glitch: letter share, ghost jitter in px, whether the main text flickers
+function Tags.glitchTick(rnd)
+    local spike = rnd() < 0.12
+    return spike and 0.35 or 0.05, spike and 6 or 2, rnd() < 0.06
+end
+--// TAGGLITCH-END
 
 --// TAGANIM-BEGIN
 -- Animated tag pictures (made by the Pupdates apps from a GIF: Roblox shows only a GIF's first
@@ -1698,8 +1726,8 @@ end
 -- custom tag (see Presence). Editable like any tag; it is stored in tagDefs
 -- with isDefault = true (members are ignored) and synced with the rest.
 local BUILTIN_DEFAULT = {
-    isDefault = true, name = "Default", text = "Puppy Admin", sub = "", color = { 255, 170, 220 }, size = 18, offset = 3,
-    font = "GothamBold", rainbow = false,
+    isDefault = true, name = "Default", text = "Eclipse", sub = "", color = { 255, 170, 220 }, size = 18, offset = 3,
+    font = "GothamBold", rainbow = false, glitch = false,
     backdrop = { on = true, color = { 18, 18, 22 }, transparency = 0.35, image = "", imageTransparency = 0.15, round = true },
     pfp = { mode = "avatar", image = "", round = true },
     members = {},
@@ -1778,6 +1806,7 @@ function Tags.destroy(userId)
     Tags.gui[userId] = nil
     Tags.view[userId] = nil
     Tags.rainbow[userId] = nil
+    Tags.glitchy[userId] = nil
     Tags.anims[userId] = nil
     for _, c in ipairs(Tags.watch[userId] or {}) do pcall(function() c:Disconnect() end) end
     Tags.watch[userId] = nil
@@ -1938,6 +1967,23 @@ function Tags.build(player, char)
         Visible = subText ~= "", ZIndex = 2,
     }, area)
     make("UITextSizeConstraint", { MaxTextSize = subSize, MinTextSize = 1 }, sub)
+    -- glitch text: a red and a cyan copy of the main line behind it (Tags.stepGlitch moves them)
+    local ghosts
+    if def.glitch then
+        main.ZIndex = 3
+        ghosts = {}
+        for i, c in ipairs({ Tags.GLITCH_RED, Tags.GLITCH_CYAN }) do
+            local gl = make("TextLabel", {
+                Name = "GlitchGhost" .. i, Size = main.Size, BackgroundTransparency = 1,
+                Text = text, Font = font, TextSize = size, TextScaled = true, TextColor3 = Color3.fromRGB(c[1], c[2], c[3]),
+                TextTransparency = 0.45, TextStrokeTransparency = 1,
+                TextXAlignment = align, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 2,
+            }, area)
+            gl:SetAttribute("PuppyNoContrast", true)
+            make("UITextSizeConstraint", { MaxTextSize = size, MinTextSize = 1 }, gl)
+            ghosts[i] = gl
+        end
+    end
 
     -- your own tag never teleports; clicks on it pass through to the world
     if player ~= plr and Cfg.tagClickTp then
@@ -1951,6 +1997,7 @@ function Tags.build(player, char)
     parentGui(g)
     Tags.gui[player.UserId] = g
     if def.rainbow then Tags.rainbow[player.UserId] = { main, sub } end
+    if ghosts then Tags.glitchy[player.UserId] = { main = main, sub = sub, ghosts = ghosts, text = text, subText = subText, area = area } end
     if #anims > 0 then Tags.anims[player.UserId] = anims end
     -- what Tags.step needs to switch between the full tag and the picture only
     Tags.view[player.UserId] = {
@@ -2015,6 +2062,28 @@ function Tags.step(t)
     end
     Tags.stepRainbow(t)
     Tags.stepAnim(t)
+    Tags.stepGlitch(t)
+end
+-- glitch tags, 12 times a second; hidden tags and far (picture only) tags are skipped
+function Tags.stepGlitch(t)
+    if next(Tags.glitchy) == nil then return end
+    if Tags.glitchAt and t - Tags.glitchAt < 1 / 12 and t >= Tags.glitchAt then return end
+    Tags.glitchAt = t
+    for uid, e in pairs(Tags.glitchy) do
+        local g = Tags.gui[uid]
+        if not g or not g.Parent or not e.main.Parent then
+            Tags.glitchy[uid] = nil
+        elseif g.Enabled and e.area.Visible then
+            local amount, j, flicker = Tags.glitchTick(math.random)
+            e.main.Text = Tags.glitchText(e.text, amount, math.random)
+            e.main.TextTransparency = flicker and 0.6 or 0
+            if e.subText ~= "" then e.sub.Text = Tags.glitchText(e.subText, amount * 0.6, math.random) end
+            for i, gl in ipairs(e.ghosts) do
+                gl.Text = Tags.glitchText(e.text, amount * 2, math.random)
+                gl.Position = UDim2.fromOffset((i == 1 and -1 or 1) * math.random(1, j), math.random(-1, 1))
+            end
+        end
+    end
 end
 -- animated pictures: the frame only changes when its time comes; hidden tags and hidden
 -- backdrops (far view) are skipped
@@ -2335,7 +2404,7 @@ do
                 out[#out + 1] = Tags.normalize({
                     isDefault = isDefault or nil,
                     name = clampStr(d.name, 30), text = clampStr(d.text, 40) or "", sub = clampStr(d.sub, 40) or "",
-                    color = rgb(d.color, { 255, 255, 255 }), rainbow = d.rainbow == true,
+                    color = rgb(d.color, { 255, 255, 255 }), rainbow = d.rainbow == true, glitch = d.glitch == true,
                     size = clampNum(d.size, 8, 48, 22), offset = clampNum(d.offset, 0, 12, 3),
                     font = clampStr(d.font, 40) or "GothamBold",
                     backdrop = {
@@ -2947,7 +3016,7 @@ do
         if not (troot and root) then return false end
         root.CFrame = troot.CFrame * CFrame.new(0, 0, -4) * CFrame.Angles(0, math.pi, 0)
         pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
-        note("Puppy Admin", "A Puppy Admin owner (" .. to.DisplayName .. ") brought you to them. Settings > General can turn this off.", LIGHT)
+        note("Eclipse", "An Eclipse owner (" .. to.DisplayName .. ") brought you to them. Settings > General can turn this off.", LIGHT)
         return true
     end
 
@@ -2958,7 +3027,7 @@ do
         for _, e in ipairs(Moderation.entries) do
             if e.userId == me then
                 if e.type == "ban" then
-                    kickSelf("You are banned from using Puppy Admin." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
+                    kickSelf("You are banned from using Eclipse." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
                     return
                 elseif e.type == "bring" and e.id and not Moderation.handled[e.id] then
                     Moderation.handled[e.id] = true
@@ -2969,7 +3038,7 @@ do
                     Moderation.handled[e.id] = true
                     -- only in the server the kick was sent from (older kicks without a server are ignored)
                     if e.at and os.time() - e.at <= KICK_WINDOW and e.jobId and e.jobId ~= "" and e.jobId == game.JobId then
-                        kickSelf("You were kicked by a Puppy Admin owner." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
+                        kickSelf("You were kicked by an Eclipse owner." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
                         return
                     end
                 end
@@ -3086,7 +3155,7 @@ do
                     n = n + 1
                 end
             end
-            return "Bring sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Puppy Admin and allow it)"
+            return "Bring sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Eclipse and allow it)"
         end)
     end
 
@@ -3350,31 +3419,31 @@ local function migrateLegacyData()
         end
     end
     copyTree(LEGACY_DATA_DIR, "PuppyAdmin", 0)
-    if copied > 0 then note("Puppy Admin", "Moved " .. copied .. " saved files (animations, recordings, binds) into PuppyAdmin/", LIGHT) end
+    if copied > 0 then note("Eclipse", "Moved " .. copied .. " saved files (animations, recordings, binds) into PuppyAdmin/", LIGHT) end
 end
 
 -- Runs the embedded engine once (engines, UI kit, command registry).
 function Pup.boot()
     if Pup.booted then return true end
     if Pup.failed then
-        note("Puppy Admin", "Unavailable: " .. Pup.failed:sub(1, 60), RED)
+        note("Eclipse", "Unavailable: " .. Pup.failed:sub(1, 60), RED)
         return false
     end
     pcall(migrateLegacyData)
     local loadStart = os.clock()
     local ok, res = pcall(Pup.load, {
-        notify = function(title, text) note(tostring(title or "Puppy Admin"), tostring(text or "")) end,
+        notify = function(title, text) note(tostring(title or "Eclipse"), tostring(text or "")) end,
         parentGui = parentGui,
     })
     if not ok and Pup.transient then
         -- download problems are retried on the next use
         Pup.transient = false
-        note("Puppy Admin", tostring(res):sub(1, 90), RED)
+        note("Eclipse", tostring(res):sub(1, 90), RED)
         return false
     end
     if not ok or type(res) ~= "table" or type(res.init) ~= "function" or type(res.cmds) ~= "table" then
         Pup.failed = ok and "engine returned nothing" or tostring(res)
-        note("Puppy Admin", "Engine failed: " .. Pup.failed:sub(1, 60), RED)
+        note("Eclipse", "Engine failed: " .. Pup.failed:sub(1, 60), RED)
         return false
     end
     Perf.since("Engine start (first reanim / movement command)", loadStart)
@@ -4949,7 +5018,7 @@ local cmdDocs = {
     tagui = "tagui - Nametag editor: text, colors, backdrop, profile picture (allowlisted users only)",
     owner = "owner - Owner panel: kick, ban, auras, tag tools (owners only)",
     kick = "kick <players> [reason] - Kick players who run the script from this server only; they can join others (owners only)",
-    bring = "bring <players> - Bring players who run Puppy Admin in this server to you (owners only; they can turn it off in Settings)",
+    bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only; they can turn it off in Settings)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
     bans = "bans - List players banned from the script (owners only)",
@@ -4957,10 +5026,10 @@ local cmdDocs = {
     doom = "doom - Doom (1993): plays your WAD from the PuppyAdmin/doom folder",
     antiafk = "antiafk [on|off] - Keep Roblox from disconnecting you for being idle (also in Settings)",
     unantiafk = "unantiafk - Turn anti-AFK off",
-    finder = "finder - Puppy Finder: browse this game's servers and join one (also: servers, serverbrowser)",
-    serverhop = "serverhop - Join another server, picked at random (Puppy Finder; also: shop, sh)",
-    shmost = "shmost - Join the fullest server (Puppy Finder)",
-    shlowest = "shlowest - Join the emptiest server (Puppy Finder)",
+    finder = "finder - Eclipse Finder: browse this game's servers and join one (also: servers, serverbrowser)",
+    serverhop = "serverhop - Join another server, picked at random (Eclipse Finder; also: shop, sh)",
+    shmost = "shmost - Join the fullest server (Eclipse Finder)",
+    shlowest = "shlowest - Join the emptiest server (Eclipse Finder)",
     gameboy = "gameboy - Game Boy emulator: plays .gb / .zip games from your PuppyAdmin/roms folder (also: gb, emulator)",
     gba = "gba - Game Boy Advance emulator: plays .gba / .zip games from your PuppyAdmin/gba folder (also: gameboyadvance, advance)",
     games = "games - Mini games: Snake, Stack Drop, Treat Chase, Star Pup, Puppy Fighter, plus Game Boy, GBA and Doom (also: minigames, arcade)",
@@ -5276,9 +5345,9 @@ function H.owner()
 end
 -- Puppy Finder (server browser) and its quick commands
 function H.finder() UIAPI.togglePanel("finder") end
-function H.serverhop() UIAPI.finder.start("random"); note("Puppy Finder", "Looking for another server...", LIGHT) end
-function H.shmost() UIAPI.finder.start("most"); note("Puppy Finder", "Looking for the fullest server...", LIGHT) end
-function H.shlowest() UIAPI.finder.start("lowest"); note("Puppy Finder", "Looking for the emptiest server...", LIGHT) end
+function H.serverhop() UIAPI.finder.start("random"); note("Eclipse Finder", "Looking for another server...", LIGHT) end
+function H.shmost() UIAPI.finder.start("most"); note("Eclipse Finder", "Looking for the fullest server...", LIGHT) end
+function H.shlowest() UIAPI.finder.start("lowest"); note("Eclipse Finder", "Looking for the emptiest server...", LIGHT) end
 
 -- antiafk [on|off] (no argument: switch)
 function H.antiafk(a)
@@ -6392,6 +6461,9 @@ do
     }
     local PRESETS = {
         { name = "Default", bg = { 23, 23, 23 }, surface = { 30, 30, 30 }, accent = { 226, 226, 226 }, text = { 244, 244, 244 }, dim = { 160, 160, 160 }, border = { 55, 55, 55 }, on = { 80, 210, 100 } },
+        -- Eclipse (the brand's look, after the black hole and the eclipse): near-black, the hole's orange glow as the accent,
+        -- its pale blue sparks for switches that are on
+        { name = "Eclipse", bg = { 8, 8, 12 }, surface = { 18, 16, 22 }, accent = { 255, 120, 40 }, text = { 246, 240, 234 }, dim = { 168, 152, 150 }, border = { 74, 44, 32 }, on = { 110, 160, 255 } },
         { name = "Midnight", bg = { 14, 18, 32 }, surface = { 22, 28, 48 }, accent = { 110, 150, 255 }, text = { 230, 236, 255 }, dim = { 140, 152, 190 }, border = { 48, 58, 92 }, on = { 90, 140, 255 } },
         { name = "Puppy", bg = { 30, 18, 26 }, surface = { 44, 26, 38 }, accent = { 255, 130, 190 }, text = { 255, 236, 246 }, dim = { 210, 160, 190 }, border = { 92, 52, 78 }, on = { 255, 105, 180 } },
         { name = "Forest", bg = { 16, 24, 18 }, surface = { 24, 36, 27 }, accent = { 120, 210, 140 }, text = { 232, 245, 234 }, dim = { 150, 180, 155 }, border = { 52, 78, 58 }, on = { 80, 200, 110 } },
@@ -6563,6 +6635,25 @@ do
     -- Saved theme from the config file (missing roles fall back to the default).
     function Theme.load()
         local saved = Cfg.theme
+        -- the Eclipse rebrand, once: a player still on the old Default look (or none saved) starts on the Eclipse
+        -- preset; any other preset or colours they picked, and the Kingdom Hearts / SAO styles, stay as they are
+        if (tonumber(Cfg.brandVer) or 0) < 1 then
+            Cfg.brandVer = 1
+            local hasRoles = false
+            if type(saved) == "table" then for _, role in ipairs(ROLES) do if type(saved[role]) == "table" then hasRoles = true end end end
+            local presetName = type(saved) == "table" and saved.preset or nil
+            if (not hasRoles or presetName == "Default") and (Cfg.uiStyle == nil or Cfg.uiStyle == "Standard") then
+                for _, p in ipairs(PRESETS) do
+                    if p.name == "Eclipse" then
+                        local out = { preset = "Eclipse" }
+                        for _, role in ipairs(ROLES) do out[role] = { p[role][1], p[role][2], p[role][3] } end
+                        if type(saved) == "table" and type(saved.image) == "table" then out.image = saved.image end
+                        Cfg.theme, saved = out, out
+                    end
+                end
+            end
+            cfgSave()
+        end
         if type(saved) ~= "table" then return end
         local t, any = {}, false
         for _, role in ipairs(ROLES) do
@@ -8054,6 +8145,7 @@ local function buildTagPanel(screenGui)
     local subBox = uiBox(body, UDim2.fromOffset(12, add(34)), UDim2.fromOffset(IW, 28), "Subtitle (optional)")
     local colorBox = uiBox(body, UDim2.fromOffset(12, add(34)), UDim2.fromOffset(IW, 28), "Text color: name, #hex, r,g,b", "255,255,255")
     local rainbowSw = uiSwitch(body, "Rainbow text", UDim2.fromOffset(12, add(32)), IW, false, function() end)
+    local glitchSw = uiSwitch(body, "Glitch text (like the black hole's label)", UDim2.fromOffset(12, add(32)), IW, false, function() end)
     local sizeSl = uiSlider(body, "Text size", UDim2.fromOffset(12, add(48)), IW, {
         min = 8, max = 48, step = 1, value = 22, format = function(v) return string.format("%d", v) end,
     })
@@ -8102,6 +8194,7 @@ local function buildTagPanel(screenGui)
         subBox.Text = d.sub or ""
         colorBox.Text = rgbText(d.color)
         rainbowSw.set(d.rainbow == true)
+        glitchSw.set(d.glitch == true)
         sizeSl.set(tonumber(d.size) or 22)
         offSl.set(tonumber(d.offset) or 3)
         fontIdx = table.find(TAG_FONTS, d.font) or 1
@@ -8143,6 +8236,7 @@ local function buildTagPanel(screenGui)
         end
         def.name, def.text, def.sub = wanted, text, subBox.Text:sub(1, 40)
         def.color, def.rainbow, def.size, def.offset, def.font = color, rainbowSw.get(), sizeSl.get(), offSl.get(), TAG_FONTS[fontIdx]
+        def.glitch = glitchSw.get()
         -- an animated picture (made in the Pupdates apps) stays while its image is unchanged
         local oldBd, oldPf = def.backdrop or {}, def.pfp or {}
         local bdImage, pfImage = bdImageBox.Text:match("^%s*(.-)%s*$"), pfpImageBox.Text:match("^%s*(.-)%s*$")
@@ -9061,7 +9155,7 @@ local function buildReanimPanel(screenGui)
                 onChange = function(v) if ready() then call("setSyncDelay", v) end end,
             })
             table.insert(syncers, function() local rs = RS(); if rs and not delay.isDragging() then delay.set(tonumber(rs.syncDelay) or 0) end end)
-            switch(body, add, "Pair mode (let Puppy Admin users sync to you)", function() return RS().pairHost end, function(on) call("setPairHost", on) end)
+            switch(body, add, "Pair mode (let Eclipse users sync to you)", function() return RS().pairHost end, function(on) call("setPairHost", on) end)
         end
         sectionTitle(body, add, "Record their animation")
         y = add(38)
@@ -13887,7 +13981,7 @@ end
 function UIAPI.buildFinderPanel(screenGui)
     local F = UIAPI.finder
     local W, HGT = 380, 470
-    local f = uiWindow(screenGui, "finder", "Puppy Finder", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+    local f = uiWindow(screenGui, "finder", "Eclipse Finder", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
     local IW = W - 32
 
     local modeLabels = {}
@@ -13999,7 +14093,7 @@ function UIAPI.buildFinderPanel(screenGui)
     uiButton(f, "Copy join script", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16 + bw + 8, 406), function()
         local text = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s")', game.PlaceId, game.JobId)
         local ok = pcall(function() (setclipboard or toclipboard)(text) end)
-        note("Puppy Finder", ok and "Join script for this server copied - friends can run it to join you" or "This executor cannot copy to the clipboard", ok and LIGHT or RED)
+        note("Eclipse Finder", ok and "Join script for this server copied - friends can run it to join you" or "This executor cannot copy to the clipboard", ok and LIGHT or RED)
     end)
     label(f, { Position = UDim2.fromOffset(16, 442), Size = UDim2.fromOffset(IW, 22), TextSize = 10, TextWrapped = true, TextColor3 = PAL.DIM,
         Text = "Find & join skips servers you visited in the last hour. Also: serverhop, shmost, shlowest, rejoin." })
@@ -15552,7 +15646,7 @@ end)()
     ------------------------------------------------------------ server
     function H.pinghop()
         UIAPI.finder.start("ping")
-        note("Puppy Finder", "Looking for the server with the lowest ping...", LIGHT)
+        note("Eclipse Finder", "Looking for the server with the lowest ping...", LIGHT)
     end
 
     ------------------------------------------------------------ registration
@@ -15595,14 +15689,14 @@ end)()
     cmdDocs.unantisit = "unantisit - Seats work again"
     cmdDocs.antifling = "antifling - Other players cannot push or fling you; a sudden spin puts you back"
     cmdDocs.unantifling = "unantifling - Turn anti-fling off"
-    cmdDocs.autoclicker = "autoclicker [1-30 | off] - Clicks where the mouse is, N a second; pauses over Puppy Admin windows (also: ac)"
+    cmdDocs.autoclicker = "autoclicker [1-30 | off] - Clicks where the mouse is, N a second; pauses over Eclipse windows (also: ac)"
     cmdDocs.unautoclicker = "unautoclicker - Stop the autoclicker"
     cmdDocs.logs = "logs [chat | anims] - Logs window: chat messages and animations players play"
     cmdDocs.chatlogs = "chatlogs - Chat messages since the script started; click one to copy it (also: chatlog)"
     cmdDocs.animlog = "animlog <player | all | off> - Log the animations a player plays; copy an id or import it into reanim (also: animlogger)"
     cmdDocs.unanimlog = "unanimlog - Stop logging animations"
     cmdDocs.inspect = "inspect [player] - Account age, UserId, team, rig, health, distance; copy their id or profile (also: whois)"
-    cmdDocs.pinghop = "pinghop - Join the server with the lowest ping (Puppy Finder; also: lowping)"
+    cmdDocs.pinghop = "pinghop - Join the server with the lowest ping (Eclipse Finder; also: lowping)"
 
     table.insert(cleanups, function()
         X.freecamStop()
@@ -17429,7 +17523,7 @@ end)()
         if N.installed then return true end
         if S.novoClient() then
             N.late = true
-            return false, "Novoline's client was already running before the shield: rejoin and execute Puppy Admin before Novoline"
+            return false, "Novoline's client was already running before the shield: rejoin and execute Eclipse before Novoline"
         end
         local done = 0
         local function patch(tbl, key, wrap, label)
@@ -17479,7 +17573,7 @@ end)()
         if N.installed then
             return "Troll shield: on, " .. N.blocked .. " blocked" .. (N.last and (" (last: " .. N.last .. ")") or "")
         end
-        return "Troll shield: " .. (N.late and "too late (Novoline started first; rejoin, execute Puppy Admin first)" or "off")
+        return "Troll shield: " .. (N.late and "too late (Novoline started first; rejoin, execute Eclipse first)" or "off")
     end
     -- loads Novoline's tag client ONLY behind the shield
     function S.loadShielded()
@@ -17616,7 +17710,7 @@ end)()
         y = y + 32
         label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 56), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
-            Text = "The switch above loads Novoline's client only behind Puppy Admin's troll shield: every message from Novoline's server that names a troll is dropped before their client sees it. You are still on their list, their code still runs, and it cannot be unloaded (rejoin to clear). Execute Puppy Admin BEFORE Novoline so the shield is in place first. Unverified live: if a troll lands, send PuppyAdmin/novo_shield_log.txt." })
+            Text = "The switch above loads Novoline's client only behind Eclipse's troll shield: every message from Novoline's server that names a troll is dropped before their client sees it. You are still on their list, their code still runs, and it cannot be unloaded (rejoin to clear). Execute Eclipse BEFORE Novoline so the shield is in place first. Unverified live: if a troll lands, send PuppyAdmin/novo_shield_log.txt." })
         y = y + 60
         local status = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "" })
@@ -23737,7 +23831,7 @@ end)()
             X.auraDef(name)
             if X.worn[id] then X.wear(id, false) end -- the shared copy shows it to you too
             AuraSync.give({ plr.UserId }, name, nil)
-            return true, "Shared: Puppy Admin users see it on you"
+            return true, "Shared: Eclipse users see it on you"
         end
         AuraSync.take({ plr.UserId }, name)
         return true, "Unshared"
@@ -25444,7 +25538,7 @@ do
         S.hp = bar(rows, 0, 18, "HP")
         S.fps = bar(rows, 24, 15, "FPS")
         S.ptime = make("TextLabel", { Position = UDim2.fromOffset(0, 46), Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1,
-            Text = "PUPPYTIME 0:00", Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+            Text = "ECLIPSETIME 0:00", Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
             TextColor3 = Color3.fromRGB(90, 200, 255), ZIndex = 2 }, rows)
         -- HP segments in a straight bar (they were a ring)
         S.segs = {}
@@ -25507,7 +25601,7 @@ do
         S.fps.text.Text = string.format("FPS  %d", math.floor(f + 0.5))
         S.name.Text = plr.DisplayName
         local Mn = UIAPI.Menu
-        if Mn and Mn.formatDuration then S.ptime.Text = "PUPPYTIME " .. Mn.formatDuration(Mn.session or 0) end
+        if Mn and Mn.formatDuration then S.ptime.Text = "ECLIPSETIME " .. Mn.formatDuration(Mn.session or 0) end
         S.segLabel.Text = string.format("HP %d%%", math.floor(frac * 100 + 0.5))
         local lit = S.litCount(h, m, S.SEGMENTS)
         if lit ~= S.lit then
@@ -25779,7 +25873,7 @@ do
             { "Doom", "doom", "Doom with Freedoom or your own WAD." },
         } },
         { "Server", "Servers, performance and voice.", {
-            { "Puppy Finder", "finder", "Browse this game's servers and join one." },
+            { "Eclipse Finder", "finder", "Browse this game's servers and join one." },
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
@@ -25792,7 +25886,7 @@ do
         { "Commands", "Every command, grouped in tabs.", {
             { "Command list", function() UIAPI.showDirectory() end, "Search every command; click one to open it or type it." },
         } },
-        { "Config", "Change Puppy Admin's settings.", {
+        { "Config", "Change Eclipse's settings.", {
             { "General", function() UIAPI.settingsTab("General") end, "Prefixes, UI key, intro, anti-AFK, nametags." },
             { "Look", function() UIAPI.settingsTab("Look") end, "UI style, theme, font, text size, cursor, self HUD." },
             { "Windows", function() UIAPI.settingsTab("Windows") end, "A button for every window." },
@@ -25944,7 +26038,7 @@ do
         end
         local pValue = group(6, "PLAYERS", ORANGE, GOLD)
         local tValue = group(58, "TIME", BLUE, CYAN)
-        local uValue = group(110, "PUPPYTIME", PINK, Color3.fromRGB(255, 190, 225))
+        local uValue = group(110, "ECLIPSETIME", PINK, Color3.fromRGB(255, 190, 225))
         local uTotal = label(ibox, { Position = UDim2.fromOffset(60, 110), Size = UDim2.fromOffset(118, 16), TextSize = 10,
             Text = "", TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 2 })
         -- party cards: you and your alts (above the description)
@@ -26201,7 +26295,7 @@ local function createUI()
         Size = UDim2.new(1, -15, 0, 25),
         Position = UDim2.new(0, 15, 0, 5),
         BackgroundTransparency = 1,
-        Text = "PUPPY ADMIN",
+        Text = "ECLIPSE",
         TextColor3 = LIGHT,
         Font = Enum.Font.Code,
         TextSize = 12,
@@ -26693,7 +26787,7 @@ local function createUI()
             H.shiftlockbutton({ MODES[i] })
         end)
     end
-    uiSwitch(gen, "Puppy Admin owners may bring me to them (same server)", UDim2.new(0, 15, 0, 476), 330, Cfg.allowBring ~= false, function(on)
+    uiSwitch(gen, "Eclipse owners may bring me to them (same server)", UDim2.new(0, 15, 0, 476), 330, Cfg.allowBring ~= false, function(on)
         Cfg.allowBring = on
         cfgSave()
     end)
@@ -26875,7 +26969,7 @@ local function createUI()
 
     ---------------------------------------------------------------- Windows
     local win = pages.Windows
-    fieldLabel(win, "Every window in Puppy Admin (also: click a command with 'Open' in help)", 4)
+    fieldLabel(win, "Every window in Eclipse (also: click a command with 'Open' in help)", 4)
     local WINDOWS = {
         { "Menu (KH style)", function() H.menu() end },
         { "Commands", function() if helpFrame then helpFrame.Visible = true end end },
@@ -27059,7 +27153,7 @@ shutdown = function(killCharacter)
     if ui then ui:Destroy(); ui = nil end
     genv.PuppyAdminUI = nil
 
-    sendFlatNotification("System", "Puppy Admin Shutdown", Color3.fromRGB(100, 100, 100))
+    sendFlatNotification("System", "Eclipse Shutdown", Color3.fromRGB(100, 100, 100))
     task.delay(3.5, function() notifGui:Destroy() end)
 
     if killCharacter then
@@ -27074,9 +27168,13 @@ shutdown = function(killCharacter)
 end
 
 ------------------------------------------------------------------------
--- Brand intro: title text fades in on execute, holds, fades out after 5s.
--- Heart backdrop, title image (Kingdom Hearts font) and start-up sound from
--- assets/intro; the heart and title spin horizontally while the sound plays.
+-- Brand intro (Eclipse; owner: "Start Up should be rebranded to using the sols rng inspired anim that you
+-- made for the black hole but remove the glitch effect and use a still text with Kingdom Hearts font saying
+-- Eclipse"). The black hole title card without its glitches: the screen dims under a vignette, the glint
+-- flashes big and settles into a turning twinkle with the eclipse (a black disc with a thin ring of light)
+-- over its core, slowly growing, and "Eclipse" fades in still, in the Kingdom Hearts font. Five seconds,
+-- then everything fades. Art: assets/space/blackhole_star_v1.png and blackhole_vignette_v1.png (shared
+-- with the black hole card); the start-up sound as before. UIAPI.EclipseIntro.look is the pure timeline.
 ------------------------------------------------------------------------
 
 local function safeFont(name, fallback)
@@ -27085,7 +27183,37 @@ local function safeFont(name, fallback)
     return fallback
 end
 
+UIAPI.EclipseIntro = {
+    HOLD = 5, FADE = 0.8, TITLE_AT = 0.7, TITLE_IN = 0.9, GROW = 5,
+    STAR = "assets/space/blackhole_star_v1.png", VIGNETTE = "assets/space/blackhole_vignette_v1.png",
+    SOUND = "assets/intro/kh_item_get.mp3",
+    -- the black hole's colours (its Galaxy BlackWhole effect): orange glow, pale blue core, warm rim
+    GLOW = { 255, 85, 0 }, CORE = { 150, 185, 255 }, RIM = { 255, 205, 160 }, TITLE = { 255, 214, 170 }, STROKE = { 255, 90, 20 },
+}
+-- pure: the whole picture at t seconds: m (everything's strength, fades out at the end), screen dim,
+-- vignette, star size (share of the screen height), turn (degrees), star transparency, title transparency
+function UIAPI.EclipseIntro.look(t)
+    local E = UIAPI.EclipseIntro
+    local m = math.min(1, t / 0.6)
+    if t > E.HOLD then m = math.max(0, 1 - (t - E.HOLD) / E.FADE) end
+    local function fade(base) return 1 - (1 - base) * m end
+    local size, rot, tr
+    if t < 0.5 then -- the glint's flash: big, shrinking fast
+        local e = 1 - (1 - t / 0.5) ^ 3
+        size, rot, tr = 0.9 + (0.16 - 0.9) * e, t * 40, 0
+    else -- a turning twinkle that slowly grows
+        local k = math.min(1, t / E.GROW) * 0.5
+        local tw = 1 + 0.08 * math.sin(t * 9) + 0.05 * math.sin(t * 23.7)
+        size, rot, tr = (0.16 + 0.34 * k) * tw, 20 + t * 6 + 4 * math.sin(t * 1.3), 0.08 + 0.1 * (0.5 + 0.5 * math.sin(t * 13.1))
+    end
+    local ti = math.max(0, math.min(1, (t - E.TITLE_AT) / E.TITLE_IN))
+    ti = ti * ti * (3 - 2 * ti)
+    local starM = t > E.HOLD and m or 1 -- the star opens at full strength and only fades with the rest
+    return m, fade(0.4), fade(0.05), size, rot, 1 - (1 - tr) * starM, 1 - ti * m
+end
+
 local function showBrandIntro()
+    local E = UIAPI.EclipseIntro
     local g = Instance.new("ScreenGui")
     g.Name = "PuppyAdminIntro"
     g.IgnoreGuiInset = true
@@ -27093,63 +27221,41 @@ local function showBrandIntro()
     g.ResetOnSpawn = false
     parentGui(g)
     if g.Parent == nil then return end
+    local function rgb(c) return Color3.fromRGB(c[1], c[2], c[3]) end
+    local base = SETTINGS.Auras.assetBase
+    -- downloaded once into PuppyAdmin/ (the "space" pictures are shared with the black hole card); each part is
+    -- skipped if it cannot load
+    local starTex = urlImageAsset(base .. E.STAR, "space")
+    local vigTex = urlImageAsset(base .. E.VIGNETTE, "space")
+    local soundAsset = urlImageAsset(base .. E.SOUND, "intro")
 
-    local holder = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Active = false }, g)
-    local subFont = safeFont("SourceSansItalic", Enum.Font.SourceSansItalic)
-    local GOLD = Color3.fromRGB(255, 221, 150)
-    local BASE = SETTINGS.Auras.assetBase .. "assets/intro/"
+    local dim = make("Frame", { Name = "Dim", Size = UDim2.fromScale(1, 1), BorderSizePixel = 0,
+        BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, Active = false }, g)
+    local vig = make("ImageLabel", { Name = "Vignette", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        Image = vigTex or "", ImageTransparency = 1, ZIndex = 2 }, g)
+    local star = make("Frame", { Name = "Star", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.4), Size = UDim2.fromOffset(10, 10), ZIndex = 3 }, g)
+    make("UIAspectRatioConstraint", { AspectRatio = 1 }, star)
+    local glow = make("ImageLabel", { Name = "Glow", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        Image = starTex or "", ImageColor3 = rgb(E.GLOW), ImageTransparency = 1, ZIndex = 5 }, star)
+    local core = make("ImageLabel", { Name = "Core", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(0.55, 0.55), BackgroundTransparency = 1, Image = starTex or "", ImageColor3 = rgb(E.CORE),
+        ImageTransparency = 1, ZIndex = 6 }, star)
+    local disc = make("Frame", { Name = "Eclipse", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(0.05, 0.05), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1,
+        BorderSizePixel = 0, ZIndex = 7 }, star)
+    make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, disc)
+    local rim = make("UIStroke", { Name = "Rim", Color = rgb(E.RIM), Thickness = 1.5, Transparency = 1 }, disc)
 
-    -- Files in assets/intro, downloaded once into PuppyAdmin/ (each part is skipped if it cannot load):
-    --   heart_moon_v2.png  backdrop,  title.png  the title drawn in the Kingdom Hearts font
-    --   (an image, so it can be squeezed for the spin; text cannot),  kh_item_get.mp3  start-up sound.
-    local heartAsset = urlImageAsset(BASE .. "heart_moon_v2.png", "intro")
-    local titleAsset = urlImageAsset(BASE .. "title.png", "intro")
-    local soundAsset = urlImageAsset(BASE .. "kh_item_get.mp3", "intro")
-
-    local HEART_W, TITLE_W, TITLE_H = 380, 258, 89
-    local heart, title
-    if heartAsset then
-        heart = make("ImageLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.42, 6),
-            Size = UDim2.fromOffset(HEART_W, HEART_W), BackgroundTransparency = 1, Image = heartAsset,
-            ImageTransparency = 1, ScaleType = Enum.ScaleType.Stretch, ZIndex = 1,
-        }, holder)
-    end
-    if titleAsset then
-        title = make("ImageLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.42, 0),
-            Size = UDim2.fromOffset(TITLE_W, TITLE_H), BackgroundTransparency = 1, Image = titleAsset,
-            ImageTransparency = 1, ScaleType = Enum.ScaleType.Stretch, ZIndex = 2,
-        }, holder)
-    end
-
-    -- text title when the image is not available (no spin for it)
-    local textTitle
-    if not title then
-        local face = UIFont.make("Kingdom Hearts")
-        textTitle = make("TextLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.42, 0), Size = UDim2.fromOffset(700, 100),
-            BackgroundTransparency = 1, Font = safeFont("Garamond", Enum.Font.GothamBold),
-            Text = face and "Puppy Admin" or "PUPPY ADMIN", TextSize = face and 62 or 50, TextColor3 = GOLD,
-            TextStrokeColor3 = Color3.fromRGB(20, 40, 85), TextTransparency = 1, TextStrokeTransparency = 1, ZIndex = 2,
-        }, holder)
-        if face then pcall(function() textTitle.FontFace = face end) end
-    end
-
-    local sub = make("TextLabel", {
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0.42, 48),
-        Size = UDim2.fromOffset(500, 30),
-        BackgroundTransparency = 1,
-        Font = subFont,
-        Text = "r e a n i m a t i o n  &  a d m i n  t o o l s",
-        TextSize = 15,
-        TextColor3 = GOLD,
-        TextStrokeColor3 = Color3.fromRGB(20, 40, 85),
-        TextTransparency = 1,
-        TextStrokeTransparency = 1,
-        ZIndex = 2,
-    }, holder)
+    local title = make("TextLabel", {
+        Name = "Title", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.66),
+        Size = UDim2.fromScale(0.8, 0.13), BackgroundTransparency = 1, Text = "Eclipse", TextScaled = true,
+        Font = safeFont("Antique", Enum.Font.GothamBold), TextColor3 = rgb(E.TITLE), TextTransparency = 1,
+        TextStrokeColor3 = rgb(E.STROKE), TextStrokeTransparency = 1, ZIndex = 10,
+    }, g)
+    title:SetAttribute("PuppyNoContrast", true)
+    local face = UIFont.make("Kingdom Hearts")
+    if face then pcall(function() title.FontFace = face end) end
 
     if soundAsset then
         pcall(function()
@@ -27161,44 +27267,34 @@ local function showBrandIntro()
             snd:Play()
             local function gone() if snd.Parent then snd:Destroy() end end
             snd.Ended:Connect(gone)
-            task.delay(5, gone)
+            task.delay(E.HOLD + E.FADE, gone)
         end)
     end
 
-    local fadeIn = TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
-    local fadeOut = TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
-    if heart then TweenService:Create(heart, fadeIn, { ImageTransparency = 0.1 }):Play() end
-    if title then TweenService:Create(title, fadeIn, { ImageTransparency = 0 }):Play() end
-    if textTitle then TweenService:Create(textTitle, fadeIn, { TextTransparency = 0, TextStrokeTransparency = 0.35 }):Play() end
-    TweenService:Create(sub, fadeIn, { TextTransparency = 0.3, TextStrokeTransparency = 0.6 }):Play()
-
-    -- Horizontal spin: two turns that slow to a stop over the length of the sound. A
-    -- turn is faked by squeezing the width with |cos|; the far side is drawn a little darker.
-    if heart or title then
-        local SPIN_TIME, TURNS = 1.6, 2
-        local start = os.clock()
-        local spin
-        spin = RunService.RenderStepped:Connect(function()
-            local t = math.min(1, (os.clock() - start) / SPIN_TIME)
-            local eased = 1 - (1 - t) ^ 3
-            local c = math.cos(eased * TURNS * 2 * math.pi)
-            local k = math.max(0.02, math.abs(c))
-            local shade = c < 0 and Color3.fromRGB(200, 215, 235) or Color3.new(1, 1, 1)
-            if heart then heart.Size = UDim2.fromOffset(HEART_W * k, HEART_W); heart.ImageColor3 = shade end
-            if title then title.Size = UDim2.fromOffset(TITLE_W * k, TITLE_H); title.ImageColor3 = shade end
-            if t >= 1 or not g.Parent then spin:Disconnect() end
-        end)
-        table.insert(conns, spin)
-    end
-
-    task.delay(5, function()
-        if not g.Parent then return end
-        TweenService:Create(sub, fadeOut, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
-        if textTitle then TweenService:Create(textTitle, fadeOut, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play() end
-        if heart then TweenService:Create(heart, fadeOut, { ImageTransparency = 1 }):Play() end
-        if title then TweenService:Create(title, fadeOut, { ImageTransparency = 1 }):Play() end
-        task.delay(1.3, function() if g.Parent then g:Destroy() end end)
+    local start = os.clock()
+    local step
+    step = RunService.RenderStepped:Connect(function()
+        local t = os.clock() - start
+        if not g.Parent or t > E.HOLD + E.FADE then
+            step:Disconnect()
+            if g.Parent then g:Destroy() end
+            return
+        end
+        local _, dimT, vigT, size, rot, starT, titleT = E.look(t)
+        local cam = workspace.CurrentCamera
+        local vh = cam and cam.ViewportSize.Y or 720
+        dim.BackgroundTransparency = dimT
+        vig.ImageTransparency = vigTex and vigT or 1
+        star.Size = UDim2.fromOffset(size * vh, size * vh)
+        star.Rotation = rot
+        glow.ImageTransparency = starTex and starT or 1
+        core.ImageTransparency = starTex and math.min(1, starT + 0.15) or 1
+        disc.BackgroundTransparency = starT
+        rim.Transparency = math.min(1, starT + 0.15)
+        title.TextTransparency = titleT
+        title.TextStrokeTransparency = 1 - (1 - titleT) * 0.55
     end)
+    table.insert(conns, step)
 end
 
 ------------------------------------------------------------------------
@@ -28655,7 +28751,7 @@ function UIAPI.altsSetup()
         action = function(st) equipSlot(st.cmdParams.slot or 1) end }
     SPECS.rest = { mode = "once", label = "Reset", doc = "rest - reset your alts' characters", action = function() local _, h = selfRoot(); if h then h.Health = 0 end end }
     SPECS.ref = { mode = "once", label = "Refresh", doc = "ref - refresh your alts (clear and restand)", action = function() Alts.stopFollowing() end }
-    SPECS.quit = { mode = "once", label = "Quit", doc = "quit - your alts leave the game", action = function() pcall(function() plr:Kick("Puppy Admin: quit") end) end }
+    SPECS.quit = { mode = "once", label = "Quit", doc = "quit - your alts leave the game", action = function() pcall(function() plr:Kick("Eclipse: quit") end) end }
     SPECS.vcban = { mode = "once", label = "VC-ban bypass", doc = "vcban - your alts run the voice-chat-ban bypass if voice looks unavailable",
         action = function() Alts.autoVcBan(false) end }
 
@@ -28873,7 +28969,7 @@ function UIAPI.altsSetup()
         cfgSave()
         local ids = Alts.present()
         if #ids == 0 then
-            note("Alts", "No alt with Puppy Admin running is in this server yet (Puppy Companion: Send alts to main's server)", RED)
+            note("Alts", "No alt with Eclipse running is in this server yet (Puppy Companion: Send alts to main's server)", RED)
             return false
         end
         Alts.active = { cmd = "form", preset = preset, params = Alts.paramsFromCfg(), target = 0, center = "main",
@@ -28917,7 +29013,7 @@ function UIAPI.altsSetup()
         local center = (target ~= 0 and (spec.needsTarget or spec.optionalTarget)) and "target" or (spec.center or "main")
         local ids = Alts.present()
         if #ids == 0 then
-            note("Alts", "No alt with Puppy Admin running is in this server (Puppy Companion: Send alts to main's server)", RED)
+            note("Alts", "No alt with Eclipse running is in this server (Puppy Companion: Send alts to main's server)", RED)
             return
         end
         -- one-shot commands (say, jump, dance, emote, equip, rest, ...) fire once and are NOT
@@ -29048,7 +29144,7 @@ function UIAPI.altsSetup()
             end
             return "ready, in this server", PAL.GOOD
         end
-        if here then return "here, Puppy Admin not running", Color3.fromRGB(255, 190, 120) end
+        if here then return "here, Eclipse not running", Color3.fromRGB(255, 190, 120) end
         if elsewhere then return "in another server", PAL.DIM end
         return "not playing", PAL.DIM
     end
@@ -29103,7 +29199,7 @@ function UIAPI.altsSetup()
     SPECS.uptime = { main = function()
         local s = os.clock() - (Perf.t0 or os.clock())
         note("Alts", string.format("Uptime %d:%02d", math.floor(s / 60), math.floor(s % 60)))
-    end, doc = "uptime - how long Puppy Admin has run this session" }
+    end, doc = "uptime - how long Eclipse has run this session" }
     SPECS.memory = { main = function()
         local lua = (gcinfo and gcinfo()) or math.floor(collectgarbage("count"))
         local total = 0
@@ -29242,7 +29338,7 @@ function UIAPI.altsSetup()
         uiButton(acc, "Stop all", UDim2.fromOffset(bwA, 30), UDim2.fromOffset(bwA + 8, 318), function() Alts.stop() end)
         label(acc, { Position = UDim2.fromOffset(0, 356), Size = UDim2.fromOffset(IW, 120), TextWrapped = true, TextSize = 11,
             TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = PAL.DIM,
-            Text = "Accounts come from Puppy Companion: set your main, add alts, pick the executor folder. Each alt needs Puppy Admin auto-executing and must be in this server. The shape and commands are made of the alts' own characters, so everyone sees them." })
+            Text = "Accounts come from Puppy Companion: set your main, add alts, pick the executor folder. Each alt needs Eclipse auto-executing and must be in this server. The shape and commands are made of the alts' own characters, so everyone sees them." })
 
         -- Formations --------------------------------------------------------
         local fp = pages.Formations
@@ -29446,7 +29542,7 @@ end
 
 Perf.since("Setup (everything before the UI)", Perf.t0)
 genv.PuppyAdminShutdown = function() shutdown(false) end
-task.delay(1, function() note("Puppy Admin", "Build " .. tostring(genv.PuppyAdminBuild) .. " loaded", GREY) end)
+task.delay(1, function() note("Eclipse", "Build " .. tostring(genv.PuppyAdminBuild) .. " loaded", GREY) end)
 if not Cfg.skipIntro then showBrandIntro() end
 do
     local uiStart = os.clock()
@@ -29722,4 +29818,4 @@ table.insert(conns, plr.CharacterAdded:Connect(function(newChar)
 end))
 
 Perf.since("Start-up total (until ready)", Perf.t0)
-sendFlatNotification("System", "Puppy Admin ready - " .. firstPrefix() .. "help in chat", LIGHT)
+sendFlatNotification("System", "Eclipse ready - " .. firstPrefix() .. "help in chat", LIGHT)

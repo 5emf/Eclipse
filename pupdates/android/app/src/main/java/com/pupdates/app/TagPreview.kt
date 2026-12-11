@@ -121,7 +121,7 @@ class TagPreview(ctx: Context) : View(ctx) {
     }
 
     private fun drawText(c: Canvas, box: TagLook.Box, ox: Float, oy: Float, text: String, font: String, px: Float, rgb: IntArray,
-                         strokeAlpha: Float, left: Boolean, scale: Float) {
+                         strokeAlpha: Float, left: Boolean, scale: Float, glitch: Boolean = false) {
         if (text.isEmpty()) return
         textPaint.typeface = typeface(font)
         textPaint.textSize = px
@@ -129,6 +129,14 @@ class TagPreview(ctx: Context) : View(ctx) {
         val x = ox + (if (left) box.x * scale else (box.x + box.w / 2) * scale)
         val fm = textPaint.fontMetrics
         val y = oy + (box.y + box.h / 2) * scale - (fm.ascent + fm.descent) / 2
+        if (glitch) {
+            // Puppy Admin's glitch tags: a red and a cyan copy behind the text (they jitter in game; still here)
+            textPaint.style = Paint.Style.FILL
+            for ((i, g) in TagLook.GLITCH_GHOSTS.withIndex()) {
+                textPaint.color = Color.argb(140, g[0], g[1], g[2])
+                c.drawText(text, x + (if (i == 0) -1 else 1) * TagLook.GLITCH_SHIFT * scale, y, textPaint)
+            }
+        }
         textPaint.style = Paint.Style.STROKE
         textPaint.strokeWidth = 2f * max(1f, scale.roundToInt().toFloat())
         textPaint.strokeJoin = Paint.Join.ROUND
@@ -190,7 +198,7 @@ class TagPreview(ctx: Context) : View(ctx) {
         val seconds = now()
         val (main, sub) = TagLook.textColours(t, seconds)
         val font = t.optString("font").ifEmpty { "GothamBold" }
-        drawText(c, lay.mainBox, ox, oy, t.optString("text"), font, lay.size * scale, main, 0.7f, lay.alignLeft, scale)
+        drawText(c, lay.mainBox, ox, oy, t.optString("text"), font, lay.size * scale, main, 0.7f, lay.alignLeft, scale, t.optBoolean("glitch"))
         drawText(c, lay.subBox, ox, oy, t.optString("sub"), font, lay.subSize * scale, sub, 0.6f, lay.alignLeft, scale)
 
         val far = lay.far

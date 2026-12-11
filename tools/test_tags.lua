@@ -47,7 +47,7 @@ local bs = assert(src:find("function Tags.build(player, char)", 1, true))
 local be = assert(src:find("\nfunction Tags.refresh(userId)", bs, true))
 local ss = assert(src:find("function Tags.stepAnim(t)", 1, true))
 local se = assert(src:find("\nfunction Tags.stepView()", ss, true))
-check(src:find("Tags.stepAnim(t)\nend", 1, true) ~= nil, "Tags.step runs the flipbook every frame")
+check(src:find("Tags.stepAnim(t)\n    Tags.stepGlitch(t)\nend", 1, true) ~= nil, "Tags.step runs the flipbook every frame (and the glitch step)")
 check(src:find("anim = Tags.cleanAnim(pf.anim", 1, true) ~= nil and src:find("anim = Tags.cleanAnim(bd.anim", 1, true) ~= nil,
     "TagSync.sanitize keeps a valid animation for both pictures")
 check(src:find("anim = Tags.cleanAnim(oldPf.anim, pfImage)", 1, true) ~= nil, "the in-game editor keeps the animation while the image is unchanged")
@@ -62,6 +62,7 @@ local function inst(class, props, parent)
     function o:FindFirstChildOfClass() return nil end
     function o:IsDescendantOf() return true end
     function o:Destroy() self.Parent = nil end
+    function o:SetAttribute(k, v) self[k] = v end
     o.AncestryChanged = { Connect = function() return { Disconnect = function() end } end }
     o.MouseButton1Click = o.AncestryChanged
     if parent then table.insert(parent.children, o) end
@@ -128,6 +129,57 @@ local back
 for _, o in ipairs(made) do if o.Name == "BackdropImage" then back = o end end
 check(back and back.Image == "rbxasset://sheet" and back.ImageRectSize.X == 256 and Tags.anims[7] and #Tags.anims[7] == 1,
     "the backdrop image animates the same way")
+
+-- Glitch text (`glitch = true`): the black hole label's look on a tag
+do
+    local ga = assert(src:find("--// TAGGLITCH-BEGIN", 1, true))
+    local gb = assert(src:find("--// TAGGLITCH-END", ga, true))
+    assert(load(src:sub(ga, gb - 1), "tagglitch", "t", env))()
+    local seq, i = { 0.01, 0.5, 0.99 }, 0
+    local function rnd() i = i % #seq + 1; return seq[i] end
+    local out = Tags.glitchText("Ab c", 1, rnd)
+    local n = 0
+    for _ in out:gmatch(utf8.charpattern) do n = n + 1 end
+    check(n == 4 and out:sub(3, 3) == " ", "every letter can glitch, spaces never, the letter count stays")
+    check(Tags.glitchText("Eclipse", 0, math.random) == "Eclipse", "amount 0 leaves the text alone")
+    local all1 = true
+    for _, g in ipairs(Tags.GLITCH_GLYPHS) do if #g ~= 1 then all1 = false end end
+    check(all1, "only one-byte glyphs (scaled text does not jump in size)")
+    local a1, j1 = Tags.glitchTick(function() return 0.05 end)
+    local a2, j2 = Tags.glitchTick(function() return 0.5 end)
+    check(a1 == 0.35 and j1 == 6 and a2 == 0.05 and j2 == 2, "spikes glitch more and jitter further")
+    check(src:find("glitch = d.glitch == true", 1, true) ~= nil, "TagSync.sanitize keeps the glitch switch")
+    check(src:find("def.glitch = glitchSw.get()", 1, true) ~= nil, "the in-game editor saves the glitch switch")
+
+    local gs = assert(src:find("function Tags.stepGlitch(t)", 1, true))
+    local ge = assert(src:find("\nfunction Tags.stepAnim(t)", gs, true))
+    benv.Color3.fromRGB = function(r, g, b) return { r, g, b } end
+    benv.math.random = function(a2b, b2) if a2b then return a2b end return 0.05 end
+    assert(load(src:sub(gs, ge), "stepglitch", "t", benv))()
+    Tags.glitchy = {}
+    def.glitch, def.text, def.sub = true, "Eclipse", "sub"
+    def.backdrop.anim, def.backdrop.image = nil, ""
+    made = {}
+    Tags.build(player, char)
+    local ghosts, main = {}, nil
+    for _, o in ipairs(made) do
+        if o.Name == "GlitchGhost1" or o.Name == "GlitchGhost2" then ghosts[#ghosts + 1] = o end
+        if o.ClassName == "TextLabel" and o.Text == "Eclipse" and o.ZIndex == 3 then main = o end
+    end
+    check(#ghosts == 2 and main ~= nil, "a glitch tag gets a red and a cyan copy behind the main line")
+    check(Tags.glitchy[7] ~= nil, "it is registered for the glitch step")
+    Tags.gui[7].Parent, Tags.gui[7].Enabled = true, true
+    Tags.glitchAt = nil
+    Tags.stepGlitch(1)
+    check(main.Text ~= "Eclipse" and ghosts[1].Position ~= nil, "a spike swaps letters and moves the copies")
+    def.glitch = false
+    made = {}
+    Tags.glitchy = {}
+    Tags.build(player, char)
+    local any = false
+    for _, o in ipairs(made) do if o.Name == "GlitchGhost1" then any = true end end
+    check(not any and Tags.glitchy[7] == nil, "without the switch there is no glitch")
+end
 
 -- Tag sync with a token GitHub refuses (401: expired / revoked): reads go on without it
 do

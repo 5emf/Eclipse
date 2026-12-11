@@ -314,17 +314,25 @@ def _stand_in_head(px):
     return img
 
 
-def _text(layer, box, text, font, colour, stroke_alpha, align, scale):
+GLITCH_GHOSTS = ((255, 40, 70), (40, 230, 255))   # Puppy Admin's glitch tags: a red and a cyan copy behind the text
+GLITCH_SHIFT = 2                                   # their jitter in game is 1-2 px (spikes 6); the preview holds them still
+
+
+def _text(layer, box, text, font, colour, stroke_alpha, align, scale, shift=0, alpha=255, stroke=True):
     if not text:
         return
     x, y, w, h = [v * scale for v in box]
+    x += shift * scale
     tl = ImageDraw.Draw(layer)
     sw = max(1, int(round(scale)))
     if align == "left":
         anchor, ax = "lm", x
     else:
         anchor, ax = "mm", x + w / 2
-    tl.text((ax, y + h / 2), text, font=font, fill=colour + (255,), anchor=anchor, stroke_width=sw,
+    if not stroke:
+        tl.text((ax, y + h / 2), text, font=font, fill=colour + (alpha,), anchor=anchor)
+        return
+    tl.text((ax, y + h / 2), text, font=font, fill=colour + (alpha,), anchor=anchor, stroke_width=sw,
             stroke_fill=(0, 0, 0, round(255 * stroke_alpha)))
 
 
@@ -357,6 +365,12 @@ def draw_tag(d, lay, picture_img, backdrop_img, t, scale):
     main_c, sub_c = text_colours(d, t)
     font = d.get("font") or "GothamBold"
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if d.get("glitch"):
+        ghosts = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        for i, gc in enumerate(GLITCH_GHOSTS):
+            _text(ghosts, lay["main_box"], d.get("text") or "", load_font(font, lay["size"] * scale), gc, 0, lay["align"], scale,
+                  shift=(-GLITCH_SHIFT if i == 0 else GLITCH_SHIFT), alpha=140, stroke=False)
+        out.alpha_composite(ghosts)
     _text(layer, lay["main_box"], d.get("text") or "", load_font(font, lay["size"] * scale), main_c, 0.7, lay["align"], scale)
     _text(layer, lay["sub_box"], d.get("sub") or "", load_font(font, lay["sub_size"] * scale), sub_c, 0.6, lay["align"], scale)
     out.alpha_composite(layer)
@@ -516,6 +530,8 @@ def plan(d, first_wearer=None, wearer_name=None):
                 notes.append(anim_note("Backdrop image", bd["anim"]))
         else:
             notes.append("Backdrop image: not shown while the backdrop is off.")
+    if d.get("glitch"):
+        notes.append("Glitch: in game the letters flicker and the red / cyan copies jitter (shown still here).")
     _, info = font_entry(d.get("font") or "GothamBold")
     if info.get("standin"):
         notes.append("Font: %s is a free stand-in for Roblox's %s (close, not identical)." % (info["file"].rsplit(".", 1)[0], info["roblox"]))

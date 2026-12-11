@@ -393,7 +393,7 @@ FS["PuppyAdmin/companion/roster.json"] = json.encode({ main = { userId = 1, name
 main.UIAPI.Alts.loadRoster(true)
 local ids = main.UIAPI.Alts.present()
 check(#ids == 3 and ids[1] == 2 and ids[3] == 4, "only alts running Puppy Admin get a place (" .. #ids .. ")")
-check(select(1, main.UIAPI.Alts.describe(6)) == "here, Puppy Admin not running", "alt without the script is flagged")
+check(select(1, main.UIAPI.Alts.describe(6)) == "here, Eclipse not running", "alt without the script is flagged")
 report(4) -- keep AltC fresh
 
 -- per-account settings from the companion's Manage tab ride in roster.json

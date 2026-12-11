@@ -21,6 +21,8 @@ class TagsTest {
         assertEquals(listOf("12", "5"), Tags.members(t))
         assertEquals("none", t.getJSONObject("pfp").getString("mode"))
         assertFalse(t.getBoolean("rainbow"))
+        assertFalse(t.getBoolean("glitch"))
+        assertTrue(Tags.clean(org.json.JSONObject().put("name", "G").put("glitch", true)).getBoolean("glitch"))
         assertTrue(out[1].getBoolean("isDefault"))
         assertEquals("#f59b28", Tags.hex(Tags.parseHex("#F59B28")))
     }

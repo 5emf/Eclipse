@@ -448,6 +448,27 @@ class TagPreviewTest(unittest.TestCase):
         self.assertNotEqual(r0, r1, "the rainbow moves round in 4 seconds")
         self.assertEqual(tagpreview.text_colours(self.tag(rainbow=True), 4.0)[0], r0)
 
+    @unittest.skipUnless(tagpreview.available(), "needs Pillow")
+    def test_glitch_draws_red_and_cyan_copies(self):
+        measure = tagpreview.measure_with_pillow
+        def tinted(d):
+            lay = tagpreview.layout(d, measure, False)
+            img = tagpreview.draw_tag(d, lay, None, None, 0, 2.0)
+            red = cyan = 0
+            raw = img.tobytes()
+            for i in range(0, len(raw), 4):
+                r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+                if a > 40 and r > 150 and g < 110 and b < 140:
+                    red += 1
+                if a > 40 and b > 150 and g > 150 and r < 120:
+                    cyan += 1
+            return red, cyan
+        red, cyan = tinted(self.tag(sub="", glitch=True))
+        self.assertTrue(red > 0 and cyan > 0, "a glitch tag shows its red and cyan copies")
+        self.assertEqual(tinted(self.tag(sub="", glitch=False)), (0, 0), "a plain white tag has neither")
+        _, notes = tagpreview.plan(self.tag(glitch=True))
+        self.assertTrue(any(n.startswith("Glitch") for n in notes), "the note says the in-game copies jitter")
+
     def test_every_tag_font_has_a_file(self):
         for name in tags.FONTS:
             path, info = tagpreview.font_entry(name)
@@ -756,6 +777,8 @@ class CoreTest(unittest.TestCase):
                          (30, [255, 0, 7], 48, ["12", "5"], "none", False))
         self.assertTrue(out[1]["isDefault"])
         self.assertEqual(out[1]["name"], "D1")
+        self.assertIs(t["glitch"], False, "glitch is a plain true / false like rainbow")
+        self.assertIs(tags.clean_tag({"name": "G", "glitch": True})["glitch"], True, "a glitch tag keeps its switch")
         self.assertEqual(tags.parse_hex("#F59B28"), [245, 155, 40])
         with self.assertRaises(ValueError):
             tags.parse_hex("orange")
@@ -1011,9 +1034,11 @@ class WindowTest(unittest.TestCase):
             self.app.tv[k].set(v)
         self.app.tv_bd_round.set(False)
         self.app.tv_pfp_round.set(False)
+        self.app.tv_glitch.set(True)
         self.assertTrue(self.app.save_tags())
         self.assertTrue(self.pump(lambda: repo.writes))
         t = repo.writes[0][0]
+        self.assertIs(t["glitch"], True, "the Glitch box is saved")
         self.assertEqual((t["offset"], t["size"], t["backdrop"], t["pfp"]),
                          (7.5, 30.0, {"on": True, "color": [32, 48, 64], "transparency": 0.6, "image": "rbxassetid://123",
                                       "imageTransparency": 0.3, "round": False},

@@ -145,6 +145,7 @@ class MainActivity : Activity() {
     private lateinit var tSub: EditText
     private lateinit var tColor: EditText
     private lateinit var tRainbow: CheckBox
+    private lateinit var tGlitch: CheckBox
     private lateinit var tFont: Spinner
     private lateinit var tSize: EditText
     private lateinit var tBackdrop: CheckBox
@@ -1826,6 +1827,7 @@ class MainActivity : Activity() {
         tSub = field("Under it")
         tColor = field("#ffffff").apply { inputType = InputType.TYPE_CLASS_TEXT }
         tRainbow = check("Rainbow", false)
+        tGlitch = check("Glitch", false)
         tFont = spinner(Tags.FONTS, "GothamBold")
         val decimal = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         tSize = field("22").apply { inputType = decimal }
@@ -1851,7 +1853,7 @@ class MainActivity : Activity() {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = updateTagPreview()
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        for (c in listOf(tRainbow, tBackdrop, tBdRound, tPfpRound)) c.setOnCheckedChangeListener { _, _ -> updateTagPreview() }
+        for (c in listOf(tRainbow, tGlitch, tBackdrop, tBdRound, tPfpRound)) c.setOnCheckedChangeListener { _, _ -> updateTagPreview() }
         tPfp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = updateTagPreview()
             override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -1865,7 +1867,7 @@ class MainActivity : Activity() {
                 gap(button("GIF") { saveTagPreview("gif") }, 4)),
             row(label("Text", size = 13f), grow(tText, 6)), row(label("Under it", size = 13f), grow(tSub, 6)),
             row(label("Name", size = 13f), grow(tName, 6)),
-            row(label("Colour", size = 13f), grow(tColor, 6), gap(tRainbow)),
+            row(label("Colour", size = 13f), grow(tColor, 6), gap(tRainbow), gap(tGlitch)),
             row(label("Font", size = 13f), gap(tFont)),
             row(label("Size", size = 13f), grow(tSize, 6), gap(label("Height", size = 13f), 10), grow(tOffset, 6)),
             row(label("Picture", size = 13f), gap(tPfp), gap(tPfpRound)),
@@ -1946,7 +1948,8 @@ class MainActivity : Activity() {
             say("Size, height and see-through are numbers (size 8-48, height 0-12, see-through 0-1).", BAD); return false
         }
         t.put("name", tName.text.toString()).put("text", tText.text.toString()).put("sub", tSub.text.toString()).put("color", color)
-            .put("rainbow", tRainbow.isChecked).put("font", tFont.selectedItem as String).put("size", size).put("offset", offset)
+            .put("rainbow", tRainbow.isChecked).put("glitch", tGlitch.isChecked)
+            .put("font", tFont.selectedItem as String).put("size", size).put("offset", offset)
         t.getJSONObject("backdrop").put("on", tBackdrop.isChecked).put("color", bdColor).put("transparency", alpha)
             .put("image", tBdImage.text.toString().trim()).put("imageTransparency", imgAlpha).put("round", tBdRound.isChecked)
         t.getJSONObject("pfp").put("mode", tPfp.selectedItem as String).put("image", tImage.text.toString().trim()).put("round", tPfpRound.isChecked)
@@ -1959,6 +1962,7 @@ class MainActivity : Activity() {
         val t = tagList[i]
         tName.setText(t.optString("name")); tText.setText(t.optString("text")); tSub.setText(t.optString("sub"))
         tColor.setText(Tags.hex(t.getJSONArray("color"))); tRainbow.isChecked = t.optBoolean("rainbow")
+        tGlitch.isChecked = t.optBoolean("glitch")
         tFont.setSelection(Tags.FONTS.indexOf(t.optString("font")).coerceAtLeast(0))
         fun n(d: Double) = if (d == Math.floor(d)) d.toInt().toString() else d.toString()
         val bd = t.getJSONObject("backdrop")
@@ -2088,7 +2092,7 @@ class MainActivity : Activity() {
         fun num(e: EditText, def: Double) = e.text.toString().trim().toDoubleOrNull() ?: def
         fun col(e: EditText, def: org.json.JSONArray) = try { Tags.parseHex(e.text.toString()) } catch (x: Exception) { def }
         t.put("text", tText.text.toString()).put("sub", tSub.text.toString()).put("color", col(tColor, t.getJSONArray("color")))
-            .put("rainbow", tRainbow.isChecked).put("font", tFont.selectedItem as String)
+            .put("rainbow", tRainbow.isChecked).put("glitch", tGlitch.isChecked).put("font", tFont.selectedItem as String)
             .put("size", num(tSize, t.optDouble("size", 22.0))).put("offset", num(tOffset, t.optDouble("offset", 3.0)))
         val bd = t.getJSONObject("backdrop")
         bd.put("on", tBackdrop.isChecked).put("color", col(tBdColor, bd.getJSONArray("color")))

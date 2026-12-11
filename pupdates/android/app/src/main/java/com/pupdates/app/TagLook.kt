@@ -113,6 +113,10 @@ object TagLook {
         return intArrayOf(Math.round(r * 255).toInt(), Math.round(g * 255).toInt(), Math.round(b * 255).toInt())
     }
 
+    /** glitch tags (Puppy Admin's `glitch`): a red and a cyan copy behind the main line, GLITCH_SHIFT px apart */
+    val GLITCH_GHOSTS = listOf(intArrayOf(255, 40, 70), intArrayOf(40, 230, 255))
+    const val GLITCH_SHIFT = 2f
+
     /** (main, sub) as r,g,b: rainbow = one hue for the whole text, round in 4 s; the line under it 40 % toward white */
     fun textColours(t: JSONObject, seconds: Double): Pair<IntArray, IntArray> {
         val main = if (t.optBoolean("rainbow")) hsv((seconds / RAINBOW_PERIOD) % 1.0, 0.9, 1.0)

@@ -86,6 +86,7 @@ def clean_tag(d, allow_default=True):
     out = {
         "name": name, "text": text, "sub": _s(d.get("sub"), 40),
         "color": _rgb(d.get("color"), (255, 255, 255)), "rainbow": d.get("rainbow") is True,
+        "glitch": d.get("glitch") is True,
         "size": _num(d.get("size"), 8, 48, 22), "offset": _num(d.get("offset"), 0, 12, 3),
         "font": _s(d.get("font"), 40) or "GothamBold",
         "backdrop": {

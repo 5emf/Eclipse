@@ -1902,7 +1902,7 @@ class PupdatesApp:
         g.pack(fill="x", pady=(4, 0))
         self.tv = {k: tk.StringVar() for k in ("name", "text", "sub", "color", "font", "size", "offset", "pfp_mode", "pfp_image",
                                                 "bd_color", "bd_alpha", "bd_image", "bd_img_alpha")}
-        self.tv_rainbow, self.tv_backdrop = tk.BooleanVar(), tk.BooleanVar()
+        self.tv_rainbow, self.tv_backdrop, self.tv_glitch = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
         self.tv_bd_round, self.tv_pfp_round = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
         cells = [("Name", "name"), ("Text", "text"), ("Under it", "sub")]
         for i, (label, key) in enumerate(cells):
@@ -1911,7 +1911,8 @@ class PupdatesApp:
         ttk.Label(g, text="Colour").grid(row=3, column=0, sticky="w", pady=1)
         ttk.Entry(g, textvariable=self.tv["color"], width=9).grid(row=3, column=1, sticky="w")
         ttk.Button(g, text="Pick...", command=lambda: self.pick_tag_color("color")).grid(row=3, column=2, sticky="w", padx=4)
-        ttk.Checkbutton(g, text="Rainbow", variable=self.tv_rainbow).grid(row=3, column=3, columnspan=3, sticky="w")
+        ttk.Checkbutton(g, text="Rainbow", variable=self.tv_rainbow).grid(row=3, column=3, columnspan=2, sticky="w")
+        ttk.Checkbutton(g, text="Glitch", variable=self.tv_glitch).grid(row=3, column=5, sticky="w")
         ttk.Label(g, text="Font").grid(row=4, column=0, sticky="w", pady=1)
         ttk.Combobox(g, textvariable=self.tv["font"], values=list(tags.FONTS), state="readonly", width=14).grid(row=4, column=1, sticky="w")
         ttk.Label(g, text="Size").grid(row=4, column=2, sticky="e", padx=4)
@@ -1950,7 +1951,7 @@ class PupdatesApp:
         self.tag_images = tagpreview.Images(self._post)
         self._preview_job = None
         self._preview_photo = None
-        for v in list(self.tv.values()) + [self.tv_rainbow, self.tv_backdrop, self.tv_bd_round, self.tv_pfp_round]:
+        for v in list(self.tv.values()) + [self.tv_rainbow, self.tv_glitch, self.tv_backdrop, self.tv_bd_round, self.tv_pfp_round]:
             v.trace_add("write", lambda *a: self._draw_tag_preview())
 
         r = self._row(p, pady=(6, 3))
@@ -2044,7 +2045,8 @@ class PupdatesApp:
             self.say("Size, height and see-through are numbers (size 8-48, height 0-12, see-through 0-1)", "Bad")
             return False
         t.update({"name": self.tv["name"].get(), "text": self.tv["text"].get(), "sub": self.tv["sub"].get(), "color": color,
-                  "rainbow": self.tv_rainbow.get(), "font": self.tv["font"].get() or "GothamBold", "size": size, "offset": offset})
+                  "rainbow": self.tv_rainbow.get(), "glitch": self.tv_glitch.get(),
+                  "font": self.tv["font"].get() or "GothamBold", "size": size, "offset": offset})
         t["backdrop"].update({"on": self.tv_backdrop.get(), "color": bd_color, "transparency": alpha, "image": self.tv["bd_image"].get().strip(),
                               "imageTransparency": img_alpha, "round": self.tv_bd_round.get()})
         t["pfp"].update({"mode": self.tv["pfp_mode"].get() or "none", "image": self.tv["pfp_image"].get().strip(), "round": self.tv_pfp_round.get()})
@@ -2064,6 +2066,7 @@ class PupdatesApp:
                          ("bd_image", bd["image"]), ("bd_img_alpha", num(bd["imageTransparency"]))):
             self.tv[key].set(val if i is not None else "")
         self.tv_rainbow.set(t["rainbow"] and i is not None)
+        self.tv_glitch.set(t.get("glitch") is True and i is not None)
         self.tv_backdrop.set(bd["on"] and i is not None)
         self.tv_bd_round.set(bd["round"])
         self.tv_pfp_round.set(pf["round"])
@@ -2158,7 +2161,8 @@ class PupdatesApp:
                    "round": self.tv_bd_round.get()})
         pf.update({"mode": self.tv["pfp_mode"].get() or "none", "image": self.tv["pfp_image"].get(), "round": self.tv_pfp_round.get()})
         t.update({"text": self.tv["text"].get(), "sub": self.tv["sub"].get(), "color": colour("color", t["color"]),
-                  "rainbow": self.tv_rainbow.get(), "font": self.tv["font"].get() or "GothamBold", "size": num("size", t["size"]),
+                  "rainbow": self.tv_rainbow.get(), "glitch": self.tv_glitch.get(),
+                  "font": self.tv["font"].get() or "GothamBold", "size": num("size", t["size"]),
                   "offset": num("offset", t["offset"]), "backdrop": bd, "pfp": pf})
         return tags.clean_tag(t)
 

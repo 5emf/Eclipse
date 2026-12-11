@@ -89,6 +89,7 @@ object Tags {
             .put("text", text).put("sub", str(d, "sub", 40))
             .put("color", rgb(d.opt("color"), intArrayOf(255, 255, 255)))
             .put("rainbow", d.opt("rainbow") == true)
+            .put("glitch", d.opt("glitch") == true)
             .put("size", number(num(d, "size", 8.0, 48.0, 22.0)))
             .put("offset", number(num(d, "offset", 0.0, 12.0, 3.0)))
             .put("font", str(d, "font", 40).ifEmpty { "GothamBold" })
