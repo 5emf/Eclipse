@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.11-160" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.11-161" -- changes with every update; a newer build replaces a running older one
 if genv.PuppyAdminActive == true then
     if genv.PuppyAdminBuild == SCRIPT_BUILD or type(genv.PuppyAdminShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -27184,7 +27184,11 @@ local function safeFont(name, fallback)
 end
 
 UIAPI.EclipseIntro = {
-    HOLD = 5, FADE = 0.8, TITLE_AT = 0.7, TITLE_IN = 0.9, GROW = 5,
+    HOLD = 5, FADE = 1.2, TITLE_AT = 0.7, TITLE_IN = 0.9, GROW = 5,
+    -- the ending (owner: "Instead of it shrinking as the start up ends make it expand like this", with a GIF of the glint
+    -- swelling over the screen): the star grows to OUT_SIZE x the screen height at full brightness and only fades over
+    -- the last OUT_FADE of the ending
+    OUT_SIZE = 1.15, OUT_FADE = 0.4,
     STAR = "assets/space/blackhole_star_v1.png", VIGNETTE = "assets/space/blackhole_vignette_v1.png",
     SOUND = "assets/intro/kh_item_get.mp3",
     -- the black hole's colours (its Galaxy BlackWhole effect): orange glow, pale blue core, warm rim
@@ -27196,7 +27200,6 @@ function UIAPI.EclipseIntro.look(t)
     local E = UIAPI.EclipseIntro
     local m = math.min(1, t / 0.6)
     if t > E.HOLD then m = math.max(0, 1 - (t - E.HOLD) / E.FADE) end
-    local function fade(base) return 1 - (1 - base) * m end
     local size, rot, tr
     if t < 0.5 then -- the glint's flash: big, shrinking fast
         local e = 1 - (1 - t / 0.5) ^ 3
@@ -27208,8 +27211,18 @@ function UIAPI.EclipseIntro.look(t)
     end
     local ti = math.max(0, math.min(1, (t - E.TITLE_AT) / E.TITLE_IN))
     ti = ti * ti * (3 - 2 * ti)
-    local starM = t > E.HOLD and m or 1 -- the star opens at full strength and only fades with the rest
-    return m, fade(0.4), fade(0.05), size, rot, 1 - (1 - tr) * starM, 1 - ti * m
+    local starM = 1 -- the star opens at full strength
+    if t > E.HOLD then -- the ending: it swells over the screen, bright, then fades at the very end
+        local k = math.min(1, (t - E.HOLD) / E.FADE)
+        local e = 1 - (1 - k) ^ 3
+        size = size + (E.OUT_SIZE - size) * e
+        tr = tr * (1 - e)
+        local f = math.max(0, math.min(1, (k - (1 - E.OUT_FADE)) / E.OUT_FADE))
+        starM = 1 - f * f * (3 - 2 * f)
+    end
+    -- the dim and vignette stay with the star, so it swells over dark like the owner's GIF
+    local dm = t > E.HOLD and starM or m
+    return m, 1 - 0.6 * dm, 1 - 0.95 * dm, size, rot, 1 - (1 - tr) * starM, 1 - ti * m
 end
 
 local function showBrandIntro()
