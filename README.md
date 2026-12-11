@@ -1,2 +1,2 @@
-# PuppyAdmin
+# Eclipse
 Testing scripts i guess
