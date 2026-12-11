@@ -1,4 +1,4 @@
--- Extra commands test: lua5.4 tools/test_extras.lua PuppyAdmin.lua
+-- Extra commands test: lua5.4 tools/test_extras.lua Eclipse.lua
 -- Runs the UIAPI.Extra block with fake services: pure helpers, command registration,
 -- and the time / ambient / hip height round trips.
 local src = io.open(arg[1]):read("a")
@@ -151,9 +151,9 @@ check(hum.HipHeight == 6 and notes[#notes]:find("0%-100") ~= nil, "out of range 
 H.unhipheight({})
 check(hum.HipHeight == 2, "unhipheight restores")
 
--- ping hop goes through Puppy Finder's ping mode
+-- ping hop goes through Eclipse Finder's ping mode
 H.pinghop({})
-check(notes.finder == "ping", "pinghop asks Puppy Finder for the lowest ping")
+check(notes.finder == "ping", "pinghop asks Eclipse Finder for the lowest ping")
 
 -- chat log (legacy chat): messages are kept, capped
 for i = 1, X.LOG_CAP + 20 do plr.Chatted:Fire("hello " .. i) end
@@ -207,7 +207,7 @@ do
         isfile = function(n) return FS[n] ~= nil end, readfile = function(n) return FS[n] end,
         writefile = function(n, d) FS[n] = d end, isfolder = function() return true end,
     }, { __index = _G })
-    FS["PuppyAdmin/emotes.json"] = '{{id="123456",name="Wave",key="F"},{id="123456",name="dup",key=""},{id="x"},{id="rbxassetid://987654",name="Spin",key="bad key"}}'
+    FS["Eclipse/emotes.json"] = '{{id="123456",name="Wave",key="F"},{id="123456",name="dup",key=""},{id="x"},{id="rbxassetid://987654",name="Spin",key="bad key"}}'
     assert(load(src:sub(ea, eb - 1), "emotes", "t", eenv))()
     local E = eenv.UIAPI.Emotes
     check(E.parseId("123456") == "123456" and E.parseId("rbxassetid://5915693") == "5915693"
@@ -268,7 +268,7 @@ do
     check(E.toggleWheel("7777") == false and #E.wheel == 0 and desc.emotes.Spin == nil, "again takes it out")
     E.addRecent("1", "a"); E.addRecent("2", "b"); E.addRecent("1", "a")
     check(E.recent[1].id == "1" and E.recent[2].id == "2" and #E.recent == 2, "recent: newest first, no doubles")
-    check(E.toggleFav("555", "New") == true and E.isFav("555") and FS["PuppyAdmin/emotes.json"]:find("555") ~= nil, "star adds and saves")
+    check(E.toggleFav("555", "New") == true and E.isFav("555") and FS["Eclipse/emotes.json"]:find("555") ~= nil, "star adds and saves")
     check(E.toggleFav("555") == false and not E.isFav("555"), "star again removes")
     check(ecmds[1] == "emotes" and #ecmds == 1 and ealias.ugcemotes == "emotes" and ealias.emote == "emotes", "one command, emotes (aliases emote, ugcemotes)")
     eH.emotes({ "123456" })
@@ -281,8 +281,8 @@ end
 do
     local ma = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", 1, true))
     local mb = assert(src:find('-- Optional "Kingdom Hearts" UI style', ma, true))
-    local FS = { ["PuppyAdmin/sounds/Menu_Move.wav"] = true, ["PuppyAdmin/sounds/Menu_Move.mp3"] = true,
-        ["PuppyAdmin/sounds/Menu_Select.wav"] = true }
+    local FS = { ["Eclipse/sounds/Menu_Move.wav"] = true, ["Eclipse/sounds/Menu_Move.mp3"] = true,
+        ["Eclipse/sounds/Menu_Select.wav"] = true }
     local played, made = {}, {}
     local clock = 10
     local Cfg = { uiStyle = "Standard", menuSounds = true }
@@ -308,11 +308,11 @@ do
     local MS = menv.UIAPI.MenuSound
     check(MS.play("move") == false and #played == 0, "standard style: no menu sounds")
     Cfg.uiStyle = "Kingdom Hearts"
-    check(MS.play("move") == true and played[1] == "asset://PuppyAdmin/sounds/Menu_Move.mp3", "KH style: plays, mp3 chosen before wav")
+    check(MS.play("move") == true and played[1] == "asset://Eclipse/sounds/Menu_Move.mp3", "KH style: plays, mp3 chosen before wav")
     check(MS.play("move") == false, "the same sound right away is skipped")
     clock = clock + 0.2
     check(MS.play("move") == true and #played == 2 and made[1].TimePosition == 0, "plays again from the start")
-    check(MS.play("select") == true and played[3] == "asset://PuppyAdmin/sounds/Menu_Select.wav", "select from its .wav")
+    check(MS.play("select") == true and played[3] == "asset://Eclipse/sounds/Menu_Select.wav", "select from its .wav")
     check(MS.USE_BUILTIN == false and MS.play("denied") == false, "no Menu_Denied of your own: silent (built-in sounds are off)")
     MS.USE_BUILTIN = true
     MS.reload()
@@ -330,19 +330,19 @@ do
     check(Cfg.menuSounds == false and MS.play("select") == false, "menusounds off: silent")
     mH.menusounds({ "on" })
     check(Cfg.menuSounds == true and MS.play("select") == true, "menusounds on again")
-    FS["PuppyAdmin/sounds/Menu_Denied.ogg"] = true
+    FS["Eclipse/sounds/Menu_Denied.ogg"] = true
     mH.menusounds({ "reload" })
-    check(made[1].gone and MS.play("denied") == true and played[#played] == "asset://PuppyAdmin/sounds/Menu_Denied.ogg", "reload picks up new files (yours over the built-in)")
+    check(made[1].gone and MS.play("denied") == true and played[#played] == "asset://Eclipse/sounds/Menu_Denied.ogg", "reload picks up new files (yours over the built-in)")
     check(mcmds[1] == "menusounds" and malias.khsounds == "menusounds" and mdocs.menusounds, "menusounds command registered")
     menv.UIAPI.plainUI = true
     clock = clock + 1
     check(MS.play("select") == false, "alt account (plain look): no menu sounds")
     menv.UIAPI.plainUI = nil
     Cfg.uiStyle = "Sword Art Online"
-    FS["PuppyAdmin/sounds/SAO_Select.ogg"] = true
+    FS["Eclipse/sounds/SAO_Select.ogg"] = true
     MS.reload()
     clock = clock + 1
-    check(MS.fileName("move") == "SAO_Move" and MS.play("select") == true and played[#played] == "asset://PuppyAdmin/sounds/SAO_Select.ogg",
+    check(MS.fileName("move") == "SAO_Move" and MS.play("select") == true and played[#played] == "asset://Eclipse/sounds/SAO_Select.ogg",
         "SAO style: your own SAO_* files first")
     clock = clock + 1
     check(MS.play("move") == true and played[#played] == "cached://https://repo/assets/sounds/menu_move_v1.mp3",

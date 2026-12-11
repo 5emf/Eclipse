@@ -1,4 +1,4 @@
-// Space Sun flipbooks for Puppy Admin, from the owner's sprite sheets (assets/space/source/flip_sheet_*.png,
+// Space Sun flipbooks for Eclipse, from the owner's sprite sheets (assets/space/source/flip_sheet_*.png,
 // fire on black; owner: "Incorporate these using vfx skills as the new space sun vfx").
 // Writes 1024 x 1024 4 x 4 flipbooks (256 px a frame, 16 frames; the roblox-vfx skill's flipbook rules:
 // Grid4x4, a few empty pixels inside every cell so frames do not bleed into each other):
@@ -12,7 +12,7 @@
 //   reentry_fireball_flip_v1.png  the re-entry fireball from the owner's clips (reentry_fireball_a / _b.gif):
 //                           violet streak -> white-hot head in an orange fireball -> dying down (OneShot over
 //                           the hot part of the drop), head pinned at x 0.5 and the printed height
-// Roblox draws a particle 2 x its Size across (measured in Studio), so Puppy Admin sizes these by width / 2.
+// Roblox draws a particle 2 x its Size across (measured in Studio), so Eclipse sizes these by width / 2.
 // Alpha = brightness above the black level, colour unpremultiplied (brightest channel = 1), so a texture
 // drawn with LightEmission 1 adds the picture back as it was. Frames of one set share one scale (taken from
 // the largest frame) so nothing pumps in size as the frames play.

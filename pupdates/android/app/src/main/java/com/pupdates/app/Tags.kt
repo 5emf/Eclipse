@@ -6,8 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Puppy Admin's shared tags (tags.json on main), the same rules as the desktop app's tags.py and
- * Puppy Admin's TagSync.sanitize. Reading needs nothing; saving needs a GitHub token with
+ * Eclipse's shared tags (tags.json on main), the same rules as the desktop app's tags.py and
+ * Eclipse's TagSync.sanitize. Reading needs nothing; saving needs a GitHub token with
  * Contents: read and write on the repository.
  */
 object Tags {
@@ -47,8 +47,8 @@ object Tags {
 
     /**
      * An animated picture's sheet info (made by GifSheet), or null. It belongs to one image: when the
-     * image field changes (here, on the desktop or in Puppy Admin's editor) the animation no longer
-     * applies. Same limits as Puppy Admin's Tags.cleanAnim.
+     * image field changes (here, on the desktop or in Eclipse's editor) the animation no longer
+     * applies. Same limits as Eclipse's Tags.cleanAnim.
      */
     fun cleanAnim(a: JSONObject?, image: String): JSONObject? {
         if (a == null || image.isEmpty() || a.opt("src") != image) return null

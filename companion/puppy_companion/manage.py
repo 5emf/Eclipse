@@ -1,7 +1,7 @@
 """Manage tab: per-account settings, Roblox profile and privacy, login housekeeping.
 
 Per-account app settings live in accounts.json (prefs) and reach that account's
-Puppy Admin through roster.json. Profile, privacy and sign-out go to roblox.com
+Eclipse through roster.json. Profile, privacy and sign-out go to roblox.com
 with that account's own saved login (roblox.ENDPOINTS, unverified until tested).
 """
 import base64
@@ -12,7 +12,7 @@ from .redact import redact
 from .roblox import RobloxError, RobloxSession, fetch_image, headshot_url
 from .secure import ProtectorError
 
-INHERIT = "Use Puppy Admin's switch"
+INHERIT = "Use Eclipse's switch"
 ON, OFF = "On", "Off"
 TRI = (INHERIT, ON, OFF)
 MUTE_CHOICES = ("Muted (default)", "Keep game sound")
@@ -117,7 +117,7 @@ class ManageTab:
         ttk.Button(f, text="Save", style="Accent.TButton", command=self.save_app).grid(
             row=r + 3, column=1, sticky="e", pady=app.pad(10, 0))
         self.app_hint = ttk.Label(f, style="Dim.TLabel", wraplength=app.px(470), text=(
-            "Low power, FPS, sound and VC-ban apply to this account when it runs as an alt; Puppy Admin picks "
+            "Low power, FPS, sound and VC-ban apply to this account when it runs as an alt; Eclipse picks "
             "them up from the roster within a few seconds. Launch order, delay and auto-rejoin are used here."))
         self.app_hint.grid(row=r + 4, column=0, columnspan=2, sticky="w", pady=app.pad(10, 0))
         f.columnconfigure(1, weight=1)

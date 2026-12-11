@@ -24,10 +24,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Puppy Admin's mini games (Snake, Stack Drop, Treat Chase, Star Pup, Puppy Fighter): the rules
- * are the MiniGames block of PuppyAdmin.lua, unchanged, run in a Luau VM (libpupemu); this screen
- * draws the cells and sprites with the same sprite sheets and feeds the buttons, like Puppy
- * Admin's games window.
+ * Eclipse's mini games (Snake, Stack Drop, Treat Chase, Star Pup, Puppy Fighter): the rules
+ * are the MiniGames block of Eclipse.lua, unchanged, run in a Luau VM (libpupemu); this screen
+ * draws the cells and sprites with the same sprite sheets and feeds the buttons, like Eclipse
+ * 's games window.
  */
 class MiniGamesActivity : Activity(), Choreographer.FrameCallback {
     class Game(val id: String, val title: String, val tab: String, val cols: Int, val rows: Int, val help: String, val sheet: String,
@@ -276,7 +276,7 @@ class MiniGamesActivity : Activity(), Choreographer.FrameCallback {
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------------ drawing (the same looks as Puppy Admin's games window)
+    // ------------------------------------------------------------------ drawing (the same looks as Eclipse's games window)
     private fun style(kind: String): Triple<Int, Float, Float> {   // colour, opacity, dot size (0 = whole cell)
         val g = game
         if (kind == "empty") return Triple(ELEVATED, if (g != null && g.backdrops.isNotEmpty()) 0f else if (g?.sprites == true) 0.12f else 0.45f, 0f)

@@ -1,4 +1,4 @@
--- Space + Invincible fly test: lua5.4 tools/test_space.lua PuppyAdmin.lua
+-- Space + Invincible fly test: lua5.4 tools/test_space.lua Eclipse.lua
 -- Pure rules (atmosphere zone with hysteresis, animation per input, speeds, easing), the seven
 -- flying animations, entering / leaving space on a fake place (sky, lighting, effects and the hidden
 -- world all put back), and a flight on a fake character (movers, boost, landing).
@@ -216,7 +216,7 @@ hum.FloorMaterial = "Air"
 root.Position = V3(0, 83, 0)
 hb:Fire(0.25)
 check(not S.inSpace and S.fadeT > 0 and near(gameAtmo.Density, 0.4 * (1 - S.fadeT)), "on the way up the atmosphere thins")
-check(Lighting:FindFirstChild("PuppySpaceThin") ~= nil, "thin-air colour filter")
+check(Lighting:FindFirstChild("EclipseSpaceThin") ~= nil, "thin-air colour filter")
 root.Position = V3(0, 110, 0)
 hb:Fire(0.25)
 check(not S.inSpace, "only Invincible fly goes to space: past the edge without it, nothing loads")
@@ -224,9 +224,9 @@ H.ifly({ "on" })
 hb:Fire(0.25)
 check(S.inSpace, "past the edge: space")
 check(gameSky.Parent == nil and gameAtmo.Parent == nil and bloom.Enabled == false, "the game's sky and atmosphere are out, its bloom off")
-local sky = Lighting:FindFirstChild("PuppySpaceSky")
+local sky = Lighting:FindFirstChild("EclipseSpaceSky")
 check(sky and sky.SkyboxBk:find("168387023") and sky.SkyboxUp:find("168387135") and sky.StarCount == 3000, "the owner's Space Sky is up")
-check(Lighting.Brightness == 2 and Lighting.FogEnd == 1e6 and Lighting:FindFirstChild("PuppySpaceThin") == nil, "space light, no fog, no thin-air filter")
+check(Lighting.Brightness == 2 and Lighting.FogEnd == 1e6 and Lighting:FindFirstChild("EclipseSpaceThin") == nil, "space light, no fog, no thin-air filter")
 check(wall.LocalTransparencyModifier == 1 and sign.LocalTransparencyModifier == 1 and nameTag.Enabled == false, "the world is hidden on your screen (parts, decals, labels)")
 check(glow.Enabled == true and flash.Enabled == true, "lights and particle effects are left alone (far below, over hidden parts)")
 flash.Enabled = false -- the game puts its effect back in its pool while you are in space
@@ -245,14 +245,14 @@ check(Lighting.Brightness == 2, "space light is held against the game's day / ni
 root.Position = V3(0, 15, 0) -- under the edge minus the 80-stud hysteresis
 hb:Fire(0.25)
 check(not S.inSpace and gameSky.Parent == Lighting and gameAtmo.Parent == Lighting and bloom.Enabled == true, "back down: sky, atmosphere and bloom are back")
-check(Lighting:FindFirstChild("PuppySpaceSky") == nil and Lighting.Brightness == 3 and Lighting.FogEnd == 500, "the space sky is gone and the lighting from before space is back")
+check(Lighting:FindFirstChild("EclipseSpaceSky") == nil and Lighting.Brightness == 3 and Lighting.FogEnd == 500, "the space sky is gone and the lighting from before space is back")
 check(wall.LocalTransparencyModifier == 0 and sign.LocalTransparencyModifier == 0 and glow.Enabled == true and late.LocalTransparencyModifier == 0 and nameTag.Enabled == true, "the world is visible again")
 check(flash.Enabled == false, "an effect the game switched off while you were in space stays off (it used to come back on for good: lag after every trip)")
 check(Lighting.Brightness == 3 and (S.coverGui == nil or S.coverFrame ~= nil), "coming down: a cloud cover over the switch")
 check(terrain.WaterTransparency == 0.3 and terrain.WaterReflectance == 1 and terrain.WaterWaveSize == 0.15, "terrain water is back")
 hum.FloorMaterial = "Plastic"; root.Position = V3(0, 3, 0)
 hb:Fire(0.25)
-check(S.fadeT == 0 and near(gameAtmo.Density, 0.4) and Lighting:FindFirstChild("PuppySpaceThin") == nil, "on the ground the atmosphere is whole again")
+check(S.fadeT == 0 and near(gameAtmo.Density, 0.4) and Lighting:FindFirstChild("EclipseSpaceThin") == nil, "on the ground the atmosphere is whole again")
 Cfg.space.on = false
 root.Position = V3(0, 500, 0); hum.FloorMaterial = "Air"
 hb:Fire(0.25)
@@ -263,9 +263,9 @@ H.unifly()
 -- flying
 H.ifly({})
 check(I.mode and I.flying and hum.PlatformStand == true, "ifly: on, flying, platform-standing")
-local att = root:FindFirstChild("PuppyIFlyAtt")
-local lv = att and att:FindFirstChild("PuppyIFlyVel")
-check(lv and att:FindFirstChild("PuppyIFlyGyro") ~= nil and lv.VectorVelocity.Y == 15, "LinearVelocity + AlignOrientation on your root, lift-off at 15")
+local att = root:FindFirstChild("EclipseIFlyAtt")
+local lv = att and att:FindFirstChild("EclipseIFlyVel")
+check(lv and att:FindFirstChild("EclipseIFlyGyro") ~= nil and lv.VectorVelocity.Y == 15, "LinearVelocity + AlignOrientation on your root, lift-off at 15")
 keys["KeyCode.W"] = true
 hb:Fire(0.1)
 check(near(lv.VectorVelocity.Z, 15 + (-100 - 15) * 0.5) or lv.VectorVelocity.Z < 0, "W floats along the camera")
@@ -279,18 +279,18 @@ keys["KeyCode.LeftShift"] = nil; keys["KeyCode.W"] = nil
 hb:Fire(0.1)
 check(not I.boosting and cam.FieldOfView == 70, "boost released: FOV back")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
-check(not I.flying and I.mode and hum.PlatformStand == false and root:FindFirstChild("PuppyIFlyAtt") == nil, "F lands: movers gone, standing again, mode still on")
+check(not I.flying and I.mode and hum.PlatformStand == false and root:FindFirstChild("EclipseIFlyAtt") == nil, "F lands: movers gone, standing again, mode still on")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
 check(I.flying, "F takes off again")
 H.unifly()
-check(not I.mode and not I.flying and root:FindFirstChild("PuppyIFlyAtt") == nil, "unifly: off and landed")
+check(not I.mode and not I.flying and root:FindFirstChild("EclipseIFlyAtt") == nil, "unifly: off and landed")
 
 -- fly up to space
 hum.FloorMaterial = "Plastic"; root.Position = V3(0, 3, 0); hb:Fire(0.25); hum.FloorMaterial = "Air"
 H.tospace()
 check(I.flying and I.climb, "tospace: takes off and climbs")
 hb:Fire(0.1)
-lv = root:FindFirstChild("PuppyIFlyAtt"):FindFirstChild("PuppyIFlyVel")
+lv = root:FindFirstChild("EclipseIFlyAtt"):FindFirstChild("EclipseIFlyVel")
 check(lv.VectorVelocity.Y > 15 and near(lv.VectorVelocity.X, 0), "climbs straight up")
 root.Position = V3(0, 200, 0); hb:Fire(0.25); hb:Fire(0.05)
 check(S.inSpace and not I.climb, "stops climbing once in space")
@@ -393,19 +393,19 @@ H.ifly({ "on" })
 root.Position = V3(0, 110, 0); hum.FloorMaterial = "Air"
 hb:Fire(0.25)
 check(S.inSpace, "back in space with Invincible fly")
-local objs = workspace:FindFirstChild("PuppySpaceObjects")
-local earth = objs and objs:FindFirstChild("PuppySpaceEarth")
+local objs = workspace:FindFirstChild("EclipseSpaceObjects")
+local earth = objs and objs:FindFirstChild("EclipseSpaceEarth")
 local mesh = earth and earth:FindFirstChildOfClass("SpecialMesh")
-check(objs and objs:FindFirstChild("PuppySpaceSun") and objs:FindFirstChild("PuppySpaceSunVisual") and objs:FindFirstChild("PuppySpaceSun").Transparency == 1 and objs:FindFirstChild("PuppySpaceWayOutNeptune"), "the realistic sun (visual) over an invisible ball you stand on, planets and way-out rings are built")
-local earthLook = objs and objs:FindFirstChild("PuppySpaceEarthLook")
+check(objs and objs:FindFirstChild("EclipseSpaceSun") and objs:FindFirstChild("EclipseSpaceSunVisual") and objs:FindFirstChild("EclipseSpaceSun").Transparency == 1 and objs:FindFirstChild("EclipseSpaceWayOutNeptune"), "the realistic sun (visual) over an invisible ball you stand on, planets and way-out rings are built")
+local earthLook = objs and objs:FindFirstChild("EclipseSpaceEarthLook")
 mesh = earthLook and earthLook:FindFirstChildOfClass("SpecialMesh")
 check(earth and earth.Transparency == 1 and earthLook and earthLook.CanCollide == false and earthLook.CanQuery == false,
     "every body: an invisible ball you collide with + a look part (no collision) that is drawn")
 check(mesh and mesh.MeshId == "rbxassetid://481781277" and mesh.TextureId == "rbxassetid://481781385" and near(mesh.Scale.X, 560 / 199.6), "Earth is the owner's mesh, scaled from its 199.6-stud native size to 560 studs")
 local labels = 0
-for _, c in ipairs(objs:GetChildren()) do if c.Name == "PuppySpaceLabel" then labels = labels + 1 end end
+for _, c in ipairs(objs:GetChildren()) do if c.Name == "EclipseSpaceLabel" then labels = labels + 1 end end
 check(labels == 10 and S.labels[4].text.Text:find("Earth", 1, true) and S.labels[4].text.Text:find("studs", 1, true), "a name / distance / gravity label over every body")
-check(Lighting:FindFirstChild("PuppySpaceBloom") ~= nil and S.hudGui ~= nil, "the Sun glows (bloom) and the space HUD is up")
+check(Lighting:FindFirstChild("EclipseSpaceBloom") ~= nil and S.hudGui ~= nil, "the Sun glows (bloom) and the space HUD is up")
 -- the space Sun's detail from the owner's pictures (owner: "make it so the sun is more detailed only in space")
 do
     local RSd = env.UIAPI.RealSun
@@ -413,7 +413,7 @@ do
         and RSd.tex.column == "rbxasset://space/sun_column_flip_v1.png" and RSd.tex.arch == "rbxasset://space/sun_arch_flip_v1.png",
         "the four flipbooks are fetched from the repo (corona, column, arch, re-entry fireball) once Invincible fly starts")
     check(RSd.tex.corona == nil and RSd.tex.trail == nil, "the older single pictures are not fetched when the flipbooks load")
-    local vis = objs:FindFirstChild("PuppySpaceSunVisual")
+    local vis = objs:FindFirstChild("EclipseSpaceSunVisual")
     local star = vis and vis:FindFirstChild("Star")
     local parts = star and star:FindFirstChild("Particles")
     local corona = parts and parts:FindFirstChild("Corona")
@@ -422,7 +422,7 @@ do
         "the space Sun gets the boiling corona flipbook as a fifth particle layer (added light, from a random frame, its own hole size)")
     local proms = 0
     for _, c in ipairs(vis and vis:GetChildren() or {}) do
-        if c.Name:match("^PuppyProminence%d$") then
+        if c.Name:match("^EclipseProminence%d$") then
             proms = proms + 1
             local a = c:FindFirstChildOfClass("Attachment")
             local e = a and a:FindFirstChild("Prominence")
@@ -437,7 +437,7 @@ do
     check(sunObj and sunObj.model == vis and sunObj.viewed and vS and vS.sun == sunObj and sunObj.r <= 1000 and near(sunObj.r, 1000 * vS.k, 1e-6),
         "the space Sun is framed by the view step: its centre and radius are those of the copy that is drawn")
     local star = vis:FindFirstChild("Star")
-    check(star:FindFirstChild("Surface") == nil and sunObj.mesh == nil and star.Color == RSd.BALL and objs:FindFirstChild("PuppySpaceSun"):FindFirstChild("Hum") ~= nil,
+    check(star:FindFirstChild("Surface") == nil and sunObj.mesh == nil and star.Color == RSd.BALL and objs:FindFirstChild("EclipseSpaceSun"):FindFirstChild("Hum") ~= nil,
         "build 143: the space Sun is the plain neon ball again (no Studio mesh); its hum stays at the real Sun")
     local photo = star:FindFirstChild("Particles"):FindFirstChild("Photosphere")
     check(photo and photo.Transparency.v[1][2] == 0, "the photosphere is at full strength again")
@@ -495,13 +495,13 @@ local E
 for _, b in ipairs(S.bodies) do if b.name == "Mars" then E = b end end
 root.Position = E.center + V3(0, E.size / 2 + 10, 0)
 hb:Fire(0.05)
-check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "no planet gravity while Invincible fly flies you")
+check(root:FindFirstChild("EclipseSpaceGravAtt") == nil, "no planet gravity while Invincible fly flies you")
 H.unifly()
 check(not S.crashArmed, "landing ifly inside a planet's gravity does not arm a crash")
 S.setKey("walk", false) -- the plain pull first; planet walk is checked further down
 hb:Fire(0.05)
-local att = root:FindFirstChild("PuppySpaceGravAtt")
-local vf = att and att:FindFirstChild("PuppySpaceGravity")
+local att = root:FindFirstChild("EclipseSpaceGravAtt")
+local vf = att and att:FindFirstChild("EclipseSpaceGravity")
 check(vf and near(vf.Force.Y, (196.2 - 0.38 * 196.2) * 20, 1e-3) and S.well == E, "on Mars: its pull (0.38 g) replaces the game's gravity, through your own root only")
 check(workspace.Gravity == 196.2, "Workspace.Gravity is never touched (Evade and other commands keep theirs)")
 local M
@@ -526,9 +526,9 @@ do
     local okA, _, mk = pcall(SA.lightFor, m)
     check(okA and mk.air > 0, "atmospheres: inside Mars' air the sky turns its colour")
     local okSky = pcall(SA.applySky, mk)
-    check(okSky and Lighting:FindFirstChild("PuppySpaceAirSky") ~= nil, "atmospheres: a local Atmosphere for the planet's sky")
+    check(okSky and Lighting:FindFirstChild("EclipseSpaceAirSky") ~= nil, "atmospheres: a local Atmosphere for the planet's sky")
     pcall(SA.clear)
-    check(Lighting:FindFirstChild("PuppySpaceAirSky") == nil, "atmospheres: cleared again")
+    check(Lighting:FindFirstChild("EclipseSpaceAirSky") == nil, "atmospheres: cleared again")
     root.Position = M.center + V3(0, M.size / 2 + 5, 0)
 end
 -- planet walk: standing UNDER a planet (owner: "gravity doesn't allow you to walk upside down")
@@ -550,8 +550,8 @@ do
     local Wk = env.UIAPI.PlanetWalk
     check(okG, "gravity step under a planet runs" .. (okG and "" or (": " .. tostring(errG))))
     check(Wk.on and Wk.up and near(Wk.up.Y, -1, 1e-6), "under Mars: walking, with your up pointing away from its centre (down the world)")
-    local ga = root:FindFirstChild("PuppySpaceGravAtt")
-    local f = ga and ga:FindFirstChild("PuppySpaceGravity")
+    local ga = root:FindFirstChild("EclipseSpaceGravAtt")
+    local f = ga and ga:FindFirstChild("EclipseSpaceGravity")
     check(f and f.Force.Y > workspace.Gravity * 20, "the pull holds you up against its underside (toward its centre) and cancels the game's gravity")
     check(hum.PlatformStand == true and hum.AutoRotate == false, "the Humanoid stands aside: PlatformStand, no AutoRotate")
     check(gyro.MaxTorque.X == 0, "anything else turning the body (a shift-lock gyro) is muted: the camera no longer turns you")
@@ -567,10 +567,10 @@ end
 -- Earth is not landed on: it pulls you in and puts you back on the map
 local EH
 for _, b in ipairs(S.bodies) do if b.name == "Earth" then EH = b end end
-check(objs:FindFirstChild("PuppySpaceEarth").CanCollide == false and S.labels[4].text.Text:find("takes you home", 1, true), "Earth: no collision, its label says it takes you home")
+check(objs:FindFirstChild("EclipseSpaceEarth").CanCollide == false and S.labels[4].text.Text:find("takes you home", 1, true), "Earth: no collision, its label says it takes you home")
 root.Position = EH.center + V3(EH.size / 2 + 60, 0, 0) -- beside Earth, inside its reach
 hb:Fire(0.05)
-local hatt = root:FindFirstChild("PuppySpaceGravAtt"); local hv = hatt and hatt:FindFirstChild("PuppySpaceGravity")
+local hatt = root:FindFirstChild("EclipseSpaceGravAtt"); local hv = hatt and hatt:FindFirstChild("EclipseSpaceGravity")
 check(hv and hv.Force.X < 0, "near Earth: pulled toward its centre (not up to its top)")
 root.Position = EH.center + V3(EH.size / 2 + 2, 0, 0)
 S.setKey("cinematic", false) -- the plain way out first; the cinematic re-entry is checked further down
@@ -581,7 +581,7 @@ H.ifly({ "on" }); root.Position = V3(0, 110, 0); hum.FloorMaterial = "Air"; hb:F
 check(S.inSpace, "back up for the next checks")
 root.Anchored = true
 hb:Fire(0.05)
-check(root:FindFirstChild("PuppySpaceGravAtt") == nil, "anchored (or moved by anything else): gravity steps aside")
+check(root:FindFirstChild("EclipseSpaceGravAtt") == nil, "anchored (or moved by anything else): gravity steps aside")
 root.Anchored = false
 root.Position = M.center + V3(0, M.size / 2 + 45, 0) -- through the Moon's way-out ring
 hb:Fire(0.05)
@@ -606,11 +606,11 @@ do
     I.crash = crashOld
     env.task.delay, S.REENTRY.time = delayOld, time0
     check(ok and not S.inSpace and not S.reentering, "re-entry: space taken down under the cloud cover")
-    check(S.coverGui == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "re-entry: the cover and the heat streaks are gone once you land")
+    check(S.coverGui == nil and root:FindFirstChild("EclipseSpaceHeat") == nil, "re-entry: the cover and the heat streaks are gone once you land")
     check(crashes == 1 and notes[#notes]:find("Way out", 1, true), "re-entry: lands with the impact ring and dust")
     check(root.AssemblyLinearVelocity.Magnitude == 0, "re-entry: no speed left on landing (no fall damage)")
-    check(root:FindFirstChild("PuppySpaceFireball") == nil and root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceTrailHead") == nil, "re-entry: the fireball is gone once you land")
-    check(S.hazeSave == nil and Lighting:FindFirstChild("PuppySpaceReentryHaze") == nil, "re-entry: the haze is put back once you land")
+    check(root:FindFirstChild("EclipseSpaceFireball") == nil and root:FindFirstChild("EclipseSpaceTrail") == nil and root:FindFirstChild("EclipseSpaceTrailHead") == nil, "re-entry: the fireball is gone once you land")
+    check(S.hazeSave == nil and Lighting:FindFirstChild("EclipseSpaceReentryHaze") == nil, "re-entry: the haze is put back once you land")
 end
 -- Hyperion-style dive and haze (owner's clip): the white builds as you dive at Earth, the sky clears as you fall
 do
@@ -638,11 +638,11 @@ end
 -- the re-entry fireball flipbook (owner: "Use these for reentry vfx as you deem accurate")
 do
     S.heat(root, true)
-    local a = root:FindFirstChild("PuppySpaceFireball")
-    local e = a and a:FindFirstChild("PuppySpaceFireballFx")
+    local a = root:FindFirstChild("EclipseSpaceFireball")
+    local e = a and a:FindFirstChild("EclipseSpaceFireballFx")
     local F = S.FIREBALL
     check(e and e.Texture == "rbxasset://space/reentry_fireball_flip_v1.png" and e.LockedToPart == true and e.Rate == 0 and e.LightEmission == 1
-        and near(e.Lifetime.Min, S.REENTRY.time * S.REENTRY.heatShare, 1e-9) and near(e.Size.v * 2, F.size, 1e-9) and root:FindFirstChild("PuppySpaceTrail") == nil,
+        and near(e.Lifetime.Min, S.REENTRY.time * S.REENTRY.heatShare, 1e-9) and near(e.Size.v * 2, F.size, 1e-9) and root:FindFirstChild("EclipseSpaceTrail") == nil,
         "the fireball flipbook: one particle locked to your root for the hot part of the drop (no beam)")
     check(near(a.Position.Y - (F.head - 0.5) * F.size, F.feet + F.lift, 1e-9), "its white-hot head just over your feet, the flames above")
     check(S.fireAt(0) == 0 and S.fireAt(0.3) == 1 and S.fireAt(S.REENTRY.heatShare) == 0, "the fireball fades in at once and out by the end of the hot part")
@@ -653,7 +653,7 @@ do
     S.trailStep(root, 0.3, 0.5)
     check(e.Transparency.v == 1, "first person: the fireball is hidden")
     S.heat(root, false)
-    check(root:FindFirstChild("PuppySpaceFireball") == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "heat off: fireball and streaks go")
+    check(root:FindFirstChild("EclipseSpaceFireball") == nil and root:FindFirstChild("EclipseSpaceHeat") == nil, "heat off: fireball and streaks go")
 end
 -- the older re-entry trail picture as a Beam, when the fireball flipbook did not load
 do
@@ -661,14 +661,14 @@ do
     local savedFb = RSt.fireball
     RSt.fireball, RSt.trail = nil, "rbxasset://space/reentry_trail_v2.png"
     S.heat(root, true)
-    local bm = root:FindFirstChild("PuppySpaceTrail")
-    local head, tail = root:FindFirstChild("PuppySpaceTrailHead"), root:FindFirstChild("PuppySpaceTrailEnd")
+    local bm = root:FindFirstChild("EclipseSpaceTrail")
+    local head, tail = root:FindFirstChild("EclipseSpaceTrailHead"), root:FindFirstChild("EclipseSpaceTrailEnd")
     local T = S.TRAIL
     check(bm and bm.Texture == "rbxasset://space/reentry_trail_v2.png" and bm.Attachment0 == head and bm.Attachment1 == tail and bm.FaceCamera == true,
         "the fireball picture as a camera-facing beam on your root")
     check(head and near(head.Position.Y + T.head * T.length, T.feet, 1e-9) and tail.Position.Y > 15 and near(bm.Width0, T.aspect * T.length, 1e-9),
         "its white-hot head at your feet, the smoke trailing up behind you")
-    check(root:FindFirstChild("PuppySpaceHeat") ~= nil, "the heat streaks still burn with it")
+    check(root:FindFirstChild("EclipseSpaceHeat") ~= nil, "the heat streaks still burn with it")
     local fa = S.trailAt(0, 0)
     local fb = S.trailAt(0.3, 0.5)
     local fc = S.trailAt(0.69, 1)
@@ -680,11 +680,11 @@ do
     S.trailStep(root, 0.3, 0.5)
     check(bm.Transparency.v == 1, "first person: the trail is hidden (the camera would be inside it)")
     S.heat(root, false)
-    check(root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceTrailHead") == nil and root:FindFirstChild("PuppySpaceHeat") == nil, "heat off: trail, its ends and the streaks all go")
+    check(root:FindFirstChild("EclipseSpaceTrail") == nil and root:FindFirstChild("EclipseSpaceTrailHead") == nil and root:FindFirstChild("EclipseSpaceHeat") == nil, "heat off: trail, its ends and the streaks all go")
     local saved = env.UIAPI.RealSun.tex.trail
     env.UIAPI.RealSun.tex.trail = nil
     S.heat(root, true)
-    check(root:FindFirstChild("PuppySpaceTrail") == nil and root:FindFirstChild("PuppySpaceHeat") ~= nil, "picture not downloaded: the streaks alone, as before")
+    check(root:FindFirstChild("EclipseSpaceTrail") == nil and root:FindFirstChild("EclipseSpaceHeat") ~= nil, "picture not downloaded: the streaks alone, as before")
     S.heat(root, false)
     env.UIAPI.RealSun.tex.trail = saved
     RSt.fireball, RSt.trail = savedFb, nil
@@ -749,7 +749,7 @@ do
 end
 root.Position = V3(0, 3, 0); hum.FloorMaterial = "Plastic"; hum.PlatformStand = false
 hb:Fire(0.25)
-check(not S.inSpace and workspace:FindFirstChild("PuppySpaceObjects") == nil and Lighting:FindFirstChild("PuppySpaceBloom") == nil and S.hudGui == nil,
+check(not S.inSpace and workspace:FindFirstChild("EclipseSpaceObjects") == nil and Lighting:FindFirstChild("EclipseSpaceBloom") == nil and S.hudGui == nil,
     "down again: planets, bloom and HUD are gone")
 
 -- ifly off in open space: you come crashing down
@@ -758,12 +758,12 @@ hum.FloorMaterial = "Air"; root.Position = V3(0, 110, 0)
 hb:Fire(0.25)
 check(S.inSpace, "space again")
 H.unifly()
-check(S.crashArmed and root:FindFirstChild("PuppySpaceGravAtt") == nil, "ifly off in open space: nothing holds you up")
+check(S.crashArmed and root:FindFirstChild("EclipseSpaceGravAtt") == nil, "ifly off in open space: nothing holds you up")
 root.AssemblyLinearVelocity = V3(0, -400, 0)
 hb:Fire(0.05)
 root.AssemblyLinearVelocity = V3(0, 0, 0); hum.FloorMaterial = "Plastic"
 hb:Fire(0.05)
-check(not S.crashArmed and cam:FindFirstChild("PuppyIFlyCrash") ~= nil, "hitting the ground: a crash (dust ring, boom, camera shake)")
+check(not S.crashArmed and cam:FindFirstChild("EclipseIFlyCrash") ~= nil, "hitting the ground: a crash (dust ring, boom, camera shake)")
 
 -- animations: the poses are written straight onto the joints every frame (a temporary
 -- RegisterKeyframeSequence id does not load in live games, and nobody else could resolve it)
@@ -902,7 +902,7 @@ do
     plr.GameplayPaused = nil
     check(workspace.FallenPartsDestroyHeight == -500 and S.savedKill == nil, "the game's kill height is back")
     check(Lighting.FogEnd == 500 and Lighting.FogStart == 0 and Lighting.FogColor ~= S.VOID_FOG, "the game's fog is back")
-    check(workspace:FindFirstChild("PuppySpaceObjects") == nil, "the planets are gone")
+    check(workspace:FindFirstChild("EclipseSpaceObjects") == nil, "the planets are gone")
 
     -- respawning while out there: a new body on the map ends space and is not moved
     standOnMap()
@@ -1102,11 +1102,11 @@ check(near(RSun.pixelRadius(2000, 10, 90, 1000), 500 * math.tan(math.asin(10 / 2
 local zs, ss = RSun.frameSizes(320, 11.15)
 check(zs > 11.15 and near(onScreen(ss.Photosphere, 320 - zs), math.asin(11.15 / 320), 1e-6), "the sky sun is framed the same way")
 gameSky.SunAngularSize = 21
-for _, c in ipairs(cam._kids) do if c.Name == "PuppyRealSunSky" then c.Parent = nil end end
+for _, c in ipairs(cam._kids) do if c.Name == "EclipseRealSunSky" then c.Parent = nil end end
 RSun.skyOff()
 SUN = V3(0, 0.6, -0.8)
 rstep:Fire(1 / 60)
-local skySun = cam:FindFirstChild("PuppyRealSunSky")
+local skySun = cam:FindFirstChild("EclipseRealSunSky")
 check(skySun and skySun:FindFirstChild("Star") and gameSky.SunAngularSize == 0, "the realistic sun goes up under the camera and Roblox's sun sprite is hidden")
 local star = skySun:FindFirstChild("Star")
 check(star.CanCollide == false and star.CanQuery == false and star.CastShadow == false, "the sky sun cannot be touched, hit or cast shadows")
@@ -1120,15 +1120,15 @@ rstep:Fire(1 / 60)
 check(star.Parent == skySun, "and back up in the morning")
 H.realsun({ "off" })
 rstep:Fire(1 / 60)
-check(gameSky.SunAngularSize == 21 and cam:FindFirstChild("PuppyRealSunSky") == nil, "realsun off: Roblox's own sun is back")
+check(gameSky.SunAngularSize == 21 and cam:FindFirstChild("EclipseRealSunSky") == nil, "realsun off: Roblox's own sun is back")
 local parked = {}
 for _, c in ipairs(Lighting:GetChildren()) do if c.ClassName == "Sky" then parked[#parked + 1] = c; c.Parent = nil end end
 H.realsun({ "on" })
 rstep:Fire(1 / 60)
-local own = Lighting:FindFirstChild("PuppyRealSunSky")
+local own = Lighting:FindFirstChild("EclipseRealSunSky")
 check(own and own.SunAngularSize == 0, "a game with no Sky (Roblox's default, sun included): a default Sky without the sun")
 H.realsun({ "off" })
-check(Lighting:FindFirstChild("PuppyRealSunSky") == nil, "and it goes when the sun is turned off")
+check(Lighting:FindFirstChild("EclipseRealSunSky") == nil, "and it goes when the sun is turned off")
 for _, c in ipairs(parked) do c.Parent = Lighting end
 
 -- atmospheres (UIAPI.SpaceAir): pure maths
@@ -1205,9 +1205,9 @@ check(W.jumpSpeed(true, 50, 7.2) == 50 and near(W.jumpSpeed(false, 0, 7.2), math
 
 -- effects, rebuilt with the roblox-vfx skill (layered emitters, thin rings, pooled dust, shell fade)
 do
-    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyCrash" or c.Name == "PuppyIFlyWave" then c.Parent = nil end end
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "EclipseIFlyCrash" or c.Name == "EclipseIFlyWave" then c.Parent = nil end end
     local ok = pcall(I.crash, root, 400)
-    local crash = cam:FindFirstChild("PuppyIFlyCrash")
+    local crash = cam:FindFirstChild("EclipseIFlyCrash")
     local names = {}
     if crash then for _, d in ipairs(crash:GetDescendants()) do names[d.Name] = d end end
     check(ok and crash and crash.Transparency == 1 and names.Flash and names.Ring and names.Skirt and names.SkirtGrey and names.Grit,
@@ -1217,19 +1217,19 @@ do
     local light = crash and crash:FindFirstChildOfClass("PointLight")
     check(light and light.Shadows == false and (light.Range <= 8 or light.Range == 38), "crash: a flash light that spreads as it fades (the test tween jumps to the end)")
     pcall(I.shockwave, root)
-    local wave = cam:FindFirstChild("PuppyIFlyWave")
+    local wave = cam:FindFirstChild("EclipseIFlyWave")
     local wn = {}
     if wave then for _, d in ipairs(wave:GetDescendants()) do wn[d.Name] = d end end
     check(wave and wn.Flash and wn.Ring and wn.Ring2 and wn.Streaks, "boost: sonic boom = flash, two thin rings, streaks")
     pcall(I.wind, true, root)
-    local wind = root:FindFirstChild("PuppyIFlyWind")
+    local wind = root:FindFirstChild("EclipseIFlyWind")
     check(wind and wind:FindFirstChild("Lines") and wind:FindFirstChild("Rings") and wind:FindFirstChild("Lines").Texture ~= "rbxasset://textures/particles/sparkles_main.dds",
         "boost wind: speed lines + wind rings (no more invisible sparkle specks)")
     pcall(I.wind, false)
-    check(root:FindFirstChild("PuppyIFlyWind") == nil, "boost wind: removed when the boost ends")
+    check(root:FindFirstChild("EclipseIFlyWind") == nil, "boost wind: removed when the boost ends")
     I.dustAt = 0; pcall(I.dust, root); I.dustAt = 0; pcall(I.dust, root)
     local n = 0
-    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyDust" then n = n + 1 end end
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "EclipseIFlyDust" then n = n + 1 end end
     check(n <= 1 and (n == 0 or I.dustPool), "dust: one reused emitter pair, not a new part every burst")
     local SA = env.UIAPI.SpaceAir
     check(SA.rimFade(50, 100) == 1 and near(SA.rimFade(200, 100), SA.RIM_T) and SA.rimFade(107.5, 100) > SA.RIM_T and SA.rimFade(107.5, 100) < 1,
@@ -1259,13 +1259,13 @@ do
         if dir.Y < 0 and origin.Y + dir.Y <= 0 then return { Position = V3(origin.X, 0, origin.Z), Normal = V3(0, 1, 0), Instance = ground, Material = "Grass" } end
         return nil
     end
-    for _, c in ipairs(cam:GetChildren()) do if c.Name == "PuppyIFlyCrash" then c.Parent = nil end end
+    for _, c in ipairs(cam:GetChildren()) do if c.Name == "EclipseIFlyCrash" then c.Parent = nil end end
     root.Position = V3(0, 10, 0)
     hb:Fire(1 / 60)
     keys["KeyCode.LeftShift"] = nil
-    check(not I.flying and root:FindFirstChild("PuppyIFlyAtt") == nil and hum.PlatformStand == false, "boost into the ground: the flight stops (really landed)")
+    check(not I.flying and root:FindFirstChild("EclipseIFlyAtt") == nil and hum.PlatformStand == false, "boost into the ground: the flight stops (really landed)")
     check(root.AssemblyLinearVelocity.Magnitude == 0 and not S.crashArmed, "landed: speed zeroed, no second crash armed")
-    check(cam:FindFirstChild("PuppyIFlyCrash") ~= nil, "a crash landing effect at that speed")
+    check(cam:FindFirstChild("EclipseIFlyCrash") ~= nil, "a crash landing effect at that speed")
     workspace.Raycast = function() return nil end
     ground.Parent = nil
 end
@@ -1278,7 +1278,7 @@ do
         "sun: the photosphere plays its 8x8 flipbook (not the whole 64-frame sheet as one picture)")
     sun.model.Parent = nil
     local src = io.open(arg[1]):read("a")
-    check(src:find("PuppySpaceSunVisual\", sound = true, far = true", 1, true) ~= nil, "space Sun: built with the sky sun's effects")
+    check(src:find("EclipseSpaceSunVisual\", sound = true, far = true", 1, true) ~= nil, "space Sun: built with the sky sun's effects")
 end
 
 do -- the black hole far out (UIAPI.BlackHole)
@@ -1409,10 +1409,10 @@ do -- the black hole far out (UIAPI.BlackHole)
     -- built with the space scene
     S.origin = S.origin or V3(0, 3000, 0)
     S.spawnPlanets()
-    local hole = S.folder and S.folder:FindFirstChild("PuppySpaceBlackHole")
-    check(hole ~= nil and BH.center ~= nil and S.folder:FindFirstChild("PuppySpaceBlackHoleLabel") ~= nil, "black hole: built in the space scene with its label")
+    local hole = S.folder and S.folder:FindFirstChild("EclipseSpaceBlackHole")
+    check(hole ~= nil and BH.center ~= nil and S.folder:FindFirstChild("EclipseSpaceBlackHoleLabel") ~= nil, "black hole: built in the space scene with its label")
     check(S.viewOf and S.viewOf["???"] and #S.viewOf["???"].items == 1, "black hole: drawn through the far-body copies (the horizon)")
-    check(S.folder:FindFirstChild("PuppySpaceBlackHoleFx") ~= nil and BH.anchor ~= nil, "black hole: its effect has its own anchor")
+    check(S.folder:FindFirstChild("EclipseSpaceBlackHoleFx") ~= nil and BH.anchor ~= nil, "black hole: its effect has its own anchor")
     local camV = workspace.CurrentCamera
     camV.ViewportSize = camV.ViewportSize or { X = 1280, Y = 720 }
     local okV, errV = pcall(S.viewStep)
@@ -1429,8 +1429,8 @@ do -- the black hole far out (UIAPI.BlackHole)
     root.Position = BH.center + V3(BH.SIZE * 2, 0, 0)
     root.AssemblyLinearVelocity = V3(0, 0, 0)
     local okG, errG = pcall(S.gravityStep)
-    local ga = root:FindFirstChild("PuppySpaceGravAtt")
-    local f = ga and ga:FindFirstChild("PuppySpaceGravity")
+    local ga = root:FindFirstChild("EclipseSpaceGravAtt")
+    local f = ga and ga:FindFirstChild("EclipseSpaceGravity")
     check(okG and f and root.AssemblyLinearVelocity.X < 0 and S.holePull, "black hole: takes you toward it in open space" .. (okG and "" or (": " .. tostring(errG))))
     check(near(f.Force.Y, workspace.Gravity * root.AssemblyMass, 1e-6) and hum.PlatformStand == true, "black hole: the force only cancels gravity, the Humanoid stands aside")
     check(not I.flying and BH.caught, "black hole: inside its reach your flight is cut")

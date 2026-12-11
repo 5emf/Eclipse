@@ -1,11 +1,11 @@
 # Puppy Companion
 
-The desktop half of Puppy Admin's alt-account support, for Windows. It:
+The desktop half of Eclipse's alt-account support, for Windows. It:
 
 - keeps your Roblox accounts, with each login cookie encrypted for your Windows user (Windows DPAPI);
 - launches accounts into a game, a given server, or your main account's server, with several Roblox windows open at once;
-- shows what Puppy Admin reports from each window: in a game or not, which place, whether an alt is in the main's server;
-- writes the list of which account is the main and which are alts, for Puppy Admin's alt mode (coming next).
+- shows what Eclipse reports from each window: in a game or not, which place, whether an alt is in the main's server;
+- writes the list of which account is the main and which are alts, for Eclipse's alt mode (coming next).
 
 ![Accounts tab](assets/screenshot_accounts.png)
 
@@ -23,11 +23,11 @@ For maintainers: bump `PAYLOAD_VERSION` in `puppy_companion/_payload.py`, run `p
 
 ## First start
 
-1. **Settings, Executor folder:** press *Find*, or *Browse* to your executor's `workspace` folder (the one that holds the `PuppyAdmin` folder). The status line turns green once Puppy Admin has run there.
-2. **Settings, Add Puppy Admin to auto-execute** (optional): writes the Puppy Admin loader into the executor's auto-execute folder, so every Roblox window the executor attaches to runs Puppy Admin and reports to the companion.
+1. **Settings, Executor folder:** press *Find*, or *Browse* to your executor's `workspace` folder (the one that holds the `Eclipse` folder). The status line turns green once Eclipse has run there.
+2. **Settings, Add Eclipse to auto-execute** (optional): writes the Eclipse loader into the executor's auto-execute folder, so every Roblox window the executor attaches to runs Eclipse and reports to the companion.
    - Auto-execute is a feature of the **executor** you inject with (Wave, Solara, Xeno, …). **Fishstrap and Bloxstrap only launch Roblox — they have no auto-execute**, so point this at your executor, not at Fishstrap.
    - The companion looks for an `autoexec` / `autoexecute` / `autorun` folder beside, inside, or one level up from the executor folder. If it can't find one it asks you to pick it; you can also set it yourself with **Choose autoexec folder**. It remembers your choice.
-   - The loader is written as `PuppyAdmin.lua`. A few executors only run `.txt` auto-execute files — if yours doesn't pick it up, rename it to `PuppyAdmin.txt` in that folder.
+   - The loader is written as `Eclipse.lua`. A few executors only run `.txt` auto-execute files — if yours doesn't pick it up, rename it to `Eclipse.txt` in that folder.
    - To confirm it worked: inject once, and that account should appear in the companion's Accounts list with a *ready* status within ~10 s.
 3. **Accounts, Add account:** paste the account's `.ROBLOSECURITY` cookie. To get it, log in to that account in a private browser window, press F12, open *Application*, *Cookies*, `https://www.roblox.com`, and copy the value of `.ROBLOSECURITY`. Then close the private window without logging out: logging out ends that cookie. The companion checks the cookie with Roblox before saving it.
 4. Select your main account and press **Make main**. Every other account is an alt.
@@ -38,7 +38,7 @@ On the **Launch** tab enter a game (a place ID such as `1818`, or a game link) a
 
 - **Launch selected accounts:** the accounts selected on the Accounts tab.
 - **Launch all alts.**
-- **Send alts to main's server:** finds the main's server (from Puppy Admin's report, or from Roblox's presence data when Puppy Admin is not running on the main) and launches every alt there. Alts that are already in that server are skipped.
+- **Send alts to main's server:** finds the main's server (from Eclipse's report, or from Roblox's presence data when Eclipse is not running on the main) and launches every alt there. Alts that are already in that server are skipped.
 - **Use main's server** fills in the game and server fields the same way.
 
 Accounts start one after another, 8 seconds apart by default, so each Roblox window can open before the next. **Stop** drops the launches still waiting. **Close every Roblox window** ends every `RobloxPlayerBeta.exe`.
@@ -53,7 +53,7 @@ Roblox lets one window run at a time by holding a named lock. The companion take
 
 Running several Roblox windows on an old laptop is heavy. What helps:
 
-- **Puppy Admin's low-power alt mode is on by default**: every alt caps its own FPS (30) and updates its formation less often, so the windows you aren't looking at cost far less. Toggle it with `altlite` or on the alt command board; your main window is never capped.
+- **Eclipse's low-power alt mode is on by default**: every alt caps its own FPS (30) and updates its formation less often, so the windows you aren't looking at cost far less. Toggle it with `altlite` or on the alt command board; your main window is never capped.
 - Use **Fishstrap** and lower its graphics (and set an FPS cap) for the alt accounts.
 - Raise **Seconds between launches** on the Launch tab so each window finishes loading before the next starts.
 - Launch a few alts at a time rather than all at once.
@@ -62,23 +62,23 @@ Running several Roblox windows on an old laptop is heavy. What helps:
 
 Your alts can take a shape around your main that **everyone in the server sees**: the shape is made of the alts' own characters, so nothing extra has to replicate.
 
-1. Get the alts into your main's server (Launch tab: *Send alts to main's server*). Each alt needs Puppy Admin running (auto-execute).
-2. On your main, open **Alt formations**: the `alts` command, or the button at the bottom of Puppy Admin's Settings. It lists your alts as *ready*, *here, Puppy Admin not running*, *in another server* or *not playing*.
+1. Get the alts into your main's server (Launch tab: *Send alts to main's server*). Each alt needs Eclipse running (auto-execute).
+2. On your main, open **Alt formations**: the `alts` command, or the button at the bottom of Eclipse's Settings. It lists your alts as *ready*, *here, Eclipse not running*, *in another server* or *not playing*.
 3. Pick a shape and press **Start**. Size, Speed and Height sliders, plus the Glitch, Spin and Pulse switches, change the shape live. **Stop** (or `unform`) lands the alts beside you.
 
 Shapes: Wings, Halo, Ring, Star, Spiral, Tower, Wall, Trail (follows the path you walk), Scatter, and two mixes: Wings + halo (4 or more alts) and Star + ring (5 or more). From chat or the terminal: `form wings`, `form halo 1.5` (with a size), `unform`.
 
 **More alt commands.** Beyond shapes, the alts take a full command set — press **Commands** in the Alt formations window (or type `altcmds`) for a board of buttons with a target box and a chat box. In chat or the terminal they live under the `alt` word so they never clash with your own commands: `alt goto bob`, `alt circle bob`, `alt orbit3`, `alt stalk bob`, `alt say hi`, `alt spam gg`, `alt fling`, `alt noclip`, `alt firework`, `alt equip1`, `alt stop`. The groups are movement (goto, bring, walkto, wander, noclip, clip, antivoid, jump, sit), patterns (lines, circle, stack, clone, worm, stalk, orbit1-10, spiral1-5, heli), actions (dance1-3, wave, point, laugh, mirror, firework, nuke, swarm), shapes (arrow, box, star), chat (say, spam, whisper) and utility (speed, equip1-10, rest, quit, whitelist, and uptime / memory / ping / altcount). `alt whitelist <player>` lets a friend drive your alts, but only through the `alt` word.
 
-**Voice-ban bypass.** Alts detect when voice chat is unavailable to them and run the voice-ban bypass by themselves (toggle on the board, or `alt vcban` to force it); it uses the same bypass as Puppy Admin's `antivcban`.
+**Voice-ban bypass.** Alts detect when voice chat is unavailable to them and run the voice-ban bypass by themselves (toggle on the board, or `alt vcban` to force it); it uses the same bypass as Eclipse's `antivcban`.
 
 ![Formations with 8 alts](assets/formations.png)
 
-How it works: your main writes `PuppyAdmin/companion/altcmd.json` in the executor folder, and every alt on this PC reads it four times a second. An alt in the same server then places its own character every frame (it passes through walls and other players while it does), aiming slightly ahead of where it sees your main so it keeps up while you move. On your screen the alts never push you. Alts stop when your main's script stops, when the command is more than 25 seconds old (your main refreshes it every 5 seconds), or when they are not in your server. Alts on another PC cannot read this file, so formations need every account on the same PC.
+How it works: your main writes `Eclipse/companion/altcmd.json` in the executor folder, and every alt on this PC reads it four times a second. An alt in the same server then places its own character every frame (it passes through walls and other players while it does), aiming slightly ahead of where it sees your main so it keeps up while you move. On your screen the alts never push you. Alts stop when your main's script stops, when the command is more than 25 seconds old (your main refreshes it every 5 seconds), or when they are not in your server. Alts on another PC cannot read this file, so formations need every account on the same PC.
 
 ## How status works
 
-Puppy Admin (build `2026.11.24-44` or newer) writes `PuppyAdmin/companion/<UserId>.json` in the executor's workspace every 10 seconds: user ID and name, place ID, server ID, player count, and its build. `stop` and `kill` mark it offline. A window that has not written for 35 seconds counts as not running. The companion writes `PuppyAdmin/companion/roster.json` next to them: the user IDs and names of the main and the alts, never a cookie.
+Eclipse (build `2026.11.24-44` or newer) writes `Eclipse/companion/<UserId>.json` in the executor's workspace every 10 seconds: user ID and name, place ID, server ID, player count, and its build. `stop` and `kill` mark it offline. A window that has not written for 35 seconds counts as not running. The companion writes `Eclipse/companion/roster.json` next to them: the user IDs and names of the main and the alts, never a cookie.
 
 ## Your data
 
@@ -122,6 +122,6 @@ If a launch fails, the log line says what Roblox answered.
 | `puppy_companion/update.py` | The self-update: check GitHub, download, verify, mark active. |
 | `puppy_companion/_payload.py` | The version this build ships and where updates are pulled from. |
 | `tools/make_payload.py` | Writes `payload.json` (version + per-file SHA-256). Run it after changing the package. |
-| `../tools/test_alts.lua` | Tests Puppy Admin's alt formations (shapes, command file, window) under Lua 5.4: `lua5.4 tools/test_alts.lua PuppyAdmin.lua` from the repository root. |
+| `../tools/test_alts.lua` | Tests Eclipse's alt formations (shapes, command file, window) under Lua 5.4: `lua5.4 tools/test_alts.lua Eclipse.lua` from the repository root. |
 | `tools/make_icon.py` | Draws the icon (`assets/PuppyCompanion.ico`, `puppy_companion/icon_data.py`). |
 | `tests/` | `python -m unittest discover -s tests` (window tests need a display and are skipped without one). |

@@ -1,4 +1,4 @@
-// Puppy Admin platform layer for doomgeneric: the host (Luau) provides the
+// Eclipse platform layer for doomgeneric: the host (Luau) provides the
 // clock, the screen and input; Doom is driven one tick at a time.
 #include <stdint.h>
 #include <string.h>
@@ -26,7 +26,7 @@ static unsigned char keyq_code[KEYQ];
 static unsigned char keyq_down[KEYQ];
 static int keyq_head = 0, keyq_tail = 0;
 
-EXPORT(puppy_key) void puppy_key(int pressed, int code)
+EXPORT(eclipse_key) void eclipse_key(int pressed, int code)
 {
     int next = (keyq_tail + 1) % KEYQ;
     if (next == keyq_head) return; // full: drop
@@ -36,7 +36,7 @@ EXPORT(puppy_key) void puppy_key(int pressed, int code)
 }
 
 // relative mouse movement and buttons (bit 0 left, 1 right, 2 middle)
-EXPORT(puppy_mouse) void puppy_mouse(int buttons, int dx, int dy)
+EXPORT(eclipse_mouse) void eclipse_mouse(int buttons, int dx, int dy)
 {
     event_t ev;
     ev.type = ev_mouse;
@@ -48,9 +48,9 @@ EXPORT(puppy_mouse) void puppy_mouse(int buttons, int dx, int dy)
 }
 
 static char wadarg[128] = "/doom.wad";
-EXPORT(puppy_wadname) char *puppy_wadname(void) { return wadarg; }
+EXPORT(eclipse_wadname) char *eclipse_wadname(void) { return wadarg; }
 
-EXPORT(puppy_start) void puppy_start(void)
+EXPORT(eclipse_start) void eclipse_start(void)
 {
     static char *argv[4];
     argv[0] = "doom";
@@ -60,7 +60,7 @@ EXPORT(puppy_start) void puppy_start(void)
     doomgeneric_Create(3, argv);
 }
 
-EXPORT(puppy_tick) void puppy_tick(void) { doomgeneric_Tick(); }
+EXPORT(eclipse_tick) void eclipse_tick(void) { doomgeneric_Tick(); }
 
 void DG_Init(void) {}
 // 8-bit paletted screen (320 x 200); palette entries are b, g, r, a bytes
@@ -100,8 +100,8 @@ IMPORT(host_sfx_params) void host_sfx_params(int channel, int vol, int sep);
 // op: 1 play (data, len, looping), 2 stop, 3 pause, 4 resume, 5 volume (arg 0-127)
 IMPORT(host_music) void host_music(int op, const void *data, int len, int arg);
 
-#define PUPPY_CHANNELS 16
-static uint32_t chan_end[PUPPY_CHANNELS]; // Doom clock (ms) when the sound on the channel ends
+#define ECLIPSE_CHANNELS 16
+static uint32_t chan_end[ECLIPSE_CHANNELS]; // Doom clock (ms) when the sound on the channel ends
 static boolean sfx_prefix;
 
 static void SfxLumpName(sfxinfo_t *sfx, char *buf)
@@ -111,43 +111,43 @@ static void SfxLumpName(sfxinfo_t *sfx, char *buf)
     else snprintf(buf, 9, "%s", sfx->name);
 }
 
-static boolean Puppy_InitSound(boolean use_sfx_prefix)
+static boolean Eclipse_InitSound(boolean use_sfx_prefix)
 {
     sfx_prefix = use_sfx_prefix;
     memset(chan_end, 0, sizeof(chan_end));
     return true;
 }
 
-static void Puppy_ShutdownSound(void)
+static void Eclipse_ShutdownSound(void)
 {
-    for (int i = 0; i < PUPPY_CHANNELS; i++) { chan_end[i] = 0; host_sfx_stop(i); }
+    for (int i = 0; i < ECLIPSE_CHANNELS; i++) { chan_end[i] = 0; host_sfx_stop(i); }
 }
 
-static int Puppy_GetSfxLumpNum(sfxinfo_t *sfx)
+static int Eclipse_GetSfxLumpNum(sfxinfo_t *sfx)
 {
     char name[9];
     SfxLumpName(sfx, name);
     return W_CheckNumForName(name);
 }
 
-static void Puppy_UpdateSound(void) {}
+static void Eclipse_UpdateSound(void) {}
 
-static void Puppy_UpdateSoundParams(int channel, int vol, int sep)
+static void Eclipse_UpdateSoundParams(int channel, int vol, int sep)
 {
-    if (channel < 0 || channel >= PUPPY_CHANNELS) return;
+    if (channel < 0 || channel >= ECLIPSE_CHANNELS) return;
     host_sfx_params(channel, vol, sep);
 }
 
 // Sound lumps: u16 format (3), u16 sample rate, u32 sample count (16 padding
 // bytes at each end included), then 8-bit unsigned samples.
-static int Puppy_StartSound(sfxinfo_t *sfx, int channel, int vol, int sep)
+static int Eclipse_StartSound(sfxinfo_t *sfx, int channel, int vol, int sep)
 {
     char name[9];
     int lump, len;
     unsigned char *d;
     uint32_t rate, samples, ms;
 
-    if (channel < 0 || channel >= PUPPY_CHANNELS) return -1;
+    if (channel < 0 || channel >= ECLIPSE_CHANNELS) return -1;
     SfxLumpName(sfx, name);
     lump = sfx->lumpnum >= 0 ? sfx->lumpnum : W_CheckNumForName(name);
     if (lump < 0) return -1;
@@ -168,84 +168,84 @@ static int Puppy_StartSound(sfxinfo_t *sfx, int channel, int vol, int sep)
     return channel;
 }
 
-static void Puppy_StopSound(int channel)
+static void Eclipse_StopSound(int channel)
 {
-    if (channel < 0 || channel >= PUPPY_CHANNELS) return;
+    if (channel < 0 || channel >= ECLIPSE_CHANNELS) return;
     chan_end[channel] = 0;
     host_sfx_stop(channel);
 }
 
-static boolean Puppy_SoundIsPlaying(int channel)
+static boolean Eclipse_SoundIsPlaying(int channel)
 {
-    if (channel < 0 || channel >= PUPPY_CHANNELS) return false;
+    if (channel < 0 || channel >= ECLIPSE_CHANNELS) return false;
     return chan_end[channel] != 0 && (int32_t)(DG_GetTicksMs() - chan_end[channel]) < 0;
 }
 
-static snddevice_t puppy_sound_devices[] = {
+static snddevice_t eclipse_sound_devices[] = {
     SNDDEVICE_SB, SNDDEVICE_PAS, SNDDEVICE_GUS, SNDDEVICE_WAVEBLASTER, SNDDEVICE_SOUNDCANVAS, SNDDEVICE_AWE32,
 };
 
 sound_module_t DG_sound_module = {
-    puppy_sound_devices,
-    sizeof(puppy_sound_devices) / sizeof(*puppy_sound_devices),
-    Puppy_InitSound,
-    Puppy_ShutdownSound,
-    Puppy_GetSfxLumpNum,
-    Puppy_UpdateSound,
-    Puppy_UpdateSoundParams,
-    Puppy_StartSound,
-    Puppy_StopSound,
-    Puppy_SoundIsPlaying,
+    eclipse_sound_devices,
+    sizeof(eclipse_sound_devices) / sizeof(*eclipse_sound_devices),
+    Eclipse_InitSound,
+    Eclipse_ShutdownSound,
+    Eclipse_GetSfxLumpNum,
+    Eclipse_UpdateSound,
+    Eclipse_UpdateSoundParams,
+    Eclipse_StartSound,
+    Eclipse_StopSound,
+    Eclipse_SoundIsPlaying,
     NULL,
 };
 
-typedef struct { void *data; int len; } puppy_song_t;
+typedef struct { void *data; int len; } eclipse_song_t;
 static boolean music_playing;
 
-static boolean Puppy_InitMusic(void) { music_playing = false; return true; }
-static void Puppy_ShutdownMusic(void) { music_playing = false; host_music(2, 0, 0, 0); }
-static void Puppy_SetMusicVolume(int volume) { host_music(5, 0, 0, volume); }
-static void Puppy_PauseMusic(void) { host_music(3, 0, 0, 0); }
-static void Puppy_ResumeMusic(void) { host_music(4, 0, 0, 0); }
+static boolean Eclipse_InitMusic(void) { music_playing = false; return true; }
+static void Eclipse_ShutdownMusic(void) { music_playing = false; host_music(2, 0, 0, 0); }
+static void Eclipse_SetMusicVolume(int volume) { host_music(5, 0, 0, volume); }
+static void Eclipse_PauseMusic(void) { host_music(3, 0, 0, 0); }
+static void Eclipse_ResumeMusic(void) { host_music(4, 0, 0, 0); }
 
-static void *Puppy_RegisterSong(void *data, int len)
+static void *Eclipse_RegisterSong(void *data, int len)
 {
-    puppy_song_t *song = malloc(sizeof(puppy_song_t));
+    eclipse_song_t *song = malloc(sizeof(eclipse_song_t));
     if (song == NULL) return NULL;
     song->data = data;
     song->len = len;
     return song;
 }
 
-static void Puppy_UnRegisterSong(void *handle) { free(handle); }
+static void Eclipse_UnRegisterSong(void *handle) { free(handle); }
 
-static void Puppy_PlaySong(void *handle, boolean looping)
+static void Eclipse_PlaySong(void *handle, boolean looping)
 {
-    puppy_song_t *song = handle;
+    eclipse_song_t *song = handle;
     if (song == NULL) return;
     music_playing = true;
     host_music(1, song->data, song->len, looping ? 1 : 0);
 }
 
-static void Puppy_StopSong(void) { music_playing = false; host_music(2, 0, 0, 0); }
-static boolean Puppy_MusicIsPlaying(void) { return music_playing; }
+static void Eclipse_StopSong(void) { music_playing = false; host_music(2, 0, 0, 0); }
+static boolean Eclipse_MusicIsPlaying(void) { return music_playing; }
 
-static snddevice_t puppy_music_devices[] = {
+static snddevice_t eclipse_music_devices[] = {
     SNDDEVICE_PAS, SNDDEVICE_GUS, SNDDEVICE_WAVEBLASTER, SNDDEVICE_SOUNDCANVAS, SNDDEVICE_GENMIDI, SNDDEVICE_AWE32,
 };
 
 music_module_t DG_music_module = {
-    puppy_music_devices,
-    sizeof(puppy_music_devices) / sizeof(*puppy_music_devices),
-    Puppy_InitMusic,
-    Puppy_ShutdownMusic,
-    Puppy_SetMusicVolume,
-    Puppy_PauseMusic,
-    Puppy_ResumeMusic,
-    Puppy_RegisterSong,
-    Puppy_UnRegisterSong,
-    Puppy_PlaySong,
-    Puppy_StopSong,
-    Puppy_MusicIsPlaying,
+    eclipse_music_devices,
+    sizeof(eclipse_music_devices) / sizeof(*eclipse_music_devices),
+    Eclipse_InitMusic,
+    Eclipse_ShutdownMusic,
+    Eclipse_SetMusicVolume,
+    Eclipse_PauseMusic,
+    Eclipse_ResumeMusic,
+    Eclipse_RegisterSong,
+    Eclipse_UnRegisterSong,
+    Eclipse_PlaySong,
+    Eclipse_StopSong,
+    Eclipse_MusicIsPlaying,
     NULL,
 };

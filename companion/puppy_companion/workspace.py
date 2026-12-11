@@ -1,7 +1,7 @@
-"""The executor's workspace folder, shared with Puppy Admin running in each Roblox window.
+"""The executor's workspace folder, shared with Eclipse running in each Roblox window.
 
-Puppy Admin writes PuppyAdmin/companion/<UserId>.json every 10 s (who, which
-game and server). The companion writes PuppyAdmin/companion/roster.json (which
+Eclipse writes Eclipse/companion/<UserId>.json every 10 s (who, which
+game and server). The companion writes Eclipse/companion/roster.json (which
 accounts are the main and the alts: names and user IDs only, never cookies).
 """
 import glob
@@ -17,7 +17,7 @@ AUTOEXEC_NAMES = ("autoexec", "autoexecute", "auto-execute", "auto_exec", "autor
 
 
 def status_dir(ws):
-    return os.path.join(ws, "PuppyAdmin", "companion")
+    return os.path.join(ws, "Eclipse", "companion")
 
 
 def read_statuses(ws, now=None):
@@ -51,9 +51,9 @@ def read_statuses(ws, now=None):
 
 
 def _roster_alt(acc):
-    """One alt in roster.json. "prefs" holds only the settings Puppy Admin reads, and only
-    the ones set on this account (missing = Puppy Admin's own switch). Field names are
-    read by Alts.loadRoster in PuppyAdmin.lua: keep them in step."""
+    """One alt in roster.json. "prefs" holds only the settings Eclipse reads, and only
+    the ones set on this account (missing = Eclipse's own switch). Field names are
+    read by Alts.loadRoster in Eclipse.lua: keep them in step."""
     entry = {"userId": acc.user_id, "name": acc.name}
     p = getattr(acc, "prefs", None) or {}
     prefs = {}
@@ -119,7 +119,7 @@ def install_autoexec(ws, loader_text, create=False, override=None):
         if not create:
             raise FileNotFoundError(folder)
         os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "PuppyAdmin.lua")
+    path = os.path.join(folder, "Eclipse.lua")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(loader_text.strip() + "\n")
     return path
@@ -146,7 +146,7 @@ def _roots():
 
 
 def find_candidates(roots=None, depth=2, limit=400):
-    """Workspace folders that already hold a PuppyAdmin folder, newest first."""
+    """Workspace folders that already hold an Eclipse folder, newest first."""
     found = []
     seen = 0
     for root in (roots if roots is not None else _roots()):
@@ -164,9 +164,9 @@ def find_candidates(roots=None, depth=2, limit=400):
                 path = os.path.join(folder, name)
                 if not os.path.isdir(path):
                     continue
-                if name.lower() == "workspace" and os.path.isdir(os.path.join(path, "PuppyAdmin")):
+                if name.lower() == "workspace" and os.path.isdir(os.path.join(path, "Eclipse")):
                     found.append(path)
                 elif level < depth and not name.startswith("."):
                     stack.append((path, level + 1))
-    found = sorted(set(found), key=lambda p: os.path.getmtime(os.path.join(p, "PuppyAdmin")), reverse=True)
+    found = sorted(set(found), key=lambda p: os.path.getmtime(os.path.join(p, "Eclipse")), reverse=True)
     return found[:limit]

@@ -1,7 +1,7 @@
--- Eclipse rebrand: lua5.4 tools/test_eclipse.lua PuppyAdmin.lua
+-- Eclipse rebrand: lua5.4 tools/test_eclipse.lua Eclipse.lua
 -- The start-up intro's timeline (UIAPI.EclipseIntro.look), the Eclipse theme preset and the one-time
--- switch to it in Theme.load, and that no visible "Puppy Admin" text is left in string literals.
-local path = arg[1] or "PuppyAdmin.lua"
+-- switch to it in Theme.load, and that the old name is gone from the script.
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
@@ -85,24 +85,87 @@ do
     check(cfg.theme.preset == "Default", "only once: going back to Default afterwards stays")
 end
 
--- no "Puppy Admin" left in visible text --------------------------------------
+-- the one-time move of saved files -----------------------------------------------
 do
+    local a = assert(src:find("-- One-time move to the Eclipse names", 1, true))
+    local b = assert(src:find("\nlocal S = {", a, true))
+    local OLD = "Pup" .. "pyAdmin"
+    local files, dirs = {}, {}
+    local function fs()
+        files = { [OLD:lower() .. ".json"] = '{"theme":{"preset":"Forest"},"' .. ("pup" .. "pyTime") .. '":120}',
+            [OLD .. "/custom/Dance.lua"] = "return {}", [OLD .. "/roms/game.gb"] = "\0\1binary", [OLD .. "/tagsync_token.txt"] = "tok",
+            ["Eclipse/custom/Dance.lua"] = "newer" }
+        dirs = { [OLD] = true, [OLD .. "/custom"] = true, [OLD .. "/roms"] = true, ["Eclipse"] = true, ["Eclipse/custom"] = true }
+    end
+    local function json(t) -- tiny encoder for the test
+        local out = {}
+        for k, v in pairs(t) do
+            local val = type(v) == "table" and json(v) or (type(v) == "string" and ('"' .. v .. '"') or tostring(v))
+            out[#out + 1] = '"' .. k .. '":' .. val
+        end
+        return "{" .. table.concat(out, ",") .. "}"
+    end
+    local env = setmetatable({
+        SETTINGS = { ConfigFile = "eclipse.json", LegacyDir = OLD, LegacyConfig = OLD:lower() .. ".json" },
+        HttpService = {
+            JSONDecode = function(_, t)
+                local tbl = {}
+                for k, v in t:gmatch('"([%w]+)":(%d+)') do tbl[k] = tonumber(v) end
+                tbl.theme = { preset = t:match('"preset":"(%w+)"') }
+                return tbl
+            end,
+            JSONEncode = function(_, t) return json(t) end },
+        isfile = function(f) return files[f] ~= nil end, isfolder = function(f) return dirs[f] == true end,
+        readfile = function(f) return files[f] end, writefile = function(f, d) files[f] = d end,
+        makefolder = function(f) dirs[f] = true end,
+        listfiles = function(d)
+            local out = {}
+            for f in pairs(files) do if f:sub(1, #d + 1) == d .. "/" and not f:sub(#d + 2):find("/") then out[#out + 1] = f:gsub("/", "\\") end end
+            for f in pairs(dirs) do if f:sub(1, #d + 1) == d .. "/" and not f:sub(#d + 2):find("/") then out[#out + 1] = f end end
+            return out
+        end,
+        pcall = pcall, os = os,
+    }, { __index = _G })
+    fs()
+    local block = assert(load(src:sub(a, b), "move", "t", env))
+    block()
+    check(files["eclipse.json"] and files["eclipse.json"]:find('"eclipseTime":120', 1, true)
+        and not files["eclipse.json"]:lower():find("p" .. "uppytime", 1, true), "settings move to eclipse.json, play time kept as eclipseTime")
+    check(files["Eclipse/roms/game.gb"] == "\0\1binary" and files["Eclipse/tagsync_token.txt"] == "tok", "every saved file is copied into Eclipse/ (folders too)")
+    check(files["Eclipse/custom/Dance.lua"] == "newer", "a file already in Eclipse/ is kept")
+    check(files[OLD .. "/custom/Dance.lua"] == "return {}" and files["Eclipse/.moved"], "the old folder is left alone and the move is marked done")
+    files["Eclipse/roms/game.gb"] = nil
+    block()
+    check(files["Eclipse/roms/game.gb"] == nil, "it runs only once")
+end
+
+-- the old name is gone ---------------------------------------------------------
+-- Every line of the script is checked for the old name (any case). Allowed: the repository's own name in
+-- its GitHub links (until the repository is renamed), the one-time move of saved files, two players' Roblox
+-- usernames, the mini games (Puppy Fighter, Treat Chase's puppy) and the separate Puppy Companion app.
+do
+    local needle = "p" .. "uppy" -- split so this check does not find itself
+    local OLD = "Pup" .. "py" .. "Admin"
+    local ALLOW = { "5emf/" .. OLD, 'repo = "' .. OLD .. '"', 'LegacyDir = "' .. OLD .. '"', 'LegacyConfig = "' .. needle .. 'admin.json"',
+        '"' .. needle .. 'time"', needle .. "boy", "toyos" .. needle, "Puppy Fighter", needle .. "_fighter",
+        "Puppy Companion", '"' .. needle .. '"' }
+    local inGames = false
     local left = {}
     local n = 0
     for line in src:gmatch("[^\n]*") do
         n = n + 1
-        if not line:match("^%s*%-%-") then
-            for lit in line:gmatch('"[^"]*"') do
-                if lit:find("Puppy Admin", 1, true) or lit:find("PUPPYTIME", 1, true) or lit:find("Puppy Finder", 1, true) then
-                    left[#left + 1] = n .. ": " .. lit
-                end
-            end
+        if line:find("local MiniGames = (function()", 1, true) then inGames = true end
+        local l = line
+        for _, a in ipairs(ALLOW) do
+            local s1, e1 = l:find(a, 1, true)
+            while s1 do l = l:sub(1, s1 - 1) .. l:sub(e1 + 1); s1, e1 = l:find(a, 1, true) end
         end
+        if l:lower():find(needle, 1, true) and not (inGames and not l:find("P" .. "uppy", 1, true)) then
+            left[#left + 1] = n .. ": " .. line:sub(1, 80)
+        end
+        if inGames and line:find("return MiniGames", 1, true) then inGames = false end
     end
-    -- the one allowed: the reanimation engine's own warnings still say "Puppy Admin" (find in its log)
-    local allowed = 0
-    for _, l in ipairs(left) do if l:find('"Puppy Admin"', 1, true) then allowed = allowed + 1 end end
-    check(#left == allowed and allowed == 1, "no visible Puppy Admin text left (" .. table.concat(left, "; ") .. ")")
+    check(#left == 0, "the old name is gone from the script (" .. #left .. " left: " .. table.concat(left, " | "):sub(1, 1500) .. ")")
     check(src:find('text = "Eclipse", sub = ""', 1, true) ~= nil, "the built-in default tag reads Eclipse")
     check(src:find('"Eclipse ready - "', 1, true) ~= nil, "the ready note says Eclipse")
 end

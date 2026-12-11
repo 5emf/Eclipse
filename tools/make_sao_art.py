@@ -1,14 +1,14 @@
 """Original art for the Sword Art Online-inspired UI style (nothing copied from the show or
 from fan packs: plain geometric shapes drawn here with Pillow at 4x and downsampled).
 
-Puppy Admin (assets/sao/, white so Roblox tints them with ImageColor3):
+Eclipse (assets/sao/, white so Roblox tints them with ImageColor3):
   icons_v1.png    - 9 menu icons in 64 px cells, in this order: character, look, alts, games,
                     server, owner, commands, config, close
   hp_frame_v1.png - the slanted HP bar's frame (dark body, light outline, a notch for the level box)
   hp_fill_v1.png  - the slanted fill (white; tinted green / yellow / red; clipped to the HP fraction)
 Puppy Companion (companion/puppy_companion/sao/, Tk cannot tint, so two colours):
   icons_grey.png, icons_white.png - the same icons in 32 px cells
-Run: python3 tools/make_sao_art.py   (bump the _v names in Puppy Admin when the art changes)
+Run: python3 tools/make_sao_art.py   (bump the _v names in Eclipse when the art changes)
 """
 import math
 import os

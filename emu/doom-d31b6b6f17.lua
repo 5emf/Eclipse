@@ -1,4 +1,4 @@
--- PuppyAdmin doom 8b7cd116e5 (Doom 1993 engine; your WAD is loaded from PuppyAdmin/doom)
+-- Eclipse doom d31b6b6f17 (Doom 1993 engine; your WAD is loaded from Eclipse/doom)
 --!optimize 2
 --!native
 -- Doom engine: doomgeneric (GPL-2.0, https://github.com/ozkl/doomgeneric) with the changes in emu/doom-src,
@@ -7586,7 +7586,7 @@ FUNC_LIST[78] = --[[ doomgeneric_Create ]] function(loc_0, loc_1)
 		break
 	end
 end
-FUNC_LIST[79] = --[[ puppy_key ]] function(loc_0, loc_1)
+FUNC_LIST[79] = --[[ eclipse_key ]] function(loc_0, loc_1)
 	local loc_2 = 0
 	local loc_3 = 0
 	while true do
@@ -7604,7 +7604,7 @@ FUNC_LIST[79] = --[[ puppy_key ]] function(loc_0, loc_1)
 		break
 	end
 end
-FUNC_LIST[80] = --[[ puppy_mouse ]] function(loc_0, loc_1, loc_2)
+FUNC_LIST[80] = --[[ eclipse_mouse ]] function(loc_0, loc_1, loc_2)
 	local loc_3 = 0
 	while true do
 		loc_3 = rt_sub_i32(GLOBAL_LIST[0].value, 32)
@@ -7619,7 +7619,7 @@ FUNC_LIST[80] = --[[ puppy_mouse ]] function(loc_0, loc_1, loc_2)
 		break
 	end
 end
-FUNC_LIST[81] = --[[ puppy_wadname ]] function()
+FUNC_LIST[81] = --[[ eclipse_wadname ]] function()
 	local reg_0
 	while true do
 		reg_0 = 101328
@@ -7627,7 +7627,7 @@ FUNC_LIST[81] = --[[ puppy_wadname ]] function()
 	end
 	return reg_0
 end
-FUNC_LIST[82] = --[[ puppy_start ]] function()
+FUNC_LIST[82] = --[[ eclipse_start ]] function()
 	while true do
 		rt_store_i32(memory_at_0, 0 + 183896, 101328)
 		rt_store_i32(memory_at_0, 0 + 183892, 9771)
@@ -7637,7 +7637,7 @@ FUNC_LIST[82] = --[[ puppy_start ]] function()
 		break
 	end
 end
-FUNC_LIST[83] = --[[ puppy_tick ]] function()
+FUNC_LIST[83] = --[[ eclipse_tick ]] function()
 	while true do
 		FUNC_LIST[65]()
 		break
@@ -7710,7 +7710,7 @@ FUNC_LIST[91] = --[[ system ]] function(loc_0)
 	end
 	return reg_0
 end
-FUNC_LIST[92] = --[[ Puppy_InitSound ]] function(loc_0)
+FUNC_LIST[92] = --[[ Eclipse_InitSound ]] function(loc_0)
 	local reg_0
 	while true do
 		rt_store_i64(memory_at_0, 0 + 183920, rt_i64_ZERO)
@@ -7727,7 +7727,7 @@ FUNC_LIST[92] = --[[ Puppy_InitSound ]] function(loc_0)
 	end
 	return reg_0
 end
-FUNC_LIST[93] = --[[ Puppy_ShutdownSound ]] function()
+FUNC_LIST[93] = --[[ Eclipse_ShutdownSound ]] function()
 	while true do
 		rt_store_i32(memory_at_0, 0 + 183920, 0)
 		FUNC_LIST[5](0)
@@ -7764,7 +7764,7 @@ FUNC_LIST[93] = --[[ Puppy_ShutdownSound ]] function()
 		break
 	end
 end
-FUNC_LIST[94] = --[[ Puppy_GetSfxLumpNum ]] function(loc_0)
+FUNC_LIST[94] = --[[ Eclipse_GetSfxLumpNum ]] function(loc_0)
 	local loc_1 = 0
 	local loc_2 = 0
 	local reg_0
@@ -7782,12 +7782,12 @@ FUNC_LIST[94] = --[[ Puppy_GetSfxLumpNum ]] function(loc_0)
 	end
 	return reg_0
 end
-FUNC_LIST[95] = --[[ Puppy_UpdateSound ]] function()
+FUNC_LIST[95] = --[[ Eclipse_UpdateSound ]] function()
 	while true do
 		break
 	end
 end
-FUNC_LIST[96] = --[[ Puppy_UpdateSoundParams ]] function(loc_0, loc_1, loc_2)
+FUNC_LIST[96] = --[[ Eclipse_UpdateSoundParams ]] function(loc_0, loc_1, loc_2)
 	while true do
 		while true do
 			if loc_0 > 15 then
@@ -7799,7 +7799,7 @@ FUNC_LIST[96] = --[[ Puppy_UpdateSoundParams ]] function(loc_0, loc_1, loc_2)
 		break
 	end
 end
-FUNC_LIST[97] = --[[ Puppy_StartSound ]] function(loc_0, loc_1, loc_2, loc_3)
+FUNC_LIST[97] = --[[ Eclipse_StartSound ]] function(loc_0, loc_1, loc_2, loc_3)
 	local loc_4 = 0
 	local loc_5 = 0
 	local loc_6 = 0
@@ -7898,7 +7898,7 @@ FUNC_LIST[97] = --[[ Puppy_StartSound ]] function(loc_0, loc_1, loc_2, loc_3)
 	end
 	return reg_0
 end
-FUNC_LIST[98] = --[[ Puppy_StopSound ]] function(loc_0)
+FUNC_LIST[98] = --[[ Eclipse_StopSound ]] function(loc_0)
 	while true do
 		while true do
 			if loc_0 > 15 then
@@ -7911,7 +7911,7 @@ FUNC_LIST[98] = --[[ Puppy_StopSound ]] function(loc_0)
 		break
 	end
 end
-FUNC_LIST[99] = --[[ Puppy_SoundIsPlaying ]] function(loc_0)
+FUNC_LIST[99] = --[[ Eclipse_SoundIsPlaying ]] function(loc_0)
 	local loc_1 = 0
 	local reg_0
 	while true do
@@ -7933,7 +7933,7 @@ FUNC_LIST[99] = --[[ Puppy_SoundIsPlaying ]] function(loc_0)
 	end
 	return reg_0
 end
-FUNC_LIST[100] = --[[ Puppy_InitMusic ]] function()
+FUNC_LIST[100] = --[[ Eclipse_InitMusic ]] function()
 	local reg_0
 	while true do
 		rt_store_i32_n8(memory_at_0, 0 + 183984, 0)
@@ -7942,32 +7942,32 @@ FUNC_LIST[100] = --[[ Puppy_InitMusic ]] function()
 	end
 	return reg_0
 end
-FUNC_LIST[101] = --[[ Puppy_ShutdownMusic ]] function()
+FUNC_LIST[101] = --[[ Eclipse_ShutdownMusic ]] function()
 	while true do
 		rt_store_i32_n8(memory_at_0, 0 + 183984, 0)
 		FUNC_LIST[8](2, 0, 0, 0)
 		break
 	end
 end
-FUNC_LIST[102] = --[[ Puppy_SetMusicVolume ]] function(loc_0)
+FUNC_LIST[102] = --[[ Eclipse_SetMusicVolume ]] function(loc_0)
 	while true do
 		FUNC_LIST[8](5, 0, 0, loc_0)
 		break
 	end
 end
-FUNC_LIST[103] = --[[ Puppy_PauseMusic ]] function()
+FUNC_LIST[103] = --[[ Eclipse_PauseMusic ]] function()
 	while true do
 		FUNC_LIST[8](3, 0, 0, 0)
 		break
 	end
 end
-FUNC_LIST[104] = --[[ Puppy_ResumeMusic ]] function()
+FUNC_LIST[104] = --[[ Eclipse_ResumeMusic ]] function()
 	while true do
 		FUNC_LIST[8](4, 0, 0, 0)
 		break
 	end
 end
-FUNC_LIST[105] = --[[ Puppy_RegisterSong ]] function(loc_0, loc_1)
+FUNC_LIST[105] = --[[ Eclipse_RegisterSong ]] function(loc_0, loc_1)
 	local loc_2 = 0
 	local reg_0
 	while true do
@@ -7986,13 +7986,13 @@ FUNC_LIST[105] = --[[ Puppy_RegisterSong ]] function(loc_0, loc_1)
 	end
 	return reg_0
 end
-FUNC_LIST[106] = --[[ Puppy_UnRegisterSong ]] function(loc_0)
+FUNC_LIST[106] = --[[ Eclipse_UnRegisterSong ]] function(loc_0)
 	while true do
 		FUNC_LIST[717](loc_0)
 		break
 	end
 end
-FUNC_LIST[107] = --[[ Puppy_PlaySong ]] function(loc_0, loc_1)
+FUNC_LIST[107] = --[[ Eclipse_PlaySong ]] function(loc_0, loc_1)
 	while true do
 		while true do
 			if loc_0 == 0 then
@@ -8005,14 +8005,14 @@ FUNC_LIST[107] = --[[ Puppy_PlaySong ]] function(loc_0, loc_1)
 		break
 	end
 end
-FUNC_LIST[108] = --[[ Puppy_StopSong ]] function()
+FUNC_LIST[108] = --[[ Eclipse_StopSong ]] function()
 	while true do
 		rt_store_i32_n8(memory_at_0, 0 + 183984, 0)
 		FUNC_LIST[8](2, 0, 0, 0)
 		break
 	end
 end
-FUNC_LIST[109] = --[[ Puppy_MusicIsPlaying ]] function()
+FUNC_LIST[109] = --[[ Eclipse_MusicIsPlaying ]] function()
 	local reg_0
 	while true do
 		reg_0 = rt_load_i32_u8(memory_at_0, 0 + 183984)
@@ -95001,11 +95001,11 @@ return function(wasm)
         },
 		func_list = {
 			["_initialize"] = FUNC_LIST[25],
-			["puppy_key"] = FUNC_LIST[79],
-			["puppy_mouse"] = FUNC_LIST[80],
-			["puppy_wadname"] = FUNC_LIST[81],
-			["puppy_start"] = FUNC_LIST[82],
-			["puppy_tick"] = FUNC_LIST[83],
+			["eclipse_key"] = FUNC_LIST[79],
+			["eclipse_mouse"] = FUNC_LIST[80],
+			["eclipse_wadname"] = FUNC_LIST[81],
+			["eclipse_start"] = FUNC_LIST[82],
+			["eclipse_tick"] = FUNC_LIST[83],
 		},
 		table_list = {
 		},
@@ -95348,15 +95348,15 @@ function Doom.new(makeWasm, opts)
         starting = true
         lastYield = opts.clock()
         fn._initialize()
-        local ptr = fn.puppy_wadname()
+        local ptr = fn.eclipse_wadname()
         local arg = "/" .. wadName
         buffer.writestring(mem.data, ptr, arg)
         buffer.writeu8(mem.data, ptr + #arg, 0)
-        fn.puppy_start()
+        fn.eclipse_start()
         starting = false
         return wadName
     end
-    function doom.tick() fn.puppy_tick() end
+    function doom.tick() fn.eclipse_tick() end
     function doom.advance(ms) gameMs = gameMs + ms end
     function doom.blit(out)
         if not screenPtr then return false end
@@ -95367,8 +95367,8 @@ function Doom.new(makeWasm, opts)
         end
         return true
     end
-    function doom.key(pressed, code) fn.puppy_key(pressed and 1 or 0, code) end
-    function doom.mouse(buttons, dx, dy) fn.puppy_mouse(buttons, dx, dy) end
+    function doom.key(pressed, code) fn.eclipse_key(pressed and 1 or 0, code) end
+    function doom.mouse(buttons, dx, dy) fn.eclipse_mouse(buttons, dx, dy) end
     function doom.lastLog() return table.concat(logLines) end
     return doom
 end

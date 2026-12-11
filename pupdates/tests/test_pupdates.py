@@ -163,7 +163,7 @@ class FakeTagRepo:
         return Resp(json.dumps({"content": {"sha": self.sha}}).encode())
 
 
-TAGS = [{"name": "Owner Tag", "text": "Puppy Admin", "sub": "Script Owner", "color": [255, 255, 255], "rainbow": True,
+TAGS = [{"name": "Owner Tag", "text": "Eclipse", "sub": "Script Owner", "color": [255, 255, 255], "rainbow": True,
          "size": 22, "offset": 3, "font": "Code", "members": ["1", "2"],
          "backdrop": {"on": True, "color": [18, 18, 22], "transparency": 0.35, "image": "", "imageTransparency": 0.15, "round": True},
          "pfp": {"mode": "avatar", "image": "", "round": True}},
@@ -204,7 +204,7 @@ class FakeBotDiscord:
                 self.profile["avatar"] = "hash1" if body["avatar"] else None
             return Resp(json.dumps(self.profile).encode())
         if path == "/users/@me/guilds":
-            return Resp(json.dumps([{"id": "2", "name": "Zeta"}, {"id": "1", "name": "Puppy Server"}]).encode())
+            return Resp(json.dumps([{"id": "2", "name": "Zeta"}, {"id": "1", "name": "Eclipse Server"}]).encode())
         m = re.match(r"^/guilds/(\d+)/channels$", path)
         if m:
             return Resp(json.dumps([
@@ -246,7 +246,7 @@ class FakeGitHub:
             return Resp(json.dumps([{"sha": "c3" * 20, "commit": {"message": "Mobile mode\n\nCo-Authored-By: x"}},
                                     {"sha": "c2" * 20, "commit": {"message": "SAO menu tweaks"}},
                                     {"sha": "c1" * 20, "commit": {"message": "Older change"}}]).encode())
-        if url.endswith("PuppyAdmin.lua"):
+        if url.endswith("Eclipse.lua"):
             return Resp(b'local SCRIPT_BUILD = "2026.11.25-86" -- x')
         if url.endswith("_payload.py"):
             return Resp(b'PAYLOAD_VERSION = "1.7.1"\n')
@@ -327,7 +327,7 @@ class GifSheetTest(unittest.TestCase):
         self.assertEqual([gifsheet.frame_at(delays, t) for t in (0, 99, 100, 149, 150, 350, 3600)], [0, 0, 1, 1, 2, 0, 1])
         self.assertEqual(gifsheet.frame_box({"cols": 4, "w": 256, "h": 200}, 9), (256, 400, 256, 200))
 
-    def test_clean_anim_matches_puppy_admin(self):
+    def test_clean_anim_matches_eclipse(self):
         a = {"sheet": "https://raw.githubusercontent.com/x.png", "src": "https://s.png", "cols": 4, "rows": 3, "frames": 10,
              "w": 256, "h": 200, "delays": [100, 50, 0, 99999, "x"]}
         c = tags.clean_anim(a, "https://s.png")
@@ -402,7 +402,7 @@ class PreviewDownloadTest(unittest.TestCase):
 
 class TagPreviewTest(unittest.TestCase):
     def tag(self, **kw):
-        d = tags.clean_tag({"name": "T", "text": "Puppy Admin", "sub": "Script Owner", "members": ["1"]})
+        d = tags.clean_tag({"name": "T", "text": "Eclipse Tag", "sub": "Script Owner", "members": ["1"]})
         for k, v in kw.items():
             if k in ("backdrop", "pfp"):
                 d[k].update(v)
@@ -410,7 +410,7 @@ class TagPreviewTest(unittest.TestCase):
                 d[k] = v
         return tags.clean_tag(d)
 
-    def test_sources_follow_puppy_admins_rules(self):
+    def test_sources_follow_eclipses_rules(self):
         r = tagpreview.resolve
         self.assertIsNone(r("  "))
         self.assertEqual(r("12345"), ("asset", "12345"))
@@ -548,9 +548,9 @@ class LookTest(unittest.TestCase):
     def test_groups(self):
         desk = ("compose", "bot", "status", "updates", "tags", "whitelist", "moderation", "settings")
         self.assertEqual(looks.ordered(desk), ["compose", "updates", "bot", "status", "moderation", "whitelist", "tags", "settings"])
-        self.assertEqual([g for g, _ in looks.grouped(desk)], ["Post", "Discord", "Puppy Admin", "App"])
+        self.assertEqual([g for g, _ in looks.grouped(desk)], ["Post", "Discord", "Eclipse", "App"])
         phone = desk + ("games", "pet")
-        self.assertEqual([g for g, _ in looks.grouped(phone)], ["Post", "Discord", "Puppy Admin", "Play", "App"])
+        self.assertEqual([g for g, _ in looks.grouped(phone)], ["Post", "Discord", "Eclipse", "Play", "App"])
         self.assertEqual(looks.group_of("moderation"), "Discord")
         self.assertEqual(looks.uptime_text(3725), "1:02")
         self.assertEqual(looks.families(["KHMenu"], "X"), ("KHMenu", "X"))
@@ -587,7 +587,7 @@ class LookTest(unittest.TestCase):
             self.assertIn("MODE", texts)
             self.assertIn("WEBHOOK", texts)
             app._kh_hover("tags", True)
-            self.assertIn("Puppy Admin's shared tags", app.strip.cget("text"))
+            self.assertIn("Eclipse's shared tags", app.strip.cget("text"))
             app._kh_hover("tags", False)
             self.assertIn("moderation", app.strip.cget("text"))
             self.assertEqual(CARD_OF(app), looks.KH["CARD"], "the KH palette is in use")
@@ -760,14 +760,14 @@ class CoreTest(unittest.TestCase):
         info = core.latest(FakeGitHub())
         self.assertEqual((info["build"], info["version"]), ("2026.11.25-86", "1.7.1"))
         title, text = core.script_template(info)
-        self.assertEqual(title, "Puppy Admin updated - build 2026.11.25-86")
+        self.assertEqual(title, "Eclipse updated - build 2026.11.25-86")
         self.assertIn("- Older change\n- SAO menu tweaks\n- Mobile mode", text, "oldest first")
         self.assertNotIn("Co-Authored", text)
         title, text = core.companion_template(info, last_sha="c2c2")
         self.assertEqual(title, "Puppy Companion updated - 1.7.1")
         self.assertTrue(text.startswith("- Mobile mode\n\nRestart"), "only changes after the last announced one")
 
-    def test_tag_cleaning_matches_puppy_admin(self):
+    def test_tag_cleaning_matches_eclipse(self):
         out = tags.sanitize([{"name": "x" * 50, "text": "t", "color": [300, -5, 7.9], "size": 99, "members": ["12", "ab", 5, "12"],
                               "pfp": {"mode": "weird"}, "rainbow": "yes"},
                              {"name": "D1", "isDefault": True}, {"name": "D2", "isDefault": True}, {"text": "no name"}, 7])
@@ -841,7 +841,7 @@ class CoreTest(unittest.TestCase):
         d = FakeBotDiscord()
         b = bot.Bot(BOT_TOKEN, d)
         self.assertEqual(b.me()["username"], "PupBot")
-        self.assertEqual([g["name"] for g in b.guilds()], ["Puppy Server", "Zeta"])
+        self.assertEqual([g["name"] for g in b.guilds()], ["Eclipse Server", "Zeta"])
         chans = b.channels("1")
         self.assertEqual([c["name"] for c in chans], ["lobby", "announcements", "general"], "no categories or voice; Discord's order")
         self.assertEqual(chans[1]["category"], "INFO")
@@ -897,7 +897,7 @@ class CoreTest(unittest.TestCase):
 
     def test_old_announcer_username_is_renamed(self):
         with open(os.path.join(self.folder, "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"username": "Puppy Admin updates", "color": "Blue", "embed": "yes"}, f)
+            json.dump({"username": "Eclipse updates", "color": "Blue", "embed": "yes"}, f)
         s = core.Settings(self.folder, None)
         self.assertEqual((s.get("username"), s.get("color"), s.get("embed")), ("Pupdates", "Blue", True))
 
@@ -949,8 +949,8 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(self.pump(lambda: "user1" in " ".join(self.app.members_box.get(0, "end")) or self.app.tag_names))
         self.app.tags_box.selection_set(0)
         self.app.pick_tag()
-        self.assertEqual(self.app.tv["text"].get(), "Puppy Admin")
-        self.app.tv["text"].set("Puppy Boss")
+        self.assertEqual(self.app.tv["text"].get(), "Eclipse")
+        self.app.tv["text"].set("Eclipse Boss")
         self.app.member_var.set("PupFriend")
         self.assertTrue(self.app.add_member())
         self.assertTrue(self.pump(lambda: "777" in self.app.tag_list[0]["members"]))
@@ -960,7 +960,7 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(self.app.save_tags())
         self.assertTrue(self.pump(lambda: repo.writes))
         saved = repo.writes[0][0]
-        self.assertEqual((saved["text"], saved["members"]), ("Puppy Boss", ["1", "2", "777"]))
+        self.assertEqual((saved["text"], saved["members"]), ("Eclipse Boss", ["1", "2", "777"]))
         self.app.new_tag()
         self.assertEqual(self.app.tags_box.size(), 3)
         self.app.tv["color"].set("nope")
@@ -1117,7 +1117,7 @@ class WindowTest(unittest.TestCase):
             self.assertNotIn(BOT_TOKEN, f.read())
         self.assertTrue(self.pump(lambda: "Signed in as PupBot" in self.app.bot_who.cget("text")))
         self.assertTrue(self.pump(lambda: self.settings.get("bot_channel") == "14"), "first server, first channel")
-        self.assertEqual(self.app.guild_var.get(), "Puppy Server")
+        self.assertEqual(self.app.guild_var.get(), "Eclipse Server")
         self.app.channel_var.set(self.app._channel_text(self.app.bot_channels[1]))
         self.assertTrue(self.app.pick_channel())
         self.assertEqual((self.settings.get("bot_channel"), self.settings.get("bot_channel_type")), ("11", bot.ANNOUNCEMENT))
@@ -1176,14 +1176,14 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.app.webhook_var.get(), "", "the field is cleared after saving")
         self.app.show("updates")
         self.app.fill("script")
-        self.assertTrue(self.pump(lambda: self.app.title_var.get().startswith("Puppy Admin updated")))
+        self.assertTrue(self.pump(lambda: self.app.title_var.get().startswith("Eclipse updated")))
         self.assertEqual(self.app.section, "compose", "the fill-in opens Compose")
         self.assertTrue(self.app.loadstring_var.get())
         self.assertTrue(self.app.post())
         self.assertTrue(self.pump(lambda: self.discord.sent))
         url, body, files = self.discord.sent[0]
         self.assertEqual(url, HOOK + "?wait=true")
-        self.assertEqual(body["embeds"][0]["title"], "Puppy Admin updated - build 2026.11.25-86")
+        self.assertEqual(body["embeds"][0]["title"], "Eclipse updated - build 2026.11.25-86")
         self.assertEqual(files, [])
         self.assertTrue(self.pump(lambda: self.settings.get("last_script_sha") == "c3" * 20),
                         "the next fill-in starts after this announcement")

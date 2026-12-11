@@ -1,5 +1,5 @@
--- Anti-lag test: lua5.4 tools/test_antilag.lua PuppyAdmin.lua
--- Runs the engine's real antilag / unantilag module (the version PuppyAdmin.lua pins) against a fake world.
+-- Anti-lag test: lua5.4 tools/test_antilag.lua Eclipse.lua
+-- Runs the engine's real antilag / unantilag module (the version Eclipse.lua pins) against a fake world.
 -- Owner: "anti lag causes eventual disconnection ... no internet connection": `drain` was declared but never defined,
 -- so every object added after antilag threw an error and the queue grew for the whole session.
 local main = io.open(arg[1]):read("a")

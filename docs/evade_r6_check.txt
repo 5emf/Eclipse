@@ -1,4 +1,4 @@
-# Conversion tested: R.foldExtra / R.c0Map / sequenceFrames from PuppyAdmin.lua at 96a77e6 (before b959ae6 rewrote the Retarget block).
+# Conversion tested: R.foldExtra / R.c0Map / sequenceFrames from Eclipse.lua at 96a77e6 (before b959ae6 rewrote the Retarget block).
 # Rig: standard R6 dummy built in Studio (default sizes, joint C0/C1). World poses by forward kinematics Part0 * C0 * Transform * C1^-1.
 
 SEQ EVADE ANIMATIONS.OTHER.AnimSaves.Forward

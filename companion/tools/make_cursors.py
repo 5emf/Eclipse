@@ -1,7 +1,7 @@
-"""Writes puppy_companion/cursors/*.cur from Puppy Admin's cursor images (assets/cursors).
+"""Writes puppy_companion/cursors/*.cur from Eclipse's cursor images (assets/cursors).
 
 Each .cur holds 32, 48 and 64 px 32-bit images (bitmap entries, readable by every Windows) with the hotspot at the same point as
-Puppy Admin's Cursor.BUILTIN (fingertip, centre, blade tip). Needs Pillow (dev only).
+Eclipse's Cursor.BUILTIN (fingertip, centre, blade tip). Needs Pillow (dev only).
 """
 import os
 import struct

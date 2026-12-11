@@ -1,8 +1,8 @@
--- PuppyAdmin gba d1e61327b1 (original Game Boy Advance emulator; games are loaded from your own PuppyAdmin/gba folder)
+-- Eclipse gba 0d3a6f2a26 (original Game Boy Advance emulator; games are loaded from your own Eclipse/gba folder)
 --!optimize 2
 --!native
 local GBA = (function()
--- Puppy Admin Game Boy Advance core (original). Luau: uses buffer and bit32.
+-- Eclipse Game Boy Advance core (original). Luau: uses buffer and bit32.
 -- GBA.new(romString, biosString, saveString?) -> emu
 --   emu.runFrame(render)      one video frame (280896 clock cycles); render = false skips drawing
 --   emu.fb                    buffer, 240 x 160 RGBA pixels (4 bytes each), row by row

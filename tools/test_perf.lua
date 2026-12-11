@@ -1,8 +1,8 @@
--- Config save checks: lua5.4 tools/test_perf.lua PuppyAdmin.lua
+-- Config save checks: lua5.4 tools/test_perf.lua Eclipse.lua
 -- cfgSave coalesces writes (one write per burst, at once when asked or while shutting down)
--- and merges per key, so several clients sharing puppyadmin.json (main + alts, or an older
+-- and merges per key, so several clients sharing eclipse.json (main + alts, or an older
 -- build shutting down) never put back a setting another client just changed.
-local path = arg[1] or "PuppyAdmin.lua"
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("local cfgSave, cfgLoad\ndo", 1, true))
 local b = assert(src:find("\nend\n\ncfgLoad()", a, true))
@@ -32,7 +32,7 @@ local HttpService = {
 local disk = {}
 local writes = 0
 local function client(cfg)
-    local delayed, genv = {}, { PuppyAdminActive = true }
+    local delayed, genv = {}, { EclipseActive = true }
     local env = setmetatable({
         writefile = function(name, s) writes = writes + 1; disk[name] = s end,
         readfile = function(name) return disk[name] end,
@@ -45,7 +45,7 @@ local function client(cfg)
     local save, load_ = assert(load(chunk, "cfgSave", "t", env))()
     return { save = save, load = load_, delayed = delayed, genv = genv, cfg = cfg }
 end
-local function fresh() return { prefixes = { "." }, uiKey = "RightControl", cursor = "Default", cursorSize = 40, puppyTime = 0, theme = {} } end
+local function fresh() return { prefixes = { "." }, uiKey = "RightControl", cursor = "Default", cursorSize = 40, eclipseTime = 0, theme = {} } end
 local function file() return HttpService:JSONDecode(disk["cfg.json"]) end
 
 -- coalescing
@@ -64,10 +64,10 @@ local main = client(fresh()); main.load()
 local alt = client(fresh()); alt.load()
 main.cfg.cursor = "Glove"; main.cfg.cursorSize = 64; main.save(true)
 check(file().cursor == "Glove", "main's cursor is in the file")
-alt.cfg.puppyTime = 30; alt.save(true) -- the alt's stale copy still says Default / 40
+alt.cfg.eclipseTime = 30; alt.save(true) -- the alt's stale copy still says Default / 40
 check(file().cursor == "Glove" and file().cursorSize == 64, "an alt with an old copy does not put the old cursor back")
-main.cfg.puppyTime = 100; main.save(true)
-check(file().puppyTime == 130, "PUPPYTIME adds each client's increase (" .. tostring(file().puppyTime) .. ")")
+main.cfg.eclipseTime = 100; main.save(true)
+check(file().eclipseTime == 130, "ECLIPSETIME adds each client's increase (" .. tostring(file().eclipseTime) .. ")")
 alt.cfg.cursor = "Light"; alt.save(true)
 check(file().cursor == "Light", "a change made on the alt still saves")
 local again = client(fresh()); again.load()
@@ -78,7 +78,7 @@ main.cfg.theme = { bad = function() end }; main.cfg.cursor = "Keyblade"; main.sa
 check(file().cursor == "Keyblade", "a non-JSON value is skipped, the rest still saves")
 
 -- shutting down writes at once
-main.genv.PuppyAdminActive = false
+main.genv.EclipseActive = false
 local w = writes; main.save(); check(writes == w + 1, "while shutting down it writes at once")
 
 
@@ -87,8 +87,8 @@ do
     disk = {}
     local main, alt = client(fresh()), client(fresh())
     main.load(); alt.load()
-    main.cfg.theme = { preset = "Puppy" }; main.save(true)
-    check(file().theme.preset == "Puppy", "main picks a theme: saved")
+    main.cfg.theme = { preset = "Rose" }; main.save(true)
+    check(file().theme.preset == "Rose", "main picks a theme: saved")
     -- the alt saves something else while the file is half-written by someone
     local good = disk["cfg.json"]
     disk["cfg.json"] = "{[\"theme\"]={[\"pre"
@@ -96,7 +96,7 @@ do
     check(disk["cfg.json"]:sub(1, 12) == "{[\"theme\"]={" and #alt.delayed > 0, "file unreadable: the alt does not write its stale copy blind, it tries again")
     disk["cfg.json"] = good
     alt.delayed[#alt.delayed]()
-    check(file().theme.preset == "Puppy" and file().cursorSize == 60, "once readable: the alt's change lands and the main's theme stays")
+    check(file().theme.preset == "Rose" and file().cursorSize == 60, "once readable: the alt's change lands and the main's theme stays")
     -- a write that fails (file busy) is not counted as saved
     local failing = true
     local fakeFail = function() if failing then failing = false; error("busy") end end
@@ -107,7 +107,7 @@ do
         writefile = function(name, s2) fakeFail(); disk[name] = s2 end,
         readfile = function(name) return disk[name] end,
         isfile = function(name) return disk[name] ~= nil end,
-        SETTINGS = { ConfigFile = "cfg.json" }, Cfg = c3cfg, genv = { PuppyAdminActive = true }, HttpService = HttpService,
+        SETTINGS = { ConfigFile = "cfg.json" }, Cfg = c3cfg, genv = { EclipseActive = true }, HttpService = HttpService,
         validatePrefix = function(p2) return type(p2) == "string" and #p2 == 1 end,
         task = { delay = function(_, fn) delayed3[#delayed3 + 1] = fn end },
         warn = function() end,

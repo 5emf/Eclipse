@@ -1,7 +1,7 @@
-"""Puppy Admin's shared tags (tags.json on the repository's main branch), read and written the same
-way Puppy Admin's TagSync does: anyone can read; writing needs a GitHub token with Contents: read
+"""Eclipse's shared tags (tags.json on the repository's main branch), read and written the same
+way Eclipse's TagSync does: anyone can read; writing needs a GitHub token with Contents: read
 and write on the repository. Tags are cleaned with the same limits as TagSync.sanitize, so what
-the app saves is exactly what Puppy Admin accepts.
+the app saves is exactly what Eclipse accepts.
 """
 import base64
 import json
@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-OWNER, REPO, BRANCH, PATH = "5emf", "PuppyAdmin", "main", "tags.json"
+OWNER, REPO, BRANCH, PATH = "5emf", "Eclipse", "main", "tags.json"
 FONTS = ("GothamBold", "Gotham", "GothamSemibold", "Code", "Arcade", "SourceSansBold", "FredokaOne", "Bangers", "SciFi", "Fantasy")
 PFP_MODES = ("none", "avatar", "custom")
 MAX_TAGS, MAX_MEMBERS = 200, 500
@@ -17,7 +17,7 @@ API = "https://api.github.com/repos/%s/%s/contents/%s" % (OWNER, REPO, PATH)
 FILES_API = "https://api.github.com/repos/%s/%s/contents/" % (OWNER, REPO)
 RAW = "https://raw.githubusercontent.com/%s/%s/%s/" % (OWNER, REPO, BRANCH)
 ANIM_DIR = "tags/anim/"
-# animated pictures (GIFs turned into one sprite sheet, see gifsheet.py): the same limits as Tags.cleanAnim in Puppy Admin
+# animated pictures (GIFs turned into one sprite sheet, see gifsheet.py): the same limits as Tags.cleanAnim in Eclipse
 ANIM_MAX_FRAMES, ANIM_SHEET_MAX, ANIM_DELAY = 64, 1024, (20, 10000)
 # Roblox user lookups (from memory, not checked against Roblox's docs here)
 ROBLOX_BY_NAME = "https://users.roblox.com/v1/usernames/users"
@@ -48,7 +48,7 @@ def _int(v):
 
 def clean_anim(a, image):
     """An animated picture's sheet info, or None. It belongs to one image: when the image field
-    changes (in any app or in Puppy Admin's own editor) the animation no longer applies."""
+    changes (in any app or in Eclipse's own editor) the animation no longer applies."""
     if not isinstance(a, dict) or not image or a.get("src") != image:
         return None
     sheet = a.get("sheet")
@@ -110,7 +110,7 @@ def clean_tag(d, allow_default=True):
 
 
 def sanitize(lst):
-    """The tag list as Puppy Admin keeps it (TagSync.sanitize): at most 200, one default tag."""
+    """The tag list as Eclipse keeps it (TagSync.sanitize): at most 200, one default tag."""
     if not isinstance(lst, list):
         raise ValueError("tags.json is not a list")
     out, have_default = [], False
@@ -126,7 +126,7 @@ def sanitize(lst):
 
 
 def owner_of(tags, user_id):
-    """The (non-default) tag a user id already wears, or None: Puppy Admin shows one tag per user."""
+    """The (non-default) tag a user id already wears, or None: Eclipse shows one tag per user."""
     for t in tags:
         if not t.get("isDefault") and str(user_id) in t["members"]:
             return t

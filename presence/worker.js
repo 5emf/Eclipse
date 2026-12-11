@@ -1,4 +1,4 @@
-// PuppyAdmin presence server (Cloudflare Worker + one Durable Object per Roblox server).
+// Eclipse presence server (Cloudflare Worker + one Durable Object per Roblox server).
 //
 // POST /beat  {"jobId": "<game.JobId>", "userId": 123, "active": true|false}
 //   -> {"online": [userIds of everyone else running the script in that server]}

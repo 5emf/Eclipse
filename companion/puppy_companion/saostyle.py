@@ -1,4 +1,4 @@
-"""The Sword Art Online-inspired UI style for the companion (the same style as Puppy Admin's
+"""The Sword Art Online-inspired UI style for the companion (the same style as Eclipse's
 UIAPI.SAOStyle; original, nothing from the show): light theme, square buttons and frames with
 thin grey lines, orange hover / press, the owner's SAO UI fan font, and the window laid out
 after the owner's reference screenshot (shapes only): an orange stripe on the left, a column of

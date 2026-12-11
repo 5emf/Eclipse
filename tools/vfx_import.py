@@ -1,11 +1,11 @@
 """Turns the owner's purchased VFX packs (Roblox .rbxl / .rbxm files; licences allow reuse) into effect
-data Puppy Admin rebuilds in game (UIAPI.Vfx). Nothing from the packs' scripts is run: what their scripts
+data Eclipse rebuilds in game (UIAPI.Vfx). Nothing from the packs' scripts is run: what their scripts
 did (spin a part, re-emit every second) and their EmitCount / EmitDelay / tween attributes become data.
 
 Usage: python3 tools/vfx_import.py <folder with the packs> [out folder, default assets/vfx]
 Needs: pip install lz4 zstandard. Writes <out>/<pack>_v1.json (one per pack, downloaded on demand) and
 <out>/index_v1.json (every effect: id, name, pack, kind). Bump the _v names when the output changes:
-Puppy Admin caches the files on the player's device.
+Eclipse caches the files on the player's device.
 
 An effect is { name, body, burst, n, parts = [...] }. body = it was built on an R6 dummy: the dummy's
 limbs are not drawn, their effects go on the player's own limb (part.limb), every other part is placed

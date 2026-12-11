@@ -1,6 +1,6 @@
-// Pupdates emulators: the Game Boy and Game Boy Advance cores are Puppy Admin's own Luau modules
+// Pupdates emulators: the Game Boy and Game Boy Advance cores are Eclipse's own Luau modules
 // (emu/gameboy-*.lua, emu/gba-*.lua) running in an embedded Luau VM; Doom is doomgeneric compiled
-// natively with Puppy Admin's platform layer (emu/doom-src). Frames come out as RGBA bytes.
+// natively with Eclipse's platform layer (emu/doom-src). Frames come out as RGBA bytes.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -40,7 +40,7 @@ const char *doom_error(void);
 }
 #include <string>
 #include <vector>
-// Puppy Admin's mini games (own Luau VM). gm_call runs driver function fn with string arguments.
+// Eclipse's mini games (own Luau VM). gm_call runs driver function fn with string arguments.
 int gm_open(const char *src, size_t len, char *err, size_t errlen);
 int gm_call(const char *fn, const char *const *args, int nargs, std::vector<std::string> &out, std::string &err);
 #endif

@@ -1,6 +1,6 @@
-# PuppyAdmin presence server
+# Eclipse presence server
 
-Tells each running copy of PuppyAdmin which other players in the same Roblox
+Tells each running copy of Eclipse which other players in the same Roblox
 server are running it, so they can show the default tag. Free on Cloudflare's
 Workers plan.
 
@@ -13,11 +13,11 @@ Workers plan.
    npx wrangler deploy
    ```
 
-2. Wrangler prints the URL, e.g. `https://puppyadmin-presence.<you>.workers.dev`.
-3. Put that URL in `PuppyAdmin.lua`:
+2. Wrangler prints the URL, e.g. `https://eclipse-presence.<you>.workers.dev`.
+3. Put that URL in `Eclipse.lua`:
 
    ```lua
-   Presence = { url = "https://puppyadmin-presence.<you>.workers.dev", beatSeconds = 20 },
+   Presence = { url = "https://eclipse-presence.<you>.workers.dev", beatSeconds = 20 },
    ```
 
    and push it, so everyone loading the script uses the same server.

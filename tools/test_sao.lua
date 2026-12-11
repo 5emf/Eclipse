@@ -1,4 +1,4 @@
--- Sword Art Online UI style test: lua5.4 tools/test_sao.lua PuppyAdmin.lua
+-- Sword Art Online UI style test: lua5.4 tools/test_sao.lua Eclipse.lua
 -- Runs the UIAPI.SAOStyle block with fake instances: helpers, the look on windows (square
 -- corners, orange hover, capital titles) and its undo, the icon menu, and the slanted HP bar HUD.
 local src = io.open(arg[1]):read("a")
@@ -50,10 +50,10 @@ function Inst:Destroy()
 end
 local function make(class, props, parent) local o = new(class, props); if parent then o.Parent = parent end return o end
 
--- a window as Puppy Admin builds it
-local screen = new("ScreenGui", { Name = "PuppyAdminGui" }); screen.Parent = new("CoreGui")
-local win = make("Frame", { Name = "settings" }, screen); win.attrs.PuppyAdminWindow = true
-local title = make("TextLabel", { Text = "Settings" }, win); title.attrs.PuppyAdminTitle = true
+-- a window as Eclipse builds it
+local screen = new("ScreenGui", { Name = "EclipseGui" }); screen.Parent = new("CoreGui")
+local win = make("Frame", { Name = "settings" }, screen); win.attrs.EclipseWindow = true
+local title = make("TextLabel", { Text = "Settings" }, win); title.attrs.EclipseTitle = true
 local corner = make("UICorner", { CornerRadius = { Scale = 0, Offset = 12 } }, win)
 local btn = make("TextButton", { Text = "Go", BackgroundColor3 = "grey", TextColor3 = "black", BackgroundTransparency = 0.2 }, win)
 make("UICorner", { CornerRadius = { Scale = 0, Offset = 8 } }, btn)
@@ -99,7 +99,7 @@ local r, g = A.hpRGB(0.9)
 local r2 = A.hpRGB(0.3)
 local r3 = A.hpRGB(0.1)
 check(g == 200 and r2 == 240 and r3 == 230, "HP bar colours: green, yellow, red")
-check(A.level(0) == 1 and A.level(3599) == 1 and A.level(7300) == 3 and A.level(-5) == 1, "level = hours of PUPPYTIME + 1")
+check(A.level(0) == 1 and A.level(3599) == 1 and A.level(7300) == 3 and A.level(-5) == 1, "level = hours of ECLIPSETIME + 1")
 check(A.litDots(50, 100, 12) == 6 and A.litDots(100, 100, 12) == 12 and A.litDots(1, 100, 12) == 1 and A.litDots(0, 100, 12) == 0
     and A.litDots(5, 0, 12) == 0 and A.litDots(0 / 0, 100, 12) == 0, "ring dots follow HP")
 check(A.dotAngle(1, 12) == 0 and A.dotAngle(4, 12) == 90, "dots go clockwise from the top")
@@ -117,7 +117,7 @@ check(ex + 390 <= 1920 - 40, "near the screen edge the column stays on screen")
 A.apply(true)
 check(applied.preset == "Sword Art Online" and applied.font == "SAO UI" and applied.cursor == "Default", "theme, SAO UI font, normal cursor")
 check(corner.CornerRadius.Offset == 0 and btn:FindFirstChildOfClass("UICorner").CornerRadius.Offset == 0, "square corners")
-check(title.Text == "SETTINGS" and win:FindFirstChild("PuppySAOLine") ~= nil, "capital titles and the orange line")
+check(title.Text == "SETTINGS" and win:FindFirstChild("EclipseSAOLine") ~= nil, "capital titles and the orange line")
 btn.MouseEnter:fire()
 check(btn.BackgroundColor3 == A.ORANGE and btn.TextColor3 == "c(1,1,1)" and sounds[#sounds] == "move", "hover: orange, white text, move sound")
 btn.MouseLeave:fire()
@@ -126,7 +126,7 @@ btn.MouseButton1Click:fire()
 check(sounds[#sounds] == "select", "click: select sound")
 A.apply(false)
 check(corner.CornerRadius.Offset == 12 and btn:FindFirstChildOfClass("UICorner").CornerRadius.Offset == 8, "off: corners rounded again")
-check(title.Text == "Settings" and win:FindFirstChild("PuppySAOLine") == nil, "off: title and line restored")
+check(title.Text == "Settings" and win:FindFirstChild("EclipseSAOLine") == nil, "off: title and line restored")
 btn.MouseEnter:fire()
 check(btn.BackgroundColor3 == "grey", "off: no orange hover")
 
@@ -149,7 +149,7 @@ A.toggleMenu()
 m.refresh()
 local lit = 0
 for _, d in ipairs(m.dots) do if d.BackgroundColor3 == A.ORANGE then lit = lit + 1 end end
-check(lit == 6 and m.stats.Text:find("HP 50/100", 1, true) and m.stats.Text:find("Lv 3", 1, true), "ring dots and stats follow HP and PUPPYTIME")
+check(lit == 6 and m.stats.Text:find("HP 50/100", 1, true) and m.stats.Text:find("Lv 3", 1, true), "ring dots and stats follow HP and ECLIPSETIME")
 A.toggleMenu()
 check(m.gui.Enabled == false, "menu again closes it")
 

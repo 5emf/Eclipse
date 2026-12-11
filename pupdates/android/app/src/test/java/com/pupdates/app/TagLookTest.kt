@@ -11,7 +11,7 @@ import kotlin.math.ceil
 /** The same checks as the desktop's TagPreviewTest: both apps follow Tags.build. */
 class TagLookTest {
     private fun tag(on: Boolean, sub: String = "Script Owner"): JSONObject {
-        val t = Tags.newTag("T").put("text", "Puppy Admin").put("sub", sub).put("size", 22)
+        val t = Tags.newTag("T").put("text", "Eclipse Tag").put("sub", sub).put("size", 22)
         t.getJSONObject("backdrop").put("on", on).put("round", true)
         return Tags.clean(t)
     }
@@ -34,7 +34,7 @@ class TagLookTest {
         assertNull(bare.far)
     }
 
-    @Test fun sourcesFollowPuppyAdminsRules() {
+    @Test fun sourcesFollowEclipsesRules() {
         assertNull(TagLook.resolve(" "))
         assertEquals(TagLook.Source("asset", "12345"), TagLook.resolve("12345"))
         assertEquals(TagLook.Source("asset", "777"), TagLook.resolve("rbxassetid://777"))

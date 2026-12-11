@@ -1,4 +1,4 @@
--- Kingdom Hearts UI style smoke test: lua5.4 tools/test_khstyle.lua PuppyAdmin.lua (fake Roblox objects)
+-- Kingdom Hearts UI style smoke test: lua5.4 tools/test_khstyle.lua Eclipse.lua (fake Roblox objects)
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find('-- Optional "Kingdom Hearts" UI style', 1, true))
 local b = assert(src:find("-- Command directory tabs: every command has one category", a, true))
@@ -39,11 +39,11 @@ new = function(class, props)
     setmetatable(o, { __index = Inst, __newindex = function(t, k, v) if k == "Parent" and v then rawset(t, "Parent", v); table.insert(v.children, t) else rawset(t, k, v) end end })
     return o
 end
-local screen = new("ScreenGui", { Name = "PuppyAdminGui" }); screen.Parent = new("CoreGui")
+local screen = new("ScreenGui", { Name = "EclipseGui" }); screen.Parent = new("CoreGui")
 local win = new("Frame", { AbsoluteSize = vec(300, 400) }); win.Parent = screen
-win.attrs = { PuppyAdminWindow = true }
+win.attrs = { EclipseWindow = true }
 local title = new("TextLabel", { Text = "Settings" }); title.Parent = win
-title.attrs = { PuppyAdminTitle = true }
+title.attrs = { EclipseTitle = true }
 new("UICorner").Parent = win
 local btn = new("TextButton", { AbsoluteSize = vec(120, 28), AbsolutePosition = vec(140, 90), BackgroundColor3 = "navy", BackgroundTransparency = 0.3 }); btn.Parent = win
 local small = new("Frame", { AbsoluteSize = vec(20, 20) }); small.Parent = win
@@ -68,7 +68,7 @@ local env = setmetatable({
     Rect = { new = function(...) return { ... } end }, Font = { fromEnum = function() return { family = "Gotham" } end },
     plr = { UserId = 42, DisplayName = "Pup", Character = nil }, makeDraggable = function() end,
     H = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, pupApi = function() return nil end, note = function() end,
-    genv = { PuppyAdminActive = false }, conns = {}, cfgSave = function() end,
+    genv = { EclipseActive = false }, conns = {}, cfgSave = function() end,
     Instance = { new = function(c) return new(c) end }, make = function(c, p, parent) local o = new(c, p); if parent then o.Parent = parent end return o end,
     parentGui = function(g) g.Parent = new("CoreGui") end, RunService = { RenderStepped = rs },
     SETTINGS = { Auras = { assetBase = "https://x/" } }, urlImageAsset = function(u) return "asset:" .. u end,
@@ -89,10 +89,10 @@ check(env.Cfg.khPrev.preset == "Midnight" and env.Cfg.khPrev.font == "Default", 
 check(type(env.Cfg.khPrev) == "table", "kept in a table so it survives a re-execute")
 check(btn:FindFirstChildOfClass("UIGradient") and win:FindFirstChildOfClass("UIGradient"), "button and window shaded")
 check(not small:FindFirstChildOfClass("UIGradient"), "small frames left alone")
-check(win:FindFirstChild("PuppyKHPanelFill") and win:FindFirstChild("PuppyKHPanelRim") and win:FindFirstChild("PuppyKHPill")
-    and win:FindFirstChild("PuppyKHUnderline"), "windows get the ornate panel, title capsule and underline")
-check(win:FindFirstChild("PuppyKHUnderline").ImageColor3 == K.UNDERLINE, "the underline stays orange whatever the theme")
-check(win:FindFirstChild("PuppyKHPanelFill").ImageColor3 == "surf1" and win:FindFirstChild("PuppyKHPanelRim").ImageColor3 == "acc1", "window panel tinted by the theme")
+check(win:FindFirstChild("EclipseKHPanelFill") and win:FindFirstChild("EclipseKHPanelRim") and win:FindFirstChild("EclipseKHPill")
+    and win:FindFirstChild("EclipseKHUnderline"), "windows get the ornate panel, title capsule and underline")
+check(win:FindFirstChild("EclipseKHUnderline").ImageColor3 == K.UNDERLINE, "the underline stays orange whatever the theme")
+check(win:FindFirstChild("EclipseKHPanelFill").ImageColor3 == "surf1" and win:FindFirstChild("EclipseKHPanelRim").ImageColor3 == "acc1", "window panel tinted by the theme")
 check(title.Text == "SETTINGS" and title.FontFace and title.FontFace.family == "KH Gummi", "window titles in KH Gummi capitals")
 local heard = {}
 env.UIAPI.MenuSound = { play = function(kind) heard[#heard + 1] = kind end }
@@ -100,27 +100,27 @@ btn.MouseEnter:fire(); rs:fire()
 btn.MouseButton1Click:fire()
 check(table.concat(heard, ",") == "move,select", "menu sounds: moving onto a button, then clicking it")
 check(K.glove.Visible and K.glove.Position.X.Offset < 140 and math.abs(K.glove.Position.Y.Offset - (90 + 36 + 14 - K.glove.Size.Y.Offset * 0.39)) < 1e-6, "glove points at the hovered button (inset counted)")
-check(btn.BackgroundColor3 == K.SELECT and btn:FindFirstChild("PuppyKHSelect") ~= nil, "hovered button turns red with a red outline")
+check(btn.BackgroundColor3 == K.SELECT and btn:FindFirstChild("EclipseKHSelect") ~= nil, "hovered button turns red with a red outline")
 btn.MouseLeave:fire(); rs:fire()
 check(not K.glove.Visible, "glove hides when the mouse leaves")
-local face, rtext = rb:FindFirstChild("PuppyKHFace"), rb:FindFirstChild("PuppyKHText")
-check(face and rb:FindFirstChild("PuppyKHButtonRim") and rtext and not rb:FindFirstChildOfClass("UIGradient"), "rounded button: new face, rim and text")
+local face, rtext = rb:FindFirstChild("EclipseKHFace"), rb:FindFirstChild("EclipseKHText")
+check(face and rb:FindFirstChild("EclipseKHButtonRim") and rtext and not rb:FindFirstChildOfClass("UIGradient"), "rounded button: new face, rim and text")
 check(rb.BackgroundTransparency == 1 and rb.TextTransparency == 1 and face.ImageColor3 == "blue" and face.ImageTransparency == 0.2
     and rtext.Text == "Go" and rtext.TextColor3 == "white" and rtext.ZIndex > face.ZIndex, "the face takes the button's colour, its text sits on top")
 rb.MouseEnter:fire(); rb.Changed:fire("BackgroundColor3"); rb.Changed:fire("BackgroundTransparency")
-check(face.ImageColor3 == K.SELECT and rb:FindFirstChild("PuppyKHSelect") and rb.BackgroundTransparency == 1, "hover: the face turns red, red outline")
+check(face.ImageColor3 == K.SELECT and rb:FindFirstChild("EclipseKHSelect") and rb.BackgroundTransparency == 1, "hover: the face turns red, red outline")
 rb.MouseLeave:fire(); rb.Changed:fire("BackgroundColor3")
 check(face.ImageColor3 == "blue" and face.ImageTransparency == 0.2 and rb.BackgroundTransparency == 1, "leave: its own colour back")
 rb.Text = "Stop"; rb.Changed:fire("Text")
 check(rtext.Text == "Stop", "text changes follow")
-local box = rf:FindFirstChild("PuppyKHFace")
-check(box and rf:FindFirstChild("PuppyKHBoxRim") and box.ImageColor3 == "card" and rf.BackgroundTransparency == 1, "rounded panel: the framed box")
-check(btn.BackgroundColor3 ~= K.SELECT and btn:FindFirstChild("PuppyKHSelect") == nil, "leaving restores the button's own colours")
+local box = rf:FindFirstChild("EclipseKHFace")
+check(box and rf:FindFirstChild("EclipseKHBoxRim") and box.ImageColor3 == "card" and rf.BackgroundTransparency == 1, "rounded panel: the framed box")
+check(btn.BackgroundColor3 ~= K.SELECT and btn:FindFirstChild("EclipseKHSelect") == nil, "leaving restores the button's own colours")
 local late = new("TextButton"); late.Parent = win; screen.DescendantAdded:fire(late)
 check(late:FindFirstChildOfClass("UIGradient") ~= nil, "buttons made later are styled too")
 -- dropdowns: the open list's click catcher and invisible hit areas never turn red; list rows keep their own hover
-local holder = new("Frame", { Name = "PuppyAdminDropdown", BackgroundTransparency = 1 }); holder.Parent = screen
-local catcher = new("TextButton", { Name = "PuppyAdminDropdownCatcher", BackgroundTransparency = 1, AbsoluteSize = vec(1920, 1200) }); catcher.Parent = holder
+local holder = new("Frame", { Name = "EclipseDropdown", BackgroundTransparency = 1 }); holder.Parent = screen
+local catcher = new("TextButton", { Name = "EclipseDropdownCatcher", BackgroundTransparency = 1, AbsoluteSize = vec(1920, 1200) }); catcher.Parent = holder
 local list = new("ScrollingFrame", { Name = "List", AbsoluteSize = vec(160, 120), BackgroundTransparency = 0.02 }); list.Parent = holder
 new("UICorner").Parent = list
 local row = new("TextButton", { BackgroundTransparency = 1, BackgroundColor3 = "card", Text = "Option" }); row.Parent = list
@@ -128,15 +128,15 @@ new("UICorner").Parent = row
 for _, d in ipairs({ holder, catcher, list, row }) do screen.DescendantAdded:fire(d) end
 heard = {}
 catcher.MouseEnter:fire(); rs:fire()
-check(catcher.BackgroundTransparency == 1 and catcher:FindFirstChild("PuppyKHSelect") == nil and K.target ~= catcher, "dropdown: the full-screen catcher stays invisible (no red screen)")
-check(row:FindFirstChild("PuppyKHFace") == nil and row:FindFirstChild("PuppyKHSelect") == nil, "dropdown rows are not given KH faces")
+check(catcher.BackgroundTransparency == 1 and catcher:FindFirstChild("EclipseKHSelect") == nil and K.target ~= catcher, "dropdown: the full-screen catcher stays invisible (no red screen)")
+check(row:FindFirstChild("EclipseKHFace") == nil and row:FindFirstChild("EclipseKHSelect") == nil, "dropdown rows are not given KH faces")
 row.MouseEnter:fire(); rs:fire()
 check(K.target == row and K.glove.Visible and heard[#heard] == "move", "dropdown rows: the glove points at the hovered row, with the move sound")
 row.MouseLeave:fire(); rs:fire()
 check(K.target ~= row, "and leaves it")
 local hit = new("TextButton", { BackgroundTransparency = 1, AbsoluteSize = vec(200, 26) }); hit.Parent = win; screen.DescendantAdded:fire(hit)
 hit.MouseEnter:fire()
-check(hit.BackgroundTransparency == 1 and hit:FindFirstChild("PuppyKHSelect") == nil, "invisible hit areas (sliders) do not turn red on hover")
+check(hit.BackgroundTransparency == 1 and hit:FindFirstChild("EclipseKHSelect") == nil, "invisible hit areas (sliders) do not turn red on hover")
 hit.MouseLeave:fire()
 rb.BackgroundTransparency = 1; rb.Changed:fire("BackgroundTransparency")
 check(face.ImageTransparency == 1, "a faced widget set fully transparent hides its face")
@@ -146,9 +146,9 @@ applied = {}
 K.set("Standard")
 check(env.Cfg.uiStyle == "Standard" and applied.preset == "Midnight" and applied.font == "Default" and applied.cursor == "Default", "off restores the previous look")
 check(not btn:FindFirstChildOfClass("UIGradient") and not win:FindFirstChildOfClass("UIGradient") and K.gui == nil, "all KH decorations removed")
-check(not win:FindFirstChild("PuppyKHPanelFill") and title.Text == "Settings" and not title:GetAttribute("PuppyAdminKeepFont"), "window frame removed, title restored")
-check(rb.BackgroundTransparency == 0.2 and rb.TextTransparency == 0 and not rb:FindFirstChild("PuppyKHFace") and not rb:FindFirstChild("PuppyKHText")
-    and rf.BackgroundTransparency == 0.1 and not rf:FindFirstChild("PuppyKHFace"), "off: rounded buttons and panels as they were")
+check(not win:FindFirstChild("EclipseKHPanelFill") and title.Text == "Settings" and not title:GetAttribute("EclipseKeepFont"), "window frame removed, title restored")
+check(rb.BackgroundTransparency == 0.2 and rb.TextTransparency == 0 and not rb:FindFirstChild("EclipseKHFace") and not rb:FindFirstChild("EclipseKHText")
+    and rf.BackgroundTransparency == 0.1 and not rf:FindFirstChild("EclipseKHFace"), "off: rounded buttons and panels as they were")
 
 -- self HUD
 local S = env.UIAPI.SelfHud
@@ -166,21 +166,21 @@ check(okHud and env.Cfg.selfHud == true and S.gui ~= nil and #S.segs == 36, "sel
 -- the ring is gone: the companion's KH shapes instead (status card, square portrait, straight HP bar, slab commands)
 local names = {}
 for _, d in ipairs(S.gui:GetDescendants()) do names[d.Name] = true end
-check(not names.PuppyKHRingFill and not names.PuppyKHRingRim and names.PuppyKHCardHead and names.PuppyKHBoxFill and names.PuppyKHBoxRim,
+check(not names.EclipseKHRingFill and not names.EclipseKHRingRim and names.EclipseKHCardHead and names.EclipseKHBoxFill and names.EclipseKHBoxRim,
     "no ring: a status card with a name plate and framed boxes")
 local sameRow = true
 for i = 2, #S.segs do if S.segs[i].Position.Y.Offset ~= S.segs[1].Position.Y.Offset or S.segs[i].Position.X.Offset <= S.segs[i - 1].Position.X.Offset then sameRow = false end end
 check(sameRow and (S.segs[1].Rotation or 0) == 0, "HP segments run in a straight bar, left to right")
 local slab = S.buttons[1]
-check(slab:GetAttribute("PuppyKHSlab") and slab:FindFirstChild("PuppyKHSlab") and slab.BackgroundTransparency == 1, "COMMAND entries are menu slabs")
+check(slab:GetAttribute("EclipseKHSlab") and slab:FindFirstChild("EclipseKHSlab") and slab.BackgroundTransparency == 1, "COMMAND entries are menu slabs")
 slab.MouseEnter:fire(); rs:fire(1 / 60)
-check(K.target == slab and K.glove.Visible and slab.BackgroundTransparency == 1 and slab:FindFirstChild("PuppyKHSelect") == nil,
+check(K.target == slab and K.glove.Visible and slab.BackgroundTransparency == 1 and slab:FindFirstChild("EclipseKHSelect") == nil,
     "hovering a slab: the glove points, no red rectangle")
-check(slab:FindFirstChild("PuppyKHSlab").Image == K.img.slabHover, "the slab lights up")
+check(slab:FindFirstChild("EclipseKHSlab").Image == K.img.slabHover, "the slab lights up")
 slab.MouseLeave:fire(); rs:fire(1 / 60)
-check(slab:FindFirstChild("PuppyKHSlab").Image == K.img.slab and not K.glove.Visible, "and goes back")
+check(slab:FindFirstChild("EclipseKHSlab").Image == K.img.slab and not K.glove.Visible, "and goes back")
 K.slabState(slab, "chosen")
-check(slab:FindFirstChild("PuppyKHSlab").Image == K.img.slabSel, "the chosen entry is red")
+check(slab:FindFirstChild("EclipseKHSlab").Image == K.img.slabSel, "the chosen entry is red")
 K.restTarget = function() return slab end
 rs:fire(1 / 60)
 check(K.glove.Visible, "the glove rests on the chosen entry when nothing is hovered")
@@ -196,7 +196,7 @@ check(applied.fontRoot == S.gui, "HUD follows the chosen font and text size")
 env.Theme.current = { bg = "bg2", surface = "surf2", accent = "acc2", text = "txt2", dim = "dim2", border = "bor2", on = "on2", elevated = "elev2" }
 for _, fn in ipairs(env.Theme.listeners) do fn() end
 local fillImg
-for _, d in ipairs(S.gui:GetDescendants()) do if d.Name == "PuppyKHPanelFill" then fillImg = d end end
+for _, d in ipairs(S.gui:GetDescendants()) do if d.Name == "EclipseKHPanelFill" then fillImg = d end end
 check(S.fps.fill.BackgroundColor3 == "acc2" and S.title.TextColor3 == "txt2" and fillImg and fillImg.ImageColor3 == "surf2", "theme change repaints the HUD and its panels")
 hum.Health = 90
 S.update(60)
@@ -218,10 +218,10 @@ check(Mn.clockText() == "3:04 PM", "TIME reads the device's local time")
 env.DateTime = nil
 check(Mn.clockText():match("^%d+:%d%d [AP]M$") ~= nil, "falls back to the device date when DateTime is missing")
 
--- PUPPYTIME: active use, only while the Roblox window is focused; the total is kept in Cfg
+-- ECLIPSETIME: active use, only while the Roblox window is focused; the total is kept in Cfg
 check(Mn.formatDuration(125) == "2:05" and Mn.formatDuration(3725) == "1:02:05" and Mn.formatDuration(-3) == "0:00",
     "durations read m:ss / h:mm:ss")
-env.Cfg.puppyTime = 100
+env.Cfg.eclipseTime = 100
 Mn.session = 0
 Mn.focused = true
 Mn.tick(2)

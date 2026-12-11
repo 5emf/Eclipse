@@ -11,7 +11,7 @@ FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 FR_PRIVATE = 0x10
 DEFAULT = "Default"
 
-# label -> (family name inside the font files, files). Same set as Puppy Admin's UIFont.CUSTOM.
+# label -> (family name inside the font files, files). Same set as Eclipse's UIFont.CUSTOM.
 FONTS = {
     "KH Menu": ("KHMenu", ("KHMenu.ttf", "KHMenuBold.ttf", "KHMenuItalic.ttf", "KHMenuBoldItalic.ttf")),
     "KH Gummi": ("KHGummi", ("KHGummi.ttf",)),

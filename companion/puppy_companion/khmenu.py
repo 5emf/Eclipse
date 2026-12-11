@@ -242,8 +242,8 @@ class KHMenu:
 # ---------------------------------------------------------------------- menu sounds
 # Kingdom Hearts style only, and only with "Menu sounds" on. The owner's sound files are not in
 # the repository (game files stay on the player's PC): both apps read them from the executor
-# workspace, PuppyAdmin/sounds/Menu_Move.wav, Menu_Denied.wav and Menu_Select.wav.
-SOUND_DIR = ("PuppyAdmin", "sounds")
+# workspace, Eclipse/sounds/Menu_Move.wav, Menu_Denied.wav and Menu_Select.wav.
+SOUND_DIR = ("Eclipse", "sounds")
 # built-in sounds (original, synthesized by tools/make_menu_sounds.py), used when the player has none
 BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds")
 BUILTIN_FILES = {"move": "menu_move.wav", "denied": "menu_denied.wav", "select": "menu_select.wav"}
@@ -260,7 +260,7 @@ def sound_dir(workspace):
 
 
 def sound_dirs(workspace, extra=()):
-    """Where sounds are looked for: the workspace's PuppyAdmin/sounds, then any extra folders."""
+    """Where sounds are looked for: the workspace's Eclipse/sounds, then any extra folders."""
     out = [sound_dir(workspace)] if workspace else []
     out.extend(d for d in extra if d)
     return out

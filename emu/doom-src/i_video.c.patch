@@ -6,7 +6,7 @@ index 84bebde..b86f84e 100644
  #include "doomkeys.h"
  
  #include "doomgeneric.h"
-+#ifdef PUPPY_ADMIN
++#ifdef ECLIPSE
 +void DG_SetPalette(void *colors);
 +#endif
  
@@ -26,7 +26,7 @@ index 84bebde..b86f84e 100644
  		s_Fb.transp.length = 8;
  
 -		s_Fb.blue.offset = 0;
-+		// Puppy Admin: bytes in memory are R, G, B, A (what EditableImage takes)
++		// Eclipse: bytes in memory are R, G, B, A (what EditableImage takes)
 +		s_Fb.blue.offset = 16;
  		s_Fb.green.offset = 8;
 -		s_Fb.red.offset = 16;
@@ -38,7 +38,7 @@ index 84bebde..b86f84e 100644
      int x_offset, y_offset, x_offset_end;
      unsigned char *line_in, *line_out;
  
-+#ifdef PUPPY_ADMIN
++#ifdef ECLIPSE
 +    // the host converts the 8-bit screen with the palette (much faster than doing it here)
 +    DG_DrawFrame();
 +    return;
@@ -51,7 +51,7 @@ index 84bebde..b86f84e 100644
          colors[i].b = gammatable[usegamma][*palette++];
      }
  
-+#ifdef PUPPY_ADMIN
++#ifdef ECLIPSE
 +    DG_SetPalette(colors);
 +#endif
 +

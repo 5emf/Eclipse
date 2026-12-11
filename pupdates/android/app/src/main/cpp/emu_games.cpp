@@ -1,6 +1,6 @@
-// Puppy Admin's mini games (the MiniGames block of PuppyAdmin.lua: Snake, Stack Drop, Treat Chase,
+// Eclipse's mini games (the MiniGames block of Eclipse.lua: Snake, Stack Drop, Treat Chase,
 // Star Pup, Puppy Fighter) in their own Luau VM. The rules are unchanged plain Lua; a small driver
-// turns each frame into strings the app draws (same contract as Puppy Admin's games window).
+// turns each frame into strings the app draws (same contract as Eclipse's games window).
 #include "emu_core.h"
 
 #include <cstdio>

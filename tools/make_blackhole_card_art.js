@@ -1,8 +1,8 @@
-// Black hole title card art for Puppy Admin (owner: a glint GIF as the idea, "a darker theme" with the text
+// Black hole title card art for Eclipse (owner: a glint GIF as the idea, "a darker theme" with the text
 // "Eclipsed Moments..." / "Will Still Come To Light..." while the black hole pulls you in). Original pictures,
 // drawn in code (nothing from the GIF is used):
 //   blackhole_star_v1.png      512 x 512 eight-point glint: four long thin rays, four short diagonal ones, a soft
-//                              core and halo; white with the shape in alpha, so Puppy Admin tints it (ImageColor3)
+//                              core and halo; white with the shape in alpha, so Eclipse tints it (ImageColor3)
 //   blackhole_vignette_v1.png  256 x 256 dark vignette: black, see-through in the middle, opaque at the edges
 // Run: node tools/make_blackhole_card_art.js
 "use strict";

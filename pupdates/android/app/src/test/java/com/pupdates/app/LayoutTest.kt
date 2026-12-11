@@ -85,7 +85,7 @@ class LayoutTest {
 
     @Test fun tagPreviewDrawsEverything() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        val t = Tags.newTag("Owner").put("text", "Puppy Admin").put("sub", "Script Owner").put("rainbow", true).put("font", "Arcade")
+        val t = Tags.newTag("Owner").put("text", "Eclipse").put("sub", "Script Owner").put("rainbow", true).put("font", "Arcade")
         t.getJSONObject("backdrop").put("on", true)
         t.getJSONObject("pfp").put("mode", "avatar")          // no wearers: the stand-in head, nothing to download
         MainActivity::class.java.getDeclaredField("tagList").apply { isAccessible = true }.set(activity, mutableListOf(Tags.clean(t)))

@@ -1,7 +1,7 @@
 """Animated tag pictures: Roblox shows only a GIF's first frame, so a GIF becomes one sprite sheet
-(every frame in a grid on one PNG) plus the frame info Puppy Admin needs to play it as a flipbook
+(every frame in a grid on one PNG) plus the frame info Eclipse needs to play it as a flipbook
 (ImageRectOffset / ImageRectSize, Tags.stepAnim). A still PNG of the first frame goes in the tag's
-normal image field, so older Puppy Admin builds show a picture instead of the whole sheet.
+normal image field, so older Eclipse builds show a picture instead of the whole sheet.
 
 Limits (the same in Tags.cleanAnim, tags.clean_anim and Tags.kt): at most 64 frames (longer GIFs
 keep 64 evenly spread frames, each lasting as long as the frames it stands for), a sheet of at
@@ -70,7 +70,7 @@ def grid(n, width, height, sheet=SHEET_MAX, cell=CELL_MAX, scale_cap=1.0):
 
 
 def frame_at(delays, t_ms):
-    """Which frame shows t_ms into a loop (Tags.animFrame in Puppy Admin)."""
+    """Which frame shows t_ms into a loop (Tags.animFrame in Eclipse)."""
     total = sum(delays)
     if total <= 0:
         return 0
@@ -94,7 +94,7 @@ class Sheet:
         self.png, self.still, self.info, self.source_frames = png, still, info, source_frames
 
     def names(self):
-        """Content-hash file names in the repository (a changed picture is a new file: Puppy Admin caches by link)."""
+        """Content-hash file names in the repository (a changed picture is a new file: Eclipse caches by link)."""
         return (tags.ANIM_DIR + hashlib.sha1(self.png).hexdigest()[:16] + ".png",
                 tags.ANIM_DIR + hashlib.sha1(self.still).hexdigest()[:16] + "_still.png")
 

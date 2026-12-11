@@ -1,4 +1,4 @@
--- PuppyAdmin engine 57e0f254d7
+-- Eclipse engine e416b177d5
 return function(host)
 local _initReanimPanel, _initFlyPanel
 local __DARKLUA_BUNDLE_MODULES = { cache = {} }
@@ -653,7 +653,7 @@ toner.roots[root]=nil end)end _G._pup_toneNow=function(root)if typeof(root)~=
 'Instance'then return end local root=body:FindFirstAncestorWhichIsA(
 'LayerCollector')if root then toner.watch(root)end end for body in _G.
 _pup_glassParts do pcall(_G._pup_toneWatch,body)end local packs={dir=
-'PuppyAdmin/themes',base={},value={}}packs.tabs={home=1,commands=2,players=3,music
+'Eclipse/themes',base={},value={}}packs.tabs={home=1,commands=2,players=3,music
 =4,scripts=5,settings=6,plus=7}packs.digits=
 [[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/]]for i=1,64
 do packs.value[string.byte(packs.digits,i)]=i-1 end for _,p in theme.presets do
@@ -725,12 +725,12 @@ false,found)end end end end function packs.scan()for n=#theme.presets,1,-1 do
 local p=theme.presets[n]local base=packs.base[p.name]if base then p.color,p.look
 ,p.scene=base.color,base.look,base.scene else table.remove(theme.presets,n)end
 end if type(listfiles)~='function'or type(isfolder)~='function'then return 0 end
-if not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end if not isfolder(packs.
+if not isfolder('Eclipse')then makefolder('Eclipse')end if not isfolder(packs.
 dir)then makefolder(packs.dir)end packs.walk(packs.dir,true,{})local found,count
 ={},0 packs.walk(packs.dir,true,found)for _,path in found do local ok,p=pcall(
 packs.read,path)if ok and p then packs.add(p)count+=1 end end return count end
 _G._pup_themePack=function(name)if not packs.clean(name)then return false,
-'Give the name of a folder in PuppyAdmin/themes'end local dir=packs.dir..'/'..name
+'Give the name of a folder in Eclipse/themes'end local dir=packs.dir..'/'..name
 if not(isfolder(dir)and isfile(dir..'/theme.json'))then return false,
 'No theme.json in '..dir end local ok,raw=pcall(packs.json,readfile(dir..
 '/theme.json'))if not ok or not raw or raw.name~=name then return false,
@@ -739,7 +739,7 @@ in listfiles(dir)do local key=string.match(path,'([^/\\]+)%.png$')if key and
 packs.clean(key)then images[key]=packs.encode(readfile(path))end end writefile(
 packs.dir..'/'..name..'.puptheme',game:GetService('HttpService'):JSONEncode({
 format=1,theme=raw,images=images}))return true,'Saved '..name..
-'.puptheme in PuppyAdmin/themes'end _G._pup_themeScan=function()local ok,count=
+'.puptheme in Eclipse/themes'end _G._pup_themeScan=function()local ok,count=
 pcall(packs.scan)local name=_G._pup_themeName local p=theme.find(name or'')if p
 then _G._pup_themeColor=p.color elseif name~='Custom'then _G._pup_themeName,_G.
 _pup_themeColor='Default',nil end theme.retint(0.4)if _G._pup_settingsRefresh then
@@ -895,10 +895,10 @@ not ok then break end if type(a)=='table'and type(a.Url)=='string'and a.Url~=''
 then local face=typeof(a.FontFace)=='Font'and type(a.Text)=='string'and a.
 FontFace or nil sprites[key]={a.Url,a.ImageRectOffset,a.ImageRectSize,face,face
 and a.Text or nil}end end end for key,url in REMOTE do pcall(function()local
-file='PuppyAdmin/icon_'..key..'.png'if not isfile(file)then local body=_pupL.
+file='Eclipse/icon_'..key..'.png'if not isfile(file)then local body=_pupL.
 _pupHttpGet(url,{minLen=64,retries=2,retryDelay=0.6})if type(body)~='string'or
-body:sub(1,8)~='\137PNG\r\n\26\n'then return end if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end writefile(file,body)end local asset=getcustomasset(
+body:sub(1,8)~='\137PNG\r\n\26\n'then return end if not isfolder('Eclipse')then
+makefolder('Eclipse')end writefile(file,body)end local asset=getcustomasset(
 file)if type(asset)=='string'and asset~=''then sprites[key]={asset,Vector2.zero,
 Vector2.zero}end end)end ready=true _G._pup_moltoReady=true local queued=pending
 pending={}for img in queued do local name=img:GetAttribute('NvIcon')if type(name
@@ -1143,7 +1143,7 @@ userChange,value)end end return handle end end function __DARKLUA_BUNDLE_MODULES
 ={c=__modImpl()}__DARKLUA_BUNDLE_MODULES.cache.B=v end return v.c end end
 do local function
 __modImpl()return function(env)local _pupL=env._pupL local PATH=
-'PuppyAdmin/configs.json'local MAX=12 local SKIP={['RadarPanel/Radar']=true,[
+'Eclipse/configs.json'local MAX=12 local SKIP={['RadarPanel/Radar']=true,[
 'FakelagPanel/Fakelag']=true,['AimbotPanel/EspMode']=true,['EspPanel/Hitboxes']=
 true,['EspPanel/Tracers']=true,['AimbotPanel/Tracers']=true}local store={values=
 {},list={},last=nil}pcall(function()if not(isfile and isfile(PATH))then return
@@ -1152,8 +1152,8 @@ readfile(PATH))end)if not(ok and type(d)=='table')then return end store.values=
 type(d.values)=='table'and d.values or{}store.list=type(d.list)=='table'and d.
 list or{}store.last=type(d.last)=='string'and d.last or nil end)local pending=
 false local function save()if pending then return end pending=true task.delay(
-0.5,function()pending=false pcall(function()if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end writefile(PATH,game:GetService('HttpService'):
+0.5,function()pending=false pcall(function()if not isfolder('Eclipse')then
+makefolder('Eclipse')end writefile(PATH,game:GetService('HttpService'):
 JSONEncode(store))end)end)end local bound,defaults={},{}local cfg={}function cfg
 .key(anchor,label)if typeof(anchor)~='Instance'or type(label)~='string'or label
 ==''then return nil end local p=anchor while p and not p:GetAttribute(
@@ -1191,7 +1191,7 @@ end end function __DARKLUA_BUNDLE_MODULES.G():typeof(__modImpl())local v=
 __DARKLUA_BUNDLE_MODULES.cache.G if not v then v={c=__modImpl()}
 __DARKLUA_BUNDLE_MODULES.cache.G=v end return v.c end end
 do
-local function __modImpl()return function()local K={DIR='PuppyAdmin/copied',SAMPLE
+local function __modImpl()return function()local K={DIR='Eclipse/copied',SAMPLE
 =1/30,MAX=60,TEAR=1024,LOOSE=64,HELD=1,ROOTED=0.35,WINDOW=1,STILL=6,SPOOF=4,JUMP
 =10}K.INDEX=K.DIR..'/index.json'function K.match(text,players)text=tostring(text
 or''):lower():gsub('^%s*@?',''):gsub('%s+$','')if text==''then return nil end
@@ -1368,7 +1368,7 @@ do if type(rec)=='table'and type(rec.name)=='string'and type(rec.path)=='string'
 then local ok,exists=pcall(isfile,rec.path)if ok and exists then out[#out+1]=rec
 end end end return out end function K.save(name,kfs,meta)if type(writefile)~=
 'function'then return nil,'writefile not available'end pcall(function()if not
-isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end if not isfolder(K.DIR)then
+isfolder('Eclipse')then makefolder('Eclipse')end if not isfolder(K.DIR)then
 makefolder(K.DIR)end end)name=tostring(name or''):gsub('[^%w %-_]',''):gsub(
 '^%s+',''):gsub('%s+$','')if name==''then name='Copy'end local base,n=name,2
 local path=K.DIR..'/'..name..'.lua'while type(isfile)=='function'and isfile(path
@@ -1387,7 +1387,7 @@ do local function
 __modImpl()return function(env,state,panel)local C=env.C local _pupL=env._pupL
 local createInstance=env.createInstance local tween=env.tween local
 userInputService=env.userInputService local R={S=state,P=panel,onShow={},eqs=
-setmetatable({},{__mode='k'})}_G._pup_reanimLayout=R --[[PuppyAdmin patch]] R.W,R.H=412,460 panel.Size=UDim2.fromOffset(R.W,R.
+setmetatable({},{__mode='k'})}_G._pup_reanimLayout=R --[[Eclipse patch]] R.W,R.H=412,460 panel.Size=UDim2.fromOffset(R.W,R.
 H)panel:SetAttribute('ContentRevision','Reanimate 7')panel:SetAttribute(
 '_pupDesignW',R.W)panel:SetAttribute('_pupDesignH',R.H)R.WHITE,R.PAPER,R.INK=
 Color3.new(1,1,1),Color3.fromRGB(242,242,244),Color3.fromRGB(18,18,20)R.SUBTLE,R
@@ -1572,7 +1572,7 @@ return true end end return false end function R.inList(list,item)for _,it in
 list or{}do if it==item then return true end end return false end function R.
 refreshKb(name)local list=state.kbRefreshers and state.kbRefreshers[name]if list
 then for _,fn in list do pcall(fn)end end end R.TITLES_FILE,R.titles,R.titleVer=
-'PuppyAdmin/reanim_names.json',{},0 pcall(function()if type(isfile)~='function'or
+'Eclipse/reanim_names.json',{},0 pcall(function()if type(isfile)~='function'or
 not isfile(R.TITLES_FILE)then return end local data=game:GetService(
 'HttpService'):JSONDecode(readfile(R.TITLES_FILE))if type(data)~='table'then
 return end for k,v in data do if type(k)=='string'and type(v)=='string'and v~=''
@@ -1580,8 +1580,8 @@ then R.titles[k]=v end end end)function R.title(name)return R.titles[name]or
 name end state.titleOf=R.title function R.setTitle(name,text)if type(name)~=
 'string'then return end text=tostring(text or''):gsub('%s+',' '):gsub('^ ',''):
 gsub(' $',''):sub(1,40)R.titles[name]=(text~=''and text~=name)and text or nil R.
-titleVer+=1 pcall(function()if isfolder and not isfolder('PuppyAdmin')and
-makefolder then makefolder('PuppyAdmin')end writefile(R.TITLES_FILE,game:
+titleVer+=1 pcall(function()if isfolder and not isfolder('Eclipse')and
+makefolder then makefolder('Eclipse')end writefile(R.TITLES_FILE,game:
 GetService('HttpService'):JSONEncode(R.titles))end)end function R.kbSig()local
 parts={}for k,b in state.favKeybinds or{}do parts[#parts+1]=k..'='..tostring(b.
 name)end table.sort(parts)return table.concat(parts,',')..'#'..R.titleVer end
@@ -1696,7 +1696,7 @@ function R.recElapsed()local f=state.recordFrames if type(f)=='table'and#f>0
 then return f[#f].Time or 0 end return 0 end function R.inCustom(rec)for _,it in
 state.customItems or{}do if it.category=='Recorded'and it.name==rec.name then
 return true end end if type(isfile)=='function'then local ok,e=pcall(isfile,(
-state.REANIM_RECORDED_CUSTOM_DIR or'PuppyAdmin/custom/Recorded')..'/'..tostring(
+state.REANIM_RECORDED_CUSTOM_DIR or'Eclipse/custom/Recorded')..'/'..tostring(
 rec.name)..(tostring(rec.path):match('%.%w+$')or'.json'))if ok and e then return
 true end end return false end function R.libraryError()local sc=state.
 reanimScroll if not sc then return false end for _,c in sc:GetChildren()do if c:
@@ -1894,11 +1894,11 @@ then nm='pasted'end local ext='lua'local okJson,decoded=pcall(function()return
 game:GetService('HttpService'):JSONDecode(raw)end)if okJson and type(decoded)==
 'table'then ext='json'elseif state.loadAnim then local data,text=state.loadAnim(
 raw)if not data then _pupL.notify('Reanim','Not saved: '..text)return end raw=
-text end if isfolder and makefolder then if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end if not isfolder('PuppyAdmin/custom')then makefolder(
-'PuppyAdmin/custom')end end local base,n=nm,2 while isfile and isfile(
-'PuppyAdmin/custom/'..nm..'.'..ext)do nm=base..' '..n n+=1 end local path=
-'PuppyAdmin/custom/'..nm..'.'..ext local wok,werr=pcall(writefile,path,raw)if not
+text end if isfolder and makefolder then if not isfolder('Eclipse')then
+makefolder('Eclipse')end if not isfolder('Eclipse/custom')then makefolder(
+'Eclipse/custom')end end local base,n=nm,2 while isfile and isfile(
+'Eclipse/custom/'..nm..'.'..ext)do nm=base..' '..n n+=1 end local path=
+'Eclipse/custom/'..nm..'.'..ext local wok,werr=pcall(writefile,path,raw)if not
 wok then _pupL.notify('Reanim','Save failed: '..tostring(werr))return end data.
 Text=''setImport(false)if _pupL.reloadCustom then task.spawn(_pupL.reloadCustom)
 end _pupL.notify('Reanim','Saved: '..nm:sub(1,24))end write(raw:match(
@@ -2020,7 +2020,7 @@ show then return end local icon,line='search','Nothing matches your search'if G.
 query==''then if G.source=='favs'then icon,line='star',
 [[No favorites yet. Tap the star on any animation to keep it here.]]elseif G.
 source=='custom'then icon,line='doclist',
-[[No custom animations yet. Import one or add files to PuppyAdmin/custom.]]elseif
+[[No custom animations yet. Import one or add files to Eclipse/custom.]]elseif
 R.libraryError()then icon,line='library',
 'Could not load the library. Reopen the panel to try again.'else icon,line=
 'library','Loading animations'end end R.glyph(eIcon,icon)if eText.Text~=line
@@ -2612,7 +2612,7 @@ then state.setSyncDelay(n/10)end v.Text=TR.delayText(n/10)end,onRelease=function
 TR.delayText(state.syncDelay or 0)local note for _,c in r:GetChildren()do if c:
 IsA('TextLabel')and c.Text=='Seconds behind them'then note=c end end TR.delay={
 slider=s,label=v,note=note}end TR.pairSw=unlockRow(g,3,'Pair mode',
-'Let Puppy Admin users sync to you',function()if state.setPairHost then state.
+'Let Eclipse users sync to you',function()if state.setPairHost then state.
 setPairHost(not state.pairHost)end end)TR.syncHint=hint()g=card(1)TR.setMimic,TR
 .mimicKey=header(g,'mimic',R.TINT.blue,'Mimic','Move exactly like someone',
 function()TR.toggleMimic()end,'mimic')do local r=row(g,1,'Player',
@@ -2823,7 +2823,7 @@ elseif syncing and d>0 then sh='Copying '..who..' '..dl..
 ' behind. Turn it off or play something else to stop.'elseif syncing then sh=
 'Copying '..who..' live. Turn it off or play something else to stop.'elseif
 hosting then sh='Pair mode is on. Your dance runs '..lead..
-' behind so Puppy Admin users who sync you match it exactly.'elseif picked then sh=
+' behind so Eclipse users who sync you match it exactly.'elseif picked then sh=
 'Turn it on to copy '..who..' as they emote.'else sh=
 'Pick a player, then turn this on to copy their emote live.'end say(TR.syncHint,
 sh,syncing or hosting)local mapi=TR.mimicApi()R.guard()local mimicking=TR.
@@ -3211,7 +3211,7 @@ __DARKLUA_BUNDLE_MODULES.K():typeof(__modImpl())local v=__DARKLUA_BUNDLE_MODULES
 .cache.K if not v then v={c=__modImpl()}__DARKLUA_BUNDLE_MODULES.cache.K=v end
 return v.c end end
 do local function __modImpl()return function(env)local tween=
-env.tween local W={file='PuppyAdmin/windows.json',panels=setmetatable({},{__mode=
+env.tween local W={file='Eclipse/windows.json',panels=setmetatable({},{__mode=
 'k'}),pending={}}_G._pup_windows=W local hs=game:GetService('HttpService')
 local function viewport()local cam=workspace.CurrentCamera local vp=cam and cam.
 ViewportSize if not vp or vp.X<1 or vp.Y<1 then return 1280,720 end return vp.X,
@@ -3256,8 +3256,8 @@ ax,ay=W.spotOf(pnl)list[#list+1]={cmd=cmd,title=W.titleOf(pnl)or cmd,x=x,y=y,ax=
 ax,ay=ay,w=pnl.Size.X.Offset,h=pnl.Size.Y.Offset}end end end for _,e in W.
 pending do if not seen[e.cmd]then seen[e.cmd]=true list[#list+1]=e end end
 pcall(function()local json=hs:JSONEncode({windows=list})if json==W.written then
-return end if isfolder and not isfolder('PuppyAdmin')and makefolder then
-makefolder('PuppyAdmin')end writefile(W.file,json)W.written=json end)end function
+return end if isfolder and not isfolder('Eclipse')and makefolder then
+makefolder('Eclipse')end writefile(W.file,json)W.written=json end)end function
 W.changed()if W.dirty or not _G._pup_saveWindows then return end W.dirty=true
 task.delay(1,W.save)end function W.track(pnl)W.panels[pnl]=true pnl:
 GetPropertyChangedSignal('Visible'):Connect(function()if pnl.Visible and _G.
@@ -4502,7 +4502,7 @@ want)end end T.attachStep(body,want)T.legsStep(dt,body,want)T.spiderStep(dt,body
 ,want)T.pointStep(dt,body,want)end T.want=want T.apply(want)T.freeStep()end
 function T.render()if next(T.want)==nil and next(T.live)==nil then return end T.
 apply(T.want)end S.trickStep=function()local ok,err=pcall(T.tick)if not ok and
-not T.warned then T.warned=true warn('Puppy Admin tricks: '..tostring(err))end end
+not T.warned then T.warned=true warn('Eclipse tricks: '..tostring(err))end end
 run.RenderStepped:Connect(function()if S.flags.reanimated then pcall(T.render)
 end end)run.Stepped:Connect(function()if S.flags.reanimated then pcall(T.render)
 end end)API.trick_head=function(on,mode,free)T.head.on=on==true if mode==
@@ -4758,11 +4758,11 @@ clone_char_child_removed=nil,animation_hb=nil},real_chars={},callbacks={on_play=
 nil,on_stop=nil,on_deactivate=nil},animation={cache={},load_id=0,state={
 is_playing=false,current_url=nil,speed=1,keyframes=nil,total_duration=0,
 elapsed_time=0},original_motor_c0s={},joints={},ac_joint_map=nil,body=nil}}local
-API={}local ANIM_CACHE_DIR='PuppyAdmin/anim_cache'local function animCachePath(url
+API={}local ANIM_CACHE_DIR='Eclipse/anim_cache'local function animCachePath(url
 )local h=0 for i=1,#url do h=(h*31+string.byte(url,i))%2147483647 end return
 ANIM_CACHE_DIR..'/'..tostring(h)..'.lua'end local function ensureAnimCacheDir()
 pcall(function()if typeof(isfolder)=='function'and typeof(makefolder)==
-'function'then if not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end if not
+'function'then if not isfolder('Eclipse')then makefolder('Eclipse')end if not
 isfolder(ANIM_CACHE_DIR)then makefolder(ANIM_CACHE_DIR)end end end)end
 local function decodeAnimSource(src)if type(src)~='string'or src==''then return
 nil,'empty source'end local loaded_fn,load_err=_safeLoadstring(src)if not
@@ -4961,7 +4961,7 @@ cloned_humanoid=cloned_char.Humanoid if real_humanoid and real_humanoid.Parent
 then real_humanoid.Health=real_humanoid.MaxHealth end for _,dt2 in{0.1,0.5,1}do
 task.delay(dt2,function()if real_humanoid and real_humanoid.Parent and stalkie.
 flags.reanimated then real_humanoid.Health=real_humanoid.MaxHealth end end)end
-pcall(function()real_humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead,false)stalkie._puppyDeadOff=real_humanoid --[[PuppyAdmin patch]]
+pcall(function()real_humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead,false)stalkie._eclipseDeadOff=real_humanoid --[[Eclipse patch]]
 end)pcall(function()real_humanoid.HealthChanged:Connect(function(hp)if stalkie.
 flags.reanimated and real_humanoid and real_humanoid.Parent and hp<real_humanoid
 .MaxHealth then real_humanoid.Health=real_humanoid.MaxHealth end end)end)if
@@ -5065,7 +5065,7 @@ FindFirstChildWhichIsA('AccessoryWeld')if weld and weld.Part1 and weld.Part1.
 Parent then pcall(function()handle.CFrame=weld.Part1.CFrame*weld.C1*weld.C0:
 Inverse()end)end end end end end)end if pg2 then for _,gui in pg2:GetChildren()
 do if gui:IsA('ScreenGui')and _guisFlipped2[gui]then gui.ResetOnSpawn=true end
-end end end stalkie.real_chars[player]=nil --[[PuppyAdmin patch: give the real body its Dead state back]] if stalkie._puppyDeadOff then local _dh=stalkie._puppyDeadOff stalkie._puppyDeadOff=nil pcall(function()_dh:SetStateEnabled(Enum.HumanoidStateType.Dead,true)end)end if stalkie.destroyBehavior~=nil then
+end end end stalkie.real_chars[player]=nil --[[Eclipse patch: give the real body its Dead state back]] if stalkie._eclipseDeadOff then local _dh=stalkie._eclipseDeadOff stalkie._eclipseDeadOff=nil pcall(function()_dh:SetStateEnabled(Enum.HumanoidStateType.Dead,true)end)end if stalkie.destroyBehavior~=nil then
 pcall(sethiddenproperty,stalkie.services.workspace,
 'PlayerCharacterDestroyBehavior',stalkie.destroyBehavior)stalkie.destroyBehavior
 =nil end if stalkie.callbacks.on_deactivate then pcall(stalkie.callbacks.
@@ -5635,12 +5635,12 @@ Color=C.DIV,Transparency=0.5})end)statesSearchBox:GetPropertyChangedSignal(
 'Text'):Connect(function()if _RS.activeTab=='states'then _RS.reanimSearchBox.
 Text=statesSearchBox.Text _RS.reanimRefreshSearch()end end)_RS.statesSearchCard=
 statesSearchCard _RS.statesSearchBox=statesSearchBox end _RS.reanimDir=1 _RS.
-PLAY_BINDS_FILE='PuppyAdmin/reanim_play.json'_RS.playBinds={rewind='None',pause=
+PLAY_BINDS_FILE='Eclipse/reanim_play.json'_RS.playBinds={rewind='None',pause=
 'None',speedUp='None',speedDown='None',record='None',live='None',pole='None',
 poleHere='None',stretch='None',point='None',drive='LeftAlt',headTrack='None',
 torso='None',fly='None',sync='None',mimic='None',legs='None',wobble='None',
 spider='None'}_RS.savePlayBinds=function()pcall(function()if isfolder and not
-isfolder('PuppyAdmin')and makefolder then makefolder('PuppyAdmin')end writefile(_RS.
+isfolder('Eclipse')and makefolder then makefolder('Eclipse')end writefile(_RS.
 PLAY_BINDS_FILE,game:GetService('HttpService'):JSONEncode(_RS.playBinds))end)end
 _RS.loadPlayBinds=function()pcall(function()if type(isfile)~='function'or not
 isfile(_RS.PLAY_BINDS_FILE)then return end local ok,data=pcall(function()return
@@ -5650,11 +5650,11 @@ not ok or type(data)~='table'then return end for _,k in{'rewind','pause',
 'drive','headTrack','torso','fly','sync','mimic','legs','wobble','spider'}do
 local v=data[k]if type(v)=='string'and v~=''and v~='Unknown'and v:sub(1,5)~=
 'Mouse'then if v~='None'or k=='drive'then _RS.playBinds[k]=v end end end end)end
-_RS.loadPlayBinds()_RS.SPEED_BINDS_FILE='PuppyAdmin/reanim_speeds.json'_RS.
+_RS.loadPlayBinds()_RS.SPEED_BINDS_FILE='Eclipse/reanim_speeds.json'_RS.
 speedBinds={}_RS.saveSpeedBinds=function()pcall(function()local out={}for _,sb
 in _RS.speedBinds do if not sb.fresh then out[#out+1]={key=sb.key or'None',speed
-=sb.speed}end end if isfolder and not isfolder('PuppyAdmin')and makefolder then
-makefolder('PuppyAdmin')end writefile(_RS.SPEED_BINDS_FILE,game:GetService(
+=sb.speed}end end if isfolder and not isfolder('Eclipse')and makefolder then
+makefolder('Eclipse')end writefile(_RS.SPEED_BINDS_FILE,game:GetService(
 'HttpService'):JSONEncode(out))end)end _RS.loadSpeedBinds=function()pcall(
 function()if type(isfile)~='function'or not isfile(_RS.SPEED_BINDS_FILE)then
 return end local ok,data=pcall(function()return game:GetService('HttpService'):
@@ -5918,13 +5918,13 @@ new(0,6)})local recEmpty=createInstance('TextLabel',{Parent=recList,
 BackgroundTransparency=1,Size=UDim2.new(1,0,0,40),Font=Enum.Font.GothamSemibold,
 TextSize=11,TextColor3=C.DIM,TextWrapped=true,TextXAlignment=Enum.TextXAlignment
 .Center,TextYAlignment=Enum.TextYAlignment.Top,Text='Nothing recorded yet',
-LayoutOrder=99,ZIndex=155})_RS.REANIM_RECENT_FILE='PuppyAdmin/reanim_recent.json'
-_RS.REANIM_RECORD_DIR='PuppyAdmin/recorded'_RS.REANIM_RECORDED_CUSTOM_DIR=
-'PuppyAdmin/custom/Recorded'_RS.recentRecordings={}_RS.recordActive=false _RS.
+LayoutOrder=99,ZIndex=155})_RS.REANIM_RECENT_FILE='Eclipse/reanim_recent.json'
+_RS.REANIM_RECORD_DIR='Eclipse/recorded'_RS.REANIM_RECORDED_CUSTOM_DIR=
+'Eclipse/custom/Recorded'_RS.recentRecordings={}_RS.recordActive=false _RS.
 recordFrames=nil _RS.recordConn=nil _RS.recordOrigC0s=nil _RS.recordLastStop=0
 local function ensureDir(path)pcall(function()if type(isfolder)~='function'or
-type(makefolder)~='function'then return end if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end if path and path~='PuppyAdmin'and not isfolder(path)then
+type(makefolder)~='function'then return end if not isfolder('Eclipse')then
+makefolder('Eclipse')end if path and path~='Eclipse'and not isfolder(path)then
 makefolder(path)end end)end local function sanitizeName(s)s=tostring(s or''):
 gsub('[^%w %-_]',''):gsub('^%s+',''):gsub('%s+$','')if s==''then s='Recording'
 end return s end local function fmtDur(t)t=tonumber(t)or 0 local m=math.floor(t/
@@ -5934,7 +5934,7 @@ in _RS.customItems or{}do if it.category=='Recorded'and it.name==recName then
 return true end end if type(isfile)=='function'then local p=_RS.
 REANIM_RECORDED_CUSTOM_DIR..'/'..recName..'.json'local ok,exists=pcall(isfile,p)
 if ok and exists then return true end end return false end _RS.
-saveRecentRecordings=function()pcall(function()ensureDir('PuppyAdmin')if type(
+saveRecentRecordings=function()pcall(function()ensureDir('Eclipse')if type(
 writefile)~='function'then return end local data={}for i=1,math.min(3,#_RS.
 recentRecordings)do local rec=_RS.recentRecordings[i]if rec and type(rec.name)==
 'string'and type(rec.path)=='string'then data[#data+1]={name=rec.name,path=rec.
@@ -6036,8 +6036,8 @@ tostring(rec.name or'recording'):sub(1,24))end _RS.addRecordingToCustom=function
 'function'or type(writefile)~='function'then _pupL.notify('Reanim',
 'Filesystem not available')return end local ok,src=pcall(readfile,rec.path)if
 not ok or type(src)~='string'or src==''then _pupL.notify('Reanim',
-'Could not read recording')return end ensureDir('PuppyAdmin')ensureDir(
-'PuppyAdmin/custom')ensureDir(_RS.REANIM_RECORDED_CUSTOM_DIR)local nm=
+'Could not read recording')return end ensureDir('Eclipse')ensureDir(
+'Eclipse/custom')ensureDir(_RS.REANIM_RECORDED_CUSTOM_DIR)local nm=
 sanitizeName(rec.name)local dest=_RS.REANIM_RECORDED_CUSTOM_DIR..'/'..nm..(rec.
 path:match('%.%w+$')or'.json')local wok=pcall(writefile,dest,src)if not wok then
 _pupL.notify('Reanim','Failed to add to Custom')return end if _RS.localAnimCache
@@ -6052,7 +6052,7 @@ Time or 0 local defaultName='Rec '..os.date('%H-%M-%S')local encoded pcall(
 function()encoded=game:GetService('HttpService'):JSONEncode(frames)end)if type(
 encoded)~='string'or encoded==''then _pupL.notify('Reanim',
 'Failed to encode recording')return end local function persistRecording(nm)nm=
-sanitizeName(nm)ensureDir('PuppyAdmin')ensureDir(_RS.REANIM_RECORD_DIR)local base=
+sanitizeName(nm)ensureDir('Eclipse')ensureDir(_RS.REANIM_RECORD_DIR)local base=
 nm local path=_RS.REANIM_RECORD_DIR..'/'..base..'.json'if type(isfile)==
 'function'then local n=2 while n<=20 do local ok,exists=pcall(isfile,path)if not
 ok or not exists then break end nm=base..' '..n path=_RS.REANIM_RECORD_DIR..'/'
@@ -6519,10 +6519,10 @@ inp.Position.Z if z~=0 then lvNud(0,0,z*6*(_RS.liveSens or 1))end end end)
 userInputService.WindowFocusReleased:Connect(function()if _RS.setLiveDriving
 then _RS.setLiveDriving(false)end end)pcall(_RS.refreshLiveUI,true)end _RS.
 globalItems={}_RS.customItems={}_RS.favsItems={}_RS.favKeybinds={}_RS.
-REANIM_KEYBINDS_FILE='PuppyAdmin/reanim_keybinds.json'_RS.REANIM_FAVS_FILE=
-'PuppyAdmin/reanim_favs.json'_RS.REANIM_STATES_FILE='PuppyAdmin/reanim_states.json'
+REANIM_KEYBINDS_FILE='Eclipse/reanim_keybinds.json'_RS.REANIM_FAVS_FILE=
+'Eclipse/reanim_favs.json'_RS.REANIM_STATES_FILE='Eclipse/reanim_states.json'
 _RS.savedReanimKeybinds={}_RS.saveReanimKeybinds=function()pcall(function()if
-not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end local data={}for keyName,
+not isfolder('Eclipse')then makefolder('Eclipse')end local data={}for keyName,
 bind in _RS.favKeybinds do if type(keyName)=='string'and type(bind)=='table'and
 type(bind.name)=='string'and bind.name~=''then data[bind.name]=keyName end end
 _RS.savedReanimKeybinds=data writefile(_RS.REANIM_KEYBINDS_FILE,game:GetService(
@@ -6533,8 +6533,8 @@ REANIM_KEYBINDS_FILE))end)if ok and type(data)=='table'then _RS.
 savedReanimKeybinds={}for emoteName,keyName in data do if type(emoteName)==
 'string'and type(keyName)=='string'and keyName~=''and keyName~='Unknown'then _RS
 .savedReanimKeybinds[emoteName]=keyName end end end end end)end _RS.
-saveFavsItems=function()pcall(function()if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end local data={}for _,it in _RS.favsItems do if type(it.
+saveFavsItems=function()pcall(function()if not isfolder('Eclipse')then
+makefolder('Eclipse')end local data={}for _,it in _RS.favsItems do if type(it.
 name)=='string'and it.name~=''then data[#data+1]={name=it.name,url=it.url}end
 end writefile(_RS.REANIM_FAVS_FILE,game:GetService('HttpService'):JSONEncode(
 data))end)end _RS.savedFavsData={}_RS.loadFavsData=function()pcall(function()if
@@ -6542,7 +6542,7 @@ isfile and isfile(_RS.REANIM_FAVS_FILE)then local ok,data=pcall(function()return
 game:GetService('HttpService'):JSONDecode(readfile(_RS.REANIM_FAVS_FILE))end)if
 ok and type(data)=='table'then _RS.savedFavsData=data end end end)end _RS.
 loadFavsData()_RS.saveStateAnims=function()pcall(function()if not isfolder(
-'PuppyAdmin')then makefolder('PuppyAdmin')end local data={}for slot,anim in _RS.
+'Eclipse')then makefolder('Eclipse')end local data={}for slot,anim in _RS.
 stateAnims do if anim and type(anim.name)=='string'and anim.name~=''then data[
 slot]={name=anim.name,url=anim.url}end end writefile(_RS.REANIM_STATES_FILE,game
 :GetService('HttpService'):JSONEncode(data))end)end _RS.savedStatesData={}_RS.
@@ -6854,11 +6854,11 @@ clone:FindFirstChild('Animate')if animScript then animScript.Enabled=true end
 end _RS.reanimCurrentName=nil _RS.reanimStatusLbl.Text='Idle'else _rawPlay(anim.
 name,anim.url,true)_RS.reanimStatusLbl.Text=slot:sub(1,1):upper()..slot:sub(2)..
 ': '..anim.name:sub(1,16)end end)end _RS.startStateLoop=startStateLoop _RS.
-stopStateLoop=stopStateLoop local SONGS_FOLDER='PuppyAdmin/Songs'local emoteSounds
+stopStateLoop=stopStateLoop local SONGS_FOLDER='Eclipse/Songs'local emoteSounds
 ={}local emoteSound=createInstance('Sound',{Volume=0.8,Looped=true})pcall(
 function()emoteSound.Parent=game:GetService('SoundService')end)local function
-ensureSongsFolder()pcall(function()if not isfolder('PuppyAdmin')then makefolder(
-'PuppyAdmin')end if not isfolder(SONGS_FOLDER)then makefolder(SONGS_FOLDER)end end
+ensureSongsFolder()pcall(function()if not isfolder('Eclipse')then makefolder(
+'Eclipse')end if not isfolder(SONGS_FOLDER)then makefolder(SONGS_FOLDER)end end
 )end local function scanSongsFolder()ensureSongsFolder()if not listfiles then
 return end local ok,files=pcall(listfiles,SONGS_FOLDER)if not ok or not files
 then return end for _,path in files do local ext=path:match('%.([^%.]+)$')if ext
@@ -6972,7 +6972,7 @@ reanimAddItem=reanimAddItem local globalLoadLbl=createInstance('TextLabel',{
 Parent=_RS.reanimScroll,BackgroundTransparency=1,Position=UDim2.new(0,10,0,10),
 Size=UDim2.new(1,-20,0,20),Font=font,TextSize=12,TextColor3=C.SUB,Text=
 'Loading...',ZIndex=153})_RS.reanimScroll.CanvasSize=UDim2.new(0,0,0,40)task.
-spawn(function()local ok,resp=pcall(function()return 'return {}' --[[PuppyAdmin patch: no built-in library]]
+spawn(function()local ok,resp=pcall(function()return 'return {}' --[[Eclipse patch: no built-in library]]
 end)if not ok or not resp then
 globalLoadLbl.Text='Failed to load list'return end local animTable local loadOk=
 pcall(function()animTable=_safeLoadstring(resp)()end)if not loadOk or type(
@@ -7017,7 +7017,7 @@ _RS.customLoadLbl.TextSize=12 _RS.customLoadLbl.TextColor3=C.SUB _RS.
 customLoadLbl.Text=
 [[No custom animations found.
 Add .lua, .txt, or .json animation files to:
-workspace/PuppyAdmin/custom/]]
+workspace/Eclipse/custom/]]
 _RS.customLoadLbl.TextWrapped=true _RS.customLoadLbl.TextXAlignment=Enum.
 TextXAlignment.Center _RS.customLoadLbl.TextYAlignment=Enum.TextYAlignment.Top
 _RS.customLoadLbl.Visible=false _RS.customLoadLbl.ZIndex=153 local function
@@ -7046,11 +7046,11 @@ _RS.customLoadGen or 0)+1 local gen=_RS.customLoadGen for _,it in _RS.
 customItems do it.row:Destroy()end table.clear(_RS.customItems)if _RS.
 customCatHeaders then for _,h in _RS.customCatHeaders do if type(h)=='table'and
 h.row then pcall(function()h.row:Destroy()end)end end end _RS.customCatHeaders={
-}if isfolder and makefolder then if not isfolder('PuppyAdmin')then makefolder(
-'PuppyAdmin')end if not isfolder('PuppyAdmin/custom')then makefolder(
-'PuppyAdmin/custom')end end local recFiles=_listAnimFiles(
-'PuppyAdmin/custom/Recorded')local files={}for _,path in _listAnimFiles(
-'PuppyAdmin/custom')do if not path:find('[/\\][Rr]ecorded[/\\]')then files[#files+
+}if isfolder and makefolder then if not isfolder('Eclipse')then makefolder(
+'Eclipse')end if not isfolder('Eclipse/custom')then makefolder(
+'Eclipse/custom')end end local recFiles=_listAnimFiles(
+'Eclipse/custom/Recorded')local files={}for _,path in _listAnimFiles(
+'Eclipse/custom')do if not path:find('[/\\][Rr]ecorded[/\\]')then files[#files+
 1]=path end end if _RS.customLoadGen~=gen then return end if#recFiles==0 and#
 files==0 then if _RS.activeTab=='custom'then _RS.customLoadLbl.Visible=true _RS.
 currentFilteredReanim={}if _RS.hideAllRows then pcall(_RS.hideAllRows)end _RS.
@@ -7144,9 +7144,9 @@ local data=tostring(dataBox.Text or''):gsub('^%s+',''):gsub('%s+$','')if data==
 writefile then _pupL.notify('Reanim','writefile not available')return end local
 ext='lua'local okJson,decoded=pcall(function()return game:GetService(
 'HttpService'):JSONDecode(data)end)if okJson and type(decoded)=='table'then ext=
-'json'end if isfolder and makefolder then if not isfolder('PuppyAdmin')then
-makefolder('PuppyAdmin')end if not isfolder('PuppyAdmin/custom')then makefolder(
-'PuppyAdmin/custom')end end local path='PuppyAdmin/custom/'..nm..'.'..ext local wok,
+'json'end if isfolder and makefolder then if not isfolder('Eclipse')then
+makefolder('Eclipse')end if not isfolder('Eclipse/custom')then makefolder(
+'Eclipse/custom')end end local path='Eclipse/custom/'..nm..'.'..ext local wok,
 werr=pcall(writefile,path,data)if not wok then _pupL.notify('Reanim',
 'Save failed: '..tostring(werr))return end nameBox.Text=''dataBox.Text=''
 closePaste()if _pupL.reloadCustom then _pupL.reloadCustom()end _RS.setTab('custom'
@@ -7322,7 +7322,7 @@ function(dt)if myGen~=_RS.reanimGeneration then conn:Disconnect()if _RS.syncConn
 syncPairLate=false,false end if _RS.syncOn and _RS.syncGen==myGen then _RS.
 syncOn=false _pupL.notify('Sync','Sync off')end return end local ok,why=pcall(
 step,dt)if not ok then if not _RS.syncWarned then _RS.syncWarned=true warn(
-'Puppy Admin sync: '..tostring(why))end _RS.stopSync('Sync stopped: '..(tostring(
+'Eclipse sync: '..tostring(why))end _RS.stopSync('Sync stopped: '..(tostring(
 why):gsub('^.-:%d+: ','')):sub(1,80))elseif why then _RS.stopSync(why)end end)
 _RS.syncConn=conn _RS.syncOn,_RS.syncGen=true,myGen _RS.manualOverride=true _RS.
 reanimCurrentName='@'..plr.Name if _RS.reanimStatusLbl then _RS.reanimStatusLbl.
@@ -7600,10 +7600,10 @@ _origLoadAPI=_G.loadReanimAPI _G.loadReanimAPI=function(cb)_origLoadAPI(function
 ()if _G._reanimAPI then _G._reanimAPI.on_deactivate(_onReanimDeactivate)end if
 _RS.applyBlend then _RS.applyBlend()end if cb then cb()end end)end end local
 okSetup,errSetup=pcall(_setup)if not okSetup then warn(
-'Puppy Admin: reanim _setup failed:',errSetup)if _G._reanimPanel then pcall(
+'Eclipse: reanim _setup failed:',errSetup)if _G._reanimPanel then pcall(
 function()_G._reanimPanel:Destroy()end)end _G._reanimPanel=nil _G.
 _reanimSpeedPanel=nil return end local okLogic,errLogic=pcall(_logic)if not
-okLogic then warn('Puppy Admin: reanim _logic failed:',errLogic)end pcall(function(
+okLogic then warn('Eclipse: reanim _logic failed:',errLogic)end pcall(function(
 )_pupL.applyThemeTo(_G._reanimPanel)end)pcall(function()if _G._reanimSpeedPanel
 then _pupL.applyThemeTo(_G._reanimSpeedPanel)end end)end end function
 __DARKLUA_BUNDLE_MODULES.aj():typeof(__modImpl())local v=
@@ -7864,7 +7864,7 @@ tpToolInstance.Parent then tpToolInstance:Destroy()end if tpToolConn then
 tpToolConn:Disconnect()tpToolConn=nil end tpToolInstance=nil _pupL.notify(
 'TP Tool','Removed')end)end 
 do
-local WP_FILE='PuppyAdmin/waypoints.json'
+local WP_FILE='Eclipse/waypoints.json'
 local
 _pup_wps={}
 local _pup_wpVis={}
@@ -7873,7 +7873,7 @@ local _pup_wpToolConn=nil
 local
 hs_wp=game:GetService('HttpService')
 local function wpSave()pcall(function()if
-not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end writefile(WP_FILE,hs_wp:
+not isfolder('Eclipse')then makefolder('Eclipse')end writefile(WP_FILE,hs_wp:
 JSONEncode(_pup_wps))end)end 
 local function wpDistStr(pos)local hrp=_pupL.lp.Character and getRootPart(_pupL.lp
 .Character)if not hrp then return'?m'end return tostring(math.round((hrp.
@@ -8251,7 +8251,7 @@ HELI_ANIM})end heliAnim=anim local okLoad,track=pcall(function()return animator:
 LoadAnimation(anim)end)if okLoad and track then heliTrack=track heliTrack.
 Priority=Enum.AnimationPriority.Action4 heliTrack.Looped=true pcall(function()
 heliTrack:Play(0.1,1,1)end)end heliSound=createInstance('Sound',{Name=
-'PuppyAdminHelicopter',SoundId='rbxassetid://'..HELI_SOUND,Volume=0.35,Looped=true
+'EclipseHelicopter',SoundId='rbxassetid://'..HELI_SOUND,Volume=0.35,Looped=true
 ,RollOffMode=Enum.RollOffMode.InverseTapered,Parent=root})pcall(function()
 heliSound:Play()end)heliDiedConn=hum.Died:Connect(function()stopHelicopter(false
 )local prof=_G._pup_profileRuntime if prof and prof.drop then prof:drop(
@@ -8413,7 +8413,7 @@ reg('clicktp',
 extra.jump then _pupL.notify('ClickTP','Already on')return end local mouse=_pupL.
 lp:GetMouse()local input=game:GetService('UserInputService')extra.jump=input.
 InputBegan:Connect(function(press,handled)local root=body()if handled or press.
-UserInputType~=Enum.UserInputType.MouseButton1 or not root then return end if mouse.Target then --[[PuppyAdmin patch: no Ctrl needed]]
+UserInputType~=Enum.UserInputType.MouseButton1 or not root then return end if mouse.Target then --[[Eclipse patch: no Ctrl needed]]
  root.CFrame=
 CFrame.new(mouse.Hit.Position+Vector3.new(0,3,0))*root.CFrame.Rotation end end)
 _pupL.notify('ClickTP','Click to teleport')end)
@@ -8447,7 +8447,7 @@ set(terrain,'WaterWaveSpeed',0)set(terrain,'WaterReflectance',0)set(terrain,
 'WaterTransparency',1)set(terrain,'Decoration',false)end pcall(function()local
 rendering=settings().Rendering A.quality=rendering.QualityLevel rendering.
 QualityLevel=Enum.QualityLevel.Level01 end)end 
---[[PuppyAdmin patch: drain was declared but never defined, so every object added to the world after antilag threw an error
+--[[Eclipse patch: drain was declared but never defined, so every object added to the world after antilag threw an error
 and the queue (the whole map, then every new object) grew for the rest of the session; now it lowers each part within BUDGET
 a frame and empties the queue as it goes, and every PRUNE objects added the originals of removed parts are dropped]]
 local KEEP={[Enum.Material.Glass]=true,[Enum.Material.Neon]=true,[Enum.Material.ForceField]=true,[Enum.Material.SmoothPlastic]=true}
@@ -9182,7 +9182,7 @@ _pupL.currentThemeName='Modern'
 _pupL.placeWindows=false 
 _pupL.keybindListening=false 
 _pupL.reloadCustom=function()end 
-local _pup_profileStore=_G._pup_profileStore or{path='PuppyAdmin/profiles.json',data
+local _pup_profileStore=_G._pup_profileStore or{path='Eclipse/profiles.json',data
 ={version=1,order={},profiles={}},defaults={notifEnabled=true,welcomeEnabled=
 true,singleTabEnabled=false,autoHideNavbar=false,placeWindows=false,tabDocking=
 true,tabDockCorners={},saveWindows=false,immersiveMusic=true,haptics=true,
@@ -9200,14 +9200,14 @@ spamNotifs=true,webhookChat=false,webhookJoin=false,webhookChatUrl='',
 webhookJoinUrl=''}}
 local saveSettings=
 function()pcall(function()local hs=game:GetService('HttpService')local path=
-'PuppyAdmin/settings.json'if not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')
+'Eclipse/settings.json'if not isfolder('Eclipse')then makefolder('Eclipse')
 end writefile(path,hs:JSONEncode(_pup_profileStore:captureSettings()))end)end 
 local sfx={tabOpen=function()end,
 tabClose=function()end,hover=function()end,scroll=function()end,notify=function(
 )end}
 pcall(function()local hs=game:GetService('HttpService')if isfile and isfile(
-'PuppyAdmin/binds.json')then local ok,data=pcall(hs.JSONDecode,hs,readfile(
-'PuppyAdmin/binds.json'))if ok and type(data)=='table'then _pupL._pup_binds=data end
+'Eclipse/binds.json')then local ok,data=pcall(hs.JSONDecode,hs,readfile(
+'Eclipse/binds.json'))if ok and type(data)=='table'then _pupL._pup_binds=data end
 end end)
 _G._pup_propertyTweens=setmetatable({},{__mode=
 'k'})
@@ -9268,7 +9268,7 @@ function()follow:Play()end)end end return motion end
 do
 __DARKLUA_BUNDLE_MODULES.h()({createInstance=createInstance,tween=tween,
 userInputService=userInputService})end 
-local sg=createInstance('ScreenGui',{Name='PuppyAdminReanim',ResetOnSpawn=false,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=true,DisplayOrder=56})host.parentGui(sg)
+local sg=createInstance('ScreenGui',{Name='EclipseReanim',ResetOnSpawn=false,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=true,DisplayOrder=56})host.parentGui(sg)
 if not pcall(
 function()__DARKLUA_BUNDLE_MODULES.i()({container=sg,userInputService=
 userInputService})end)then _G._pup_haptic,_G._pup_hapticsReset=nil,nil end 
@@ -9431,8 +9431,8 @@ function(key)local parts={}for part in tostring(key):gmatch('[^+]+')do parts[#
 parts+1]=_pupL.keyWords[part]or part end return table.concat(parts,' ')end
 
 local function saveAutoExec()pcall(function()local hs=game:GetService(
-'HttpService')if not isfolder('PuppyAdmin')then makefolder('PuppyAdmin')end
-writefile('PuppyAdmin/autoexecute.json',hs:JSONEncode(_pupL._pup_autoexec))end)end
+'HttpService')if not isfolder('Eclipse')then makefolder('Eclipse')end
+writefile('Eclipse/autoexecute.json',hs:JSONEncode(_pupL._pup_autoexec))end)end
 
 local function _pupMakeSliderSwitch
 (parent,default,zindex,layout)layout=type(layout)=='table'and layout or{}local
@@ -9699,7 +9699,7 @@ _reanimSpeedPanel==nil then pcall(function()_G._reanimPanel:Destroy()end)_G.
 _reanimPanel=nil end if _G[panelKey]~=nil then return _G[panelKey]end local fn=
 initFn if type(fn)~='function'and type(_G[initFn])=='function'then fn=_G[initFn]
 end if type(fn)=='function'then local ok,err=pcall(fn)if not ok then warn(
-'Puppy Admin: ensurePanel failed:',panelKey,err)if panelKey=='_reanimPanel'then if
+'Eclipse: ensurePanel failed:',panelKey,err)if panelKey=='_reanimPanel'then if
 _G._reanimPanel then pcall(function()_G._reanimPanel:Destroy()end)end _G.
 _reanimPanel=nil _G._reanimSpeedPanel=nil end end end return _G[panelKey]end _G.
 _pupEnsurePanel=ensurePanel end 

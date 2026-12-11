@@ -1,4 +1,4 @@
-// Host side of Puppy Admin's doomgeneric platform layer (emu/doom-src/doomgeneric_puppy.c), native:
+// Host side of Eclipse's doomgeneric platform layer (emu/doom-src/doomgeneric_eclipse.c), native:
 // the clock, the screen (8-bit + palette -> RGBA), the key queue and a small sound-effect mixer.
 // Music is not played (Doom's MUS songs need a synthesizer).
 #define _GNU_SOURCE
@@ -16,10 +16,10 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
-void puppy_key(int pressed, int code);
-char *puppy_wadname(void);
-void puppy_start(void);
-void puppy_tick(void);
+void eclipse_key(int pressed, int code);
+char *eclipse_wadname(void);
+void eclipse_start(void);
+void eclipse_tick(void);
 
 static uint8_t palette[256][4];       // b, g, r, a as Doom hands it over
 static const uint8_t *screen;         // last 320 x 200 frame
@@ -139,11 +139,11 @@ int doom_open(const char *wadpath, const char *dir, char *err, size_t errlen) {
     snprintf(log_path, sizeof(log_path), "%s/doom_log.txt", dir && *dir ? dir : ".");
     freopen(log_path, "w", stderr);   // Doom's messages and errors
     setvbuf(stderr, NULL, _IONBF, 0);
-    strcpy(puppy_wadname(), wadpath);
+    strcpy(eclipse_wadname(), wadpath);
     int r = setjmp(doom_jmp);
     if (r == 0) {
         doom_jmp_set = 1;
-        puppy_start();
+        eclipse_start();
         doom_jmp_set = 0;
         doom_state = 1;
         return 1;
@@ -162,7 +162,7 @@ int doom_tick(uint8_t *rgba) {
     if (r == 0) {
         doom_jmp_set = 1;
         // a game tick does not always draw (Doom draws when time moved on): run until a frame appears
-        for (int i = 0; i < 8 && !frame_ready; i++) puppy_tick();
+        for (int i = 0; i < 8 && !frame_ready; i++) eclipse_tick();
         doom_jmp_set = 0;
         to_rgba(rgba);
         return 1;
@@ -173,7 +173,7 @@ int doom_tick(uint8_t *rgba) {
     return doom_state == 2 ? 0 : -1;
 }
 
-void doom_key(int down, int code) { if (doom_state == 1) puppy_key(down, code); }
+void doom_key(int down, int code) { if (doom_state == 1) eclipse_key(down, code); }
 
 int doom_audio(int16_t *out, int frames) {
     pthread_mutex_lock(&mix_lock);

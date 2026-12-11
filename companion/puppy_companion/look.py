@@ -1,7 +1,7 @@
-"""Look settings shared with Puppy Admin: theme presets and colour roles, text size,
+"""Look settings shared with Eclipse: theme presets and colour roles, text size,
 mouse cursor and a background picture. Pure functions here; app.py applies them.
 
-The roles and presets are the same as Puppy Admin's Theme (bg, surface, accent,
+The roles and presets are the same as Eclipse's Theme (bg, surface, accent,
 text, dim, border, on), so a preset looks the same in the game and in the app.
 "Companion" is the app's original look.
 """
@@ -16,12 +16,12 @@ LABELS = {"bg": "Background", "surface": "Surface", "accent": "Accent", "text": 
 PRESETS = [
     ("Companion", {"bg": (20, 21, 26), "surface": (28, 29, 36), "accent": (90, 169, 255), "text": (233, 233, 238),
                    "dim": (155, 156, 168), "border": (50, 51, 63), "on": (111, 220, 140)}),
-    # the ones below are Puppy Admin's Theme presets, value for value
+    # the ones below are Eclipse's Theme presets, value for value
     ("Default", {"bg": (23, 23, 23), "surface": (30, 30, 30), "accent": (226, 226, 226), "text": (244, 244, 244),
                  "dim": (160, 160, 160), "border": (55, 55, 55), "on": (80, 210, 100)}),
     ("Midnight", {"bg": (14, 18, 32), "surface": (22, 28, 48), "accent": (110, 150, 255), "text": (230, 236, 255),
                   "dim": (140, 152, 190), "border": (48, 58, 92), "on": (90, 140, 255)}),
-    ("Puppy", {"bg": (30, 18, 26), "surface": (44, 26, 38), "accent": (255, 130, 190), "text": (255, 236, 246),
+    ("Rose", {"bg": (30, 18, 26), "surface": (44, 26, 38), "accent": (255, 130, 190), "text": (255, 236, 246),
                "dim": (210, 160, 190), "border": (92, 52, 78), "on": (255, 105, 180)}),
     ("Forest", {"bg": (16, 24, 18), "surface": (24, 36, 27), "accent": (120, 210, 140), "text": (232, 245, 234),
                 "dim": (150, 180, 155), "border": (52, 78, 58), "on": (80, 200, 110)}),
@@ -36,12 +36,12 @@ PRESETS = [
 ]
 PRESET_NAMES = [n for n, _ in PRESETS]
 
-# a few colour names (Puppy Admin also takes names); anything else: #hex or r,g,b
+# a few colour names (Eclipse also takes names); anything else: #hex or r,g,b
 NAMES = {"white": (255, 255, 255), "black": (0, 0, 0), "red": (235, 64, 64), "green": (80, 200, 110),
          "blue": (70, 130, 240), "pink": (255, 130, 190), "purple": (160, 100, 240), "orange": (255, 150, 60),
          "yellow": (250, 220, 70), "cyan": (70, 210, 230), "grey": (128, 128, 128), "gray": (128, 128, 128)}
 
-# cursors: label -> .cur file in puppy_companion/cursors (made from Puppy Admin's cursor images)
+# cursors: label -> .cur file in puppy_companion/cursors (made from Eclipse's cursor images)
 CURSOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cursors")
 CURSORS = {"Glove": "glove.cur", "Light": "light.cur", "Keyblade": "keyblade.cur"}
 CURSOR_CHOICES = ["Default"] + list(CURSORS) + ["Custom file"]
@@ -95,7 +95,7 @@ def roles_for(preset, overrides=None):
 
 
 def palette(roles):
-    """App colours derived from the roles (same idea as Puppy Admin's derive: a raised
+    """App colours derived from the roles (same idea as Eclipse's derive: a raised
     surface steps away from the background, lighter on dark themes, darker on light)."""
     bg, surface, accent = roles["bg"], roles["surface"], roles["accent"]
     light = luminance(bg) > 0.5
@@ -140,7 +140,7 @@ def cursor_spec(choice, custom_path=""):
     return ("@" + path.replace("\\", "/")) if os.path.isfile(path) else ""
 
 
-# one-click styles: theme preset, font and cursor together (Puppy Admin's UI style)
+# one-click styles: theme preset, font and cursor together (Eclipse's UI style)
 STYLES = {
     "Standard": {"preset": "Companion", "font": "Default", "cursor": "Default"},
     "Kingdom Hearts": {"preset": "Kingdom Hearts", "font": "KH Menu", "cursor": "Glove"},

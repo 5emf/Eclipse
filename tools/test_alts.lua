@@ -1,7 +1,7 @@
--- Alt formations test: runs UIAPI.altsSetup from PuppyAdmin.lua under Lua 5.4 with
+-- Alt formations test: runs UIAPI.altsSetup from Eclipse.lua under Lua 5.4 with
 -- stand-ins for the Roblox types it uses (Vector3, CFrame, Random, files, players).
--- usage (repository root): lua5.4 tools/test_alts.lua PuppyAdmin.lua
-local whole = assert(io.open(arg[1] or "PuppyAdmin.lua")):read("a")
+-- usage (repository root): lua5.4 tools/test_alts.lua Eclipse.lua
+local whole = assert(io.open(arg[1] or "Eclipse.lua")):read("a")
 local a0 = assert(whole:find("function UIAPI.altsSetup()", 1, true), "UIAPI.altsSetup not found")
 local a1 = assert(whole:find("\n%-+\n%-%- Runtime\n", a0), "end of the alts block not found")
 local SRC = whole:sub(a0, a1)
@@ -236,7 +236,7 @@ local game = { PlaceId = 1818, GameId = 77, JobId = "job-A",
     GetService = function(_, n) if n == "ReplicatedStorage" then return repStorage end end }
 local os2 = { time = function() return NOW end, clock = function() return CLOCK end, date = function() return "12:00:00" end }
 
------------------------------------------------------------------- one Puppy Admin copy per account
+------------------------------------------------------------------ one Eclipse copy per account
 -- fake reanim engine per player: mode "shared" (the game ragdolls), "puppet" (welded whole)
 -- or "broken" (never starts). Like the real one, Character becomes the clone while on.
 ENGINE = {}
@@ -292,7 +292,7 @@ local function instance(userId)
         workspace = { GetRealPhysicsFPS = function() return 60 end },
         Enum = setmetatable({}, { __index = function() return setmetatable({}, { __index = function() return 0 end }) end }),
         Instance = { new = function() return { Destroy = function() end, Play = function() end, Stop = function() end } end },
-        genv = { PuppyAdminActive = true }, SETTINGS = { VelocityY = 220.290009 },
+        genv = { EclipseActive = true }, SETTINGS = { VelocityY = 220.290009 },
         pupApi = function() local e = engineFor(userId); return e and e.api end,
         Pup = { setActive = function(on) setActive(userId, on) end },
         plr = PLAYERS[userId], Players = Players, RunService = RunService, game = game,
@@ -323,7 +323,7 @@ local function finite(v) return v == v and v > -1e6 and v < 1e6 end
 -- 1. shape math: finite, orthonormal, above the floor, apart
 local probe = (function()
     addPlayer(1, "Main", vec(0, 3, 0))
-    FS["PuppyAdmin/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" }, alts = {} })
+    FS["Eclipse/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" }, alts = {} })
     return instance(1)
 end)()
 local A = probe.UIAPI.Alts
@@ -379,47 +379,47 @@ PLAYERS = {}
 addPlayer(1, "Main", vec(10, 3, 20))
 addPlayer(2, "AltA", vec(0, 3, 0)); addPlayer(3, "AltB", vec(5, 3, 0)); addPlayer(4, "AltC", vec(-5, 3, 0))
 FS = {}
-FS["PuppyAdmin/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" },
+FS["Eclipse/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" },
     alts = { { userId = 2, name = "AltA" }, { userId = 3, name = "AltB" }, { userId = 4, name = "AltC" }, { userId = 5, name = "AltD" } } })
-local function report(id, job) FS["PuppyAdmin/companion/" .. id .. ".json"] = json.encode({ userId = id, jobId = job or "job-A", online = true, time = NOW }) end
+local function report(id, job) FS["Eclipse/companion/" .. id .. ".json"] = json.encode({ userId = id, jobId = job or "job-A", online = true, time = NOW }) end
 report(2); report(3); report(4)
 tasks = {}
 local main = instance(1)
 local alts = { instance(2), instance(3), instance(4) }
 check(main.UIAPI.Alts.role() == "main" and alts[1].UIAPI.Alts.role() == "alt", "roles")
 addPlayer(6, "AltNoScript", vec(0, 3, -9))
-FS["PuppyAdmin/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" },
+FS["Eclipse/companion/roster.json"] = json.encode({ main = { userId = 1, name = "Main" },
     alts = { { userId = 2, name = "AltA" }, { userId = 3, name = "AltB" }, { userId = 4, name = "AltC" }, { userId = 5, name = "AltD" }, { userId = 6, name = "AltNoScript" } } })
 main.UIAPI.Alts.loadRoster(true)
 local ids = main.UIAPI.Alts.present()
-check(#ids == 3 and ids[1] == 2 and ids[3] == 4, "only alts running Puppy Admin get a place (" .. #ids .. ")")
+check(#ids == 3 and ids[1] == 2 and ids[3] == 4, "only alts running Eclipse get a place (" .. #ids .. ")")
 check(select(1, main.UIAPI.Alts.describe(6)) == "here, Eclipse not running", "alt without the script is flagged")
 report(4) -- keep AltC fresh
 
 -- per-account settings from the companion's Manage tab ride in roster.json
 do
-    local saved = FS["PuppyAdmin/companion/roster.json"]
+    local saved = FS["Eclipse/companion/roster.json"]
     local r = json.decode(saved)
     r.alts[1].prefs = { lite = false, fps = 45, mute = false, vcAuto = false }
     r.alts[2].prefs = { fps = 9999 }
-    FS["PuppyAdmin/companion/roster.json"] = json.encode(r)
+    FS["Eclipse/companion/roster.json"] = json.encode(r)
     alts[1].UIAPI.Alts.loadRoster(true); alts[2].UIAPI.Alts.loadRoster(true); alts[3].UIAPI.Alts.loadRoster(true)
     local p1 = alts[1].UIAPI.Alts.myPrefs()
     check(p1.lite == false and p1.fps == 45 and p1.mute == false and p1.vcAuto == false, "alt reads its own prefs")
     check(alts[1].UIAPI.Alts.liteOn() == false, "per-account low power off wins over the global switch")
     check(alts[2].UIAPI.Alts.myPrefs().fps == 240, "fps pref is clamped")
     check(next(alts[3].UIAPI.Alts.myPrefs()) == nil, "an alt without prefs uses its own switches")
-    FS["PuppyAdmin/companion/roster.json"] = saved
+    FS["Eclipse/companion/roster.json"] = saved
     for _, a in ipairs(alts) do a.UIAPI.Alts.loadRoster(true) end
 end
 
 -- an alt cannot lead
 check(alts[1].UIAPI.Alts.start("wings") == false, "alt cannot start")
-check(FS["PuppyAdmin/companion/altcmd.json"] == nil, "alt wrote no command")
+check(FS["Eclipse/companion/altcmd.json"] == nil, "alt wrote no command")
 
 main.Cfg.altForm.size = 1
 check(main.H.form({ "wings" }) == nil, "form command runs")
-local cmd = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+local cmd = json.decode(FS["Eclipse/companion/altcmd.json"])
 check(cmd.action == "cmd" and cmd.cmd == "form" and cmd.jobId == "job-A" and #cmd.layers == 1 and #cmd.layers[1].ids == 3, "command written")
 runTasks() -- alts read it
 for k, a in ipairs(alts) do check(a.UIAPI.Alts.state ~= nil, "alt " .. k .. " following") end
@@ -450,7 +450,7 @@ check(alts[1].UIAPI.Alts.state.params.glitch == true, "glitch reached the alt")
 -- general target command: circle on a player
 main.H.alt({ "circle", "AltB" })  -- AltB is userId 3
 runTasks()
-cmd = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+cmd = json.decode(FS["Eclipse/companion/altcmd.json"])
 check(cmd.action == "cmd" and cmd.cmd == "circle" and cmd.target == 3 and cmd.center == "target", "circle command written")
 check(alts[1].UIAPI.Alts.state and alts[1].UIAPI.Alts.state.cmd == "circle", "alt runs circle")
 for f = 1, 10 do Heartbeat:fire(1 / 60) end
@@ -463,7 +463,7 @@ end
 -- numbered variant keeps its style
 main.H.alt({ "orbit3" })
 runTasks()
-cmd = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+cmd = json.decode(FS["Eclipse/companion/altcmd.json"])
 check(cmd.cmd == "orbit" and cmd.params.style == 3, "orbit3 sends style 3")
 
 -- a one-shot command (jump) fires on the alts and does not pin them
@@ -475,18 +475,18 @@ check(alts[1].UIAPI.Alts.state.once == true, "jump is a one-shot (no pinning job
 -- say fires once and is NOT kept as the resending command (the "spams and never stops" bug)
 main.H.alt({ "say", "hello" })
 runTasks()
-local sayRaw = FS["PuppyAdmin/companion/altcmd.json"]
+local sayRaw = FS["Eclipse/companion/altcmd.json"]
 local sayCmd = json.decode(sayRaw)
 check(sayCmd.action == "cmd" and sayCmd.cmd == "say" and sayCmd.params.text == "hello", "say written once")
 check(main.UIAPI.Alts.active == nil, "say does not stay the active command")
 CLOCK = CLOCK + 12
 runTasks(); runTasks()
-check(FS["PuppyAdmin/companion/altcmd.json"] == sayRaw, "say is not rewritten (no 5s spam)")
+check(FS["Eclipse/companion/altcmd.json"] == sayRaw, "say is not rewritten (no 5s spam)")
 
 -- a trailing space in the target no longer breaks resolution (common from the box / phone keyboards)
 main.H.alt({ "circle", "AltB " })
 runTasks()
-check(json.decode(FS["PuppyAdmin/companion/altcmd.json"]).target == 3, "target with a trailing space still resolves")
+check(json.decode(FS["Eclipse/companion/altcmd.json"]).target == 3, "target with a trailing space still resolves")
 main.H.unform()
 runTasks()
 
@@ -519,7 +519,7 @@ do
     local real = PLAYERS[2].Character
     main.Cfg.altForm.limbs = true
     main.H.alt({ "orbit1" }); runTasks()
-    local oc = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+    local oc = json.decode(FS["Eclipse/companion/altcmd.json"])
     check(oc.cmd == "orbit" and oc.params.limbs == true and oc.params.limbsDeath == false, "limbs flag is sent, death off")
     for f = 1, 6 do Heartbeat:fire(1 / 60) end
     check(not ENGINE[2].on, "a fresh body settles before it reanimates")
@@ -575,9 +575,9 @@ do
     for k = 1, 9 do CLOCK = CLOCK + 3; for f = 1, 3 do Heartbeat:fire(1 / 60) end end
     check(#ENGINE[2].calls >= 5, "keeps asking for reanim while it waits (" .. #ENGINE[2].calls .. " tries)")
     check(alts[1].UIAPI.Alts.limbState.phase == "whole", "gives up after the wait and tumbles")
-    local lim = json.decode(FS["PuppyAdmin/companion/limbs_2.json"])
+    local lim = json.decode(FS["Eclipse/companion/limbs_2.json"])
     check(lim.phase == "whole", "the alt reports its limb step to the main")
-    check(FS["PuppyAdmin/companion/limbs_2.txt"]:find("reanim did not start", 1, true) ~= nil, "and keeps a short log")
+    check(FS["Eclipse/companion/limbs_2.txt"]:find("reanim did not start", 1, true) ~= nil, "and keeps a short log")
     check(select(1, main.UIAPI.Alts.describe(2)):find("limbs:", 1, true) == 1, "the main's Alts window shows it")
     main.H.unform(); runTasks()
     main.Cfg.altForm.limbs = false
@@ -605,19 +605,19 @@ end
 do
     ENGINE[2] = { mode = "shared" }
     PLAYERS[2].Character = character(Vector3.new(0, 3, 0))
-    FS["PuppyAdmin/companion/reanim_loading.json"] = json.encode({ userId = 3, time = NOW })
+    FS["Eclipse/companion/reanim_loading.json"] = json.encode({ userId = 3, time = NOW })
     main.Cfg.altForm.limbs = true
     main.H.alt({ "orbit1" }); runTasks()
     for f = 1, 6 do Heartbeat:fire(1 / 60) end
     CLOCK = CLOCK + 3
     for f = 1, 6 do Heartbeat:fire(1 / 60) end
     check(not ENGINE[2].calls and alts[1].UIAPI.Alts.limbState.phase == "reanim", "waits while another alt is loading reanim")
-    check(json.decode(FS["PuppyAdmin/companion/limbs_2.json"]).why:find("another alt", 1, true) ~= nil, "and says so to the main")
-    FS["PuppyAdmin/companion/reanim_loading.json"] = "{}" -- the other alt finished
+    check(json.decode(FS["Eclipse/companion/limbs_2.json"]).why:find("another alt", 1, true) ~= nil, "and says so to the main")
+    FS["Eclipse/companion/reanim_loading.json"] = "{}" -- the other alt finished
     CLOCK = CLOCK + 3.5
     for f = 1, 6 do Heartbeat:fire(1 / 60) end
     check(ENGINE[2].on and alts[1].UIAPI.Alts.limbState.phase == "free", "then takes its turn and separates")
-    check(FS["PuppyAdmin/companion/reanim_loading.json"] == "{}", "and frees the lock for the next alt")
+    check(FS["Eclipse/companion/reanim_loading.json"] == "{}", "and frees the lock for the next alt")
     main.H.unform(); runTasks()
     main.Cfg.altForm.limbs = false
 end
@@ -644,7 +644,7 @@ do
     ls = alts[1].UIAPI.Alts.limbState
     check(ls and ls.phase == "free" and ls.method == "ragdoll", "separated by rod, driving the real parts")
     check(not ENGINE[2].on, "still no reanim")
-    check(json.decode(FS["PuppyAdmin/companion/limbs_2.json"]).why:find("ragdoll", 1, true) ~= nil, "reports the ragdoll step to the main")
+    check(json.decode(FS["Eclipse/companion/limbs_2.json"]).why:find("ragdoll", 1, true) ~= nil, "reports the ragdoll step to the main")
     main.H.unform(); runTasks()
     main.Cfg.altForm.limbs = false
     main.Cfg.altLimbRagdoll = false
@@ -677,7 +677,7 @@ do
     main.Cfg.altForm.limbs = true
     main.Cfg.altForm.limbsDeath = true
     main.H.alt({ "orbit1" }); runTasks()
-    local oc = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+    local oc = json.decode(FS["Eclipse/companion/altcmd.json"])
     check(oc.cmd == "orbit" and oc.params.limbsDeath == true, "death-mode flag is sent with the command")
     for f = 1, 6 do Heartbeat:fire(1 / 60) end
     check(PLAYERS[2].Character.hum.Health == 100, "not killed before the body settles")
@@ -718,7 +718,7 @@ CLOCK = CLOCK + 3 -- the main's 2 s liveness cache runs out
 report(5)
 CLOCK = CLOCK + 1; runTasks() -- main loop notices (0.5 s ticks are one resume each here)
 runTasks()
-cmd = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+cmd = json.decode(FS["Eclipse/companion/altcmd.json"])
 check(#cmd.layers[1].ids == 4, "late alt included (" .. #cmd.layers[1].ids .. ")")
 check(altD.UIAPI.Alts.state ~= nil and altD.UIAPI.Alts.state.count == 4, "late alt following")
 
@@ -745,20 +745,20 @@ NOW = NOW + 1
 CLOCK = CLOCK + 3; report(2); report(3); report(4); report(5)
 main.Cfg.altForm.glitch = false
 main.H.form({ "ring" })
-local raw = FS["PuppyAdmin/companion/altcmd.json"]
-FS["PuppyAdmin/companion/altcmd.json"] = raw:gsub("job%-A", "job-B")
+local raw = FS["Eclipse/companion/altcmd.json"]
+FS["Eclipse/companion/altcmd.json"] = raw:gsub("job%-A", "job-B")
 runTasks()
 check(alts[2].UIAPI.Alts.state == nil, "command for another server ignored")
 
 -- main shutdown sends stop
-FS["PuppyAdmin/companion/altcmd.json"] = raw
+FS["Eclipse/companion/altcmd.json"] = raw
 alts[1].UIAPI.Alts.lastRaw = nil; alts[2].UIAPI.Alts.lastRaw = nil
 runTasks()
 check(alts[2].UIAPI.Alts.state ~= nil, "ring started")
 for i = #main.cleanups, 1, -1 do main.cleanups[i]() end
 runTasks()
 check(alts[2].UIAPI.Alts.state == nil, "main shutdown stops the alts")
-check(json.decode(FS["PuppyAdmin/companion/altcmd.json"]).action == "stop", "stop written on shutdown")
+check(json.decode(FS["Eclipse/companion/altcmd.json"]).action == "stop", "stop written on shutdown")
 
 -- 3. the Alts window builds and fills in (stand-in widgets)
 do
@@ -847,7 +847,7 @@ do
         targetBox.Text = "AltB"
         circleBtn.click()
         runTasks()
-        local c = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+        local c = json.decode(FS["Eclipse/companion/altcmd.json"])
         check(c.cmd == "circle" and c.target == 3, "circle button uses the target box")
     end
     -- altcmds opens the same window on the Commands tab (no second panel)
@@ -858,7 +858,7 @@ end
 -- separated-limb check line (what the alt writes to its limbs log every change)
 do
     local A = alts[1].UIAPI.Alts
-    check(FS["PuppyAdmin/companion/limbs_2.txt"]:find("  check  ", 1, true) ~= nil, "the shared-mode run logged a real-body check")
+    check(FS["Eclipse/companion/limbs_2.txt"]:find("  check  ", 1, true) ~= nil, "the shared-mode run logged a real-body check")
     local ok = A.limbCheckText({ total = 15, near = 15, owned = 15, ownKnown = true, joints = 0, constraints = 14, anchored = 0 })
     check(ok:find("^OK, real body follows") and ok:find("15/15 owned") and ok:find("14 ragdoll constraints"), "check: following body")
     local bad = A.limbCheckText({ total = 15, near = 0, owned = 0, ownKnown = true, joints = 14, constraints = 0, anchored = 0 })
@@ -872,7 +872,7 @@ do
     for _, inst in ipairs(alts) do
         local made = {}
         inst.calls = made
-        local rs = { customItems = { { name = "Victory Dance", url = "PuppyAdmin/custom/Victory Dance.json" } }, favsItems = {} }
+        local rs = { customItems = { { name = "Victory Dance", url = "Eclipse/custom/Victory Dance.json" } }, favsItems = {} }
         for _, fn in ipairs({ "playAnim", "stopCurrent", "setLegs", "setLegsWobble", "setSpider", "setSyncTarget", "startSync",
             "stopSync", "setReanimSpeedStep", "setFly", "setHeadTrack", "setTorso", "setStretch", "setPoint" }) do
             rs[fn] = function(...) made[#made + 1] = { fn, ... } end
@@ -892,7 +892,7 @@ do
     for _, id in ipairs({ 2, 3, 4 }) do ENGINE[id] = ENGINE[id] or { mode = "shared" }; ENGINE[id].on = false; ENGINE[id].calls = {} end
 
     send("anim", "victory")
-    local c = json.decode(FS["PuppyAdmin/companion/altcmd.json"])
+    local c = json.decode(FS["Eclipse/companion/altcmd.json"])
     check(c.cmd == "anim" and c.params.text == "victory", "alt anim sends the animation name")
     for k, inst in ipairs(alts) do
         local pa = lastCall(inst, "playAnim")

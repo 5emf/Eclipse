@@ -1,20 +1,20 @@
 {
-  "version": "1.7.1",
+  "version": "1.8.0",
   "files": [
     {
       "path": "puppy_companion/__init__.py",
-      "sha256": "72ea4b6263bf57090fb08ee275138a6dc91bac06448b8456fbda43d59be66223",
-      "size": 357
+      "sha256": "cd1a0e8d5b036ec4e1be2e2786e806ed06ff869ec0554f89aa247195ea22c6b1",
+      "size": 349
     },
     {
       "path": "puppy_companion/_payload.py",
-      "sha256": "467c946f9a5eb5e1dd111c2cdc8562b1a5161315f9157bd978ec8624b0a4c9d4",
+      "sha256": "05226cc3fcf3e18bf8896cbb02fd884a0c62c960ba3c610f2dc017fb156d87ff",
       "size": 1652
     },
     {
       "path": "puppy_companion/app.py",
-      "sha256": "252cf593f9c386c8bc8569b4207198f12a04d96060b9c7b002efcee0a24a91d0",
-      "size": 90079
+      "sha256": "22c4837efedccd154e4887e1ecc7ab37c9c7ad73b0d741fa63ec6871030f09b6",
+      "size": 89961
     },
     {
       "path": "puppy_companion/cursors/glove.cur",
@@ -33,8 +33,8 @@
     },
     {
       "path": "puppy_companion/fonts.py",
-      "sha256": "6fe39e4c8e9fef7f170623132712ca6310e04091e8e92b4296646803e7daabc7",
-      "size": 2550
+      "sha256": "a5065506009d7d16e5bc6e3a4748ded06f7d8e0304003a01a80d075c01386986",
+      "size": 2546
     },
     {
       "path": "puppy_companion/fonts/KHData.ttf",
@@ -118,13 +118,13 @@
     },
     {
       "path": "puppy_companion/khart.py",
-      "sha256": "2fcf7fec491a316938aa373353410c768752821fb8083e4d13dc02a0b5f74870",
-      "size": 8015
+      "sha256": "38e0b2b21e903df2790605a8f458bfa12beb832d67f06acb05814a48049aa135",
+      "size": 7992
     },
     {
       "path": "puppy_companion/khmenu.py",
-      "sha256": "6c78caf634775fa154b515e9dc3cf7bc52c54084d2ee9cd4e1c49387efbb3cbc",
-      "size": 19594
+      "sha256": "e42f2b11624c5f18c7ada0ff3bb32fb451e95ffe07b802f3219fa51336b74553",
+      "size": 19585
     },
     {
       "path": "puppy_companion/launch.py",
@@ -138,13 +138,13 @@
     },
     {
       "path": "puppy_companion/look.py",
-      "sha256": "6d869bc8d9f97fe0105dbe3955a2b043b10384c06b669c7b507a2363037bb525",
-      "size": 6957
+      "sha256": "09338c22c89676b98260a4c7885dd647e04eef949de1329918802e2b0dabd846",
+      "size": 6928
     },
     {
       "path": "puppy_companion/manage.py",
-      "sha256": "02573f817d6a5c22c900c6e661d2d0c6543cd7685cf53e1b6d023d025162cf62",
-      "size": 25200
+      "sha256": "39115502695ce0af5f4d46306decd778c5c1a202a8bd8ca99c8d1490480fbc48",
+      "size": 25188
     },
     {
       "path": "puppy_companion/paths.py",
@@ -173,8 +173,8 @@
     },
     {
       "path": "puppy_companion/saostyle.py",
-      "sha256": "1eb5b1e91a790d9cf201976a5e71cf63dbddd4c0da6701fc8bf8bc4ac2923b12",
-      "size": 14407
+      "sha256": "461e2805d6a4a3371a4e55dad31e009deedca5447997a7d31237839ac2ac4a64",
+      "size": 14403
     },
     {
       "path": "puppy_companion/secure.py",
@@ -203,18 +203,18 @@
     },
     {
       "path": "puppy_companion/store.py",
-      "sha256": "9d72ad3f3e5a852113b7132e566aba8c1abfc93ddadea191a76ec1e8ded62217",
-      "size": 10074
+      "sha256": "604f5e340935f81349bb1a4e5ec4004d73d0a773169302c2879b1f15c21a8c73",
+      "size": 10056
     },
     {
       "path": "puppy_companion/update.py",
-      "sha256": "99fc8bc19711e2535574a9979cc345662c0475b8f59438861fdb1070a7fc331e",
-      "size": 10072
+      "sha256": "afa1a7a9a558beb4080e46e6e2e53e5dce7876f113f872db22beebe48f679866",
+      "size": 10054
     },
     {
       "path": "puppy_companion/workspace.py",
-      "sha256": "50ed58467399f6c57ff7397ea6b6004f53c150d10fa5578dc95c9d156b44a16f",
-      "size": 6224
+      "sha256": "d15ad226168508553458bcb07cbf22d50b75096d3a5b0091ba7c621ef363c7e6",
+      "size": 6185
     }
   ]
 }

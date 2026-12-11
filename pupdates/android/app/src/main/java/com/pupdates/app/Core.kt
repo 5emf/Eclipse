@@ -15,7 +15,7 @@ object Core {
     const val BRANCH = "ccr-3b4dfcff-nyfy0w"
     val LOADSTRING = "local H=game:GetService(\"HttpService\") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet(" +
         "\"https://api.github.com/repos/$REPO/commits/$BRANCH\")).sha end) loadstring(game:HttpGet(" +
-        "\"https://raw.githubusercontent.com/$REPO/\"..(ok and sha or \"$BRANCH\")..\"/PuppyAdmin.lua\"))()"
+        "\"https://raw.githubusercontent.com/$REPO/\"..(ok and sha or \"$BRANCH\")..\"/Eclipse.lua\"))()"
     val COLORS = linkedMapOf("Orange" to 0xF59B28, "Blue" to 0x5AA9FF, "Green" to 0x6FDC8C, "Red" to 0xE84A5F,
         "Grey" to 0x9B9CA8, "Purple" to 0xA064F0)
     val PINGS = listOf("none", "@here", "@everyone", "role")
@@ -425,7 +425,7 @@ object Core {
         }
         val sha = commits[0].first
         val raw = "https://raw.githubusercontent.com/$REPO/$sha/"
-        return Latest(sha, scriptBuild(get(http, raw + "PuppyAdmin.lua")),
+        return Latest(sha, scriptBuild(get(http, raw + "Eclipse.lua")),
             payloadVersion(get(http, raw + "companion/puppy_companion/_payload.py")), commits)
     }
 
@@ -441,7 +441,7 @@ object Core {
 
     fun scriptTemplate(info: Latest, lastSha: String?): Pair<String, String> {
         val text = bullets(subjectsSince(info.commits, lastSha)).ifEmpty { "- Small fixes" }
-        return "Puppy Admin updated - build ${info.build ?: "?"}" to "$text\n\nExecute Puppy Admin again: a newer build replaces the running one."
+        return "Eclipse updated - build ${info.build ?: "?"}" to "$text\n\nExecute Eclipse again: a newer build replaces the running one."
     }
 
     fun companionTemplate(info: Latest, lastSha: String?): Pair<String, String> {

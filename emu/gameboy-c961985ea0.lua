@@ -1,6 +1,6 @@
--- PuppyAdmin gameboy d487644496 (original Game Boy emulator; games are loaded from your own PuppyAdmin/roms folder)
+-- Eclipse gameboy c961985ea0 (original Game Boy emulator; games are loaded from your own Eclipse/roms folder)
 local GB = (function()
--- Puppy Admin Game Boy core (original DMG). Plain Lua that runs in Luau.
+-- Eclipse Game Boy core (original DMG). Plain Lua that runs in Luau.
 -- GB.new(romString, saveString?) -> emu   (errors on a ROM it cannot run)
 --   emu.runFrame()            one video frame (70224 clock cycles)
 --   emu.fb                    160 x 144 shades 0 (lightest) .. 3, row by row, index 1..23040

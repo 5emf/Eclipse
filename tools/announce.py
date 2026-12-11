@@ -1,9 +1,9 @@
-"""Posts Puppy Admin / Puppy Companion update announcements to a Discord channel through a
+"""Posts Eclipse / Puppy Companion update announcements to a Discord channel through a
 webhook (no bot to host). Standard library only.
 
   Automatic (GitHub Actions, .github/workflows/announce.yml, on every push):
       python tools/announce.py --push BEFORE_SHA AFTER_SHA
-    posts only when PuppyAdmin.lua's SCRIPT_BUILD or the companion's PAYLOAD_VERSION changed,
+    posts only when Eclipse.lua's SCRIPT_BUILD or the companion's PAYLOAD_VERSION changed,
     with the commit subjects in between as the "what's new" list.
   By hand (the workflow's "Run workflow" button, or your own PC):
       python tools/announce.py --title "Big update" --message "Line one\\nLine two" [--ping here]
@@ -24,11 +24,11 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "5emf/PuppyAdmin"
 BRANCH = "ccr-3b4dfcff-nyfy0w"
-SCRIPT_FILE = "PuppyAdmin.lua"
+SCRIPT_FILE = "Eclipse.lua"
 PAYLOAD_FILE = "companion/puppy_companion/_payload.py"
 LOADSTRING = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet('
               '"https://api.github.com/repos/%s/commits/%s")).sha end) loadstring(game:HttpGet('
-              '"https://raw.githubusercontent.com/%s/"..(ok and sha or "%s").."/PuppyAdmin.lua"))()') % (REPO, BRANCH, REPO, BRANCH)
+              '"https://raw.githubusercontent.com/%s/"..(ok and sha or "%s").."/Eclipse.lua"))()') % (REPO, BRANCH, REPO, BRANCH)
 COLOR_SCRIPT = 0xF59B28     # orange
 COLOR_COMPANION = 0x5AA9FF  # blue
 COLOR_NOTE = 0x9B9CA8
@@ -77,9 +77,9 @@ def update_embeds(old_build, new_build, old_ver, new_ver, subjects, compare_url=
     embeds = []
     changes = bullets(subjects, MAX_DESC - 200) or "- Small fixes"
     if new_build and new_build != old_build:
-        e = {"title": ("Puppy Admin updated - build %s" % new_build)[:MAX_TITLE], "color": COLOR_SCRIPT,
+        e = {"title": ("Eclipse updated - build %s" % new_build)[:MAX_TITLE], "color": COLOR_SCRIPT,
              "description": changes,
-             "fields": [{"name": "Get it", "value": "Execute Puppy Admin again (a newer build replaces the running one):\n```lua\n%s\n```" % LOADSTRING}]}
+             "fields": [{"name": "Get it", "value": "Execute Eclipse again (a newer build replaces the running one):\n```lua\n%s\n```" % LOADSTRING}]}
         if old_build:
             e["footer"] = {"text": "was build %s" % old_build}
         embeds.append(e)
@@ -100,10 +100,10 @@ def update_embeds(old_build, new_build, old_ver, new_ver, subjects, compare_url=
 
 def manual_embed(title, message):
     text = (message or "").replace("\\n", "\n").strip()
-    return {"title": (title or "Puppy Admin")[:MAX_TITLE], "color": COLOR_NOTE, "description": text[:MAX_DESC] or "-"}
+    return {"title": (title or "Eclipse")[:MAX_TITLE], "color": COLOR_NOTE, "description": text[:MAX_DESC] or "-"}
 
 
-def payload(embeds, ping=None, username="Puppy Admin updates"):
+def payload(embeds, ping=None, username="Eclipse updates"):
     """The webhook body. Mentions are only allowed for the ping that was asked for."""
     body = {"username": username, "embeds": embeds, "allowed_mentions": {"parse": []}}
     mention = PINGS.get(ping or "none")
@@ -140,7 +140,7 @@ def post(url, body, tries=3):
     data = json.dumps(body).encode("utf-8")
     for attempt in range(tries):
         req = urllib.request.Request(url + ("&" if "?" in url else "?") + "wait=true", data=data,
-                                     headers={"Content-Type": "application/json", "User-Agent": "PuppyAdminAnnouncer/1"})
+                                     headers={"Content-Type": "application/json", "User-Agent": "EclipseAnnouncer/1"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 return r.status

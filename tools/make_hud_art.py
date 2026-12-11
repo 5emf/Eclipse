@@ -1,4 +1,4 @@
-"""Original art for Puppy Admin's self HUD and the Kingdom Hearts style menus.
+"""Original art for Eclipse's self HUD and the Kingdom Hearts style menus.
 
 Drawn with Pillow at 4x and downsampled (like the game sheets). Writes:
   assets/hud/panel_v1.png    - 9-slice panel: deep navy fill, light-blue rim, thin inner line, notched corners

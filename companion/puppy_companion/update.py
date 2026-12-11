@@ -236,11 +236,11 @@ def clear_active():
         pass
 
 
-# --- Puppy Admin (the in-game script) -----------------------------------------
-# The companion only updates its own code; Puppy Admin updates itself whenever it is
+# --- Eclipse (the in-game script) -----------------------------------------
+# The companion only updates its own code; Eclipse updates itself whenever it is
 # (re-)executed. These let the companion show the latest script build and which
 # windows still run an older one.
-SCRIPT_PATH = "PuppyAdmin.lua"
+SCRIPT_PATH = "Eclipse.lua"
 _BUILD_RE = re.compile(r'SCRIPT_BUILD\s*=\s*"([^"]+)"')
 
 
@@ -250,7 +250,7 @@ def build_tuple(build):
 
 
 def latest_script_build(opener=None):
-    """The SCRIPT_BUILD of PuppyAdmin.lua on GitHub (reads only the first few KB)."""
+    """The SCRIPT_BUILD of Eclipse.lua on GitHub (reads only the first few KB)."""
     opener = opener or _default_opener
     request = urllib.request.Request(_raw(resolve_ref(opener), SCRIPT_PATH), headers={
         "User-Agent": "PuppyCompanion", "Range": "bytes=0-8191", "Cache-Control": "no-cache"})
@@ -258,7 +258,7 @@ def latest_script_build(opener=None):
         with opener(request, 20) as response:
             head = response.read(16384).decode("utf-8", "replace")
     except Exception as e:
-        raise UpdateError("could not read Puppy Admin's version (%s)" % e)
+        raise UpdateError("could not read Eclipse's version (%s)" % e)
     m = _BUILD_RE.search(head)
     return m.group(1) if m else None
 

@@ -21,7 +21,7 @@ android {
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static") } }
     }
 
-    // libpupemu: Luau VM + Puppy Admin's Game Boy / GBA modules, and doomgeneric (src/main/cpp)
+    // libpupemu: Luau VM + Eclipse's Game Boy / GBA modules, and doomgeneric (src/main/cpp)
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -67,7 +67,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.12.2")
 }
 
-// Puppy Admin's emulator modules and the free Cult-of-GBA BIOS go into the APK's assets/emu
+// Eclipse's emulator modules and the free Cult-of-GBA BIOS go into the APK's assets/emu
 val repoRoot: File = rootProject.projectDir.parentFile.parentFile
 val copyEmuAssets = tasks.register<Copy>("copyEmuAssets") {
     from(repoRoot.resolve("emu")) { include("gameboy-*.lua"); rename { "gameboy.lua" } }
@@ -81,10 +81,10 @@ val copyEmuAssets = tasks.register<Copy>("copyEmuAssets") {
         }
     }
 }
-// Puppy Admin's mini games: the MiniGames block of PuppyAdmin.lua (plain Lua rules), their sprite
+// Eclipse's mini games: the MiniGames block of Eclipse.lua (plain Lua rules), their sprite
 // sheets / stage pictures and Puppy Fighter's sounds
 val copyGameAssets = tasks.register("copyGameAssets") {
-    val script = repoRoot.resolve("PuppyAdmin.lua")
+    val script = repoRoot.resolve("Eclipse.lua")
     val out = layout.buildDirectory.dir("generated/emuAssets").get().asFile
     inputs.file(script)
     inputs.dir(repoRoot.resolve("assets/games"))
@@ -94,7 +94,7 @@ val copyGameAssets = tasks.register("copyGameAssets") {
         val start = s.indexOf("local MiniGames = (function()")
         val endMark = "return MiniGames\nend)()"
         val end = s.indexOf(endMark, start)
-        check(start >= 0 && end > start) { "the MiniGames block was not found in PuppyAdmin.lua" }
+        check(start >= 0 && end > start) { "the MiniGames block was not found in Eclipse.lua" }
         val dir = out.resolve("games").apply { mkdirs() }
         dir.resolve("minigames.lua").writeText(s.substring(start, end + endMark.length) + "\nreturn MiniGames\n")
         repoRoot.resolve("assets/games").listFiles()?.filter { it.name.endsWith(".png") }?.forEach { it.copyTo(dir.resolve(it.name), true) }

@@ -1,6 +1,6 @@
 -- Anti VC ban (VCB) against fake voice services, CoreGui and getconnections.
--- lua5.4 tools/test_vcb.lua PuppyAdmin.lua
-local path = arg[1] or "PuppyAdmin.lua"
+-- lua5.4 tools/test_vcb.lua Eclipse.lua
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = src:find("local VCB = { state", 1, true)
 local b = src:find("-- Commands (terminal and chat share this table)", a, true)
@@ -95,7 +95,7 @@ local function setup(opts)
 end
 
 local function lastNote() return notes[#notes] and notes[#notes][1] or "" end
-local LOG = "PuppyAdmin/vcb_log.txt"
+local LOG = "Eclipse/vcb_log.txt"
 
 -- 1: top bar present, 9 handlers -> handlers 7..9 disabled, active
 do

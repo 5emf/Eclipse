@@ -60,7 +60,7 @@ class WindowTest(unittest.TestCase):
         for uid, name, role in ((1, "PupMain", "main"), (2, "PupAltA", "alt"), (3, "PupAltB", "alt")):
             self.store.add_or_update(COOKIE, {"id": uid, "name": name, "displayName": name}, role)
         self.ws = os.path.join(self.tmp, "workspace")
-        os.makedirs(os.path.join(self.ws, "PuppyAdmin", "companion"))
+        os.makedirs(os.path.join(self.ws, "Eclipse", "companion"))
         now = time.time()
         self.status(1, now, JOB)
         self.status(2, now, JOB)
@@ -79,7 +79,7 @@ class WindowTest(unittest.TestCase):
             shutil.rmtree(self.tmp, ignore_errors=True)
 
     def status(self, uid, t, job, online=True):
-        with open(os.path.join(self.ws, "PuppyAdmin", "companion", "%d.json" % uid), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.ws, "Eclipse", "companion", "%d.json" % uid), "w", encoding="utf-8") as f:
             json.dump({"userId": uid, "placeId": 1818, "jobId": job, "online": online, "time": t}, f)
 
     def pump(self, until, seconds=5.0):
@@ -95,11 +95,11 @@ class WindowTest(unittest.TestCase):
         return self.app.log_text.get("1.0", "end")
 
     def test_old_script_build_flagged(self):
-        with open(os.path.join(self.ws, "PuppyAdmin", "companion", "2.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.ws, "Eclipse", "companion", "2.json"), "w", encoding="utf-8") as f:
             json.dump({"userId": 2, "placeId": 1818, "jobId": JOB, "online": True, "time": time.time(),
                        "build": "2026.11.24-40"}, f)
         self.app._script_build_known("2026.11.24-50")
-        self.assertIn("old Puppy Admin", self.app.tree.set("2", "status"))
+        self.assertIn("old Eclipse", self.app.tree.set("2", "status"))
         self.assertEqual(self.app.outdated_windows(), [2])
         self.assertIn("2026.11.24-50", self.log_text())
 
@@ -107,8 +107,8 @@ class WindowTest(unittest.TestCase):
         self.root.update()
         self.assertEqual(list(self.app.tree.get_children()), ["1", "2", "3"])  # main first
         self.assertEqual(self.app.tree.set("2", "status"), "In game, place 1818 (main's server)")
-        self.assertEqual(self.app.tree.set("3", "status"), "Puppy Admin not seen")
-        with open(os.path.join(self.ws, "PuppyAdmin", "companion", "roster.json"), encoding="utf-8") as f:
+        self.assertEqual(self.app.tree.set("3", "status"), "Eclipse not seen")
+        with open(os.path.join(self.ws, "Eclipse", "companion", "roster.json"), encoding="utf-8") as f:
             roster = json.load(f)
         self.assertEqual(roster["main"]["userId"], 1)
         self.assertEqual([a["userId"] for a in roster["alts"]], [2, 3])
@@ -126,7 +126,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.app.job_var.get(), JOB)
 
     def test_main_server_falls_back_to_presence(self):
-        os.remove(os.path.join(self.ws, "PuppyAdmin", "companion", "1.json"))
+        os.remove(os.path.join(self.ws, "Eclipse", "companion", "1.json"))
         self.app.refresh_status(force=True)
         self.app.fill_main_server()
         self.assertTrue(self.pump(lambda: self.app.job_var.get() != ""))

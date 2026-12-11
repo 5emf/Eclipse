@@ -1,4 +1,4 @@
--- Command directory test: lua5.4 tools/test_commands.lua PuppyAdmin.lua
+-- Command directory test: lua5.4 tools/test_commands.lua Eclipse.lua
 -- Every command gets a category tab, and every "off" command is folded into its "on" row.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Command directory tabs: every command has one category", 1, true))

@@ -18,7 +18,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The tag drawn the way Puppy Admin's Tags.build draws it (TagLook has the numbers): backdrop at
+ * The tag drawn the way Eclipse's Tags.build draws it (TagLook has the numbers): backdrop at
  * its see-through level with its image cropped to fill, the picture (loaded by TagImages) round or
  * with 6 px corners, the text in the tag's font with Roblox's black outline, the line under it,
  * the moving rainbow, and beside it what the tag looks like past 30 studs (the picture only).
@@ -130,7 +130,7 @@ class TagPreview(ctx: Context) : View(ctx) {
         val fm = textPaint.fontMetrics
         val y = oy + (box.y + box.h / 2) * scale - (fm.ascent + fm.descent) / 2
         if (glitch) {
-            // Puppy Admin's glitch tags: a red and a cyan copy behind the text (they jitter in game; still here)
+            // Eclipse's glitch tags: a red and a cyan copy behind the text (they jitter in game; still here)
             textPaint.style = Paint.Style.FILL
             for ((i, g) in TagLook.GLITCH_GHOSTS.withIndex()) {
                 textPaint.color = Color.argb(140, g[0], g[1], g[2])

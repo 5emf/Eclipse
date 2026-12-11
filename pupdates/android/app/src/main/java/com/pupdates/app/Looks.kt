@@ -3,7 +3,7 @@ package com.pupdates.app
 /**
  * Pupdates' two looks and how its sections are grouped: the same as the desktop's looks.py.
  * "Sword Art Online" = the original look (white card, round icons); "Kingdom Hearts" = the menu look
- * of Puppy Admin's and the companion's KH style (original, shapes only): dark navy, a MENU capsule,
+ * of Eclipse's and the companion's KH style (original, shapes only): dark navy, a MENU capsule,
  * the sections as dark slabs under group captions, the chosen one red with the glove, framed panels,
  * KH Menu / KH Gummi fonts. Pure data, no Android calls.
  */
@@ -14,7 +14,7 @@ object Looks {
     val GROUPS = listOf(
         "Post" to listOf("compose", "updates"),
         "Discord" to listOf("bot", "status", "moderation", "whitelist"),
-        "Puppy Admin" to listOf("tags"),
+        "Eclipse" to listOf("tags"),
         "Play" to listOf("games", "pet"),
         "App" to listOf("settings"))
 
@@ -39,7 +39,7 @@ object Looks {
         dim = c(0xFF8A8D96), accent = c(0xFFF59B28), accentDark = c(0xFFD98618), good = c(0xFF3F9B56), bad = c(0xFFD0453A),
         button = c(0xFFF1F2F4), disabled = c(0xFFEEEEEF), hint = c(0xFFB4B7BE), bg = 0)
 
-    // Puppy Admin's "Kingdom Hearts" theme preset; accent (selections) = the style's red
+    // Eclipse's "Kingdom Hearts" theme preset; accent (selections) = the style's red
     val KH_PALETTE = Palette(card = c(0xFF0C1860), field = c(0xFF060A28), line = c(0xFF2858F0), strip = c(0xFF0A1450), ink = c(0xFFFFFFFF),
         dim = c(0xFFAABEF0), accent = c(0xFFB4202C), accentDark = c(0xFF96121C), good = c(0xFF5AE05A), bad = c(0xFFFF6B6B),
         button = c(0xFF1B2A80), disabled = c(0xFF101A50), hint = c(0xFF6070A8), bg = c(0xFF060A28))

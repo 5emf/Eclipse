@@ -1,8 +1,8 @@
--- Animated tag picture checks: lua5.4 tools/test_tags.lua PuppyAdmin.lua
+-- Animated tag picture checks: lua5.4 tools/test_tags.lua Eclipse.lua
 -- Tags.cleanAnim (the limits the Pupdates apps write with), Tags.animFrame (which frame shows when)
 -- and Tags.animRect (where that frame sits on the sheet); then the flipbook in Tags.build /
 -- Tags.stepAnim with stand-in Roblox objects.
-local path = arg[1] or "PuppyAdmin.lua"
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("--// TAGANIM-BEGIN", 1, true))
 local b = assert(src:find("--// TAGANIM-END", a, true))
@@ -211,7 +211,7 @@ do
             error("json")
         end, JSONEncode = function() return "{}" end },
         Tags = { normalize = function(d) return d end, refreshAll = function() end, defFor = function() end }, Cfg = { tagDefs = {} },
-        canEditTags = function() return true end, genv = { PuppyAdminActive = true }, Perf = { since = function() end },
+        canEditTags = function() return true end, genv = { EclipseActive = true }, Perf = { since = function() end },
         game = { HttpGet = function() return list end }, task = { spawn = function() end, delay = function() end },
         math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
     }, { __index = _G })

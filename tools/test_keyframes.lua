@@ -1,7 +1,7 @@
--- KeyframeSequence converter test: lua5.4 tools/test_keyframes.lua PuppyAdmin.lua
+-- KeyframeSequence converter test: lua5.4 tools/test_keyframes.lua Eclipse.lua
 -- sequenceFrames must keep parent poses (R6 Torso) whose Weight is 0 but whose CFrame moves,
 -- carry placeholders (Weight 0, identity) from the last keyframe, and count what it kept.
-local path = arg[1] or "PuppyAdmin.lua"
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("local function sequenceFrames(seq)", 1, true))
 local b = assert(src:find("\nend\n", a, true))

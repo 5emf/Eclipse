@@ -11,10 +11,10 @@ import kotlin.math.min
 /**
  * Animated tag pictures, the same as the desktop app's gifsheet.py: Roblox shows only a GIF's first
  * frame, so a GIF becomes one sprite sheet (every frame in a grid on one PNG) plus the frame info
- * Puppy Admin plays as a flipbook (Tags.stepAnim). A still PNG of the first frame goes in the tag's
- * image field, so older Puppy Admin builds show a picture instead of the whole sheet.
+ * Eclipse plays as a flipbook (Tags.stepAnim). A still PNG of the first frame goes in the tag's
+ * image field, so older Eclipse builds show a picture instead of the whole sheet.
  *
- * Limits (Tags.cleanAnim in Puppy Admin, tags.clean_anim, Tags.cleanAnim here): at most 64 frames
+ * Limits (Tags.cleanAnim in Eclipse, tags.clean_anim, Tags.cleanAnim here): at most 64 frames
  * (longer GIFs keep 64 evenly spread frames, each lasting as long as the frames it stands for), a
  * sheet of at most 1024 x 1024, frames of at most 256 px, delays 20-10000 ms (0 or 10 ms = 100 ms).
  *

@@ -1,4 +1,4 @@
--- Teleport tool test: lua5.4 tools/test_tptool.lua PuppyAdmin.lua
+-- Teleport tool test: lua5.4 tools/test_tptool.lua Eclipse.lua
 -- Runs the UIAPI.TpTool block with a fake world: a tap on a phone, a click on PC, the sky,
 -- R6 / R15 standing height, facing kept, respawn, removal.
 local src = io.open(arg[1]):read("a")
@@ -130,10 +130,10 @@ plr.CharacterAdded:Fire()
 delayed = {}
 check(#tools == 2, "and it does not come back")
 
--- stopping Puppy Admin removes it too
+-- stopping Eclipse removes it too
 H.tptool()
 for _, fn in ipairs(cleanups) do fn() end
-check(tools[3].destroyed, "removed when Puppy Admin stops")
+check(tools[3].destroyed, "removed when Eclipse stops")
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

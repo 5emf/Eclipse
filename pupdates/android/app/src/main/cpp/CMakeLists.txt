@@ -1,5 +1,5 @@
-# Pupdates emulators (libpupemu): Luau VM for Puppy Admin's Game Boy / GBA modules, doomgeneric for Doom.
-# Sources are fetched at build time (pinned); Doom gets Puppy Admin's patches from emu/doom-src.
+# Pupdates emulators (libpupemu): Luau VM for Eclipse's Game Boy / GBA modules, doomgeneric for Doom.
+# Sources are fetched at build time (pinned); Doom gets Eclipse's patches from emu/doom-src.
 # Also builds on Linux for the host test (pupdates/android/native-test).
 cmake_minimum_required(VERSION 3.22)
 project(pupemu C CXX)
@@ -36,13 +36,13 @@ set(DOOM_FILES dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_l
     p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp r_data r_draw r_main
     r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables v_video wi_stuff w_checksum
     w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric)
-set(DOOM_SOURCES "${DOOM_SRC_DIR}/doomgeneric_puppy.c")
+set(DOOM_SOURCES "${DOOM_SRC_DIR}/doomgeneric_eclipse.c")
 foreach(f ${DOOM_FILES})
     list(APPEND DOOM_SOURCES "${DG}/${f}.c")
 endforeach()
 add_library(doomcore STATIC ${DOOM_SOURCES} emu_doom.c)
 target_include_directories(doomcore PUBLIC "${DG}" "${CMAKE_CURRENT_LIST_DIR}")
-target_compile_definitions(doomcore PRIVATE PUPPY_ADMIN NORMALUNIX LINUX _DEFAULT_SOURCE)
+target_compile_definitions(doomcore PRIVATE ECLIPSE NORMALUNIX LINUX _DEFAULT_SOURCE)
 target_compile_options(doomcore PRIVATE -w -fno-strict-aliasing)
 
 add_library(emucore STATIC emu_lua.cpp emu_games.cpp)

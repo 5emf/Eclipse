@@ -9,7 +9,7 @@ import org.junit.Test
 import java.util.Base64
 
 class TagsTest {
-    @Test fun cleaningMatchesPuppyAdmin() {
+    @Test fun cleaningMatchesEclipse() {
         val list = JSONArray("""[{"name":"${"x".repeat(50)}","text":"t","color":[300,-5,7.9],"size":99,"members":["12","ab",5,"12"],
             "pfp":{"mode":"weird"},"rainbow":"yes"},{"name":"D1","isDefault":true},{"name":"D2","isDefault":true},{"text":"no name"},7]""")
         val out = Tags.sanitize(list)
@@ -28,7 +28,7 @@ class TagsTest {
     }
 
     @Test fun loadAndSave() {
-        val repoText = """[{"name":"Owner Tag","text":"Puppy Admin","members":["1","2"]}]"""
+        val repoText = """[{"name":"Owner Tag","text":"Eclipse","members":["1","2"]}]"""
         var sha = "s1"
         val written = mutableListOf<String>()
         val http = Core.Http { method, url, headers, body ->

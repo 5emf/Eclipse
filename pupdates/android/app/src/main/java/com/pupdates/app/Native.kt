@@ -2,7 +2,7 @@ package com.pupdates.app
 
 import java.nio.ByteBuffer
 
-/** libpupemu (src/main/cpp): Puppy Admin's Game Boy / GBA Luau cores in a Luau VM, and Doom (doomgeneric). */
+/** libpupemu (src/main/cpp): Eclipse's Game Boy / GBA Luau cores in a Luau VM, and Doom (doomgeneric). */
 object Native {
     init { System.loadLibrary("pupemu") }
 
@@ -32,7 +32,7 @@ object Native {
     @JvmStatic external fun doomAudio(out: ShortArray): Int
     @JvmStatic external fun doomError(): String
 
-    /** Puppy Admin's mini games (the MiniGames block of PuppyAdmin.lua) in their own Luau VM. null = loaded, else the error. */
+    /** Eclipse's mini games (the MiniGames block of Eclipse.lua) in their own Luau VM. null = loaded, else the error. */
     @JvmStatic external fun gamesOpen(module: ByteArray): String?
     /** runs a driver function (list, select, new, input, update, release, frame) -> its results, or null (see gamesError) */
     @JvmStatic external fun gamesCall(fn: String, args: Array<String>): Array<String>?

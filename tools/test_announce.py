@@ -33,7 +33,7 @@ class AnnounceTest(unittest.TestCase):
         self.assertIn("loadstring", e[0]["fields"][0]["value"])
         self.assertEqual(e[0]["url"], "https://x")
         both = announce.update_embeds("a", "b", "1.7.0", "1.7.1", ["x"])
-        self.assertEqual([x["title"].split(" updated")[0] for x in both], ["Puppy Admin", "Puppy Companion"])
+        self.assertEqual([x["title"].split(" updated")[0] for x in both], ["Eclipse", "Puppy Companion"])
         self.assertEqual(announce.update_embeds("a", "a", "1", "1", ["x"]), [], "no version change: nothing")
         for x in both:
             for f in x["fields"]:

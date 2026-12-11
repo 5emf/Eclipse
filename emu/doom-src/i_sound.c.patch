@@ -7,7 +7,7 @@ index c80a9d1..8237406 100644
  static sound_module_t *sound_modules[] = 
  {
 -    #ifdef FEATURE_SOUND
-+    #if defined(FEATURE_SOUND) || defined(PUPPY_ADMIN)
++    #if defined(FEATURE_SOUND) || defined(ECLIPSE)
      &DG_sound_module,
      #endif
      NULL,
@@ -16,7 +16,7 @@ index c80a9d1..8237406 100644
  static void InitMusicModule(void)
  {
 -#ifdef FEATURE_SOUND
-+#if defined(FEATURE_SOUND) || defined(PUPPY_ADMIN)
++#if defined(FEATURE_SOUND) || defined(ECLIPSE)
      music_module = &DG_music_module;
  #endif /* FEATURE_SOUND */
  }
@@ -29,7 +29,7 @@ index e31b5e5..8976efa 100644
  
  void I_InitTimidityConfig(void);
 -#ifdef FEATURE_SOUND
-+#if defined(FEATURE_SOUND) || defined(PUPPY_ADMIN)
++#if defined(FEATURE_SOUND) || defined(ECLIPSE)
  extern sound_module_t DG_sound_module;
  extern music_module_t DG_music_module;
  #endif

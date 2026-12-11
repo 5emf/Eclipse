@@ -1,6 +1,6 @@
-# AK Admin and Novoline: every feature, and what Puppy Admin has
+# AK Admin and Novoline: every feature, and what Eclipse has
 
-Made from the two scripts (AK Admin: the deobfuscated dump on branch `ccr-83cbed05-mkflit`; Novoline: the owner's `novoline.lua`) and Puppy Admin's command list. **Yes** = Puppy Admin has it (maybe under another name, given in Notes). **Alts only** = Puppy Admin has it as an alt command. **No** = not in Puppy Admin (usable candidates to add). **Left out** = deliberately not implemented. Descriptions are the scripts' own help text; what a command really does in a given game is not checked here (many effects are only visible to you: "locally").
+Made from the two scripts (AK Admin: the deobfuscated dump on branch `ccr-83cbed05-mkflit`; Novoline: the owner's `novoline.lua`) and Eclipse's command list. **Yes** = Eclipse has it (maybe under another name, given in Notes). **Alts only** = Eclipse has it as an alt command. **No** = not in Eclipse (usable candidates to add). **Left out** = deliberately not implemented. Descriptions are the scripts' own help text; what a command really does in a given game is not checked here (many effects are only visible to you: "locally").
 
 ## Summary
 
@@ -12,11 +12,11 @@ Made from the two scripts (AK Admin: the deobfuscated dump on branch `ccr-83cbed
 | Left out | 7 | 5 |
 | Total | 153 | 327 |
 
-Novoline's reanimation panel (library, states, live, every trick, keys, copy / sync / mimic / pair) is all in Puppy Admin's `reanim` window; its movement engines (fly, superfly, hatfly, helicopter, noclip, airwalk, swim, waypoints, follow / orbit / spectate) and performance commands are Puppy Admin's own commands. The table below is Novoline's whole command list.
+Novoline's reanimation panel (library, states, live, every trick, keys, copy / sync / mimic / pair) is all in Eclipse's `reanim` window; its movement engines (fly, superfly, hatfly, helicopter, noclip, airwalk, swim, waypoints, follow / orbit / spectate) and performance commands are Eclipse's own commands. The table below is Novoline's whole command list.
 
 ## AK Admin (153 commands)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | admincheck | Check which players in the server have admin permissions | No |  |
 | age | Check player account age [user] | No |  |
@@ -176,7 +176,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Movement (33)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | airwalk | Walk on air (Space to go up) | Yes |  |
 | clearwaypoints | Delete all saved waypoints | Yes |  |
@@ -214,7 +214,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Character (89)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | anchor | Freeze yourself in place | No |  |
 | anim | Play animation by name or ID | Yes | as reanim |
@@ -308,7 +308,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Troll (43)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | annoy | Teleport around a player | No |  |
 | asseat | Open asseat panel, make people eat your ass. | No |  |
@@ -356,7 +356,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Exploit (31)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | adonisbypass | Bypass Adonis admin detection | No | loads a third-party tool |
 | aimbot | Open Aimbot panel | No |  |
@@ -392,7 +392,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Misc (93)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | antiafk | Prevent AFK kick | Yes |  |
 | antilag | Lower graphics for more FPS, undo with unantilag | Yes |  |
@@ -490,7 +490,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 ### Other (38)
 
-| Command | What it does | Puppy Admin | Notes |
+| Command | What it does | Eclipse | Notes |
 |---|---|---|---|
 | addplugin | Add a plugin file from your workspace | No |  |
 | animbundle | Open Animation Bundles menu | No |  |

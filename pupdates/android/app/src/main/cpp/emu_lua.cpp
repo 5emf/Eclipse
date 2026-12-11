@@ -1,4 +1,4 @@
-// Runs Puppy Admin's Game Boy / Game Boy Advance Luau modules in an embedded Luau VM.
+// Runs Eclipse's Game Boy / Game Boy Advance Luau modules in an embedded Luau VM.
 #include "emu_core.h"
 
 #include <cstdio>

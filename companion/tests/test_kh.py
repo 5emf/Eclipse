@@ -1,4 +1,4 @@
-"""The Kingdom Hearts UI style (Puppy Admin's KH menu look) in the companion."""
+"""The Kingdom Hearts UI style (Eclipse's KH menu look) in the companion."""
 import os
 import shutil
 import sys
@@ -46,7 +46,7 @@ class ShapesTest(unittest.TestCase):
         self.assertTrue(close(rows[0][0], BG), "top corner rounded")
         self.assertFalse(close(rows[-1][0], BG), "bottom corner square")
 
-    def test_hover_and_selected_are_puppy_admins_red(self):
+    def test_hover_and_selected_are_eclipses_red(self):
         hover = khart.button((40, 50, 90), (60, 70, 120), BG, 1.0, "hover")
         mid = hover[len(hover) // 2]
         self.assertTrue(close(mid[0], khart.SELECT_EDGE, 60), "bright red outline")
@@ -116,7 +116,7 @@ class MenuSoundsTest(unittest.TestCase):
 
     def test_paths_words_and_names(self):
         km = self.km
-        self.assertTrue(km.sound_path(self.ws, "move").endswith(os.path.join("PuppyAdmin", "sounds", "Menu_Move.wav")))
+        self.assertTrue(km.sound_path(self.ws, "move").endswith(os.path.join("Eclipse", "sounds", "Menu_Move.wav")))
         self.assertIsNone(km.own_sound_path(self.ws, "denied"), "no file of the player's own")
         self.assertFalse(km.USE_BUILTIN, "built-in sounds are switched off")
         self.assertIsNone(km.sound_path(self.ws, "denied"), "so a missing sound stays silent")

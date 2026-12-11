@@ -1,6 +1,6 @@
 -- Readable text (Theme.fixText): text moved off backgrounds it blends into, the code's colour kept.
--- Usage: lua5.4 tools/test_contrast.lua PuppyAdmin.lua
-local path = arg[1] or "PuppyAdmin.lua"
+-- Usage: lua5.4 tools/test_contrast.lua Eclipse.lua
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path, "rb")):read("a"):gsub("\r\n", "\n")
 local s = src:find("    -- Readable text everywhere", 1, true)
 local e = src:find("    UIFont.contrastHook = Theme.watchContrast", 1, true)
@@ -72,16 +72,16 @@ local white, khBlue = col(1, 1, 1), Color3.fromRGB(12, 24, 96)
 check(Theme.readable(white, khBlue) == white, "text that already reads is left alone")
 
 -- in a GUI
-local gui = new("ScreenGui", "PuppyAdminGui")
+local gui = new("ScreenGui", "EclipseGui")
 local win = new("Frame", "Window", gui, { BackgroundColor3 = light })
 local body = new("Frame", "Body", win, { BackgroundTransparency = 1 })
 local lbl = new("TextLabel", "Title", body, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1) })
 local ok = new("TextLabel", "Fine", body, { BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(62, 64, 72) })
 local pic = new("ImageLabel", "Face", body, { Image = "rbxassetid://1", BackgroundTransparency = 1 })
-local onPic = new("TextLabel", "PuppyKHText", pic, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1) })
+local onPic = new("TextLabel", "EclipseKHText", pic, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1) })
 local world = new("ScreenGui", "Hud")
 local floating = new("TextLabel", "Float", world, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1) })
-local board = new("Frame", "PuppyAdminGameBoard", win, { BackgroundTransparency = 1 })
+local board = new("Frame", "EclipseGameBoard", win, { BackgroundTransparency = 1 })
 local cell = new("TextLabel", "Cell", board, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1) })
 Theme.watchContrast(gui); Theme.watchContrast(world)
 flush()
@@ -108,9 +108,9 @@ set(btn, "BackgroundColor3", Color3.fromRGB(40, 40, 40)); flush()
 check(btn.TextColor3 == Color3.fromRGB(244, 244, 244), "and its own colour back after")
 -- opt out
 local raw = new("TextLabel", "Raw", body, { BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(25, 25, 25) })
-raw:SetAttribute("PuppyNoContrast", true)
+raw:SetAttribute("EclipseNoContrast", true)
 gui.DescendantAdded:Fire(raw); flush()
-check(raw.TextColor3 == Color3.fromRGB(25, 25, 25), "PuppyNoContrast opts out")
+check(raw.TextColor3 == Color3.fromRGB(25, 25, 25), "EclipseNoContrast opts out")
 
 -- what the first guard could not see ---------------------------------------------------------
 -- blending semi-transparent layers (pure)
@@ -118,13 +118,13 @@ local mid = Theme.blend({ { col(1, 1, 1), 0.5 }, { col(0, 0, 0), 1 } })
 check(mid and math.abs(mid.R - 0.5) < 1e-9, "a 50 % white card over a black window reads as grey, not white")
 check(Theme.blend({ { col(1, 1, 1), 0.3 } }) == nil, "too little cover (the game world behind) = unknown")
 -- KH faces: the button is see-through, its face is a tinted image BESIDE a copy of its text
-local gui2 = new("ScreenGui", "PuppyAdminGui")
+local gui2 = new("ScreenGui", "EclipseGui")
 local dark = Color3.fromRGB(23, 23, 23)
 local win2 = new("Frame", "Window", gui2, { BackgroundColor3 = dark })
 local khBtn = new("TextButton", "Btn", win2, { BackgroundTransparency = 1, TextTransparency = 1 })
-local face = new("ImageLabel", "PuppyKHFace", khBtn, { Image = "kh-button", ImageColor3 = col(0.9, 0.9, 1), BackgroundTransparency = 1, ZIndex = 1 })
-local rimImg = new("ImageLabel", "PuppyKHButtonRim", khBtn, { Image = "kh-rim", BackgroundTransparency = 1, ZIndex = 1 })
-local khText = new("TextLabel", "PuppyKHText", khBtn, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 2 })
+local face = new("ImageLabel", "EclipseKHFace", khBtn, { Image = "kh-button", ImageColor3 = col(0.9, 0.9, 1), BackgroundTransparency = 1, ZIndex = 1 })
+local rimImg = new("ImageLabel", "EclipseKHButtonRim", khBtn, { Image = "kh-rim", BackgroundTransparency = 1, ZIndex = 1 })
+local khText = new("TextLabel", "EclipseKHText", khBtn, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 2 })
 Theme.watchContrast(gui2); flush()
 local faceShows = col(0.9 * 0.772, 0.9 * 0.772, 0.772)
 check(Theme.backOf(khText) == faceShows, "the text's background is the tinted face (tint x the art's brightness), not the dark window")
@@ -143,7 +143,7 @@ check(g and g.R < 0.9 and g.B > g.R, "a gradient-shaded button counts as its sha
 -- a title over a capsule that only covers part of the window
 local title = new("TextLabel", "Title", win2, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 3,
     AbsolutePosition = { X = 20, Y = 10 }, AbsoluteSize = { X = 100, Y = 20 } })
-local pill = new("ImageLabel", "PuppyKHPill", win2, { Image = "kh-pill", ImageColor3 = col(0.95, 0.95, 0.95), BackgroundTransparency = 1, ZIndex = 2,
+local pill = new("ImageLabel", "EclipseKHPill", win2, { Image = "kh-pill", ImageColor3 = col(0.95, 0.95, 0.95), BackgroundTransparency = 1, ZIndex = 2,
     AbsolutePosition = { X = 10, Y = 5 }, AbsoluteSize = { X = 140, Y = 30 } })
 check(Theme.backOf(title).R > 0.7, "a title over the capsule is judged against the capsule")
 local aside = new("TextLabel", "Aside", win2, { BackgroundTransparency = 1, TextColor3 = col(1, 1, 1), ZIndex = 3,

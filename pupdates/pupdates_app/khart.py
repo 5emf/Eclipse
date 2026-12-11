@@ -1,7 +1,7 @@
 """(A copy of companion/puppy_companion/khart.py: keep the two the same.)
-The Kingdom Hearts UI style's shapes for the companion, matching Puppy Admin's KHStyle:
+The Kingdom Hearts UI style's shapes for the companion, matching Eclipse's KHStyle:
 buttons shaded from their colour at the top to a deeper blue-tinted shade at the bottom
-(Puppy Admin's UIGradient 160,175,225), the hovered button deep red with a bright red rounded
+(Eclipse's UIGradient 160,175,225), the hovered button deep red with a bright red rounded
 outline, red selected tabs, framed panels with an accent rim, a glossy accent capsule behind
 the title with an orange line under it, and a bobbing glove pointing at the hovered button.
 
@@ -10,7 +10,7 @@ colour); `photo` turns rows into a Tk PhotoImage. Pure functions except `photo` 
 """
 import math
 
-# Puppy Admin's KHStyle constants (PuppyAdmin.lua, UIAPI.KHStyle)
+# Eclipse's KHStyle constants (Eclipse.lua, UIAPI.KHStyle)
 UNDERLINE = (255, 140, 40)
 SELECT = (150, 18, 28)
 SELECT_EDGE = (255, 60, 60)
@@ -99,7 +99,7 @@ def button(base, line, back, k=1.0, state="normal"):
 
 
 def tab(base, line, back, k=1.0, state="normal"):
-    """A notebook tab (rounded top); selected = red like Puppy Admin's selected menu tabs."""
+    """A notebook tab (rounded top); selected = red like Eclipse's selected menu tabs."""
     w, h, r = round(44 * k), round(30 * k), 8 * k
     if state == "selected":
         return shape(w, h, r, SELECT, multiply(SELECT, BUTTON_SHADE), SELECT_EDGE, max(2.0, 2 * k), back, corners="top")
@@ -152,7 +152,7 @@ def button_border(k=1.0):
 
 
 def capsule(width, accent, back, k=1.0):
-    """The glossy title capsule (Puppy Admin's pill_v1 tinted with the accent)."""
+    """The glossy title capsule (Eclipse's pill_v1 tinted with the accent)."""
     h = round(34 * k)
     top = mix(accent, WHITE, 0.55)
     bottom = mix(accent, (0, 0, 0), 0.25)

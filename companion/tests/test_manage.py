@@ -128,7 +128,7 @@ class PrefsTest(TempCase):
             roster = json.load(f)
         by_id = {x["userId"]: x for x in roster["alts"]}
         self.assertEqual(by_id[42]["prefs"], {"lite": False, "mute": False, "vcAuto": True, "fps": 45})
-        self.assertNotIn("prefs", by_id[43])  # nothing set: Puppy Admin uses its own switches
+        self.assertNotIn("prefs", by_id[43])  # nothing set: Eclipse uses its own switches
         self.assertNotIn("auto_rejoin", json.dumps(roster))  # companion-only settings stay here
         self.assertNotIn("DO-NOT-SHARE", json.dumps(roster))
 
@@ -173,7 +173,7 @@ class LookTest(unittest.TestCase):
         self.assertEqual(look.parse_color("pink"), (255, 130, 190))
         for bad in ("", "#12345", "300,1,1", "nope"):
             self.assertIsNone(look.parse_color(bad))
-        roles = look.roles_for("Puppy", {"accent": "#00ff00", "evil": "#000000", "text": "garbage"})
+        roles = look.roles_for("Rose", {"accent": "#00ff00", "evil": "#000000", "text": "garbage"})
         self.assertEqual(roles["accent"], (0, 255, 0))
         self.assertEqual(roles["text"], (255, 236, 246))  # bad override ignored
         dark, light = look.palette(look.roles_for("Midnight")), look.palette(look.roles_for("Light"))
@@ -284,7 +284,7 @@ class ManageWindowTest(unittest.TestCase):
         for uid, name, role in ((1, "PupMain", "main"), (42, "PupAlt", "alt")):
             self.store.add_or_update(COOKIE, {"id": uid, "name": name, "displayName": name}, role)
         self.ws = os.path.join(self.tmp, "workspace")
-        os.makedirs(os.path.join(self.ws, "PuppyAdmin", "companion"))
+        os.makedirs(os.path.join(self.ws, "Eclipse", "companion"))
         self.settings = Settings(os.path.join(self.tmp, "data"))
         self.settings.set("workspace", self.ws)
         self.settings.set("launch_delay", 0)
@@ -311,7 +311,7 @@ class ManageWindowTest(unittest.TestCase):
         return False
 
     def status(self, uid, job, online=True, t=None):
-        with open(os.path.join(self.ws, "PuppyAdmin", "companion", "%d.json" % uid), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.ws, "Eclipse", "companion", "%d.json" % uid), "w", encoding="utf-8") as f:
             json.dump({"userId": uid, "placeId": 1818, "jobId": job, "online": online, "time": t or time.time()}, f)
 
     def log_text(self):
@@ -332,7 +332,7 @@ class ManageWindowTest(unittest.TestCase):
     def test_look_tab(self):
         from tkinter import font as tkfont, ttk
         style = ttk.Style(self.root)
-        self.app.set_preset("Puppy")
+        self.app.set_preset("Rose")
         self.assertEqual(style.lookup("TFrame", "background"), "#1e121a")
         self.assertEqual(self.app.log_text.cget("bg"), "#2c1a26")  # plain Tk widgets follow too
         self.assertEqual(self.app.manage.listbox.cget("bg"), "#2c1a26")
@@ -372,7 +372,7 @@ class ManageWindowTest(unittest.TestCase):
         a = self.store.get(42)
         self.assertEqual((a.prefs["lite"], a.prefs["fps"], a.prefs["mute"], a.prefs["auto_rejoin"], a.group),
                          (False, 45, False, True, "farm"))
-        with open(os.path.join(self.ws, "PuppyAdmin", "companion", "roster.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.ws, "Eclipse", "companion", "roster.json"), encoding="utf-8") as f:
             roster = json.load(f)
         self.assertEqual(roster["alts"][0]["prefs"], {"lite": False, "mute": False, "fps": 45})
         self.assertIn("farm", self.app.group_box.cget("values"))

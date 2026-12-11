@@ -1,9 +1,9 @@
--- Text fitting test: lua5.4 tools/test_textfit.lua PuppyAdmin.lua
--- Runs UIFont.fitCheck from PuppyAdmin.lua against fake labels.
+-- Text fitting test: lua5.4 tools/test_textfit.lua Eclipse.lua
+-- Runs UIFont.fitCheck from Eclipse.lua against fake labels.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("    function UIFont.fitCheck(inst)", 1, true))
 local b = assert(src:find("    local fitHooked", a, true))
-local UIFont = { FIT_TAG = "PuppyFitBase" }
+local UIFont = { FIT_TAG = "EclipseFitBase" }
 local env = setmetatable({ UIFont = UIFont, Instance = { new = function(c) return { ClassName = c } end } }, { __index = _G })
 assert(load(src:sub(a, b - 1), "fit", "t", env))()
 local fails = 0
@@ -29,7 +29,7 @@ check(tall.TextWrapped and not tall.TextScaled, "a box tall enough for two lines
 
 tall.TextFits = false -- still too long after wrapping
 UIFont.fitCheck(tall)
-check(tall.TextScaled and tall:GetAttribute("PuppyFitBase") == 14, "still too long: shrinks to fit, remembering its size")
+check(tall.TextScaled and tall:GetAttribute("EclipseFitBase") == 14, "still too long: shrinks to fit, remembering its size")
 
 local short = lbl(18, 14, false)
 UIFont.fitCheck(short)

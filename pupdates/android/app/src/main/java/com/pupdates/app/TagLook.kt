@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * How Puppy Admin draws a tag (Tags.build in PuppyAdmin.lua), as numbers and rules the preview
+ * How Eclipse draws a tag (Tags.build in Eclipse.lua), as numbers and rules the preview
  * follows: the layout, the colours, the rainbow, the far view and where pictures come from. The
  * desktop app's tagpreview.py has the same rules. Pure (no Android drawing), so it is unit-tested.
  */
@@ -113,7 +113,7 @@ object TagLook {
         return intArrayOf(Math.round(r * 255).toInt(), Math.round(g * 255).toInt(), Math.round(b * 255).toInt())
     }
 
-    /** glitch tags (Puppy Admin's `glitch`): a red and a cyan copy behind the main line, GLITCH_SHIFT px apart */
+    /** glitch tags (Eclipse's `glitch`): a red and a cyan copy behind the main line, GLITCH_SHIFT px apart */
     val GLITCH_GHOSTS = listOf(intArrayOf(255, 40, 70), intArrayOf(40, 230, 255))
     const val GLITCH_SHIFT = 2f
 
@@ -127,7 +127,7 @@ object TagLook {
 
     fun animNote(what: String, anim: JSONObject): String =
         "$what: animated, ${anim.optInt("frames")} frames, ${"%.1f".format(java.util.Locale.ROOT, Tags.delays(anim).sum() / 1000.0)} s loop " +
-            "(Puppy Admin build 132 or newer plays it; older builds show the still)."
+            "(Eclipse build 132 or newer plays it; older builds show the still)."
 
     /** (picture anim, backdrop anim) that actually show: a custom picture, a backdrop that is on */
     fun animations(t: JSONObject): Pair<JSONObject?, JSONObject?> {

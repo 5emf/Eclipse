@@ -1,4 +1,4 @@
--- AK Admin / Novoline extras test: lua5.4 tools/test_fx.lua PuppyAdmin.lua
+-- AK Admin / Novoline extras test: lua5.4 tools/test_fx.lua Eclipse.lua
 -- Runs the UIAPI.Fx block with fake services: shaders on / off (the game's lighting comes back),
 -- the VC booster (Audio API route and the old voice chat fallback), rewind (record, step back,
 -- the history cap), animation bundles (wear, custom, back to your own), the shift lock button.
@@ -106,16 +106,16 @@ local F = UIAPI.Fx
 -- shaders
 H.shaders({ "on" })
 check(Lighting.ClockTime == 6.7 and Lighting.Brightness == 2.14 and Lighting.FogEnd == 1000, "shaders on: Novoline's lighting")
-check(Lighting:FindFirstChild("PuppyShaderBloom") and Lighting:FindFirstChild("PuppyShaderColor") and Lighting:FindFirstChild("PuppyShaderBlur")
-    and Lighting:FindFirstChild("PuppyShaderSunRays"), "bloom, colour, blur and sun rays added")
+check(Lighting:FindFirstChild("EclipseShaderBloom") and Lighting:FindFirstChild("EclipseShaderColor") and Lighting:FindFirstChild("EclipseShaderBlur")
+    and Lighting:FindFirstChild("EclipseShaderSunRays"), "bloom, colour, blur and sun rays added")
 check(gameAtmo.Density == 0.25 and gameAtmo.Haze == 1.5, "the game's atmosphere gets the shader values")
 check(Cfg.shaders.on == true and cfgSaves > 0, "the choice is saved")
 Cfg.shaders.blur = 10; F.shaderApply()
-check(Lighting:FindFirstChild("PuppyShaderBlur").Size == 10, "a slider value changes the effect")
+check(Lighting:FindFirstChild("EclipseShaderBlur").Size == 10, "a slider value changes the effect")
 H.shaders({ "off" })
 check(Lighting.ClockTime == 14 and Lighting.Brightness == 1 and Lighting.FogEnd == 100000 and Lighting.Ambient == "amb0", "off: the game's lighting is back")
 check(gameAtmo.Density == 0.3 and gameAtmo.Haze == 0 and gameAtmo.Parent == Lighting, "off: the game's atmosphere is back")
-check(not Lighting:FindFirstChild("PuppyShaderBloom") and not Lighting:FindFirstChild("PuppyShaderBlur"), "off: the effects are removed")
+check(not Lighting:FindFirstChild("EclipseShaderBloom") and not Lighting:FindFirstChild("EclipseShaderBlur"), "off: the effects are removed")
 
 -- VC booster
 local n, noApi = F.vcSet({ me, bob, old }, true)
@@ -185,11 +185,11 @@ F.wearNamed("ninja")
 check(animScript.Disabled == true and stopped == 0 and animScript:FindFirstChild("walk").children[1].AnimationId == "rbxassetid://" .. F.findBundle("ninja").walk,
     "Animate paused (reanim / rewind): ids change, Animate stays off, nothing stopped")
 animScript.Disabled = false
-local cloneChar = { Name = "PuppyAdminClone", FindFirstChild = bchar.FindFirstChild, FindFirstChildOfClass = bchar.FindFirstChildOfClass }
+local cloneChar = { Name = "EclipseClone", FindFirstChild = bchar.FindFirstChild, FindFirstChildOfClass = bchar.FindFirstChildOfClass }
 F.wearBundle(F.findBundle("robot"), cloneChar)
 check(animScript.Disabled == false and stopped == 0, "the reanim clone's Animate is never restarted")
--- a re-execute (fresh F) keeps your own ids: they live on the Animation as PuppyOrigId
-check(animScript:FindFirstChild("idle").children[1]:GetAttribute("PuppyOrigId") == "rbxassetid://own-idle", "your own ids are kept on each Animation")
+-- a re-execute (fresh F) keeps your own ids: they live on the Animation as EclipseOrigId
+check(animScript:FindFirstChild("idle").children[1]:GetAttribute("EclipseOrigId") == "rbxassetid://own-idle", "your own ids are kept on each Animation")
 -- a newer wear owns the restart: the older delayed re-enable does nothing
 local delayed = {}
 local realDelay = env.task.delay

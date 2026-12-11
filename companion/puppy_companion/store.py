@@ -12,11 +12,11 @@ from .paths import data_dir
 ROLES = ("main", "alt")
 
 # Per-account settings (Manage tab). None / missing = use the global setting.
-# lite/mute/vc_auto go to that account's Puppy Admin through roster.json; the
+# lite/mute/vc_auto go to that account's Eclipse through roster.json; the
 # launch ones are used by the companion itself.
 PREF_DEFAULTS = {
-    "lite": None,          # True/False: low-power mode for this alt (None = Puppy Admin's own switch)
-    "fps": None,           # FPS cap in low-power mode (15-240; None = Puppy Admin's own, 30)
+    "lite": None,          # True/False: low-power mode for this alt (None = Eclipse's own switch)
+    "fps": None,           # FPS cap in low-power mode (15-240; None = Eclipse's own, 30)
     "mute": None,          # False = this alt keeps game sound (alts are muted by default)
     "vc_auto": None,       # True/False: auto VC-ban bypass on this alt
     "launch_order": 0,     # lower launches first
@@ -230,7 +230,7 @@ class AccountStore:
 class Settings:
     FILE = "settings.json"
     DEFAULTS = {
-        "workspace": "",            # the executor's workspace folder (where PuppyAdmin/ lives)
+        "workspace": "",            # the executor's workspace folder (where Eclipse/ lives)
         "launch_delay": 8,          # seconds between launches
         "multi_instance": True,     # let several Roblox windows run
         "bootstrapper_multi": False, # Fishstrap/Bloxstrap holds the lock instead of us
@@ -247,7 +247,7 @@ class Settings:
         "header_image": "",       # a PNG / GIF shown in the top bar
         "ui_style": "Standard",   # "Standard" or "Kingdom Hearts" (look.STYLES)
         "kh_prev": {},            # the look before the Kingdom Hearts style, restored when it is turned off
-        "menu_sounds": True,      # Kingdom Hearts style: move / select / denied sounds from PuppyAdmin/sounds
+        "menu_sounds": True,      # Kingdom Hearts style: move / select / denied sounds from Eclipse/sounds
     }
 
     def __init__(self, folder=None):

@@ -22,11 +22,11 @@ BG, CARD, FIELD, LINE = "#14151a", "#1c1d24", "#262731", "#32333f"
 FG, DIM, ACCENT, GOOD, WARN, BAD = "#e9e9ee", "#9b9ca8", "#5aa9ff", "#6fdc8c", "#ffbe78", "#ff7a7a"
 SELECT = "#2f4f7a"
 
-# What "Add Puppy Admin to auto-execute" writes: the usual Puppy Admin loadstring
+# What "Add Eclipse to auto-execute" writes: the usual Eclipse loadstring
 LOADER = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode('
           'game:HttpGet("https://api.github.com/repos/5emf/PuppyAdmin/commits/ccr-3b4dfcff-nyfy0w")).sha end) '
           'loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/PuppyAdmin/"..(ok and sha or '
-          '"ccr-3b4dfcff-nyfy0w").."/PuppyAdmin.lua"))()')
+          '"ccr-3b4dfcff-nyfy0w").."/Eclipse.lua"))()')
 
 COOKIE_HELP = ("Log in to that account in a private browser window, press F12, open Application > Cookies > "
                "https://www.roblox.com and copy the value of .ROBLOSECURITY. Then just close the private "
@@ -161,7 +161,7 @@ class CompanionApp:
         self.ui = queue.Queue()
         self.statuses = {}
         self._rejoin = {}
-        self.script_latest = None  # newest Puppy Admin SCRIPT_BUILD on GitHub, once known
+        self.script_latest = None  # newest Eclipse SCRIPT_BUILD on GitHub, once known
         self._last_refresh = 0.0
         self._closing = False
         self.update_ready = None       # version string once a newer package is downloaded
@@ -277,7 +277,7 @@ class CompanionApp:
                                  ("Check logins", self.check_logins, "TButton")):
             ttk.Button(btns, text=text, command=cmd, style=style).pack(side="left", padx=self.pad(0, 6))
         ttk.Label(tab, style="Dim.TLabel", wraplength=self.px(780),
-                  text="Status and server come from Puppy Admin running in each Roblox window "
+                  text="Status and server come from Eclipse running in each Roblox window "
                        "(set the executor folder in Settings). Double-click a row to rename it."
                   ).grid(row=2, column=0, columnspan=2, sticky="w", pady=self.pad(8, 0))
 
@@ -347,7 +347,7 @@ class CompanionApp:
         self.ws_lbl.grid(row=1, column=0, columnspan=3, sticky="w", pady=self.pad(8, 0))
         aerow = ttk.Frame(ws)
         aerow.grid(row=2, column=0, columnspan=3, sticky="w", pady=self.pad(10, 0))
-        ttk.Button(aerow, text="Add Puppy Admin to auto-execute", command=self.install_autoexec).pack(side="left")
+        ttk.Button(aerow, text="Add Eclipse to auto-execute", command=self.install_autoexec).pack(side="left")
         ttk.Button(aerow, text="Choose autoexec folder", command=self.choose_autoexec).pack(side="left", padx=self.pad(6, 0))
         ws.columnconfigure(0, weight=1)
 
@@ -480,7 +480,7 @@ class CompanionApp:
         return "SAO_" if self.sao_on() else "Menu_"
 
     def kh_sound(self, kind):
-        """Menu sounds: Kingdom Hearts style only, with the setting on, files in PuppyAdmin/sounds."""
+        """Menu sounds: Kingdom Hearts style only, with the setting on, files in Eclipse/sounds."""
         if getattr(self, "sounds", None) is None or not self.styled() or not self.settings.get("menu_sounds"):
             return False
         ok = self.sounds.play(self.settings.get("workspace"), kind, prefix=self.sound_prefix())
@@ -527,7 +527,7 @@ class CompanionApp:
     KH_LAYOUTS = ("TButton", "Accent.TButton", "Danger.TButton", "TNotebook.Tab", "TLabelframe")
 
     def apply_kh(self):
-        """Puppy Admin's Kingdom Hearts menu look on the ttk widgets (see khart): shaded
+        """Eclipse's Kingdom Hearts menu look on the ttk widgets (see khart): shaded
         buttons that turn deep red with a red outline on hover, red selected tabs, framed
         panels, the title capsule and the pointing glove. Off restores the normal layouts."""
         style = ttk.Style(self.root)
@@ -813,7 +813,7 @@ class CompanionApp:
 
     def _build_look(self):
         tab = self._scroll_tab("Look")
-        th = ttk.LabelFrame(tab, text="THEME (PUPPY ADMIN'S PRESETS) - COLOURS: #HEX, R,G,B OR A NAME, THEN ENTER", padding=self.px(10))
+        th = ttk.LabelFrame(tab, text="THEME (ECLIPSE'S PRESETS) - COLOURS: #HEX, R,G,B OR A NAME, THEN ENTER", padding=self.px(10))
         th.pack(fill="x")
         srow = ttk.Frame(th)
         srow.pack(anchor="w", pady=self.pad(0, 8))
@@ -823,7 +823,7 @@ class CompanionApp:
         ttk.Button(srow, text="Sword Art Online", style="Accent.TButton",
                    command=lambda: self.set_style("Sword Art Online")).pack(side="left", padx=self.pad(0, 6))
         ttk.Button(srow, text="Standard", command=lambda: self.set_style("Standard")).pack(side="left")
-        ttk.Label(th, style="Dim.TLabel", wraplength=self.px(760), text="Kingdom Hearts = Puppy Admin's KH menu look: "
+        ttk.Label(th, style="Dim.TLabel", wraplength=self.px(760), text="Kingdom Hearts = Eclipse's KH menu look: "
                   "red hover with a pointing glove, framed panels, the title capsule, plus the KH theme, font and cursor. "
                   "Sword Art Online = light square panels, orange highlights, a column of round page icons and a "
                   "slanted bar, with the SAO UI font. Standard brings back your look from before.").pack(anchor="w", pady=self.pad(0, 8))
@@ -935,18 +935,18 @@ class CompanionApp:
             text += "Found: %s (in %s). " % (", ".join(own), khmenu.sound_dir(ws))
         else:
             text += ("Put Menu_Move, Menu_Select and Menu_Denied (Kingdom Hearts) or SAO_Move, SAO_Select and SAO_Denied "
-                     "(Sword Art Online), .mp3 or .wav, in PuppyAdmin/sounds in your executor folder (Add sound files... "
-                     "copies them there; Puppy Admin uses the same .mp3 files).")
+                     "(Sword Art Online), .mp3 or .wav, in Eclipse/sounds in your executor folder (Add sound files... "
+                     "copies them there; Eclipse uses the same .mp3 files).")
         try:
             self.sound_lbl.configure(text=text)
         except (tk.TclError, AttributeError):
             pass
 
     def import_sounds(self, paths=None):
-        """Copies picked .wav files into PuppyAdmin/sounds under the names both apps look for."""
+        """Copies picked .wav files into Eclipse/sounds under the names both apps look for."""
         ws = self.settings.get("workspace")
         if not ws:
-            self.log("Set the executor folder in Settings first: the sounds go in its PuppyAdmin/sounds folder.")
+            self.log("Set the executor folder in Settings first: the sounds go in its Eclipse/sounds folder.")
             return 0
         if paths is None:
             paths = filedialog.askopenfilenames(parent=self.root, title="Menu sounds (Menu_Move, Menu_Select, Menu_Denied)",
@@ -1139,13 +1139,13 @@ class CompanionApp:
         self.refresh_status()
         old = self.outdated_windows()
         if changed:
-            self.log("Latest Puppy Admin on GitHub: build %s." % build)
+            self.log("Latest Eclipse on GitHub: build %s." % build)
             if old:
-                self.log("%d window%s still run%s an older Puppy Admin: execute it again there (or rejoin) to update."
+                self.log("%d window%s still run%s an older Eclipse: execute it again there (or rejoin) to update."
                          % (len(old), "" if len(old) == 1 else "s", "s" if len(old) == 1 else ""))
 
     def outdated_windows(self):
-        """User ids whose running Puppy Admin is older than the newest build on GitHub."""
+        """User ids whose running Eclipse is older than the newest build on GitHub."""
         if not self.script_latest:
             return []
         latest = update.build_tuple(self.script_latest)
@@ -1166,7 +1166,7 @@ class CompanionApp:
                 self.update_lbl.configure(text="Update check failed: %s" % err, style="Bad.TLabel")
                 self.log("Update check failed: %s" % err)
             return
-        script = (" Puppy Admin's latest build is %s; it updates itself when you execute it again in game."
+        script = (" Eclipse's latest build is %s; it updates itself when you execute it again in game."
                   % self.script_latest) if self.script_latest else ""
         if not version:
             if manual:
@@ -1205,7 +1205,7 @@ class CompanionApp:
     # accounts ---------------------------------------------------------------------------
     def _status_text(self, acc, st, main_job):
         if not st:
-            return ("Puppy Admin not seen" if self.settings.get("workspace") else "-"), "idle"
+            return ("Eclipse not seen" if self.settings.get("workspace") else "-"), "idle"
         if not st["fresh"]:
             return "Not running", "gone"
         if not st["online"]:
@@ -1215,7 +1215,7 @@ class CompanionApp:
             text += " (main's server)"
         if (self.script_latest and st.get("build")
                 and update.build_tuple(st["build"]) < update.build_tuple(self.script_latest)):
-            text += " - old Puppy Admin, execute again"
+            text += " - old Eclipse, execute again"
         return text, "online"
 
     def refresh_status(self, force=False):
@@ -1293,7 +1293,7 @@ class CompanionApp:
             try:
                 workspace.write_roster(ws, self.store)
             except OSError as e:
-                self.log("Could not write the account list for Puppy Admin: %s" % e)
+                self.log("Could not write the account list for Eclipse: %s" % e)
 
     def accounts_changed(self):
         self.refresh_status(force=True)
@@ -1517,7 +1517,7 @@ class CompanionApp:
             self._queue(accounts, *t)
 
     def main_server(self, done):
-        """done((place, job) or None, error) - from Puppy Admin's report, else Roblox presence."""
+        """done((place, job) or None, error) - from Eclipse's report, else Roblox presence."""
         main = self.store.main()
         if not main:
             done(None, "Mark one account as main first (Accounts > Make main).")
@@ -1536,7 +1536,7 @@ class CompanionApp:
             if p.get("userPresenceType") == 2 and p.get("placeId") and p.get("gameId"):
                 return int(p["placeId"]), str(p["gameId"]).lower()
             raise RobloxError("Roblox does not show which server your main is in (not in a game, or hidden by "
-                              "its privacy settings). Run Puppy Admin on your main: it reports its server here.")
+                              "its privacy settings). Run Eclipse on your main: it reports its server here.")
         self.run_bg(ask, done)
 
     def fill_main_server(self):
@@ -1593,14 +1593,14 @@ class CompanionApp:
         ws = self.settings.get("workspace")
         if not ws:
             self.ws_lbl.configure(text="Not set. Status, \"main's server\" and auto-execute need it: it is the "
-                                       "executor's workspace folder, the one that holds the PuppyAdmin folder.",
+                                       "executor's workspace folder, the one that holds the Eclipse folder.",
                                   style="Warn.TLabel")
-        elif not os.path.isdir(os.path.join(ws, "PuppyAdmin")):
-            self.ws_lbl.configure(text="No PuppyAdmin folder in it yet: run Puppy Admin once with this executor.",
+        elif not os.path.isdir(os.path.join(ws, "Eclipse")):
+            self.ws_lbl.configure(text="No Eclipse folder in it yet: run Eclipse once with this executor.",
                                   style="Warn.TLabel")
         else:
             n = len([s for s in self.statuses.values() if s["fresh"]])
-            self.ws_lbl.configure(text="Puppy Admin found. %d window%s reporting right now." % (n, "" if n == 1 else "s"),
+            self.ws_lbl.configure(text="Eclipse found. %d window%s reporting right now." % (n, "" if n == 1 else "s"),
                                   style="Good.TLabel")
 
     def browse_workspace(self):
@@ -1610,7 +1610,7 @@ class CompanionApp:
             self.set_workspace(os.path.normpath(path))
 
     def find_workspace(self):
-        self.log("Looking for executor folders that hold Puppy Admin...")
+        self.log("Looking for executor folders that hold Eclipse...")
 
         def done(found, err):
             if err or not found:
@@ -1635,7 +1635,7 @@ class CompanionApp:
             pick = messagebox.askyesno(
                 "Auto-execute",
                 "No auto-execute folder was found near the executor folder.\n\n"
-                "Auto-execute is a feature of the EXECUTOR you inject Puppy Admin with "
+                "Auto-execute is a feature of the EXECUTOR you inject Eclipse with "
                 "(Fishstrap/Bloxstrap only launch Roblox, they have no auto-execute).\n\n"
                 "Yes: pick your executor's autoexec folder.\n"
                 "No: create %s and use that." % workspace.autoexec_dir(ws),
@@ -1655,7 +1655,7 @@ class CompanionApp:
         self.log("Loader written to %s" % path)
         self.log("It runs through your EXECUTOR, not Fishstrap. If it doesn't auto-run: that folder "
                  "isn't your executor's autoexec (use Browse to pick the right one), or your executor "
-                 "wants a .txt file - rename PuppyAdmin.lua to PuppyAdmin.txt there.")
+                 "wants a .txt file - rename Eclipse.lua to Eclipse.txt there.")
 
     def choose_autoexec(self):
         start = self.settings.get("autoexec_dir") or os.path.dirname(os.path.normpath(self.settings.get("workspace") or os.path.expanduser("~")))

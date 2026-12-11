@@ -1,4 +1,4 @@
--- Script users test: lua5.4 tools/test_scriptusers.lua PuppyAdmin.lua
+-- Script users test: lua5.4 tools/test_scriptusers.lua Eclipse.lua
 -- AK's global user list and rank file, Novoline's tag client rows, the tags shown, the switches.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Script users (`UIAPI.ScriptUsers`", 1, true))
@@ -108,7 +108,7 @@ N.uninstall()
 check(genv.WebSocket.connect == origConnect and genv.request == origReq and not N.installed, "uninstall puts the originals back")
 genv.nametags_client = { get_active_users = function() return {} end }
 local okL, whyL = N.install()
-check(not okL and whyL:find("rejoin", 1, true) and N.late, "Novoline already running: refuses and says to rejoin, execute Puppy Admin first")
+check(not okL and whyL:find("rejoin", 1, true) and N.late, "Novoline already running: refuses and says to rejoin, execute Eclipse first")
 genv.nametags_client = nil; N.late = false
 -- the loader only runs behind the shield
 genv.WebSocket = nil; genv.request = nil
@@ -164,7 +164,7 @@ local head = { Name = "Head" }
 ak2.Character = { FindFirstChild = function(_, n) if n == "Head" then return head end end }
 S.paintTag(ak2)
 local t = S.tags[11]
-check(t and t.gui.Adornee == head and t.gui.Parent and t.gui.Parent.Name == "CoreGui" and t.gui.Name == "PuppyScriptTag", "a tag on the head")
+check(t and t.gui.Adornee == head and t.gui.Parent and t.gui.Parent.Name == "CoreGui" and t.gui.Name == "EclipseScriptTag", "a tag on the head")
 S.paintTag(ak2)
 check(S.tags[11] == t, "painting again keeps the same tag")
 Cfg.scriptUsers.tags = false

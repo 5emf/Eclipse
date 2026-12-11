@@ -55,10 +55,10 @@ class MainActivity : Activity() {
     private val titles = mapOf("compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
     private val descriptions = mapOf(
         "compose" to "Write any message, add a picture, and post it to your Discord channel.",
-        "updates" to "Fill in a Puppy Admin or Puppy Companion update from GitHub.",
+        "updates" to "Fill in an Eclipse or Puppy Companion update from GitHub.",
         "whitelist" to "Choose who may post through your relay (owner only: needs the admin key).",
-        "tags" to "Edit Puppy Admin's shared tags: text, colour, picture and who wears them.",
-        "games" to "Puppy Admin's mini games, and Game Boy, Game Boy Advance and Doom with its emulators.",
+        "tags" to "Edit Eclipse's shared tags: text, colour, picture and who wears them.",
+        "games" to "Eclipse's mini games, and Game Boy, Game Boy Advance and Doom with its emulators.",
         "pet" to "Your pet cat: feed it, play with it, put it to bed. It lives on while the app is closed.",
         "bot" to "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
         "moderation" to "Your bot's slash-command moderation: install the commands, browse every case, clear warnings.",
@@ -244,7 +244,7 @@ class MainActivity : Activity() {
         if (bold) v.setTextColor(Looks.KH_GOLD)
     }
 
-    /** a KH button face: the colour at the top, shaded at the bottom (Puppy Admin's 160,175,225) */
+    /** a KH button face: the colour at the top, shaded at the bottom (Eclipse's 160,175,225) */
     private fun khFace(top: Int, edge: Int, edgeW: Int = 1, radius: Int = 7): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, Looks.shade(top))).apply {
             cornerRadius = dp(radius).toFloat(); setStroke(dp(edgeW), edge)
@@ -1151,7 +1151,7 @@ class MainActivity : Activity() {
         latestLbl = label("", dim = true, size = 13f)
         return page(
             label("Fill in an announcement from GitHub: the newest build or version and the changes since your last announcement of it. You can edit it before posting."),
-            row(button("Puppy Admin update") { fill("script") }, gap(button("Companion update") { fill("companion") }), top = 12),
+            row(button("Eclipse update") { fill("script") }, gap(button("Companion update") { fill("companion") }), top = 12),
             latestLbl)
     }
 
@@ -1160,7 +1160,7 @@ class MainActivity : Activity() {
         bg({ Core.latest(http) }) { latest, err ->
             if (latest == null) { say(err ?: "", BAD); return@bg }
             info = latest
-            latestLbl.text = "Puppy Admin build ${latest.build ?: "?"}, Puppy Companion ${latest.version ?: "?"} (commit ${latest.sha.take(7)})"
+            latestLbl.text = "Eclipse build ${latest.build ?: "?"}, Puppy Companion ${latest.version ?: "?"} (commit ${latest.sha.take(7)})"
             val last = store.get(if (which == "script") "last_script_sha" else "last_companion_sha").ifEmpty { null }
             val (t, m) = if (which == "script") Core.scriptTemplate(latest, last) else Core.companionTemplate(latest, last)
             titleIn.setText(t)
@@ -1591,7 +1591,7 @@ class MainActivity : Activity() {
         gamesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         refreshGames()
         return page(
-            label("Puppy Admin's own Game Boy and Game Boy Advance emulators, and the Doom engine. Add your own ROMs and WADs: the app ships none, except free Freedoom.", size = 13f),
+            label("Eclipse's own Game Boy and Game Boy Advance emulators, and the Doom engine. Add your own ROMs and WADs: the app ships none, except free Freedoom.", size = 13f),
             gamesBox)
     }
 
@@ -1605,7 +1605,7 @@ class MainActivity : Activity() {
         gamesBox.removeAllViews()
         gamesBox.addView(row(label("Mini games", bold = true, size = 16f), spacer(),
             button("Play", accent = true) { startActivity(Intent(this, MiniGamesActivity::class.java)) }, top = 10))
-        gamesBox.addView(label("Snake, Stack Drop, Treat Chase, Star Pup and Puppy Fighter: the same games as Puppy Admin's Games window.", dim = true, size = 13f))
+        gamesBox.addView(label("Snake, Stack Drop, Treat Chase, Star Pup and Puppy Fighter: the same games as Eclipse's Games window.", dim = true, size = 13f))
         fun section(title: String, kind: String, req: Int, extra: View? = null) {
             gamesBox.addView(row(label(title, bold = true, size = 16f), spacer(), button(if (kind == "doom") "Add WAD" else "Add ROM") { pick(req) }, top = 14))
             if (extra != null) gamesBox.addView(extra)
@@ -2133,7 +2133,7 @@ class MainActivity : Activity() {
         if (tagIndex < 0) return
         val t = tagList[tagIndex]
         if (t.opt("isDefault") == true) {
-            membersBox.addView(label("The default tag: worn by everyone running Puppy Admin with no other tag.", dim = true, size = 13f))
+            membersBox.addView(label("The default tag: worn by everyone running Eclipse with no other tag.", dim = true, size = 13f))
             return
         }
         val ids = Tags.members(t)
@@ -2146,7 +2146,7 @@ class MainActivity : Activity() {
     private fun newTag() {
         if (!storeTag()) return
         if (tagSha == null && tagList.isEmpty()) { say("Load the tags first.", BAD); return }
-        if (tagList.size >= Tags.MAX_TAGS) { say("Puppy Admin keeps at most ${Tags.MAX_TAGS} tags.", BAD); return }
+        if (tagList.size >= Tags.MAX_TAGS) { say("Eclipse keeps at most ${Tags.MAX_TAGS} tags.", BAD); return }
         tagList.add(Tags.newTag())
         showTag(tagList.size - 1)
         say("New tag added: fill it in, add who wears it, then Save to GitHub.")
@@ -2195,7 +2195,7 @@ class MainActivity : Activity() {
         bg({ Tags.save(http, snapshot, tagSha, token) }) { sha, err ->
             if (err != null) { say(err, BAD); return@bg }
             tagSha = sha
-            say("Saved: Puppy Admin picks the new tags up within a minute or two.", GOOD)
+            say("Saved: Eclipse picks the new tags up within a minute or two.", GOOD)
         }
     }
 

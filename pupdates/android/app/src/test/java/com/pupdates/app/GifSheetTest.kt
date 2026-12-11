@@ -131,7 +131,7 @@ class GifSheetTest {
     private val anim = JSONObject().put("sheet", "https://raw.githubusercontent.com/x.png").put("src", "https://s.png").put("cols", 4).put("rows", 3)
         .put("frames", 10).put("w", 256).put("h", 200).put("delays", JSONArray(listOf(100, 50, 0, 99999, "x")))
 
-    @Test fun cleanAnimMatchesPuppyAdmin() {
+    @Test fun cleanAnimMatchesEclipse() {
         val c = Tags.cleanAnim(anim, "https://s.png")!!
         assertEquals(listOf(100, 50, 20, 10000, 100, 100, 100, 100, 100, 100), Tags.delays(c))
         assertNull("belongs to one image", Tags.cleanAnim(anim, "https://other.png"))

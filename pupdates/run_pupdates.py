@@ -63,7 +63,7 @@ def selftest(report):
         assert tagpreview.font_dir(), "the tag fonts are not in the exe"
         for name in tags.FONTS:
             assert tagpreview.font_entry(name)[0], "font file missing for " + name
-        d = tags.clean_tag({"name": "T", "text": "Puppy Admin", "sub": "Script Owner", "rainbow": True,
+        d = tags.clean_tag({"name": "T", "text": "Eclipse", "sub": "Script Owner", "rainbow": True,
                             "backdrop": {"on": True}, "pfp": {"mode": "avatar"}})
         img, shown = tagpreview.scene(d, None, None, True, 1.0, 400)
         assert img.width == 400 and img.height >= 60

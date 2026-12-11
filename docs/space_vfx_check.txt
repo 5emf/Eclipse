@@ -2,28 +2,28 @@ Space Sun detail + re-entry trail (build 138): Studio check
 =========================================================
 Checked on branch ccr-3b4dfcff-nyfy0w at 631afc6 (build 140; the Sun detail and the trail are as added in
 build 138) on 2026-12-09, in Roblox Studio through the Roblox Studio MCP (Studio version-7f4fdf0456f844a4,
-Play Solo). PuppyAdmin.lua was not changed. Skills used: roblox-vfx (check loop, LESSONS.md), and the
+Play Solo). Eclipse.lua was not changed. Skills used: roblox-vfx (check loop, LESSONS.md), and the
 Studio MCP's rbx-perf-profiling (LibMP / MicroProfiler) and rbx-docs-search (Beam reference).
 
 Setup
 -----
 1. Textures: assets/space/*_v1.png copied to
-   %LOCALAPPDATA%\Roblox\Versions\version-7f4fdf0456f844a4\content\textures\puppyspace\
+   %LOCALAPPDATA%\Roblox\Versions\version-7f4fdf0456f844a4\content\textures\eclipsespace\
    (a Studio update replaces this folder: copy them again).
 2. Place: the owner's place (104739084674960) instead of a new Baseplate: the owner had the MCP running
    there. Its own models were moved out of the way so their scripts would not run: everything in
    Workspace except Baseplate, SpawnLocation, Terrain and Camera, plus Lighting's Atmosphere, Bloom and
-   "Space Sky", went into ServerStorage.PuppyVfxCheckStash (see "Putting the place back" at the end).
-   No Clouds existed. Lighting.ClockTime = 0, Brightness = 0, new BloomEffect PuppyVfxCheckBloom
+   "Space Sky", went into ServerStorage.EclipseVfxCheckStash (see "Putting the place back" at the end).
+   No Clouds existed. Lighting.ClockTime = 0, Brightness = 0, new BloomEffect EclipseVfxCheckBloom
    (Intensity 0.8, Size 40, Threshold 0.9). Sky, SunRays and DepthOfField stay (the Baseplate template
    has them too).
-3. StarterPlayer.StarterPlayerScripts.PuppyVfxCheck (LocalScript): the given stubs, the realistic sun
-   block copied word for word (PuppyAdmin.lua lines 21920-22441, ";(function()" above
+3. StarterPlayer.StarterPlayerScripts.EclipseVfxCheck (LocalScript): the given stubs, the realistic sun
+   block copied word for word (Eclipse.lua lines 21920-22441, ";(function()" above
    "local RS = { parts = {}, skies = {} }" to the "end)()" before "-- Menu sounds"; 30335 chars, loaded
    through game:GetObjects from an .rbxmx so nothing was retyped), then
    UIAPI.RealSun.build(workspace, Vector3.new(0, 1500, -2600), 2000, { name = "VfxTestSun", far = true, detail = true })
    and the trail on the HumanoidRootPart exactly as S.heat builds it (S.TRAIL = length 26, head 0.131,
-   aspect 0.438, feet -2.6), texture rbxasset://textures/puppyspace/reentry_trail_v1.png, Transparency 0.
+   aspect 0.438, feet -2.6), texture rbxasset://textures/eclipsespace/reentry_trail_v1.png, Transparency 0.
    The Sun's centre is 3000 studs from the character (read back).
 
 a. Output: errors and warnings
@@ -39,7 +39,7 @@ None from the sun block or the trail. The only failures in Play:
 
 b. Texture loading
 ------------------
-ContentProvider:PreloadAsync on the four rbxasset://textures/puppyspace/ paths: ok, 0.08 s.
+ContentProvider:PreloadAsync on the four rbxasset://textures/eclipsespace/ paths: ok, 0.08 s.
   sun_corona_v1.png              PreloadAsync Success   GetAssetFetchStatus Success
   sun_prominence_column_v1.png   PreloadAsync Success   GetAssetFetchStatus Success
   sun_prominence_arch_v1.png     PreloadAsync Success   GetAssetFetchStatus Success
@@ -53,15 +53,15 @@ c. Values read back (client, a few seconds in; camera at the spawn, 3000 studs f
 Beam.Brightness EXISTS: set without error and reads back 1.6 on the trail and 1.4 on every prominence
 (pcall not needed in this Studio version).
 Corona emitter (Star.Particles.Corona): Size 1940 (constant sequence 1.94e3 at 0 and 1), ZOffset 1020
-(= r * 1.02), Rate 0.167, Brightness 1.2, texture rbxasset://textures/puppyspace/sun_corona_v1.png.
+(= r * 1.02), Rate 0.167, Brightness 1.2, texture rbxasset://textures/eclipsespace/sun_corona_v1.png.
   Matches RS.frameSizes: D = 3000 - 1020, 2 * D * tan(asin(1000/3000)) * 0.99 / 0.7153 = 1938.
 Other layers: Photosphere 1400, Heatwave 1310 -> 1960, Flare / Flare2 2980, all ZOffset 1020.
 Prominence beams (Width0 = Width1; length = attachment distance; Transparency at that moment):
-  PuppyProminence1  arch    Width0 239.6  length 148.0  T 0.33
-  PuppyProminence2  column  Width0 175.6  length 328.4  T 0.96
-  PuppyProminence3  arch    Width0 250.9  length 154.1  T 0.00
-  PuppyProminence4  arch    Width0 331.5  length 203.7  T 0.01
-  PuppyProminence5  arch    Width0 373.1  length 230.8  T 0.53
+  EclipseProminence1  arch    Width0 239.6  length 148.0  T 0.33
+  EclipseProminence2  column  Width0 175.6  length 328.4  T 0.96
+  EclipseProminence3  arch    Width0 250.9  length 154.1  T 0.00
+  EclipseProminence4  arch    Width0 331.5  length 203.7  T 0.01
+  EclipseProminence5  arch    Width0 373.1  length 230.8  T 0.53
   (width = PROM_KINDS aspect x length: arch 1.628, column 0.537, as coded)
 Trail: Width0 11.39 (= 0.438 x 26), head attachment (0, -6.006, 0), end (0, 19.994, 0) on the root.
 No PointLights on the 2000-stud ball (as coded: lights only under 220 studs).
@@ -129,7 +129,7 @@ The place is still set up for this. Press Play (the Sun is up and ahead of the s
   3. Is the corona still visible at graphics quality 1 and 10 (Esc menu > Settings > Graphics, Manual)?
      Answer (quality 1):            Answer (quality 10):
   4. Is the Sun still detailed when rebuilt 15,000 and 30,000 studs away? (Stop, change
-     Vector3.new(0, 1500, -2600) in StarterPlayerScripts.PuppyVfxCheck to Vector3.new(0, 1500, -15000),
+     Vector3.new(0, 1500, -2600) in StarterPlayerScripts.EclipseVfxCheck to Vector3.new(0, 1500, -15000),
      then -30000, Play again; each Play builds one Sun, so the old one is gone. The code keeps the centre
      it was built at.)
      Answer (15,000):               Answer (30,000):
@@ -140,25 +140,25 @@ The place is still set up for this. Press Play (the Sun is up and ahead of the s
 Putting the place back (command bar, Edit mode, after the questions)
 --------------------------------------------------------------------
 local SS, L = game:GetService("ServerStorage"), game:GetService("Lighting")
-local st = SS:FindFirstChild("PuppyVfxCheckStash")
+local st = SS:FindFirstChild("EclipseVfxCheckStash")
 if st then
 	for _, c in ipairs(st.FromWorkspace:GetChildren()) do c.Parent = workspace end
 	for _, c in ipairs(st.FromLighting:GetChildren()) do c.Parent = c:IsA("Clouds") and workspace.Terrain or L end
 	L.ClockTime, L.Brightness = st:GetAttribute("ClockTime"), st:GetAttribute("Brightness") -- 14.5, 3
 	st:Destroy()
 end
-if L:FindFirstChild("PuppyVfxCheckBloom") then L.PuppyVfxCheckBloom:Destroy() end
-local s = game:GetService("StarterPlayer").StarterPlayerScripts:FindFirstChild("PuppyVfxCheck")
+if L:FindFirstChild("EclipseVfxCheckBloom") then L.EclipseVfxCheckBloom:Destroy() end
+local s = game:GetService("StarterPlayer").StarterPlayerScripts:FindFirstChild("EclipseVfxCheck")
 if s then s:Destroy() end
-(The texture files and the .rbxmx / beamtest.png helpers in content\textures\puppyspace can stay or go.)
+(The texture files and the .rbxmx / beamtest.png helpers in content\textures\eclipsespace can stay or go.)
 
 Follow-up (build 141, 2026-12-09)
 ---------------------------------
 - The questions above are about the build 138 Beam prominences and the v1 trail Beam. Build 141 replaces
   them (the owner's flipbook sheets and re-entry clips, tools/make_space_flipbooks.js), so they no longer
   need answers. The place was put back with the snippet above (Edit mode, not saved): every stashed
-  model, the Atmosphere, Bloom and Space Sky back, ClockTime 14.5, Brightness 3, PuppyVfxCheck and
-  PuppyVfxCheckBloom removed.
+  model, the Atmosphere, Bloom and Space Sky back, ClockTime 14.5, Brightness 3, EclipseVfxCheck and
+  EclipseVfxCheckBloom removed.
 - Measured in Play (client) with marked textures beside a 10-stud neon part:
   * a ParticleEmitter draws its picture 2 x Size studs across (Size 10 = 20 studs);
   * Rotation turns the picture counterclockwise on screen (+90: the left edge ends at the bottom);

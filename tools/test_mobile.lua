@@ -1,4 +1,4 @@
--- Mobile mode test: lua5.4 tools/test_mobile.lua PuppyAdmin.lua
+-- Mobile mode test: lua5.4 tools/test_mobile.lua Eclipse.lua
 -- Runs the UIAPI.Mobile block with fakes: detection and modes, the scale for a screen size,
 -- keeping windows on screen, window / HUD scales, and the floating show / hide button.
 local src = io.open(arg[1]):read("a")

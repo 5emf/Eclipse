@@ -1,5 +1,5 @@
 """Writes companion/puppy_companion/kh_data.py: the Kingdom Hearts style's pointing glove
-for the companion, from Puppy Admin's owner-supplied cursor image (assets/cursors/glove_v1.png),
+for the companion, from Eclipse's owner-supplied cursor image (assets/cursors/glove_v1.png),
 mirrored so it points right (at the button it sits beside) and saved as small PNGs.
 
 Run from the repository root:  python companion/tools/make_kh_art.py

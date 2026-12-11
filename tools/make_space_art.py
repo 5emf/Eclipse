@@ -1,7 +1,7 @@
-"""Space art for Puppy Admin: the space-only Sun detail and the re-entry trail, made from the owner's
+"""Space art for Eclipse: the space-only Sun detail and the re-entry trail, made from the owner's
 four pictures (assets/space/source/*.jpg, bright fire on black).
 
-Writes (assets/space/; bump the _v names when they change: Puppy Admin caches images by URL):
+Writes (assets/space/; bump the _v names when they change: Eclipse caches images by URL):
   sun_corona_v1.png             the eclipse ring: a camera-facing particle round the Sun's ball. The
                                 dark disc is cut out; its share of the width is printed (RS.CORONA_HOLE).
   sun_prominence_column_v1.png  the twisted column for a Beam (builds 138-140 only; since build 141 the
@@ -16,7 +16,7 @@ still drawn by a Beam, so only it has a _v2). The printed
 "width / length" and "head at" numbers are unchanged by that turn.
 Alpha = brightness above the JPEG black level, colour unpremultiplied (brightest channel = 1), so a
 texture drawn with LightEmission 1 adds the picture back as it was. Every edge fades to nothing, so no
-rectangle shows. The numbers the script prints (hole share, the trail head's place) go into PuppyAdmin.lua.
+rectangle shows. The numbers the script prints (hole share, the trail head's place) go into Eclipse.lua.
 Run: python3 tools/make_space_art.py
 """
 import os

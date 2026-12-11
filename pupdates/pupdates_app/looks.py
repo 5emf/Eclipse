@@ -1,7 +1,7 @@
 """Pupdates' two looks and how its sections are grouped.
 
 - "Sword Art Online" (the original look): white card, round icons, orange accent.
-- "Kingdom Hearts": the same menu look as Puppy Admin's and Puppy Companion's Kingdom Hearts style
+- "Kingdom Hearts": the same menu look as Eclipse's and Puppy Companion's Kingdom Hearts style
   (owner's request; original, shapes only): dark navy window, MENU capsule, the sections as a menu
   list of dark slabs grouped under captions (the chosen one red, the glove pointing at it),
   framed panels, KH Menu / KH Gummi fonts (owner-supplied, in pupdates/khfonts).
@@ -19,7 +19,7 @@ DEFAULT_STYLE = STYLES[0]
 GROUPS = (
     ("Post", ("compose", "updates")),
     ("Discord", ("bot", "status", "moderation", "whitelist")),
-    ("Puppy Admin", ("tags",)),
+    ("Eclipse", ("tags",)),
     ("Play", ("games", "pet")),
     ("App", ("settings",)),
 )
@@ -51,7 +51,7 @@ def group_of(section):
 # app.py's colour names -> colours, per look
 SAO = {"CARD": "#fbfbfb", "FIELD": "#ffffff", "LINE": "#c8ccd4", "STRIP": "#e6e7ea", "INK": "#464646", "DIM": "#8a8d96",
        "ORANGE": "#f59b28", "GOOD": "#3f9b56", "BAD": "#d0453a", "BG": "#1b1c22"}
-# Puppy Admin's "Kingdom Hearts" theme preset (bg 6,10,40 / surface 12,24,96 / accent 60,130,255 / border 40,90,240);
+# Eclipse's "Kingdom Hearts" theme preset (bg 6,10,40 / surface 12,24,96 / accent 60,130,255 / border 40,90,240);
 # ORANGE (selections, ticks) is the style's red, the menu's chosen colour
 KH = {"CARD": "#0c1860", "FIELD": "#060a28", "LINE": "#2858f0", "STRIP": "#0a1450", "INK": "#ffffff", "DIM": "#aabef0",
       "ORANGE": "#b4202c", "GOOD": "#5ae05a", "BAD": "#ff6b6b", "BG": "#060a28"}

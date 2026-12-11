@@ -4,9 +4,9 @@
   denied - a low double buzz (a refusal or an error)
 
 Writes the companion's copies (16-bit mono WAV, played by Windows) to
-companion/puppy_companion/sounds/menu_<kind>.wav, and Puppy Admin's (MP3, which Roblox
+companion/puppy_companion/sounds/menu_<kind>.wav, and Eclipse's (MP3, which Roblox
 loads through getcustomasset) to assets/sounds/menu_<kind>_v1.mp3 (needs ffmpeg).
-A player's own Menu_Move / Menu_Select / Menu_Denied files in PuppyAdmin/sounds are used instead.
+A player's own Menu_Move / Menu_Select / Menu_Denied files in Eclipse/sounds are used instead.
 Run: python3 tools/make_menu_sounds.py   (bump the _v names when the sounds change)
 """
 import os

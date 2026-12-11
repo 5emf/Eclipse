@@ -1,6 +1,6 @@
 """Everything Pupdates does that is not the window: Discord payloads (embed or plain message,
 with an optional picture), posting straight to a webhook or through the Pupdates relay (the
-whitelist), managing the whitelist, reading Puppy Admin's build / the companion's version /
+whitelist), managing the whitelist, reading Eclipse's build / the companion's version /
 recent commits from GitHub, and the settings file (webhook and keys encrypted with Windows
 DPAPI). Standard library only.
 """
@@ -21,7 +21,7 @@ REPO = "5emf/PuppyAdmin"
 BRANCH = "ccr-3b4dfcff-nyfy0w"
 LOADSTRING = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet('
               '"https://api.github.com/repos/%s/commits/%s")).sha end) loadstring(game:HttpGet('
-              '"https://raw.githubusercontent.com/%s/"..(ok and sha or "%s").."/PuppyAdmin.lua"))()') % (REPO, BRANCH, REPO, BRANCH)
+              '"https://raw.githubusercontent.com/%s/"..(ok and sha or "%s").."/Eclipse.lua"))()') % (REPO, BRANCH, REPO, BRANCH)
 COLORS = {"Orange": 0xF59B28, "Blue": 0x5AA9FF, "Green": 0x6FDC8C, "Red": 0xE84A5F, "Grey": 0x9B9CA8, "Purple": 0xA064F0}
 PINGS = ("none", "@here", "@everyone", "role")
 MAX_DESC, MAX_FIELD, MAX_TITLE, MAX_CONTENT = 4096, 1024, 256, 2000
@@ -392,13 +392,13 @@ def payload_version(text):
 
 
 def latest(opener=None):
-    """The branch head: sha, Puppy Admin build, companion version, recent commits [(sha, subject)]."""
+    """The branch head: sha, Eclipse build, companion version, recent commits [(sha, subject)]."""
     commits = json.loads(_get("https://api.github.com/repos/%s/commits?sha=%s&per_page=40" % (REPO, BRANCH), opener).decode("utf-8"))
     if not isinstance(commits, list) or not commits:
         raise RuntimeError("GitHub returned no commits")
     sha = commits[0]["sha"]
     raw = "https://raw.githubusercontent.com/%s/%s/" % (REPO, sha)
-    build = script_build(_get(raw + "PuppyAdmin.lua", opener).decode("utf-8", "replace"))
+    build = script_build(_get(raw + "Eclipse.lua", opener).decode("utf-8", "replace"))
     version = payload_version(_get(raw + "companion/puppy_companion/_payload.py", opener).decode("utf-8", "replace"))
     recent = [(c["sha"], (c.get("commit", {}).get("message") or "").splitlines()[0] if c.get("commit") else "") for c in commits]
     return {"sha": sha, "build": build, "version": version, "commits": recent}
@@ -416,9 +416,9 @@ def subjects_since(commits, last_sha, cap=15):
 
 
 def script_template(info, last_sha=None):
-    title = "Puppy Admin updated - build %s" % (info.get("build") or "?")
+    title = "Eclipse updated - build %s" % (info.get("build") or "?")
     text = bullets(subjects_since(info["commits"], last_sha)) or "- Small fixes"
-    return title, text + "\n\nExecute Puppy Admin again: a newer build replaces the running one."
+    return title, text + "\n\nExecute Eclipse again: a newer build replaces the running one."
 
 
 def companion_template(info, last_sha=None):
@@ -523,7 +523,7 @@ class Settings:
                 for k in self.DEFAULTS:
                     if k in saved and isinstance(saved[k], type(self.DEFAULTS[k])):
                         self.data[k] = saved[k]
-                if self.data.get("username") == "Puppy Admin updates":
+                if self.data.get("username") == "Eclipse updates":
                     self.data["username"] = APP
         except (OSError, ValueError):
             pass

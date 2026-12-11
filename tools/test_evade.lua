@@ -1,4 +1,4 @@
--- Evade movement test: lua5.4 tools/test_evade.lua PuppyAdmin.lua
+-- Evade movement test: lua5.4 tools/test_evade.lua Eclipse.lua
 -- Pure maths (speed cap, frame-rate independent friction, jump build, trimps, move direction
 -- without NaN), a physics step on a fake character, the pause rules, and that turning it off puts
 -- WalkSpeed / gravity / FOV / camera back.
@@ -121,7 +121,7 @@ check(near(math.sqrt(sx * sx + sz * sz), 70 * 0.995, 1e-6), "while sliding: the 
 
 -- turning it on saves and changes, physics moves the root, off restores
 V.set(true)
-check(V.on and hum.WalkSpeed == 90 and bound.PuppyEvadeCam ~= nil and #hb.fns > 0, "on: walk speed 90, camera hook, heartbeat")
+check(V.on and hum.WalkSpeed == 90 and bound.EclipseEvadeCam ~= nil and #hb.fns > 0, "on: walk speed 90, camera hook, heartbeat")
 keys["KeyCode.W"] = true
 hb:Fire(1 / 60)
 check(root.AssemblyLinearVelocity.Z < 0 and V.status == nil, "W drives the root forward (others see your root)")
@@ -133,7 +133,7 @@ root.AssemblyLinearVelocity = V3(0, 0, -80)
 hb:Fire(1 / 60)
 check(root.AssemblyLinearVelocity.Y > 5 and V.trimping and workspace.Gravity == 130, "slope ahead at speed: trimp, low gravity")
 RAYHIT = nil
-bound.PuppyEvadeCam(1 / 60)
+bound.EclipseEvadeCam(1 / 60)
 check(cam.FieldOfView > 70, "FOV widens with speed")
 -- pauses
 FREECAM = true; hb:Fire(1 / 60); check(V.status == "freecam", "pauses during freecam"); FREECAM = false
@@ -176,19 +176,19 @@ V.crouchDown(); hb:Fire(1 / 60)
 V.set(false)
 check(hum.HipHeight == 2, "off while crouched: hip height put back")
 V.set(true); V.set(false)
-check(not V.on and hum.WalkSpeed == 16 and workspace.Gravity == 196.2 and cam.FieldOfView == 70 and bound.PuppyEvadeCam == nil, "off: walk speed, gravity, FOV, camera hook put back")
+check(not V.on and hum.WalkSpeed == 16 and workspace.Gravity == 196.2 and cam.FieldOfView == 70 and bound.EclipseEvadeCam == nil, "off: walk speed, gravity, FOV, camera hook put back")
 check(Cfg.evade.on == false, "the choice is saved")
 -- shift lock moves to Left Ctrl while on (Roblox's BoundKeys), back when off
 V.set(true)
 check(boundKeys.Value == "LeftControl" and V.slMode == "roblox", "on: Roblox's shift lock key becomes LeftControl")
 V.set(false)
 check(boundKeys.Value == "LeftShift,RightShift" and V.slMode == nil, "off: Roblox's shift lock keys put back")
--- a game with its own camera: Left Ctrl toggles Puppy Admin's shift lock instead
+-- a game with its own camera: Left Ctrl toggles Eclipse's shift lock instead
 HAS_PS = false
 V.set(true)
-check(V.slMode == "puppy", "no BoundKeys: falls back to Puppy Admin's shift lock")
+check(V.slMode == "eclipse", "no BoundKeys: falls back to Eclipse's shift lock")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "LeftControl" } }, false)
-check(PA_SL == true, "Left Ctrl turns Puppy Admin's shift lock on")
+check(PA_SL == true, "Left Ctrl turns Eclipse's shift lock on")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "LeftControl" } }, false)
 check(PA_SL == false, "and off again")
 V.set(false); HAS_PS = nil
@@ -245,7 +245,7 @@ local ev3 = { animAsset = "74987847468722 15516031564", packsV2 = true }
 check(V.upgradePacks(ev3) and ev3.animAsset == V.DEFAULTS.animAsset and ev3.packsV2 == nil, "the two-pack default (build 116) gains the crouch pack")
 local ev2 = { animAsset = "123456789" }
 V.upgradePacks(ev2); check(ev2.animAsset == "123456789", "an id the player typed is left alone")
-check(V.guessSlot("CrouchIdle") == "crouch" and V.guessSlot("CrouchWalk") == "crouchwalk" and V.guessSlot("Puppy Slide") == "slide",
+check(V.guessSlot("CrouchIdle") == "crouch" and V.guessSlot("CrouchWalk") == "crouchwalk" and V.guessSlot("Eclipse Slide") == "slide",
     "the crouch pack's names and the built-in slide find their slots")
 -- view bob
 local ph, p0, r0 = V.bobStep(0, 0.1, 0, 1.2, true)
@@ -265,7 +265,7 @@ check(not V.flyMover(mover("BodyVelocity", { MaxForce = V3(0, 0, 0) })), "an idl
 check(not V.flyMover(mover("LinearVelocity", { Enabled = false, MaxForce = 1e9 })), "a disabled LinearVelocity is not fly")
 check(V.flyMover(mover("BodyVelocity", { MaxForce = V3(9e9, 9e9, 9e9) })), "a working BodyVelocity is fly")
 check(V.flyMover(mover("LinearVelocity", { Enabled = true, MaxForce = 1e9 })), "a working LinearVelocity is fly")
-check(not V.flyMover(mover("BodyVelocity", { Name = "PuppyEvade", MaxForce = V3(9e9, 9e9, 9e9) })), "Evade's own mover is ignored")
+check(not V.flyMover(mover("BodyVelocity", { Name = "EclipseEvade", MaxForce = V3(9e9, 9e9, 9e9) })), "Evade's own mover is ignored")
 check(select(2, V.loadPack("")) == "Type an asset id", "no id: refused")
 PACK_OBJS = {}; check(select(2, V.loadPack("15516031564")):find("would not load") ~= nil, "empty asset: says so")
 local animObj = { Name = "Animation", AnimationId = "rbxassetid://777", Parent = { Name = "Slide" },
@@ -275,7 +275,7 @@ local model = { Name = "EVADE", IsA = function() return false end, GetDescendant
 PACK_OBJS = { model }
 local okP, names = V.loadPack("15516031564")
 check(okP and LOADED_URL == "rbxassetid://15516031564" and #names == 5, "loads the pack: 4 sequences + 1 Animation followed to its sequence")
-check(WROTE["PuppyAdmin/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
+check(WROTE["Eclipse/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
 check(Cfg.evade.animMap.idle == "Idle" and Cfg.evade.animMap.sprint == "Sprint" and Cfg.evade.animMap.slide == "Slide", "slots filled from the names")
 local jumpE; for _, e in ipairs(V.pack) do if e.name == "Jump" then jumpE = e end end
 check(jumpE and jumpE.loop == false and V.pack[1].loop == true, "each animation keeps its own looping (Jump plays once)")
@@ -304,11 +304,11 @@ local built
 env.UIAPI.Retarget = { hasExtra = function() return false end, buildSequence = function(fr, n) built = fr; return { Name = n .. "-built" } end }
 Cfg.evade.animMap.slide = nil
 local okS, sNames = V.loadPack("333333")
-local slideE; for _, e in ipairs(V.pack) do if e.name == "Puppy Slide" then slideE = e end end
+local slideE; for _, e in ipairs(V.pack) do if e.name == "Eclipse Slide" then slideE = e end end
 check(destroyed == 1, "a script hidden in a pack is destroyed")
-check(okS and sNames[#sNames] == "Puppy Slide" and Cfg.evade.animMap.slide == "Puppy Slide" and Cfg.evade.animMap.crouch == "CrouchIdle",
+check(okS and sNames[#sNames] == "Eclipse Slide" and Cfg.evade.animMap.slide == "Eclipse Slide" and Cfg.evade.animMap.crouch == "CrouchIdle",
     "the built-in slide is added last and takes the empty slide slot")
-check(slideE and slideE.loop == true and slideE.localId == "rbxassetid://local-Puppy Slide-built" and #built == 3 and built[1].Data.Torso ~= nil,
+check(slideE and slideE.loop == true and slideE.localId == "rbxassetid://local-Eclipse Slide-built" and #built == 3 and built[1].Data.Torso ~= nil,
     "the built-in slide is registered from its own R6 frames")
 env.CFrame.new = nil; env.UIAPI.Retarget = nil; env.game.GetObjects = GO
 Cfg.evade.animMap.slide = nil; Cfg.evade.animMap.crouch = nil
@@ -367,7 +367,7 @@ function RS.stopCurrent() RS.stops = RS.stops + 1 end
 _G._pup_reanimState = RS
 REANIM = { is_reanimated = function() return true end, get_real_character = function() return nil end }
 hb:Fire(1 / 60)
-check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "PuppyAdmin/custom/Evade/Walk.lua",
+check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "Eclipse/custom/Evade/Walk.lua",
     "reanimated: the slot's file plays through the engine")
 check(V.pose.frames == nil, "local posing stops when switching to reanim")
 check(RS.reanimSpeed ~= 1 and RS.reanimSpeed >= 0.4, "engine speed follows your speed")
@@ -402,9 +402,9 @@ check(V.rigOf({ { Data = { Torso = 1, ["Left Arm"] = 1 } } }) == "R6" and V.rigO
     and V.rigOf({ { Data = {} } }) == nil, "rig from the posed part names")
 Cfg.evade.animOn = false; V.animEnsure(); root.AssemblyLinearVelocity = V3(0, 0, 0)
 hum.FindFirstChildOfClass = function() return nil end
--- stopping Puppy Admin turns it off
+-- stopping Eclipse turns it off
 V.set(true); for _, fn in ipairs(cleanups) do fn() end
-check(not V.on and hum.WalkSpeed == 16, "Puppy Admin stopping turns it off")
+check(not V.on and hum.WalkSpeed == 16, "Eclipse stopping turns it off")
 -- commands
 H.evade({}); check(TOGGLED == "evade", "evade opens the window")
 H.evade({ "on" }); check(V.on, "evade on"); H.unevade(); check(not V.on, "unevade")

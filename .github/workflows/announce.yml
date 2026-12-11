@@ -12,7 +12,7 @@ on:
       title:
         description: Title of the announcement
         required: true
-        default: Puppy Admin news
+        default: Eclipse news
       message:
         description: "Text (use \\n for new lines)"
         required: true

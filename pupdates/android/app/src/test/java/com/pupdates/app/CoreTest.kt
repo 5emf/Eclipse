@@ -157,7 +157,7 @@ class CoreTest {
         assertEquals("2026.11.25-86", info.build)
         assertEquals("1.7.1", info.version)
         val (title, text) = Core.scriptTemplate(info, null)
-        assertEquals("Puppy Admin updated - build 2026.11.25-86", title)
+        assertEquals("Eclipse updated - build 2026.11.25-86", title)
         assertTrue(text.contains("- Older change\n- SAO menu tweaks\n- Mobile mode"))
         val (_, since) = Core.companionTemplate(info, "c2c2")
         assertTrue(since.startsWith("- Mobile mode\n\nRestart"))

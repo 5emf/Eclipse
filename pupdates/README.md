@@ -5,23 +5,23 @@ Post any message and picture to your Discord channel, from Windows (`Pupdates.ex
 just a column of round icons beside a white card.
 
 - **Compose**: title, message, card (embed) or plain message, colour, name, ping (none, @here,
-  @everyone or a role id), the Puppy Admin loadstring, and a picture (PNG, JPG, GIF or WEBP up to
+  @everyone or a role id), the Eclipse loadstring, and a picture (PNG, JPG, GIF or WEBP up to
   8 MB). Ctrl+Enter posts (desktop). On Android you can also share a picture or text from any app
   into Pupdates.
-- **Updates**: fill in a Puppy Admin or Puppy Companion announcement from GitHub (the newest build
+- **Updates**: fill in an Eclipse or Puppy Companion announcement from GitHub (the newest build
   or version and the changes since your last announcement of it).
 - **Whitelist**: choose who may post (see below).
-- **Tags** (both apps): edit Puppy Admin's shared tags (`tags.json` on `main`, the same file
-  Puppy Admin's tag sync reads): text, line under it, colour or rainbow, font, size, dark box,
+- **Tags** (both apps): edit Eclipse's shared tags (`tags.json` on `main`, the same file
+  Eclipse's tag sync reads): text, line under it, colour or rainbow, font, size, dark box,
   picture (avatar or an image URL) and who wears each tag. A live preview draws the tag the way
-  Puppy Admin does in the game, with its pictures loaded (image links, Roblox ids, the first
+  Eclipse does in the game, with its pictures loaded (image links, Roblox ids, the first
   wearer's avatar), its font and the far-away view (Roblox username or user id; one tag per
   person). Anyone can load them; **Save to GitHub** needs a fine-grained GitHub token for
-  5emf/PuppyAdmin with Contents: read and write (stored encrypted). Puppy Admin picks changes up
+  5emf/EclipseAdmin with Contents: read and write (stored encrypted). Eclipse picks changes up
   within a minute or two.
-- **Games** (Android): Puppy Admin's mini games (Snake, Stack Drop, Treat Chase, Star Pup and
-  Puppy Fighter: the same rules from `PuppyAdmin.lua`, the same sprite sheets, stage pictures and
-  fighter sounds, best scores kept), and Puppy Admin's own Game Boy and Game Boy Advance emulators (the same Luau
+- **Games** (Android): Eclipse's mini games (Snake, Stack Drop, Treat Chase, Star Pup and
+  Puppy Fighter: the same rules from `Eclipse.lua`, the same sprite sheets, stage pictures and
+  fighter sounds, best scores kept), and Eclipse's own Game Boy and Game Boy Advance emulators (the same Luau
   modules as in Roblox, run in an embedded Luau VM) and the Doom engine (doomgeneric, compiled
   natively). Add your own ROMs / WADs (the app ships none); Freedoom is a free download. On-screen
   pad, GBA sound, Doom sound effects (no music), battery saves kept in the app.
@@ -38,10 +38,10 @@ just a column of round icons beside a white card.
 
 ## Look and layout
 Settings > **Look**: **Sword Art Online** (the white card and round icons) or **Kingdom Hearts** (the
-same menu look as Puppy Admin's and the companion's Kingdom Hearts style: dark slabs, the chosen one
+same menu look as Eclipse's and the companion's Kingdom Hearts style: dark slabs, the chosen one
 red with the glove, a MENU capsule, framed panels, KH fonts). The window (or the Android screen)
 reopens in the new look. Both looks group the sections the same way: **Post** (Compose, Updates),
-**Discord** (Bot, Status, Moderation, Whitelist), **Puppy Admin** (Tags), **Play** (Games, Pet, Android
+**Discord** (Bot, Status, Moderation, Whitelist), **Eclipse** (Tags), **Play** (Games, Pet, Android
 only) and **App** (Settings).
 
 ## Owner: your bot (recommended)

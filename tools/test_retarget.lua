@@ -1,7 +1,7 @@
--- Reanim R6 retarget test: lua5.4 tools/test_retarget.lua PuppyAdmin.lua
+-- Reanim R6 retarget test: lua5.4 tools/test_retarget.lua Eclipse.lua
 -- Uses a real rotation-matrix CFrame stand-in, so the joint maths is checked, not just called:
 -- for every R6 joint, restRotation * pose6 * restRotation^-1 must equal the R15 motion it came from.
-local path = arg[1] or "PuppyAdmin.lua"
+local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("-- Reanim R6 retarget (`UIAPI.Retarget`", 1, true))
 local b = assert(src:find("-- Space + Invincible fly (`UIAPI.Space`", a, true))
@@ -155,20 +155,20 @@ function rs.reanimPlayLocal(p, gen) played[#played + 1] = { p, gen } return true
 _G._reanimAPI, _G._pup_reanimState = api, rs
 hb.fns[1](2)
 check(rs.reanimPlayLocal == R.playLocal and api.play_animation == R.playLink, "hooks installed once the engine is up")
-files["PuppyAdmin/custom/Walk.lua"] = "R15"
-files["PuppyAdmin/custom/Idle.lua"] = "R6"
-rs.reanimPlayLocal("PuppyAdmin/custom/Walk.lua", 3)
-check(played[#played][1] == "PuppyAdmin/custom/Walk.lua#R6" and played[#played][2] == 3, "R15 file on an R6 body: the converted copy plays")
-local conv = rs.localAnimCache["PuppyAdmin/custom/Walk.lua#R6"]
+files["Eclipse/custom/Walk.lua"] = "R15"
+files["Eclipse/custom/Idle.lua"] = "R6"
+rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 3)
+check(played[#played][1] == "Eclipse/custom/Walk.lua#R6" and played[#played][2] == 3, "R15 file on an R6 body: the converted copy plays")
+local conv = rs.localAnimCache["Eclipse/custom/Walk.lua#R6"]
 check(conv and conv.Walk and conv.Walk[1].Data["Left Arm"] and conv.Walk[1].Data.UpperTorso == nil, "the converted copy poses R6 parts")
-rs.reanimPlayLocal("PuppyAdmin/custom/Idle.lua", 4)
-check(played[#played][1] == "PuppyAdmin/custom/Idle.lua", "an R6 file plays as it is")
+rs.reanimPlayLocal("Eclipse/custom/Idle.lua", 4)
+check(played[#played][1] == "Eclipse/custom/Idle.lua", "an R6 file plays as it is")
 BODY = R15BODY
-rs.reanimPlayLocal("PuppyAdmin/custom/Walk.lua", 5)
-check(played[#played][1] == "PuppyAdmin/custom/Walk.lua", "R15 body: nothing converted")
+rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 5)
+check(played[#played][1] == "Eclipse/custom/Walk.lua", "R15 body: nothing converted")
 BODY = R6BODY; Cfg.reanimR6 = false
-rs.reanimPlayLocal("PuppyAdmin/custom/Walk.lua", 6)
-check(played[#played][1] == "PuppyAdmin/custom/Walk.lua", "switched off: nothing converted")
+rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 6)
+check(played[#played][1] == "Eclipse/custom/Walk.lua", "switched off: nothing converted")
 Cfg.reanimR6 = true
 files["https://x/walk.lua"] = "R15"
 api.play_animation("https://x/walk.lua", 1)
@@ -181,7 +181,7 @@ check(links[#links] == "https://x/idle.lua", "an R6 link goes to the engine as b
 hb.fns[1](2)
 check(rs.reanimPlayLocal == R.playLocal, "installing again does not wrap twice")
 for _, fn in ipairs(cleanups) do fn() end
-check(rs.reanimPlayLocal ~= R.playLocal and api.play_animation ~= R.playLink, "stopping Puppy Admin puts the engine's functions back")
+check(rs.reanimPlayLocal ~= R.playLocal and api.play_animation ~= R.playLink, "stopping Eclipse puts the engine's functions back")
 
 -- Evade's own rig (docs/evade_rig.txt): root > TorsoRot > { legs, ArmRot > arms, Torso > Head }, plain axes.
 -- Converted poses must give every R6 part the same rotation relative to the root as on Evade's rig.
@@ -241,11 +241,11 @@ hb.fns[1](2)
 BODY = R6BODY; Cfg.reanimR6 = false
 local loadAnim = rs.loadAnim
 rs.loadAnim = function(text) if text == "EVADE" then return { Run = { { Time = 0, Data = { TorsoRot = TR, Torso = P_T } }, { Time = 1, Data = { TorsoRot = TR } } } } end return loadAnim(text) end
-files["PuppyAdmin/custom/Evade/forward.lua"] = "EVADE"
-rs.reanimPlayLocal("PuppyAdmin/custom/Evade/forward.lua", 7)
-local fc = rs.localAnimCache["PuppyAdmin/custom/Evade/forward.lua#R6"]
+files["Eclipse/custom/Evade/forward.lua"] = "EVADE"
+rs.reanimPlayLocal("Eclipse/custom/Evade/forward.lua", 7)
+local fc = rs.localAnimCache["Eclipse/custom/Evade/forward.lua#R6"]
 local bodyC0, bodyC1 = R.c0Map(R6BODY), R.c1Map(R6BODY)
-check(played[#played][1] == "PuppyAdmin/custom/Evade/forward.lua#R6" and fc and fc.Run[1].Data.TorsoRot == nil
+check(played[#played][1] == "Eclipse/custom/Evade/forward.lua#R6" and fc and fc.Run[1].Data.TorsoRot == nil
     and same((bodyC0.Torso * fc.Run[1].Data.Torso * (bodyC1.Torso or R.r6C1().Torso):Inverse()).Rotation, rot(TR * P_T)),
     "Evade-rig file: the converted copy plays (switch off too)")
 Cfg.reanimR6 = true

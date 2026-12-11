@@ -8,7 +8,7 @@ class LooksTest {
     @Test fun groupsAndOrder() {
         val phone = listOf("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings")
         assertEquals(listOf("compose", "updates", "bot", "status", "moderation", "whitelist", "tags", "games", "pet", "settings"), Looks.ordered(phone))
-        assertEquals(listOf("Post", "Discord", "Puppy Admin", "Play", "App"), Looks.grouped(phone).map { it.first })
+        assertEquals(listOf("Post", "Discord", "Eclipse", "Play", "App"), Looks.grouped(phone).map { it.first })
         assertEquals("Discord", Looks.groupOf("moderation"))
         assertEquals(listOf("compose", "extra"), Looks.ordered(listOf("extra", "compose")))
     }

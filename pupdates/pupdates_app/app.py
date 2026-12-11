@@ -2,7 +2,7 @@
 - Sword Art Online (original, shapes only): no window frame and no backdrop on Windows, a column
   of round icons in groups beside a white card with a grey description strip under it. Drag the
   card's header to move it; the small - and x minimise and close. Elsewhere an ordinary window.
-- Kingdom Hearts (original, shapes only, like Puppy Admin's and the companion's KH style): a dark
+- Kingdom Hearts (original, shapes only, like Eclipse's and the companion's KH style): a dark
   window with a MENU capsule, "Pupdates" in orange top right, the sections as a menu list of dark
   slabs under group captions (the chosen one red, the glove pointing at it), the page in a framed
   panel, a MODE / BOT / TIME panel and the description box at the bottom.
@@ -31,9 +31,9 @@ SECTIONS = tuple(looks.ordered(("compose", "bot", "status", "updates", "tags", "
 TITLES = {"compose": "Compose", "bot": "Bot", "status": "Status", "updates": "Updates", "tags": "Tags", "whitelist": "Whitelist", "moderation": "Moderation", "settings": "Settings"}
 DESCRIPTIONS = {
     "compose": "Write any message, add a picture, and post it to your Discord channel.",
-    "updates": "Fill in a Puppy Admin or Puppy Companion update from GitHub.",
+    "updates": "Fill in an Eclipse or Puppy Companion update from GitHub.",
     "whitelist": "Choose who may post through your relay (owner only: needs the admin key).",
-    "tags": "Edit Puppy Admin's shared tags (tags.json): text, colour, picture and who wears them.",
+    "tags": "Edit Eclipse's shared tags (tags.json): text, colour, picture and who wears them.",
     "bot": "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
     "moderation": "Your bot's slash-command moderation: install the commands, browse every case, clear warnings.",
     "status": "The bot's status (\"Listening to ...\") and rich presence on your own Discord profile.",
@@ -1306,7 +1306,7 @@ class PupdatesApp:
         ttk.Label(p, text="Fill in an announcement from GitHub: the newest build or version and the changes since "
                           "your last announcement of it. You can edit it before posting.", wraplength=460).pack(anchor="w")
         r = self._row(p, pady=(10, 4))
-        self.fill_script_btn = ttk.Button(r, text="Puppy Admin update", command=lambda: self.fill("script"))
+        self.fill_script_btn = ttk.Button(r, text="Eclipse update", command=lambda: self.fill("script"))
         self.fill_script_btn.pack(side="left")
         self.fill_comp_btn = ttk.Button(r, text="Companion update", command=lambda: self.fill("companion"))
         self.fill_comp_btn.pack(side="left", padx=6)
@@ -1325,7 +1325,7 @@ class PupdatesApp:
                 self.say(err, "Bad")
                 return
             self.info = info
-            self.latest_lbl.configure(text="Puppy Admin build %s, Puppy Companion %s (commit %s)" %
+            self.latest_lbl.configure(text="Eclipse build %s, Puppy Companion %s (commit %s)" %
                                       (info.get("build") or "?", info.get("version") or "?", info["sha"][:7]))
             key = "last_script_sha" if which == "script" else "last_companion_sha"
             maker = core.script_template if which == "script" else core.companion_template
@@ -1937,7 +1937,7 @@ class PupdatesApp:
         ttk.Entry(g, textvariable=self.tv["bd_image"]).grid(row=9, column=1, columnspan=4, sticky="ew", pady=1)
         ttk.Button(g, text="GIF...", command=lambda: self.animate_gif("backdrop")).grid(row=9, column=5, sticky="e", padx=(4, 0))
         g.grid_columnconfigure(1, weight=1)
-        # the preview: the tag drawn as Puppy Admin builds it, with its pictures loaded (tagpreview.py)
+        # the preview: the tag drawn as Eclipse builds it, with its pictures loaded (tagpreview.py)
         self.tag_preview = tk.Label(p, bd=0, bg=CARD, anchor="w", text="Pick or add a tag to see it here", fg=DIM,
                                     font=(self.family, 10), highlightthickness=1, highlightbackground=LINE)
         self.tag_preview.pack(fill="x", pady=(4, 0))
@@ -1974,7 +1974,7 @@ class PupdatesApp:
     def _tag_token_label(self):
         self.tag_token_lbl.configure(text="A token is saved (encrypted): you can save tag changes." if self.settings.secret("tags_token") else
                                      "Anyone can load the tags. Saving needs a fine-grained GitHub token for 5emf/PuppyAdmin with "
-                                     "Contents: read and write (the same one Puppy Admin's tag sync uses).")
+                                     "Contents: read and write (the same one Eclipse's tag sync uses).")
 
     def save_tag_token(self):
         try:
@@ -2079,7 +2079,7 @@ class PupdatesApp:
             return
         t = self.tag_list[self.tag_index]
         if t.get("isDefault"):
-            self.members_box.insert("end", "The default tag: worn by everyone running Puppy Admin with no other tag.")
+            self.members_box.insert("end", "The default tag: worn by everyone running Eclipse with no other tag.")
             return
         for m in t["members"]:
             name = self.tag_names.get(m)
@@ -2099,7 +2099,7 @@ class PupdatesApp:
         if not self._store_tag():
             return
         if len(self.tag_list) >= tags.MAX_TAGS:
-            self.say("Puppy Admin keeps at most %d tags." % tags.MAX_TAGS, "Bad")
+            self.say("Eclipse keeps at most %d tags." % tags.MAX_TAGS, "Bad")
             return
         self.tag_list.append(tags.new_tag())
         self.tag_index = len(self.tag_list) - 1
@@ -2372,7 +2372,7 @@ class PupdatesApp:
                 self.say(err, "Bad")
                 return
             self.tag_sha = sha
-            self.say("Saved: Puppy Admin picks the new tags up within a minute or two.", "Good")
+            self.say("Saved: Eclipse picks the new tags up within a minute or two.", "Good")
         self.run_bg(lambda: tags.save(snapshot, self.tag_sha, token, opener=self.opener), done)
         return True
 

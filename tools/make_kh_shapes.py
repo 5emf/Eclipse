@@ -1,4 +1,4 @@
-"""Puppy Admin's copies of Puppy Companion's Kingdom Hearts shapes (companion/puppy_companion/khart.py),
+"""Eclipse's copies of Puppy Companion's Kingdom Hearts shapes (companion/puppy_companion/khart.py),
 so both apps draw the same menu: written to assets/hud/ at 2x (used with SliceScale 0.5).
 
   slab_v1.png, slab_hover_v1.png - a KH menu entry: dark slab, light rim, round top-left corner (fixed colours)
@@ -6,7 +6,7 @@ so both apps draw the same menu: written to assets/hud/ at 2x (used with SliceSc
   cardhead_v1.png                - a status card's name plate (dark, round top corners, fixed colours)
   box_fill_v1.png                - framed box body (white: tinted with the theme's surface)
   box_rim_v1.png                 - framed box rim + inner line (white: tinted with the theme's accent)
-  button_v1.png                  - button body: shaded top to bottom like Puppy Admin's buttons, light gloss
+  button_v1.png                  - button body: shaded top to bottom like Eclipse's buttons, light gloss
                                    (light grey: tinted with the button's own colour)
   button_rim_v1.png              - the button's outline (white: tinted with the theme's border colour)
 

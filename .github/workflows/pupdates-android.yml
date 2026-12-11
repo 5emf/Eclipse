@@ -20,7 +20,7 @@ on:
       - "assets/gba/**"
       - "assets/games/**"
       - "assets/sfx/fighter/**"
-      - "PuppyAdmin.lua"
+      - "Eclipse.lua"
       - ".github/workflows/pupdates-android.yml"
   workflow_dispatch:
 

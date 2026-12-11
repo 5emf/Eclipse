@@ -1,4 +1,4 @@
-"""Fonts for the Pupdates tag preview: free (SIL Open Font License) fonts for each of Puppy Admin's
+"""Fonts for the Pupdates tag preview: free (SIL Open Font License) fonts for each of Eclipse's
 tag fonts (TAG_FONTS), so the preview draws the text the way Roblox does.
 
 Roblox's own files are not used. Where Roblox's font is itself a free font (Code = Inconsolata,

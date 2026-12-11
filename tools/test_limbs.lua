@@ -1,5 +1,5 @@
--- Limb animations test: lua5.4 tools/test_limbs.lua PuppyAdmin.lua
--- Runs the Limbs block from PuppyAdmin.lua with a tiny CFrame and fake reanim engine.
+-- Limb animations test: lua5.4 tools/test_limbs.lua Eclipse.lua
+-- Runs the Limbs block from Eclipse.lua with a tiny CFrame and fake reanim engine.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Limb animations (`limbs`", 1, true))
 local b = assert(src:find("-- Command directory tabs: every command has one category", a, true))
@@ -90,7 +90,7 @@ local env = setmetatable({
     UIAPI = {}, CFrame = CFrame, Vector3 = { new = vec }, RunService = { RenderStepped = RS },
     pupApi = function() return api end, note = function(t, m) notes[#notes + 1] = m end, LIGHT = 1, RED = 2,
     cleanups = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, H = {},
-    genv = { PuppyAdminActive = false }, conns = {}, cfgSave = function() end,
+    genv = { EclipseActive = false }, conns = {}, cfgSave = function() end,
     task = { spawn = function(f) f() end, wait = function() end, defer = function(f) f() end },
 }, { __index = _G })
 env.table = setmetatable({ find = function(t, v) for i, x in ipairs(t) do if x == v then return i end end end }, { __index = table })

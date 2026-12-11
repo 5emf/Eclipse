@@ -1,4 +1,4 @@
--- VFX library test: lua5.4 tools/test_vfx.lua PuppyAdmin.lua
+-- VFX library test: lua5.4 tools/test_vfx.lua Eclipse.lua
 -- Builds real effects from assets/vfx (the generated pack data) on stand-in instances: worn on a body, played at a
 -- spot, bursts, continuous emitters, beams wired to attachments, limbs, the aura hookup, skies, the filters.
 local src = io.open(arg[1]):read("a")
@@ -134,7 +134,7 @@ tagManager = true
 local AuraSync = { shared = {} }
 function AuraSync.give(uids, n) given[#given + 1] = n; for _, u in ipairs(uids) do local k = tostring(u); AuraSync.shared[k] = AuraSync.shared[k] or {}; AuraSync.shared[k][n] = false end end
 function AuraSync.take(uids, n) for _, u in ipairs(uids) do local set = AuraSync.shared[tostring(u)]; if set then if n then set[n] = nil else for k in pairs(set) do set[k] = nil end end end end end
-local Aura = { defs = {}, order = {}, state = {}, folder = new("Folder", "PuppyAdminAuras") }
+local Aura = { defs = {}, order = {}, state = {}, folder = new("Folder", "EclipseAuras") }
 Aura.folder.Parent = workspace
 function Aura.getFolder() return Aura.folder end
 function Aura.register(name, desc, build, opts) Aura.defs[name] = { name = name, desc = desc, build = build, ownColors = opts and opts.ownColors } end
@@ -151,13 +151,13 @@ local env = setmetatable({
     SETTINGS = { Auras = { assetBase = "https://example/" } },
     game = { GetService = function(_, n) if n == "Lighting" then return lighting end return { Create = function() return { Play = function() end } end } end,
         HttpGet = function() error("no web in the test") end },
-    isfile = function(p) return p:match("^PuppyAdmin/vfx/") ~= nil end,
+    isfile = function(p) return p:match("^Eclipse/vfx/") ~= nil end,
     readfile = function(p) local f = assert(io.open(dir .. p:match("[^/]+$"))); local s = f:read("a"); f:close(); files[#files + 1] = p; return s end,
     writefile = function() end,
     HttpService = { JSONDecode = function(_, s) return decode(s) end },
     RunService = { RenderStepped = renders, Heartbeat = signal(), PreSimulation = presim }, UserInputService = { InputBegan = signal() },
     workspace = workspace, Aura = Aura, AuraSync = AuraSync, canEditTags = function() return tagManager end,
-    genv = { PuppyAdminActive = true }, note = function(t, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
+    genv = { EclipseActive = true }, note = function(t, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     task = { spawn = function(f, ...) f(...) end, delay = function() end, defer = function(f, ...) f(...) end, wait = function() end },
     Instance = { new = function(c) return new(c) end }, CFrame = CFrame,
     Vector3 = { new = function(x, y, z) return vec(x, y, z) end }, Vector2 = { new = function(x, y) return { X = x, Y = y } end },
@@ -231,7 +231,7 @@ for _, o in ipairs(all) do
     if o.ClassName == "ParticleEmitter" and not o.destroyed then emitters = emitters + 1 end
 end
 for _, n in ipairs({ "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg", "Head", "HumanoidRootPart" }) do
-    for _, c in ipairs(me.Character:FindFirstChild(n)._kids) do if c.Name:find("^PuppyVfx") then onLimb = onLimb + 1 end end
+    for _, c in ipairs(me.Character:FindFirstChild(n)._kids) do if c.Name:find("^EclipseVfx") then onLimb = onLimb + 1 end end
 end
 check(onLimb > 0 and emitters >= 1, "body effects sit on the limbs (" .. onLimb .. " objects, " .. emitters .. " emitters)")
 renders.fns[1]()
@@ -243,13 +243,13 @@ me.Character = body("R15")
 X.wearAll()
 local h15 = X.worn[LIMB]
 local mapped = 0
-for _, c in ipairs(me.Character:FindFirstChild("UpperTorso")._kids) do if c.Name:find("^PuppyVfx") then mapped = mapped + 1 end end
+for _, c in ipairs(me.Character:FindFirstChild("UpperTorso")._kids) do if c.Name:find("^EclipseVfx") then mapped = mapped + 1 end end
 check(h15 and h15 ~= h and mapped > 0, "R15: Torso effects go on UpperTorso (" .. mapped .. ")")
 X.wear(LIMB, false)
 check(X.worn[LIMB] == nil and #Cfg.vfx.worn == 0, "taken off and forgotten")
 renders.fns[1]()
 local left = 0
-for _, c in ipairs(me.Character:FindFirstChild("UpperTorso")._kids) do if c.Name:find("^PuppyVfx") then left = left + 1 end end
+for _, c in ipairs(me.Character:FindFirstChild("UpperTorso")._kids) do if c.Name:find("^EclipseVfx") then left = left + 1 end end
 check(left == 0, "nothing left on the body")
 
 -- play a burst at a spot (a Mega pack effect with EmitCount)
@@ -386,9 +386,9 @@ check(src:find("function Aura.lookup", 1, true) and select(2, src:gsub("Aura%.lo
 -- skies
 local okSky, msg
 X.sky("blue nebula", function(o, m) okSky, msg = o, m end)
-check(okSky and lighting:FindFirstChild("PuppyVfxSky") and gameSky.Parent == nil and Cfg.vfx.sky ~= "", "sky preset on: " .. tostring(msg))
+check(okSky and lighting:FindFirstChild("EclipseVfxSky") and gameSky.Parent == nil and Cfg.vfx.sky ~= "", "sky preset on: " .. tostring(msg))
 X.sky("off", function(o) okSky = o end)
-check(okSky and lighting:FindFirstChild("PuppyVfxSky") == nil and gameSky.Parent == lighting and lighting.ClockTime == 14 and Cfg.vfx.sky == "", "sky off: the game's sky and lighting are back")
+check(okSky and lighting:FindFirstChild("EclipseVfxSky") == nil and gameSky.Parent == lighting and lighting.ClockTime == 14 and Cfg.vfx.sky == "", "sky off: the game's sky and lighting are back")
 X.sky("nope", function(o) okSky = o end)
 check(okSky == false, "an unknown sky is refused")
 

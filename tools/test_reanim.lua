@@ -1,4 +1,4 @@
--- Reanimation window test: lua5.4 tools/test_reanim.lua PuppyAdmin.lua
+-- Reanimation window test: lua5.4 tools/test_reanim.lua Eclipse.lua
 -- Builds buildReanimPanel with stand-in widgets and a fake engine state (_G._pup_reanimState), then
 -- presses the controls and checks they call the engine's functions with the right values.
 local src = io.open(arg[1]):read("a")
@@ -113,7 +113,7 @@ local env = setmetatable({
         syncFns = {}, capturingKey = false,
         keyCapture = function(button, get, onSet, labelFor) captures[#captures + 1] = { button = button, onSet = onSet, get = get, labelFor = labelFor }; return function() button.Text = labelFor(get()) end end,
     },
-    genv = { PuppyAdminActive = true },
+    genv = { EclipseActive = true },
     conns = {},
     task = { spawn = function(fn, ...) return fn(...) end, wait = function() end, defer = function(fn) fn() end, delay = function() end },
     typeof = function(v) return type(v) end,

@@ -46,7 +46,7 @@ class DiscordBotTest {
             }
             return when (path) {
                 "/users/@me" -> Core.Response(200, if (method == "GET") """{"id":"123456789012345678","username":"PupBot"}""" else String(body!!))
-                "/users/@me/guilds" -> Core.Response(200, """[{"id":"2","name":"Zeta"},{"id":"1","name":"Puppy Server"}]""")
+                "/users/@me/guilds" -> Core.Response(200, """[{"id":"2","name":"Zeta"},{"id":"1","name":"Eclipse Server"}]""")
                 "/guilds/1/channels" -> Core.Response(200, """[{"id":"10","type":4,"name":"INFO","position":0},
                     {"id":"11","type":5,"name":"announcements","position":0,"parent_id":"10"},{"id":"12","type":0,"name":"general","position":1,"parent_id":"10"},
                     {"id":"13","type":2,"name":"Voice","position":2},{"id":"14","type":0,"name":"lobby","position":0}]""")
@@ -67,7 +67,7 @@ class DiscordBotTest {
         val d = FakeDiscord()
         val c = DiscordBot.Client(d, token) { }
         assertEquals("PupBot", c.me().getString("username"))
-        assertEquals(listOf("Puppy Server", "Zeta"), c.guilds().map { it.getString("name") })
+        assertEquals(listOf("Eclipse Server", "Zeta"), c.guilds().map { it.getString("name") })
         val chans = c.channels("1")
         assertEquals(listOf("lobby", "announcements", "general"), chans.map { it.name })
         assertEquals("INFO", chans[1].category)

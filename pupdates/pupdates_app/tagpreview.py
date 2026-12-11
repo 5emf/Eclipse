@@ -1,4 +1,4 @@
-"""The tag preview: draws a tag the way Puppy Admin's Tags.build does in Roblox, with the pictures
+"""The tag preview: draws a tag the way Eclipse's Tags.build does in Roblox, with the pictures
 actually loaded.
 
 - Layout: the same numbers as Tags.build (padding 12 x 6 with a backdrop, 4 x 4 without; picture
@@ -6,8 +6,8 @@ actually loaded.
   at least 12; backdrop corner min(14, height / 2); picture round or 6 px corners), the same
   colours (the line under it mixed 40 % toward white, black text outlines at 70 % / 60 %), and
   rainbow as one hue for the whole text going round every 4 s (HSV(t / 4, 0.9, 1)).
-- The far view: past 30 studs Puppy Admin shows only the picture (no backdrop or text).
-- Pictures load like Puppy Admin's resolveImageSource: image links are downloaded (GitHub page
+- The far view: past 30 studs Eclipse shows only the picture (no backdrop or text).
+- Pictures load like Eclipse's resolveImageSource: image links are downloaded (GitHub page
   links become raw links), Roblox ids / links / rbxassetid / rbxthumb go through Roblox's
   thumbnail service, "avatar" is the first wearer's head shot. A custom picture that does not load
   is left out of the layout, as in the game.
@@ -96,7 +96,7 @@ def load_font(name, px):
 
 # ------------------------------------------------------------------ picture sources
 def resolve(raw):
-    """Puppy Admin's resolveImageSource: (kind, value) with kind url / asset / headshot, or
+    """Eclipse's resolveImageSource: (kind, value) with kind url / asset / headshot, or
     ("unsupported" | "bad", reason). None for an empty field."""
     s = (raw or "").strip()
     if not s:
@@ -314,7 +314,7 @@ def _stand_in_head(px):
     return img
 
 
-GLITCH_GHOSTS = ((255, 40, 70), (40, 230, 255))   # Puppy Admin's glitch tags: a red and a cyan copy behind the text
+GLITCH_GHOSTS = ((255, 40, 70), (40, 230, 255))   # Eclipse's glitch tags: a red and a cyan copy behind the text
 GLITCH_SHIFT = 2                                   # their jitter in game is 1-2 px (spikes 6); the preview holds them still
 
 
@@ -500,7 +500,7 @@ def gif_bytes(frames):
 
 
 def anim_note(what, anim):
-    return ("%s: animated, %d frames, %.1f s loop (Puppy Admin build 132 or newer plays it; older builds show the still)."
+    return ("%s: animated, %d frames, %.1f s loop (Eclipse build 132 or newer plays it; older builds show the still)."
             % (what, anim["frames"], sum(anim["delays"]) / 1000.0))
 
 
