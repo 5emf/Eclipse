@@ -1,0 +1,155 @@
+-- Anti VC ban (VCB) against fake voice services, CoreGui and getconnections.
+-- lua5.4 tools/test_vcb.lua Eclipse.lua
+local path = arg[1] or "Eclipse.lua"
+local src = assert(io.open(path)):read("a")
+local a = src:find("local VCB = { state", 1, true)
+local b = src:find("-- Commands (terminal and chat share this table)", a, true)
+assert(a and b, "VCB block not found")
+local block = src:sub(a, b - 1):gsub("\nlocal VCB =", "\nVCB =")
+block = block:gsub("^local VCB =", "VCB =")
+
+local fails = 0
+local function check(c, m) if not c then fails = fails + 1; print("FAIL " .. m) end end
+
+-- fakes ------------------------------------------------------------------
+local files, notes = {}, {}
+local function node(name, class, kids)
+    local n = { Name = name, ClassName = class or "Frame", kids = kids or {}, Parent = true,
+        AbsolutePosition = { X = 200, Y = 4 }, Visible = true }
+    function n:IsA(c) return c == "GuiObject" or c == self.ClassName end
+    function n:GetDescendants()
+        local out = {}
+        local function walk(x) for _, k in ipairs(x.kids) do out[#out + 1] = k; walk(k) end end
+        walk(self); return out
+    end
+    function n:FindFirstChild(nm, rec)
+        for _, k in ipairs(self:GetDescendants()) do
+            if k.Name == nm and (rec or self.kids[1] == k or true) then return k end
+        end
+    end
+    return n
+end
+
+local function setup(opts)
+    files, notes = {}, {}
+    local disabled = {}
+    local conns = {}
+    for i = 1, opts.handlers do
+        conns[i] = { Function = function() end, Disable = function() disabled[i] = true end }
+    end
+    local paused = true
+    local icon = node("1", "ImageLabel"); icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
+    local core = node("CoreGui")
+    if opts.topbar then
+        local holder = node("IntegrationIcon", "Frame", { icon })
+        core.kids = { node("toggle_mic_mute", "Frame", { node("IntegrationIconFrame", "Frame", { holder }) }),
+            node("RedVoiceDot", "Frame") }
+    end
+    local stateChanged = { Connect = function() return { Disconnect = function() end } end }
+    local vi = { StateChanged = stateChanged }
+    function vi:IsPublishPaused() return paused end
+    function vi:PublishPause(v) paused = v end
+    local vs = { joinVoice = function() end, leaveVoice = function() end }
+    local services = { VoiceChatService = vs, VoiceChatInternal = vi, CoreGui = core }
+    local env = setmetatable({}, { __index = _G })
+    env.game = { GetService = function(_, n) return services[n] end }
+    env.cloneref = nil
+    env.getconnections = function(sig) assert(sig == stateChanged); return conns end
+    if opts.noGc then env.getconnections = nil end
+    env.isfolder = function() return true end
+    env.makefolder = function() end
+    env.isfile = function(f) return files[f] ~= nil end
+    env.writefile = function(f, t) files[f] = t end
+    env.readfile = function(f) return files[f] end
+    env.appendfile = function(f, t) files[f] = files[f] .. t end
+    env.SCRIPT_BUILD = "test"
+    env.LIGHT, env.RED = "light", "red"
+    env.note = function(t, m, c) notes[#notes + 1] = { m, c } end
+    env.cleanups = {}
+    env.parentGui = function() end
+    env.make = function(class, props, parent)
+        local o = props or {}
+        o.MouseButton1Click = { Connect = function() end }
+        return o
+    end
+    env.Instance = { new = function() return {} end }
+    env.Enum = { ZIndexBehavior = { Sibling = 1 }, ScaleType = { Fit = 1 } }
+    env.UDim2 = { fromOffset = function() return {} end, new = function() return {} end, fromScale = function() return {} end }
+    env.debug = { info = function() return "CoreGui.RobloxGui.Modules.VoiceChat.Fake" end }
+    -- task: run spawned functions at once; wait advances a clock and flips the mic open
+    local clock = 0
+    env.task = {
+        spawn = function(f, ...) f(...) end,
+        wait = function(t)
+            clock = clock + (t or 0)
+            if clock >= (opts.openAt or 3) then
+                if opts.topbar then icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png" end
+                if opts.publishOpens ~= false then paused = false end
+            end
+        end,
+    }
+    env.table = table; env.os = os
+    local fn = assert(load(block, "vcb", "t", env))
+    fn()
+    return env, disabled
+end
+
+local function lastNote() return notes[#notes] and notes[#notes][1] or "" end
+local LOG = "Eclipse/vcb_log.txt"
+
+-- 1: top bar present, 9 handlers -> handlers 7..9 disabled, active
+do
+    local env, dis = setup({ topbar = true, handlers = 9 })
+    env.VCB.run()
+    check(env.VCB.state == "active", "topbar run active (got " .. tostring(env.VCB.state) .. " / " .. lastNote() .. ")")
+    check(not dis[6] and dis[7] and dis[8] and dis[9], "handlers 7-9 disabled, 6 kept")
+    check(files[LOG]:find("unmute seen on the top bar icon", 1, true), "log: icon unmute")
+    check(files[LOG]:find("#7 DISABLED CoreGui.RobloxGui", 1, true), "log: handler source")
+    check(files[LOG]:find("StateChanged handlers: 9", 1, true), "log: count")
+end
+
+-- 2: no top bar mic (renamed by Roblox) -> falls back to IsPublishPaused, still active
+do
+    local env, dis = setup({ topbar = false, handlers = 8 })
+    env.VCB.run()
+    check(env.VCB.state == "active", "no topbar: active via publish state (" .. lastNote() .. ")")
+    check(files[LOG]:find("toggle_mic_mute MISSING", 1, true), "log: missing mic node")
+    check(files[LOG]:find("through IsPublishPaused", 1, true), "log: publish fallback")
+    check(dis[7] and dis[8], "no topbar: handlers disabled")
+end
+
+-- 3: no top bar and the mic never opens -> clear failure text + log
+do
+    local env = setup({ topbar = false, handlers = 8, publishOpens = false })
+    env.VCB.run()
+    check(env.VCB.state == "idle", "never open: idle")
+    check(lastNote():find("top bar mic was not found", 1, true), "never open: says why (" .. lastNote() .. ")")
+    check(lastNote():find("vcb_log.txt", 1, true), "never open: points at the log")
+    check(files[LOG]:find("FAILED", 1, true), "log: FAILED line")
+end
+
+-- 4: fewer handlers than the bypass expects -> warned
+do
+    local env = setup({ topbar = true, handlers = 5 })
+    env.VCB.run()
+    local warned = false
+    for _, n in ipairs(notes) do if n[1]:find("handlers changed (5 found", 1, true) then warned = true end end
+    check(warned, "few handlers: warning shown")
+end
+
+-- 5: no getconnections
+do
+    local env = setup({ topbar = true, handlers = 9, noGc = true })
+    env.VCB.run()
+    check(files[LOG]:find("no getconnections", 1, true), "no getconnections logged")
+end
+
+-- pure plan
+do
+    local env = setup({ topbar = true, handlers = 1 })
+    local p = env.VCB.handlerPlan(9)
+    check(#p == 3 and p[1] == 7 and p[3] == 9, "plan 7..9")
+    check(#env.VCB.handlerPlan(4) == 0, "plan empty under 7")
+end
+
+if fails == 0 then print("vcb: ALL OK") else print(fails .. " failure(s)"); os.exit(1) end
