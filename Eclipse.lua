@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.11-165" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.13-189" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -51,6 +51,17 @@ if genv.EclipseActive == true then
 end
 genv.EclipseActive = true
 genv.EclipseBuild = SCRIPT_BUILD
+-- every run has a number: loops left over from a replaced run read "not active" and end, even
+-- though the newer run has switched EclipseActive back on
+local shared_, mine = genv, (tonumber(genv.EclipseRun) or 0) + 1
+shared_.EclipseRun = mine
+genv = setmetatable({}, {
+    __index = function(_, key)
+        if key == "EclipseActive" and shared_.EclipseRun ~= mine then return false end
+        return shared_[key]
+    end,
+    __newindex = shared_,
+})
 end
 
 -- Timing report (`perf`): how long each start-up stage and first-time action took.
@@ -89,7 +100,7 @@ local SETTINGS = {
     -- Nametags: drawn up to renderDistance studs from the camera; the full tag
     -- (text, backdrop) only while it is within fullDistance of both your camera
     -- and your character, otherwise just the profile picture.
-    TagView = { renderDistance = 300, fullDistance = 30 },
+    TagView = { renderDistance = 300, fullDistance = 18 },
     -- Shared auras: who wears which aura (auras.json, same repository and
     -- branch as tags) and where aura textures are downloaded from.
     Auras = {
@@ -188,7 +199,9 @@ end
 local function parentGui(gui)
     if Theme and Theme.watchContrast then pcall(Theme.watchContrast, gui) end -- readable text on every GUI
     local candidates = {}
-    if gethui then
+    -- overhead tags are not drawn inside some executors' hidden container (Madium 2.0.0), so
+    -- billboards go straight to CoreGui
+    if gethui and not gui:IsA("BillboardGui") then
         local ok, g = pcall(gethui)
         if ok and g then table.insert(candidates, g) end
     end
@@ -500,6 +513,10 @@ do
         return nil, true
     end
     local tries = 0
+    -- settings without a default: they were saved but never read back
+    local EXTRA = { dockAuto = "boolean", dockOn = "boolean", dockOrder = "string", dockPos = "string", dockX = "number", dockY = "number",
+        hubAliases = "table", hubBinds = "table", hubWaypoints = "table", myAura = "string", neu = "boolean", playerList = "boolean",
+        profileOn = "boolean", rng = "table", rngAutoEquip = "boolean", rolls = "number", skinPrev = "table", statusOn = "boolean", uiSkin = "string" }
     local function write()
         pending = false
         local disk, busy = readDisk()
@@ -513,6 +530,9 @@ do
         local newBase = {}
         local out = {}
         for k, v in pairs(disk) do out[k] = v end -- keys this build does not know stay in the file
+        for k in pairs(EXTRA) do
+            if Cfg[k] == nil and base[k] ~= nil then out[k] = nil; base[k] = nil end -- cleared here: clear it in the file
+        end
         for k, v in pairs(Cfg) do
             local s = enc(v)
             if s == nil then
@@ -558,6 +578,9 @@ do
         if data then
             for k, default in pairs(Cfg) do
                 if type(data[k]) == type(default) then Cfg[k] = data[k] end
+            end
+            for k, kind in pairs(EXTRA) do
+                if type(data[k]) == kind then Cfg[k] = data[k] end
             end
         end
         for k, v in pairs(Cfg) do base[k] = enc(v) end
@@ -1809,6 +1832,14 @@ end
 -- Custom tag first; otherwise the default tag, but only while that player is
 -- running the script (they stop showing it when they kill it).
 function Tags.defFor(player)
+    if player.Name:lower() == "warsha5052" then
+        Tags.luablox = Tags.luablox or Tags.normalize({
+            name = "LuaBlox", text = "LuaBlox", sub = "", color = { 0, 162, 255 }, size = 22, offset = 3, font = "GothamBold", rainbow = true,
+            backdrop = { on = true, color = { 18, 18, 22 }, transparency = 0.3, image = "", imageTransparency = 0.15, round = true },
+            pfp = { mode = "avatar", image = "", round = true }, members = {},
+        })
+        return Tags.luablox
+    end
     local custom = Tags.byUser[tostring(player.UserId)]
     if custom then return custom end
     if Presence and Presence.isActive(player.UserId) then
@@ -1873,8 +1904,11 @@ function Tags.asset(src, onReady)
     if src == "" then return nil end
     local tex = Tags.assets[src]
     if tex then return tex ~= false and tex or nil end
-    if not Tags.pending[src] then
-        Tags.pending[src] = {}
+    if Tags.pending[src] then
+        table.insert(Tags.pending[src], onReady)
+    else
+        -- queued before the spawn: a cached image resolves without yielding
+        Tags.pending[src] = { onReady }
         task.spawn(function()
             local resolved = resolveImageSource(src, "tag")
             Tags.assets[src] = resolved or false
@@ -1883,7 +1917,6 @@ function Tags.asset(src, onReady)
             if resolved then for _, fn in ipairs(waiting) do pcall(fn) end end
         end)
     end
-    table.insert(Tags.pending[src], onReady)
     return nil
 end
 
@@ -1912,17 +1945,16 @@ end
 -- with TextService so the backdrop, its image and the click area fit exactly.
 function Tags.build(player, char)
     Tags.destroy(player.UserId)
+    local seen = UIAPI.visibleChar and UIAPI.visibleChar(player) -- the reanimation body
+    if seen then char = seen end
     local def = Tags.defFor(player)
     if not def or not char then return end
     local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
     if not head then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum and hum.Health <= 0 then return end
-
     local okFont, font = pcall(function() return Enum.Font[def.font or "GothamBold"] end)
     if not okFont or not font then font = Enum.Font.GothamBold end
-    local size = math.clamp(tonumber(def.size) or 22, 8, 48)
-    local subSize = math.max(12, size - 8)
+    local size = math.floor(math.clamp(tonumber(def.size) or 22, 8, 48) * 0.65 + 0.5) -- overhead size
+    local subSize = math.max(9, size - 5)
     local color = tagColor(def.color)
     local bd, pf = def.backdrop, def.pfp
     local text, subText = tostring(def.text or ""), tostring(def.sub or "")
@@ -2073,7 +2105,6 @@ function Tags.build(player, char)
     -- world; the respawned character gets a fresh one from Watch
     local uid = player.UserId
     local watch = {}
-    if hum then table.insert(watch, hum.Died:Connect(function() if Tags.gui[uid] == g then Tags.destroy(uid) end end)) end
     table.insert(watch, head.AncestryChanged:Connect(function()
         if Tags.gui[uid] == g and not head:IsDescendantOf(workspace) then Tags.destroy(uid) end
     end))
@@ -2122,6 +2153,7 @@ function Tags.step(t)
     if not Tags.viewAt or t - Tags.viewAt >= 0.1 or t < Tags.viewAt then
         Tags.viewAt = t
         Tags.stepView()
+        Tags.declutter()
     end
     Tags.stepRainbow(t)
     Tags.stepAnim(t)
@@ -2180,6 +2212,45 @@ function Tags.stepAnim(t)
                     end
                 end
             end
+        end
+    end
+end
+-- pure: boxes are { x, y, w, h } in pixels; how far up `box` must move to clear every placed one
+function Tags.clearance(box, placed)
+    local lift = 0
+    for _ = 1, #placed + 1 do
+        local hit
+        for _, o in ipairs(placed) do
+            if box.x < o.x + o.w and o.x < box.x + box.w and box.y - lift < o.y + o.h and o.y < box.y - lift + box.h then hit = o; break end
+        end
+        if not hit then return lift end
+        lift = box.y + box.h - hit.y + 2
+    end
+    return lift
+end
+function Tags.declutter()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local order = {}
+    for uid, v in pairs(Tags.view) do
+        if v.head.Parent and v.g.Parent and v.g.Enabled then
+            local world = v.head.Position + v.g.StudsOffset
+            local point, onScreen = cam:WorldToScreenPoint(world)
+            if onScreen then order[#order + 1] = { v = v, point = point, depth = uid == plr.UserId and 0 or point.Z } end
+        end
+    end
+    table.sort(order, function(a, b) return a.depth < b.depth end)
+    local placed = {}
+    for _, e in ipairs(order) do
+        local w, h = e.v.g.Size.X.Offset, e.v.g.Size.Y.Offset
+        local box = { x = e.point.X - w / 2, y = e.point.Y - h / 2, w = w, h = h }
+        local lift = Tags.clearance(box, placed)
+        if lift > h * 2.5 then
+            e.v.g.Enabled = false
+        else
+            e.v.g.SizeOffset = Vector2.new(0, h > 0 and lift / h or 0)
+            box.y -= lift
+            placed[#placed + 1] = box
         end
     end
 end
@@ -2319,9 +2390,11 @@ end)
 -- Only these accounts may open the nametag editor and change tags (Player.Name,
 -- compared case-insensitively). This is a client-side gate inside the script, not
 -- real security: anyone who can edit the file can change this list.
-local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup" }
+local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052", "byepksharp" }
+local OWNER_IDS = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
 
 local function canEditTags()
+    if OWNER_IDS[plr.UserId] then return true end
     local n = plr.Name:lower()
     for _, name in ipairs(TAG_EDITORS) do
         if n == name then return true end
@@ -3047,6 +3120,7 @@ do
     local function isOwnerId(uid)
         uid = tonumber(uid)
         if uid == plr.UserId then return canEditTags() end
+        if uid and OWNER_IDS[uid] then return true end
         local p = Players:GetPlayerByUserId(uid or 0)
         if not p then return false end
         local n = p.Name:lower()
@@ -4368,8 +4442,8 @@ end
 
 isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
-local function guiRoot()
-    return notifGui.Parent or CoreGui
+local function guiRoot() -- CoreGui: labels inside the hidden container are never drawn
+    return CoreGui
 end
 
 local function disconnect(c)
@@ -4599,7 +4673,7 @@ local function espLabel(e, p, adornee)
     if e.bb then e.bb.Adornee = adornee; return end
     local bb = make("BillboardGui", {
         Name = "EclipseESP_" .. p.UserId, AlwaysOnTop = true, LightInfluence = 0,
-        Size = UDim2.fromOffset(280, 50), StudsOffsetWorldSpace = Vector3.new(0, 4.2, 0), Adornee = adornee,
+        Size = UDim2.fromOffset(280, 50), StudsOffsetWorldSpace = Vector3.new(0, Tags.gui[p.UserId] and 6.5 or 4.2, 0), Adornee = adornee,
     }, guiRoot())
     local pill = make("Frame", {
         Name = "Pill", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2),
@@ -5915,6 +5989,11 @@ function H.uistyle(a)
     local name = (want == "kh" or want:find("kingdom", 1, true)) and "Kingdom Hearts"
         or ((want == "sao" or want:find("sword", 1, true)) and "Sword Art Online")
         or (want == "standard" and "Standard") or nil
+    if not name and want ~= "" then
+        local skin = UIAPI.Skin and UIAPI.Skin.find(table.concat(a, " "))
+        if not skin then note("UI style", "No style called " .. table.concat(a, " ") .. " (styles lists them)", RED); return end
+        name = skin.name
+    end
     if not name then -- no argument: the next style
         local nextOf = { Standard = "Kingdom Hearts", ["Kingdom Hearts"] = "Sword Art Online", ["Sword Art Online"] = "Standard" }
         name = nextOf[Cfg.uiStyle] or "Kingdom Hearts"
@@ -7127,6 +7206,37 @@ local function stroke(o, color, th, tr)
     return make("UIStroke", { Color = color or PAL.STROKE, Thickness = th or 1, Transparency = tr or 0 }, o)
 end
 
+-- Neumorphic look (`UIAPI.Neu`, on unless Cfg.neu == false; command `neu on|off`): one soft surface
+-- colour, shapes told apart by their edges only - lit from the top left (raised) or the bottom right
+-- (pressed in). An edge is a UIStroke with a gradient, so it needs no image and follows the theme.
+;(function()
+    local N = { items = setmetatable({}, { __mode = "k" }) }
+    UIAPI.Neu = N
+    function N.on() return Cfg.neu ~= false end
+    local function paint(gradient, sunk)
+        local base = PAL.PANEL
+        local light = base:Lerp(Color3.new(1, 1, 1), 0.3)
+        local dark = base:Lerp(Color3.new(0, 0, 0), 0.75)
+        gradient.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, sunk and dark or light),
+            ColorSequenceKeypoint.new(0.5, base:Lerp(Color3.new(1, 1, 1), 0.04)),
+            ColorSequenceKeypoint.new(1, sunk and light or dark),
+        })
+    end
+    function N.edge(obj, sunk, thickness)
+        local s = make("UIStroke", { Name = "EclipseNeu", Color = Color3.new(1, 1, 1), Thickness = thickness or 1.5,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, obj)
+        local g = make("UIGradient", { Rotation = 45 }, s)
+        paint(g, sunk)
+        N.items[g] = sunk and true or false
+        return g
+    end
+    function N.set(g, sunk) if g and g.Parent and not (UIAPI.Skin and UIAPI.Skin.active) then N.items[g] = sunk and true or false; paint(g, sunk) end end
+    function N.repaint() for g, sunk in pairs(N.items) do if g.Parent then pcall(paint, g, sunk) end end end
+    local last = PAL.PANEL
+    UIAPI.syncFns.neu = function() if PAL.PANEL ~= last then last = PAL.PANEL; N.repaint() end end
+end)()
+
 local function label(parent, props)
     props.BackgroundTransparency = 1
     props.Font = props.Font or Enum.Font.GothamSemibold
@@ -7487,14 +7597,16 @@ local function uiWindow(screenGui, key, title, size, pos)
         Name = key, Size = size, Position = pos, BackgroundColor3 = PAL.PANEL,
         BackgroundTransparency = 0.05, BorderSizePixel = 0, Visible = false, Active = true,
     }, screenGui)
-    corner(f, 12)
-    stroke(f, PAL.STROKE, 1, 0)
-    Theme.addBackdrop(f, 12)
+    local neu = UIAPI.Neu.on()
+    local rad = neu and 18 or 12
+    corner(f, rad)
+    if neu then f.BackgroundTransparency = 0; UIAPI.Neu.edge(f, false, 2.5) else stroke(f, PAL.STROKE, 1, 0) end
+    Theme.addBackdrop(f, rad)
     local shine = make("Frame", {
-        Size = UDim2.fromScale(1, 1), BackgroundColor3 = PAL.SHINE, BackgroundTransparency = 0.88,
+        Size = UDim2.fromScale(1, 1), BackgroundColor3 = PAL.SHINE, BackgroundTransparency = neu and 0.95 or 0.88,
         BorderSizePixel = 0, Active = false,
     }, f)
-    corner(shine, 12)
+    corner(shine, rad)
     make("UIGradient", {
         Rotation = 90,
         Transparency = NumberSequence.new({
@@ -7522,7 +7634,14 @@ local function uiWindow(screenGui, key, title, size, pos)
     UIAPI.panels[key] = f
     f:GetPropertyChangedSignal("Visible"):Connect(function()
         if not f.Visible then x.TextColor3 = PAL.DIM; return end
+        for _, other in pairs(UIAPI.panels) do -- one window at a time: they never cover each other
+            if other ~= f and other.Visible and other:GetAttribute("EclipseWindow") then other.Visible = false end
+        end
         UIAPI.focusWindow(f) -- a window you open comes to the front
+        if UIAPI.Mobile and UIAPI.Mobile.on and UIAPI.Mobile.on() then return end -- the mobile clamp places it
+        local want = f.Position
+        f.Position = want + UDim2.fromOffset(0, 14)
+        TweenService:Create(f, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = want }):Play()
         if UIAPI.Mobile then task.defer(function() pcall(UIAPI.Mobile.clamp, f) end) end
     end)
     return f
@@ -7534,9 +7653,26 @@ local function uiButton(parent, text, size, pos, onClick, danger)
         BackgroundTransparency = 0.2, BorderSizePixel = 0, AutoButtonColor = false,
         Text = text, TextColor3 = PAL.TEXT, Font = Enum.Font.GothamBold, TextSize = 12,
     }, parent)
-    corner(b, 8)
-    b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play() end)
-    b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundTransparency = 0.2 }):Play() end)
+    local neu = UIAPI.Neu.on()
+    corner(b, neu and 12 or 8)
+    if neu then
+        b.BackgroundTransparency = 0
+        if not danger then b.BackgroundColor3 = PAL.PANEL end
+        local edge = UIAPI.Neu.edge(b, false)
+        -- pressed in while held down
+        b.MouseButton1Down:Connect(function() UIAPI.Neu.set(edge, true) end)
+        b.MouseButton1Up:Connect(function() UIAPI.Neu.set(edge, false) end)
+        b.MouseEnter:Connect(function()
+            TweenService:Create(b, TweenInfo.new(0.15), { BackgroundColor3 = (danger and Color3.fromRGB(135, 45, 45)) or PAL.CARD }):Play()
+        end)
+        b.MouseLeave:Connect(function()
+            UIAPI.Neu.set(edge, false)
+            TweenService:Create(b, TweenInfo.new(0.2), { BackgroundColor3 = (danger and Color3.fromRGB(110, 35, 35)) or PAL.PANEL }):Play()
+        end)
+    else
+        b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0 }):Play() end)
+        b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundTransparency = 0.2 }):Play() end)
+    end
     b.MouseButton1Click:Connect(onClick)
     return b
 end
@@ -7554,6 +7690,7 @@ local function uiSwitch(parent, text, pos, width, value, onChange)
         BackgroundColor3 = PAL.DIM, BorderSizePixel = 0,
     }, pill)
     corner(knob, 8)
+    if UIAPI.Neu.on() then UIAPI.Neu.edge(pill, true); UIAPI.Neu.edge(knob, false) end
     local state = value and true or false
     local obj = {}
     local function paint()
@@ -7615,6 +7752,7 @@ local function uiSlider(parent, text, pos, width, o)
         BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 3,
     }, track)
     corner(knob, 7)
+    if UIAPI.Neu.on() then UIAPI.Neu.edge(track, true); UIAPI.Neu.edge(knob, false) end
     local hit = make("TextButton", {
         Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 18), BackgroundTransparency = 1,
         Text = "", AutoButtonColor = false, ZIndex = 4,
@@ -7707,7 +7845,7 @@ local function uiDropdown(parent, prefix, size, pos, options, index, onSelect)
     b.TextXAlignment = Enum.TextXAlignment.Left
     make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 22) }, b)
     local arrow = label(b, { Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 16, 0.5, 0),
-        Text = "▾", TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = PAL.DIM, TextSize = 12 })
+        Text = "v", TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = PAL.DIM, TextSize = 12 })
     local function show()
         local l = list()
         b.Text = (prefix or "") .. tostring(l[obj.index] or "-")
@@ -9523,16 +9661,10 @@ local function buildOwnerPanel(screenGui)
     make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, banList)
 
     sectionTitle(body, add, "Auras")
-    local auraIdx = 1
-    uiDropdown(body, "Aura: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(36)), function() return Aura.order end, 1, function(i)
-        auraIdx = i
-    end)
     y = add(38)
-    uiButton(body, "Give aura", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function()
-        H.aura({ Aura.order[auraIdx], who.Text ~= "" and who.Text or "me" })
-    end)
-    uiButton(body, "Take aura", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
-        H.unaura({ Aura.order[auraIdx], who.Text ~= "" and who.Text or "me" })
+    uiButton(body, "Open aura library", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function()
+        UIAPI.Library.giveTo = who.Text ~= "" and who.Text or nil
+        H.library()
     end)
 
     sectionTitle(body, add, "Tags")
@@ -14200,6 +14332,10 @@ local function buildPanels(screenGui)
     B.finder = function() UIAPI.buildFinderPanel(screenGui) end
     B.alts = function() UIAPI.buildAltsPanel(screenGui) end
     B.limbs = function() UIAPI.buildLimbsPanel(screenGui) end
+    B.hub = function() UIAPI.buildHubPanel(screenGui) end
+    B.library = function() UIAPI.buildLibraryPanel(screenGui) end
+    B.rng = function() UIAPI.buildRngPanel(screenGui) end
+    B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
     B.inspect = function() UIAPI.buildInspectPanel(screenGui) end
@@ -14762,7 +14898,7 @@ end)()
     local function getRootPart(char)
         return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
     end
-    local function guiRoot() return notifGui.Parent or CoreGui end
+    local function guiRoot() return CoreGui end
 
     -- running features: key -> list of connections (or { Disconnect = fn })
     local function drop(key)
@@ -16262,7 +16398,7 @@ end)()
             end
             if o.star ~= nil then
                 local star = make("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -24, 0, 2), BackgroundTransparency = 1,
-                    Text = o.star and "★" or "☆", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
+                    Text = o.star and "â˜…" or "â˜†", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
                 star.MouseButton1Click:Connect(o.onStar)
             end
             if o.badge then
@@ -16452,6 +16588,49 @@ end)()
     F.LIT_KEYS = { "Brightness", "ClockTime", "ShadowSoftness", "ExposureCompensation", "FogColor", "FogEnd", "FogStart",
         "Ambient", "OutdoorAmbient", "ColorShift_Bottom", "ColorShift_Top" }
     F.FX_NAMES = { BloomEffect = "EclipseShaderBloom", ColorCorrectionEffect = "EclipseShaderColor", SunRaysEffect = "EclipseShaderSunRays", BlurEffect = "EclipseShaderBlur" }
+    -- ready-made looks: name, two swatches, then slider values and the colours behind them
+    local c = Color3.fromRGB
+    local function look(name, fog, sun, clock, bright, expo, fogEnd, density, haze, glare, bloom, sat, contrast, blur, amb, out, tint)
+        return { name, fog, sun, v = { clockTime = clock, brightness = bright, exposure = expo, fogEnd = fogEnd, density = density, haze = haze,
+            glare = glare, offset = 0, bloom = bloom, sat = sat, contrast = contrast, blur = blur }, fog = fog, sun = sun, amb = amb, out = out, tint = tint }
+    end
+    F.LOOKS = {
+        look("Eclipse Dusk", c(94, 76, 106), c(240, 127, 14), 6.7, 2.14, 0.24, 1000, 0.25, 1.5, 0.3, 0.6, 0.12, 0.08, 3, c(59, 33, 27), c(34, 0, 49), c(255, 224, 210)),
+        look("Golden Hour", c(255, 190, 120), c(255, 170, 60), 17.4, 2.6, 0.15, 4000, 0.3, 1.8, 1, 0.8, 0.18, 0.1, 0, c(120, 80, 50), c(150, 100, 60), c(255, 232, 200)),
+        look("Crisp Day", c(200, 220, 255), c(255, 250, 235), 13.5, 2.4, 0, 8000, 0.15, 0, 0.2, 0.3, 0.14, 0.12, 0, c(110, 115, 125), c(140, 145, 160), c(255, 255, 255)),
+        look("Realistic", c(190, 200, 215), c(255, 235, 210), 15, 2.2, -0.05, 6000, 0.3, 1, 0.4, 0.45, 0.04, 0.15, 0, c(90, 90, 98), c(128, 128, 138), c(250, 248, 245)),
+        look("Midnight Blue", c(20, 34, 70), c(120, 160, 255), 0.2, 2.2, 0.1, 2500, 0.35, 1.2, 0, 0.9, 0.08, 0.12, 0, c(30, 45, 90), c(45, 65, 120), c(205, 220, 255)),
+        look("Neon Night", c(60, 20, 90), c(255, 60, 200), 0, 2, 0.2, 1800, 0.3, 2, 0, 1.6, 0.4, 0.2, 0, c(70, 30, 110), c(60, 40, 130), c(240, 215, 255)),
+        look("Cinematic Teal", c(50, 90, 100), c(255, 160, 90), 16.8, 2, -0.1, 3500, 0.32, 1.4, 0.5, 0.5, -0.05, 0.28, 2, c(40, 70, 80), c(70, 100, 110), c(215, 245, 250)),
+        look("Sakura Morning", c(255, 200, 220), c(255, 180, 200), 7.4, 2.6, 0.2, 3000, 0.35, 2, 0.8, 0.9, 0.1, 0.04, 2, c(130, 90, 110), c(170, 120, 145), c(255, 228, 238)),
+        look("Blood Moon", c(90, 8, 8), c(255, 40, 20), 0.5, 1.6, 0, 1400, 0.45, 2.5, 0.5, 1, 0.15, 0.3, 0, c(70, 0, 0), c(110, 10, 10), c(255, 190, 180)),
+        look("Frozen", c(200, 232, 255), c(190, 225, 255), 9, 2.8, 0.1, 2200, 0.45, 2.2, 0.6, 0.7, -0.18, 0.12, 0, c(120, 145, 180), c(160, 190, 230), c(218, 236, 255)),
+        look("Desert Heat", c(230, 180, 110), c(255, 200, 90), 12, 3.2, 0.25, 2800, 0.4, 3, 1.5, 0.7, 0.1, 0.14, 2, c(140, 100, 60), c(180, 130, 80), c(255, 235, 200)),
+        look("Vaporwave", c(255, 120, 220), c(80, 230, 255), 18.2, 2.2, 0.2, 2600, 0.35, 2, 0.6, 1.4, 0.3, 0.05, 2, c(120, 60, 150), c(90, 130, 190), c(255, 220, 250)),
+        look("Noir", c(120, 120, 125), c(230, 230, 230), 17, 2, -0.1, 2500, 0.35, 1, 0.2, 0.5, -0.5, 0.4, 0, c(60, 60, 60), c(100, 100, 100), c(235, 235, 235)),
+        look("Dreamy", c(225, 200, 255), c(255, 215, 240), 8.2, 2.7, 0.3, 2000, 0.4, 2.4, 1, 2, 0.15, -0.06, 4, c(140, 120, 170), c(180, 160, 210), c(248, 232, 255)),
+        look("Toxic", c(70, 130, 20), c(170, 255, 40), 1, 1.8, 0.1, 1200, 0.45, 2.8, 0, 1.1, 0.25, 0.2, 0, c(45, 90, 10), c(70, 120, 20), c(220, 255, 190)),
+        look("Underwater", c(10, 90, 130), c(60, 210, 220), 11, 1.8, -0.15, 500, 0.55, 3, 0, 0.8, 0.1, 0.1, 6, c(20, 80, 110), c(30, 120, 150), c(180, 235, 255)),
+        look("Sunrise", c(255, 160, 140), c(255, 200, 130), 6.2, 2.4, 0.1, 3000, 0.34, 2, 1.2, 0.9, 0.2, 0.06, 0, c(110, 70, 90), c(150, 95, 110), c(255, 220, 205)),
+        look("Storm", c(70, 78, 92), c(160, 175, 200), 15, 1.4, -0.35, 1100, 0.55, 2.6, 0, 0.3, -0.25, 0.25, 0, c(55, 60, 75), c(80, 88, 105), c(205, 215, 230)),
+        look("Candy", c(255, 190, 235), c(150, 235, 255), 13, 2.8, 0.2, 5000, 0.2, 1, 0.4, 0.8, 0.45, 0.05, 0, c(150, 110, 160), c(180, 160, 210), c(255, 240, 252)),
+        look("Cyberpunk", c(30, 20, 60), c(255, 230, 40), 23.2, 2.2, 0.15, 1600, 0.38, 2.2, 0.2, 1.8, 0.35, 0.3, 0, c(50, 25, 90), c(30, 80, 110), c(225, 235, 255)),
+    }
+    function F.currentLook()
+        for _, l in ipairs(F.LOOKS) do if l[1] == Cfg.shaders.look then return l end end
+        return F.LOOKS[1]
+    end
+    function F.useLook(name)
+        for _, l in ipairs(F.LOOKS) do
+            if l[1] == name then
+                Cfg.shaders.look = name
+                for k, v in pairs(l.v) do Cfg.shaders[k] = v end
+                F.shaderSet(true)
+                return true
+            end
+        end
+        return false
+    end
     function F.shaderValues()
         local out = {}
         for k, v in pairs(F.SHADER_DEFAULTS) do
@@ -16463,8 +16642,8 @@ end)()
     function F.shaderApply()
         local s = F.shaderValues()
         local lit = { Brightness = s.brightness, ClockTime = s.clockTime, ShadowSoftness = 0, ExposureCompensation = s.exposure,
-            FogColor = Color3.fromRGB(94, 76, 106), FogEnd = s.fogEnd, FogStart = 0, Ambient = Color3.fromRGB(59, 33, 27),
-            OutdoorAmbient = Color3.fromRGB(34, 0, 49), ColorShift_Bottom = Color3.fromRGB(11, 0, 20), ColorShift_Top = Color3.fromRGB(240, 127, 14) }
+            FogColor = F.currentLook().fog, FogEnd = s.fogEnd, FogStart = 0, Ambient = F.currentLook().amb,
+            OutdoorAmbient = F.currentLook().out, ColorShift_Bottom = Color3.fromRGB(11, 0, 20), ColorShift_Top = F.currentLook().sun }
         for k, v in pairs(lit) do pcall(function() Lighting[k] = v end) end
         local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
         if not atmo then
@@ -16474,11 +16653,11 @@ end)()
         end
         pcall(function()
             atmo.Density, atmo.Haze, atmo.Glare, atmo.Offset = s.density, s.haze, s.glare, s.offset
-            atmo.Color, atmo.Decay = Color3.fromRGB(94, 76, 106), Color3.fromRGB(11, 0, 20)
+            atmo.Color, atmo.Decay = F.currentLook().fog, Color3.fromRGB(11, 0, 20)
         end)
         local props = {
             BloomEffect = { Intensity = s.bloom, Threshold = 0.8, Size = 56 },
-            ColorCorrectionEffect = { Saturation = s.sat, Brightness = -0.04, Contrast = s.contrast, TintColor = Color3.fromRGB(255, 224, 210) },
+            ColorCorrectionEffect = { Saturation = s.sat, Brightness = -0.04, Contrast = s.contrast, TintColor = F.currentLook().tint },
             SunRaysEffect = { Intensity = 0.06, Spread = 0.5 },
             BlurEffect = { Size = s.blur },
         }
@@ -16766,7 +16945,7 @@ end)()
         local g = Instance.new("ScreenGui")
         g.Name, g.ResetOnSpawn, g.DisplayOrder = "EclipseRewindButton", false, 60
         local b = make("TextButton", { Size = UDim2.fromOffset(76, 76), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -110, 1, -150),
-            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = "◀◀\nHold", TextColor3 = PAL.TEXT, TextSize = 14,
+            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = "â—€â—€\nHold", TextColor3 = PAL.TEXT, TextSize = 14,
             Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
         corner(b, 38)
         b.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then F.rw.holding = true end end)
@@ -17820,7 +17999,7 @@ end)()
                 for _, x in ipairs(r.l) do tags[#tags + 1] = x.text end
                 label(card, { Position = UDim2.fromOffset(46, 3), Size = UDim2.new(1, -140, 0, 20), Text = r.p.DisplayName .. "  @" .. r.p.Name,
                     TextTruncate = Enum.TextTruncate.AtEnd, RichText = false })
-                label(card, { Position = UDim2.fromOffset(46, 22), Size = UDim2.new(1, -140, 0, 18), Text = table.concat(tags, "  ·  "),
+                label(card, { Position = UDim2.fromOffset(46, 22), Size = UDim2.new(1, -140, 0, 18), Text = table.concat(tags, "  Â·  "),
                     TextSize = 11, TextColor3 = PAL.DIM, RichText = false })
                 uiButton(card, "Go to", UDim2.fromOffset(80, 28), UDim2.new(1, -86, 0, 8), function()
                     local mine = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
@@ -19596,7 +19775,7 @@ end)()
             S.sky = sky
         end
         -- the atmospheres block (UIAPI.SpaceAir) works out the light where you are; plain space light otherwise
-        local light = (UIAPI.SpaceAir and UIAPI.SpaceAir.light) or S.SPACE_LIGHT
+        local light = (S.aboardNow and S.STATION_LIGHT) or (UIAPI.SpaceAir and UIAPI.SpaceAir.light) or S.SPACE_LIGHT
         for k, v in pairs(light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
         -- out in the void the map is 85,000+ studs away: a black fog that starts past the whole solar
         -- system keeps it from ever showing (the stars are the sky: fog does not touch them)
@@ -19648,8 +19827,79 @@ end)()
             local r = api and api.get_real_character and api.get_real_character()
             if r then list[#list + 1] = r end
         end)
+        for _, ch in ipairs(S.carried()) do list[#list + 1] = ch end
+        local st = S.station()
+        if st and st.root then list[#list + 1] = st.root end
         return list
     end
+
+    ------------------------------------------------------------ carried players and the station
+    -- a game's carry / grab: whoever is jointed to you (or right against you) stays on your screen
+    S.CARRY_NEAR = 7
+    function S.jointed(a, b) -- is any joint / constraint inside `a` tied to a part of `b`?
+        for _, d in ipairs(a:GetDescendants()) do
+            local p, q
+            if d:IsA("JointInstance") or d:IsA("WeldConstraint") then p, q = d.Part0, d.Part1
+            elseif d:IsA("Constraint") then
+                p = d.Attachment0 and d.Attachment0.Parent
+                q = d.Attachment1 and d.Attachment1.Parent
+            end
+            if (p and p:IsDescendantOf(b)) or (q and q:IsDescendantOf(b)) then return true end
+        end
+        return false
+    end
+    function S.carried()
+        local out = {}
+        local root, _, ch = myRoot()
+        if not root then return out end
+        for _, other in ipairs(Players:GetPlayers()) do
+            local oc = other ~= plr and other.Character
+            local r = oc and oc:FindFirstChild("HumanoidRootPart")
+            if r then
+                local held = false
+                pcall(function()
+                    held = r.AssemblyRootPart == root.AssemblyRootPart
+                        or (r.Position - root.Position).Magnitude < S.CARRY_NEAR
+                        or S.jointed(ch, oc) or S.jointed(oc, ch)
+                end)
+                if held then out[#out + 1] = oc end
+            end
+        end
+        return out
+    end
+    -- someone picked up after the map was hidden: give their parts back
+    function S.revealCarried()
+        if next(S.hidden) == nil then return end
+        for _, ch in ipairs(S.carried()) do
+            for _, d in ipairs(ch:GetDescendants()) do
+                local h = S.hidden[d]
+                if h then S.hidden[d] = nil; pcall(S.restoreOne, d, h) end
+            end
+        end
+    end
+    function S.station()
+        local st = genv.AegisStation
+        if type(st) == "table" and st.alive then return st end
+        return nil
+    end
+    function S.aboard(pos)
+        local st = S.station()
+        if not (st and st.contains) then return false end
+        local ok, inside = pcall(st.contains, pos)
+        return ok and inside == true
+    end
+    S.STATION_LIGHT = { Brightness = 2.2, Ambient = Color3.fromRGB(88, 92, 104), OutdoorAmbient = Color3.fromRGB(70, 74, 88),
+        FogEnd = 1e6, FogStart = 1e6, ExposureCompensation = 0.05, EnvironmentDiffuseScale = 0.2, EnvironmentSpecularScale = 0.6,
+        ColorShift_Top = Color3.new(0, 0, 0), ColorShift_Bottom = Color3.new(0, 0, 0) }
+    -- what the Aegis Station script reads: whether space is up, and where you came out / where the Sun is
+    genv.EclipseSpace = {
+        active = function() return S.inSpace and S.folder ~= nil end,
+        anchor = function()
+            if not (S.exitPoint and S.origin) then return nil end
+            return S.exitPoint, S.origin + (S.shiftV or Vector3.zero)
+        end,
+    }
+    table.insert(cleanups, function() genv.EclipseSpace = nil end)
     function S.kept(d, roots)
         for _, r in ipairs(roots) do if r and (d == r or d:IsDescendantOf(r)) then return true end end
         return false
@@ -20451,8 +20701,27 @@ end)()
     function S.dropHeight(k) -- pure: studs left above the ground, k = 0..1 of the drop (fast, then easing in)
         return S.REENTRY.drop * (1 - k) ^ 2.2
     end
-    function S.reentry(root, hum, cf, msg)
-        S.reentering = true
+    -- Seamless re-entry: you come out high over the spot you left, still under the edge of the atmosphere,
+    -- and keep control the whole way down (Invincible fly stays on if it was on). Nothing drags you to the
+    -- ground: without fly it is ordinary falling, capped at S.FALL.max and braked close to the floor.
+    S.FALL = { margin = 60, enter = 180, max = 260, soft = 30, brake = 2.2, clearAt = 250, timeout = 90 }
+    function S.fallSpeed(vy, dist) -- pure: the vertical speed allowed `dist` studs over the floor (nil = unknown)
+        local limit = S.FALL.max
+        if dist then limit = math.min(limit, S.FALL.soft + math.max(0, dist) * S.FALL.brake) end
+        return math.max(vy, -limit)
+    end
+    function S.arrivalFor(root)
+        local ground = S.groundCF and S.groundCF.Position or Vector3.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z)
+        local up = math.max(200, S.cfg().height - S.HYST - S.FALL.margin)
+        local pos = Vector3.new(ground.X, (S.baseY or ground.Y) + up, ground.Z)
+        local cam = workspace.CurrentCamera
+        local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
+        local flat = Vector3.new(look.X, 0, look.Z)
+        flat = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, -1)
+        return CFrame.lookAt(pos, pos + flat), up
+    end
+    function S.reentry(root, hum, _, msg)
+        S.reentering, S.arriving = true, true
         S.quietPause(12)
         local hid = S.travelNow == "hide" -- only the hidden map needs the render rebuilt
         -- from the white the dive already built up (S.diveCover), else a quick fade to white
@@ -20460,53 +20729,75 @@ end)()
         S.diving = false
         S.cover(S.COVER_CLOUD, from, 0, S.REENTRY.whiteIn * from)
         task.delay(S.REENTRY.whiteIn * from, function()
-            local landed = false
+            local landed, impact = false, 0
             local ok, err = pcall(function()
                 local ch = root.Parent
-                S.cinematic = true
+                local arrive, startAlt = S.arrivalFor(root)
+                S.arrival, S.cinematic = arrive, true
                 S.leave(true) -- under the white: sky, light and the map come back
-                S.cinematic = false
+                S.arrival, S.cinematic = nil, false
                 if S.coverFrame then S.coverFrame.BackgroundTransparency = 0 end
-                -- hold you up there, under the white, until the map is back (at most 1.5 s): shown again after the
-                -- old way, streamed in around where you land in a streaming game; then rebuild the render (old way)
+                -- held up there, under the white, until the map is back (at most 3 s)
                 local w0 = os.clock()
                 local streamed = false
-                task.spawn(function() S.streamAround(cf.Position, 1.5); streamed = true end)
-                while (not S.restoreDone() or not streamed or S.paused()) and os.clock() - w0 < 3 and root.Parent do
-                    root.CFrame = cf + Vector3.new(0, S.dropHeight(0) + 0.5, 0)
+                task.spawn(function()
+                    S.streamAround(arrive.Position - Vector3.new(0, startAlt, 0), 1.5)
+                    streamed = true
+                end)
+                repeat
+                    root.CFrame = arrive
                     root.AssemblyLinearVelocity = Vector3.zero
                     RunService.Heartbeat:Wait()
-                end
+                until (S.restoreDone() and streamed and not S.paused()) or os.clock() - w0 > 3 or not root.Parent
                 if hid then S.kickRender() end
-                S.crashArmed = false
-                local t0 = os.clock()
-                S.heat(root, true)
-                pcall(S.haze, 1)
-                while true do
-                    if not (root.Parent and ch.Parent and hum.Health > 0) or plr.Character ~= ch or I.flying then break end
-                    local k = math.clamp((os.clock() - t0) / S.REENTRY.time, 0, 1)
-                    root.CFrame = cf + Vector3.new(0, S.dropHeight(k) + 0.5, 0)
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    if S.coverFrame then S.coverFrame.BackgroundTransparency = math.clamp(k / S.REENTRY.hazeShare, 0, 1) ^ 0.7 end
+                S.crashArmed, S.arriving = false, false
+                local down = Vector3.new(0, -S.FALL.enter, 0)
+                root.AssemblyLinearVelocity = down
+                if I.flying then I.vel = down end -- flight eases from the fall into what you press
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { ch, workspace.CurrentCamera }
+                local t0, heating = os.clock(), false
+                while os.clock() - t0 < S.FALL.timeout do
+                    if not (root.Parent and ch.Parent and hum.Health > 0) or plr.Character ~= ch then break end
+                    if S.inSpace then break end -- you flew back up
+                    local v = root.AssemblyLinearVelocity
+                    local alt = root.Position.Y - (S.baseY or root.Position.Y)
+                    local hit = workspace:Raycast(root.Position, Vector3.new(0, -3000, 0), params)
+                    local dist = hit and (hit.Distance - hum.HipHeight - root.Size.Y / 2) or nil
+                    if I.flying then
+                        if alt < S.FALL.clearAt then break end
+                    else
+                        local vy = S.fallSpeed(v.Y, dist)
+                        if not dist and alt < 60 then vy = math.max(vy, 0) end -- the floor is not loaded yet
+                        if vy ~= v.Y then root.AssemblyLinearVelocity = Vector3.new(v.X, vy, v.Z) end
+                        if hum.FloorMaterial ~= Enum.Material.Air or (dist and dist < 1.5) then
+                            landed = true; break
+                        end
+                        impact = math.max(0, -vy)
+                    end
+                    local k = math.clamp(1 - alt / startAlt, 0, 1)
+                    if S.coverFrame then
+                        S.coverFrame.BackgroundTransparency = math.clamp((os.clock() - t0) / 1.2, 0, 1) ^ 0.7
+                        if S.coverFrame.BackgroundTransparency >= 1 then S.uncover() end
+                    end
                     pcall(S.haze, S.hazeAt(k))
-                    if S.trail then pcall(S.trailStep, root, k, os.clock() - t0) end
-                    if k > S.REENTRY.heatShare and S.heatAtt then S.heat(root, false) end
-                    if k >= 1 then landed = true; break end
+                    local hot = v.Y < -120 and k < S.REENTRY.heatShare
+                    if hot ~= heating then heating = hot; S.heat(root, hot) end
+                    if S.trail or S.fireball then pcall(S.trailStep, root, k, os.clock() - t0) end
                     RunService.Heartbeat:Wait()
                 end
             end)
             S.heat(nil, false)
             pcall(S.haze, nil)
             S.uncover()
-            S.reentering = false
+            S.arrival, S.cinematic = nil, false
+            S.reentering, S.arriving = false, false
             if not ok then warn("[Eclipse] space: re-entry: " .. tostring(err)) end
-            if landed then
-                pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
-                pcall(I.crash, root, 260)
-            end
+            if landed and impact > 40 then pcall(I.crash, root, impact) end
             S.crashArmed = false
             S.tick()
-            note("Space", msg or "Way out: back on the ground", LIGHT)
+            note("Space", msg or "Back in the atmosphere", LIGHT)
         end)
     end
 
@@ -20515,13 +20806,14 @@ end)()
         if not root then return end
         if S.reentering then return end
         I.climb = false
+        if S.inSpace and S.cfg().cinematic ~= false and hum then
+            S.gravityOff()
+            S.reentry(root, hum, nil, msg) -- flight is left as it is: no stop, no teleport to the ground
+            return
+        end
         if I.flying then I.stop(true) end
         S.gravityOff()
         local cf = S.groundCF or (CFrame.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z))
-        if S.inSpace and S.cfg().cinematic ~= false and hum then
-            S.reentry(root, hum, cf, msg)
-            return
-        end
         -- space ends first (out in the void that also brings you back over the map), then you are put down
         if S.inSpace then S.leave(true) end
         pcall(function()
@@ -20573,6 +20865,14 @@ end)()
             return
         end
         local p = root.Position
+        -- aboard the station: its own floors and ordinary gravity, no planet pulls you through the hull
+        S.aboardNow = S.aboard(p)
+        if S.aboardNow then
+            if S.diving then pcall(S.diveCover, nil) end
+            S.well, S.wellDist, S.holePull = nil, nil, false
+            S.gravityOff()
+            return
+        end
         local body, dist = S.wellOf(S.bodies, p.X, p.Y, p.Z)
         S.well, S.wellDist = body, dist
         -- the black hole far out (UIAPI.BlackHole): its pull where no body holds you, and past its edge it takes you
@@ -20680,13 +20980,27 @@ end)()
             Text = "WAY OUT", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
         corner(b, 8)
         b.MouseButton1Click:Connect(function() S.wayOut() end)
+        if S.station() then
+            local sb = make("TextButton", { Size = UDim2.fromOffset(86, 30), Position = UDim2.new(1, 8, 0, 11), BackgroundColor3 = Color3.fromRGB(46, 52, 68),
+                Text = "STATION", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
+            corner(sb, 8)
+            sb.MouseButton1Click:Connect(function()
+                local st = S.station()
+                if st and st.dock then
+                    if I.flying then pcall(I.stop, true) end -- arrive on your feet
+                    pcall(st.dock)
+                end
+            end)
+        end
         S.hudGui = g
     end
     function S.hudUpdate()
         if not S.hudText then return end
         local s
         local W = UIAPI.PlanetWalk
-        if S.well and W and W.on then
+        if S.aboardNow then
+            s = "Aboard Aegis Station"
+        elseif S.well and W and W.on then
             s = string.format("Walking on %s (%.2fg): go all the way round", S.well.name, S.well.g)
         elseif S.well then
             s = string.format("%s's gravity (%.2fg), %s studs up", S.well.name, S.well.g, S.commas(math.max(0, math.floor((S.wellDist or 0) + 0.5))))
@@ -20717,6 +21031,8 @@ end)()
         pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end)
         local mode = S.travel()
         local root = myRoot()
+        -- carrying someone: straight up only (the void needs their kill height lowered too, which we cannot do)
+        if mode == "void" and #S.carried() > 0 then mode = "above" end
         local moved = false
         S.shiftV, S.voidAt, S.travelNow = nil, nil, "hide"
         if mode ~= "hide" and root then
@@ -20755,6 +21071,7 @@ end)()
             -- the old way: the map vanishes under a dark cover that clears once it is all hidden (at most 3 s)
             S.coverUntil(S.COVER_SPACE, function() return S.hideDone or not S.inSpace end, 3, 0.6)
         end
+        S.exitPoint = (moved and S.voidAt) or (root and root.Position) or nil
         S.saved = { lit = {}, moved = {}, disabled = {} }
         for _, k in ipairs(S.LIT) do pcall(function() S.saved.lit[k] = Lighting[k] end) end
         S.thin(1) -- drops the thin-air colour filter
@@ -20838,7 +21155,10 @@ end)()
                     S.streamAround(S.groundCF.Position, 2)
                 end
                 pcall(function()
-                    if S.groundCF then
+                    if S.arrival then -- the seamless re-entry: high over that spot, not on it
+                        root.CFrame = S.arrival
+                        root.AssemblyLinearVelocity = Vector3.zero
+                    elseif S.groundCF then
                         root.CFrame = S.groundCF + Vector3.new(0, 3, 0)
                         root.AssemblyLinearVelocity = Vector3.zero
                     else
@@ -20849,7 +21169,7 @@ end)()
             S.shiftV, S.voidAt = nil, nil
             S.antiVoid(false)
         end
-        S.travelNow = nil
+        S.travelNow, S.exitPoint, S.aboardNow = nil, nil, false
         for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
         S.conns = {}
         if S.sky then pcall(function() S.sky:Destroy() end); S.sky = nil end
@@ -20873,9 +21193,11 @@ end)()
             S.fadeT, S.alt = 0, nil
             return
         end
+        if S.arriving then return end -- mid re-entry: the root is still out in space, its height means nothing yet
         local alt = S.altitude()
         if not alt then return end
         S.alt = alt
+        if S.inSpace then pcall(S.revealCarried) end
         local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
         -- only Invincible fly takes you out of the atmosphere (owner: "only ifly can go to space")
         if want and not S.inSpace and I.flying then S.enter()
@@ -22194,7 +22516,8 @@ end)()
             end
         end
         if A.light and S.cfg().holdLight then
-            for k, v in pairs(A.light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
+            -- aboard the station its own light wins (this runs every frame, after S.applyLight)
+            for k, v in pairs((S.aboardNow and S.STATION_LIGHT) or A.light) do pcall(function() if Lighting[k] ~= v then Lighting[k] = v end end) end
         end
     end
     table.insert(conns, RunService.RenderStepped:Connect(function(dt) pcall(A.step, dt) end))
@@ -24035,6 +24358,12 @@ end)()
         return Aura.defs[name]
     end
     UIAPI.VfxAura = X.auraDef
+    function UIAPI.vfxIds() -- for peer auras: every effect id in the pack index
+        if not X.index() then X.need(X.INDEX, function() end) end
+        local out = {}
+        for _, e in ipairs(X.index() or {}) do out[#out + 1] = e.id end
+        return out
+    end
 
     ------------------------------------------------------------------ skies (Luminos)
     X.LIT = { Ambient = "LightingAmbient", Brightness = "LightingBrightness", ColorShift_Bottom = "LightingBottomShift",
@@ -24216,6 +24545,7 @@ end)()
     function UIAPI.buildVfxPanel(screenGui)
         local W, HGT = 480, 668
         local f = uiWindow(screenGui, "vfx", "VFX", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        task.defer(function() if UIAPI.vfxTabs and f.Parent then UIAPI.vfxTabs(f) end end)
         local IW = W - 32
         local y = 46
         local search = uiBox(f, UDim2.fromOffset(16, y), UDim2.fromOffset(IW, 30), "Search effects", "")
@@ -25484,6 +25814,11 @@ do
     -- name: "Standard" or "Kingdom Hearts". quiet = at start-up (theme, font and cursor are
     -- already the saved ones). Yields while the font / images download.
     function K.set(name, quiet)
+        if UIAPI.Skin and UIAPI.Skin.find(name) then -- a skin sits on top of the Standard style
+            if (Cfg.uiStyle or "Standard") ~= "Standard" then K.set("Standard", quiet) end
+            return UIAPI.Skin.apply(name)
+        end
+        if UIAPI.Skin and not quiet then UIAPI.Skin.clear() end
         if name ~= "Kingdom Hearts" and name ~= "Sword Art Online" then name = "Standard" end
         if not quiet then UIAPI.plainUI = false end -- chosen by hand (also on an alt): that wins
         local on = name == "Kingdom Hearts"
@@ -25725,20 +26060,308 @@ end
 -- they are placed around the clone's root, which still walks with you. In a game that
 -- does not ragdoll you, the engine welds your body whole ("puppet"), so the limbs are
 -- moved on your real body on your screen only, and you are told so.
-do
-    local L = { on = false, conn = nil, mode = "orbit", size = 1, speed = 1, height = 0, t = 0 }
+;(function() -- own function scope: the main chunk is at the 200-local limit
+    local L = { on = false, conn = nil, mode = "orbit", size = 1, speed = 1, height = 0, t = 0,
+        face = "auto", target = "self", targetPlayer = nil, build = "instant" }
     UIAPI.Limbs = L
+    local Lighting = game:GetService("Lighting")
     L.MODES = { "orbit", "halo", "helix", "burst", "wings", "snake", "tornado", "float" }
     L.LABELS = { orbit = "Orbit ring", halo = "Halo", helix = "Double helix", burst = "Burst",
         wings = "Wings", snake = "Snake", tornado = "Tornado", float = "Float" }
-    local TAU = math.pi * 2
+    L.GROUP = {}
+    for _, m in ipairs(L.MODES) do L.GROUP[m] = "Classic" end
+    L.GROUPS = { "Classic", "Formations", "Orbit", "Spiral", "Shapes", "Creatures", "Geometry", "Motion" }
+    L.FACES = { "auto", "upright", "center", "path", "tumble" }
+    L.BUILDS = { instant = 0, fast = 1.4, slow = 4.5 }
+    local TAU, PI = math.pi * 2, math.pi
+    local sin, cos, abs, sqrt, floor, max, min = math.sin, math.cos, math.abs, math.sqrt, math.floor, math.max, math.min
+    local GOLD = PI * (3 - sqrt(5))
+    local V = Vector3.new
 
+    -- curves: fn(t, i, n, R) -> position relative to the target (level, facing -Z), optionally a turn
+    local CURVES = {}
+    local function add(group, key, name, fn)
+        CURVES[key] = fn
+        L.MODES[#L.MODES + 1] = key
+        L.LABELS[key] = name
+        L.GROUP[key] = group
+    end
+    local function ease(x) return x * x * (3 - 2 * x) end
+    local function climb(t, span) return (sin(t) * 0.5 + 0.5) * span - span * 0.5 end
+    local function ring(a, r, y) return V(cos(a) * r, y or 0, sin(a) * r) end
+
+    ---------------------------------------------------------- your Domain file: formations
+    add("Formations", "ring", "Ring", function(t, i, n, R) return ring((i - 1) / n * TAU + t * 0.6, R) end)
+    add("Formations", "crownring", "Halo (flat, high)", function(t, i, n, R) return ring((i - 1) / n * TAU + t * 0.6, R, 4.5) end)
+    add("Formations", "wall", "Wall", function(_, i, n, R) return V(((i - 1) / n - 0.5) * R * 2, 0, -R) end)
+    add("Formations", "column", "Column", function(t, i, n, R)
+        local f = (i - 1) / n
+        return V(0, -2 + f * R * 2, 0), CFrame.Angles(0, f * TAU + t * 0.6, 0)
+    end)
+
+    ---------------------------------------------------------- your Domain file: orbit 1-20
+    add("Orbit", "aurora", "Aurora", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.6 + f * TAU, R, sin(t * 1.4 + f * TAU * 2) * 2.6) end)
+    add("Orbit", "doublehelix", "Double helix ring", function(t, i, n, R) local a = t * 0.7 + (i - 1) / n * TAU; return ring(a, R, sin(a * 2 + ((i % 2 == 0) and 0 or PI)) * R * 0.45) end)
+    add("Orbit", "atom", "Atom", function(t, i, n, R)
+        local plane = (i - 1) % 3
+        local a = t * 0.8 + floor((i - 1) / 3) / max(math.ceil(n / 3), 1) * TAU
+        local x, y = cos(a) * R, sin(a) * R
+        if plane == 0 then return V(x, y, 0) elseif plane == 1 then return V(x, y * 0.5, y * 0.866) end
+        return V(x, -y * 0.5, y * 0.866)
+    end)
+    add("Orbit", "galaxy", "Galaxy", function(t, i, n, R)
+        local arms = max(2, min(4, math.ceil(n / 4)))
+        local arm = (i - 1) % arms
+        local frac = floor((i - 1) / arms) / max(math.ceil(n / arms), 1)
+        local d = (0.3 + frac) * R
+        return ring(arm / arms * TAU + frac * 2.2 + t * 0.45, d, sin(t * 0.8 + i) * 1.2)
+    end)
+    add("Orbit", "vortexcone", "Vortex cone", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.9 + f * TAU, 2.5 + ease(f) * R, f * 18 - 9) end)
+    add("Orbit", "lemniscate", "Lemniscate", function(t, i, n, R) local a = t * 0.55 + (i - 1) / n * TAU; local d = 1 + sin(a) ^ 2; return V(R * cos(a) / d, sin(a * 2) * 2.2, R * sin(a) * cos(a) / d) end)
+    add("Orbit", "sphere", "Sphere shell", function(t, i, n, R)
+        R = R * 0.9
+        local y = 1 - (i - 0.5) / n * 2
+        return ring(GOLD * i + t * 0.6, sqrt(max(0, 1 - y * y)) * R, y * R)
+    end)
+    add("Orbit", "layered", "Layered rings", function(t, i, n, R)
+        local rings = max(2, min(4, math.ceil(n / 4)))
+        local r = (i - 1) % rings
+        local a = t * 0.7 + floor((i - 1) / rings) / max(math.ceil(n / rings), 1) * TAU
+        return ring(a, R, (r / max(1, rings - 1) - 0.5) * 12)
+    end)
+    add("Orbit", "rose", "Rose", function(t, i, n, R) local a = t * 0.5 + (i - 1) / n * TAU; return ring(a, R * abs(cos(2.5 * a)), sin(a * 3) * 2) end)
+    add("Orbit", "wavering", "Wave ring", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.6 + f * TAU, R, sin(f * TAU * 3 - t * 1.6) * 3.2) end)
+    add("Orbit", "saturn", "Saturn", function(t, i, n, R)
+        local a = t * 0.6 + (i - 1) / n * TAU
+        local tilt, x, z = sin(t * 0.5) * 0.4, cos(a) * R, sin(a) * R
+        return V(x, z * sin(tilt) + sin(a * 3) * 0.8, z * cos(tilt))
+    end)
+    add("Orbit", "infinity3d", "Infinity 3D", function(t, i, n, R) local a = t * 0.5 + (i - 1) / n * TAU; return V(sin(a) * R, sin(a * 2) * R * 0.4, cos(a) * R * cos(a * 0.5)) end)
+    add("Orbit", "electrons", "Electron cloud", function(t, i, n, R)
+        R = R * 0.9
+        local y = 1 - (i - 0.5) / n * 2
+        local a = GOLD * i + t * 0.9 + sin(t * 0.4 + i) * 0.3
+        return ring(a, sqrt(max(0, 1 - y * y)) * R, y * R + sin(t + i) * 0.6)
+    end)
+    add("Orbit", "ferris", "Ferris wheel", function(t, i, n, R) local a = t * 0.6 + (i - 1) / n * TAU; return V(0, sin(a) * R, cos(a) * R) end)
+    add("Orbit", "cascade", "Cascade", function(t, i, n, R)
+        local f = (i - 1) / n
+        local a = t * 0.7 + f * TAU
+        return ring(a, R + sin(t * 1.2 + f * TAU) * 2, f * 14 - 7 + sin(a * 2) * 1.5)
+    end)
+    add("Orbit", "cyclone", "Cyclone", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 1.6 + f * TAU * 2, R * (0.25 + ease(f) * 0.85), f * 24 - 12) end)
+    add("Orbit", "heartpulse", "Heart pulse", function(t, i, n, R) local a = t * 0.6 + (i - 1) / n * TAU; return ring(a, R * (1 + abs(sin(t * 2.5)) * 0.35), sin(t * 1.5 + i) * 1.6) end)
+    add("Orbit", "comet", "Comet", function(t, i, n, R) local a = t * 0.6 + (i - 1) / n * TAU; return V(cos(a) * R * 1.5, sin(a * 2) * 1.8, sin(a) * R * 0.55) end)
+    add("Orbit", "mobius", "Mobius", function(t, i, n, R)
+        local a = t * 0.6 + (i - 1) / n * TAU
+        local tw, flat = a * 0.5 + t * 0.2, sin(a) * R
+        return V(cos(a) * R, flat * sin(tw), flat * cos(tw))
+    end)
+    add("Orbit", "bloom", "Bloom", function(t, i, n, R) local a = t * 0.5 + (i - 1) / n * TAU; return ring(a, R * (0.55 + 0.45 * abs(sin(3 * a + t))), sin(a * 2) * 1.5) end)
+
+    ---------------------------------------------------------- your Domain file: spiral 1-20
+    local function sp(key, name, fn) add("Spiral", key, name, fn) end
+    sp("ascend", "Ascend", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.9 + f * TAU, R, climb(t * 0.6 + f * TAU, 22)) end)
+    sp("conevortex", "Cone vortex", function(t, i, n, R) local f = (i - 1) / n; local y = climb(t * 0.5 + f * TAU, 24); return ring(t * 1.1 + f * TAU, 2.5 + (y + 12) / 24 * R, y) end)
+    sp("dna", "DNA ladder", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.9 + f * TAU + ((i % 2 == 0) and 0 or PI), R, climb(t * 0.6 + f * TAU, 20)) end)
+    sp("logarithmic", "Logarithmic", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.7 + f * TAU * 1.5, (0.25 + f) * R, climb(t * 0.4 + f * TAU, 10)) end)
+    sp("funnel", "Funnel tornado", function(t, i, n, R) local f = (i - 1) / n; local y = climb(t * 0.5 + f * TAU, 26); return ring(t * 1.7 + f * TAU * 2, R * (0.2 + (y + 13) / 26 * 0.9), y) end)
+    sp("phyllotaxis", "Golden phyllotaxis", function(t, i, n, R) return ring(GOLD * i + t * 0.8, sqrt(i / n) * R, climb(t * 0.5 + i * 0.2, 18)) end)
+    sp("spring", "Spring", function(t, i, n, R) local f = (i - 1) / n; return ring(t + f * TAU, R, abs(sin(t * 1.3 + f * TAU)) * 16 - 8) end)
+    sp("whirlpool", "Whirlpool", function(t, i, n, R) local f = (i - 1) / n; local ph = (t * 0.25 + f) % 1; return ring(t * 1.3 + f * TAU, R * (1 - ease(ph)), 6 - ph * 14) end)
+    sp("ribbon", "Wavy ribbon", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.9 + f * TAU, R + sin(t * 1.5 + f * TAU * 2) * 3, climb(t * 0.6 + f * TAU, 20)) end)
+    sp("droplet", "Droplet", function(t, i, n, R) local f = (i - 1) / n; local ph = (t * 0.3 + f) % 1; return ring(GOLD * i, ease(ph) * R, -6 + ph * 16) end)
+    sp("twister", "Twister", function(t, i, n, R) local f = (i - 1) / n; local y = climb(t * 0.55 + f * TAU, 24); return ring(t * 1.5 + f * TAU * 2, R * (0.3 + (y + 12) / 24 * 0.8) + sin(t * 2 + f * TAU) * 1.5, y) end)
+    sp("widehelix", "Wide helix", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.5 + f * TAU, R * 1.4, climb(t * 0.35 + f * TAU, 16)) end)
+    sp("corkscrew", "Corkscrew", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 2.2 + f * TAU, R * 0.7, climb(t * 0.9 + f * TAU, 26)) end)
+    sp("fountain", "Fountain", function(t, i, n, R) local f = (i - 1) / n; local ph = (t * 0.3 + f) % 1; return ring(f * TAU, ease(ph) * R, sin(ph * PI) * 16) end)
+    sp("counter", "Counter layers", function(t, i, n, R)
+        local layer, k = (i - 1) % 3, floor((i - 1) / 3)
+        local dir = (layer % 2 == 0) and 1 or -1
+        return ring(dir * t * 0.9 + k * 0.6, R, (layer - 1) * 6 + climb(t * 0.4, 6))
+    end)
+    sp("spire", "Spire", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 1.3 + f * TAU, max(R * 0.5, 2), climb(t * 0.5 + f * TAU, 30)) end)
+    sp("coil", "Coil", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 1.4 + f * TAU * 2, R, climb(t * 0.5 + f * TAU, 22)) end)
+    sp("bloomup", "Bloom up", function(t, i, n, R) local f = (i - 1) / n; local ph = (t * 0.25 + f) % 1; return ring(t + f * TAU + ph * TAU, ease(ph) * R, -8 + ph * 20) end)
+    sp("wavecolumn", "Wave column", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.9 + f * TAU, R * (0.6 + 0.4 * abs(sin(f * TAU * 2 - t * 1.6))), f * 22 - 11) end)
+    sp("nautilus", "Nautilus", function(t, i, n, R) local f = (i - 1) / n; return ring(t * 0.8 + f * TAU * 2, (0.2 + f * f) * R * 1.3, climb(t * 0.45 + f * TAU, 18)) end)
+
+    ---------------------------------------------------------- your Domain file: shapes
+    add("Shapes", "heart", "Heart", function(t, i, n, R)
+        local a = (i - 1) / n * TAU + t * 0.15
+        local beat = 1 + 0.09 * max(0, sin(t * 4))
+        return V(sin(a) ^ 3 * R * beat, (13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a)) / 16 * R * beat, 0)
+    end)
+    add("Shapes", "star", "Star", function(t, i, n, R)
+        local seg = (((i - 1) / n + t * 0.04) % 1) * 5
+        local k = floor(seg)
+        local function pt(m) local a = (m * 2 % 5) / 5 * TAU + PI / 2; return V(cos(a) * R, sin(a) * R, 0) end
+        return pt(k):Lerp(pt(k + 1), seg - k)
+    end)
+    add("Shapes", "angelwings", "Angel wings", function(t, i, n, R)
+        local half = max(1, floor(n / 2))
+        local side = (i % 2 == 0) and 1 or -1
+        local f = floor((i - 1) / 2) / max(half - 1, 1)
+        local flap = sin(t * 3) * 0.55 + 0.35
+        local reach, a = (0.35 + f) * R, flap * (0.4 + f * 0.6)
+        return V(side * cos(a) * reach, sin(a) * reach * 0.9 + f * R * 0.15, 1.2 + f * 0.6)
+    end)
+    add("Shapes", "infinity", "Infinity sign", function(t, i, n, R) local a = (i - 1) / n * TAU + t * 0.5; local d = 1 + sin(a) ^ 2; return V(R * 1.4 * cos(a) / d, R * 0.8 * sin(a) * cos(a) / d, 0) end)
+    add("Shapes", "gyroscope", "Gyroscope", function(t, i, n, R)
+        local r, k = (i - 1) % 3, floor((i - 1) / 3)
+        local a = k / max(math.ceil(n / 3), 1) * TAU + t * (0.8 + r * 0.25)
+        local v = V(cos(a) * R, sin(a) * R, 0)
+        if r == 1 then v = V(v.X, v.Z, v.Y) elseif r == 2 then v = V(0, v.Y, v.X) end
+        return CFrame.Angles(t * 0.35, t * 0.5, 0) * v
+    end)
+
+    ---------------------------------------------------------- new: creatures
+    local function cr(key, name, fn) add("Creatures", key, name, fn) end
+    cr("phoenix", "Phoenix", function(t, i, n, R)
+        local wing = math.ceil(n * 0.7)
+        if i <= wing then
+            local side = (i % 2 == 0) and 1 or -1
+            local k = floor((i - 1) / 2) / max(1, floor(wing / 2))
+            local flap = sin(t * 2.4 - k * 1.4)
+            return V(side * (1.2 + k * R * 1.4), 1.5 + flap * (0.6 + k * R * 0.5), 1 + k * 1.5)
+        end
+        local k = i - wing
+        return V(sin(t * 3 - k * 0.7) * k * 0.35, 0 - k * 0.7, 1.5 + k * 1.2)
+    end)
+    cr("dragon", "Dragon coil", function(t, i, n, R) local p = t * 1.1 - i * 0.38; return V(cos(p) * R, sin(p * 2) * 2 + 1, sin(p) * R) end)
+    cr("jellyfish", "Jellyfish", function(t, i, n, R)
+        local pulse = sin(t * 2.2)
+        local head = max(3, floor(n * 0.4))
+        if i <= head then return ring((i - 1) / head * TAU + t * 0.3, R * (0.55 + pulse * 0.2), 4 + pulse) end
+        local k = i - head - 1
+        local arm, seg = k % 5, floor(k / 5) + 1
+        return ring(arm / 5 * TAU + sin(t * 2 - seg) * 0.25, R * (0.5 - seg * 0.06), 4 - seg * 2 + sin(t * 2.2 - seg * 0.8))
+    end)
+    cr("spider", "Spider legs", function(t, i, n, R)
+        local leg, seg = (i - 1) % 8, floor((i - 1) / 8) + 1
+        local side = leg < 4 and 1 or -1
+        local z = (leg % 4 - 1.5) * 1.6
+        local step = sin(t * 4 + leg * 1.7) * 0.5
+        return V(side * (1 + seg * R * 0.35), (seg == 1 and 2 or -0.5 * seg) + max(0, step), z * (1 + seg * 0.25) + step)
+    end)
+    cr("scorpion", "Scorpion tail", function(t, i, n, R)
+        local f = i / n
+        local a = f * PI * 1.25
+        return V(sin(t * 2 + f * 3) * f * 1.2, sin(a) * R * 1.1, 1 + (1 - cos(a)) * R * 0.55)
+    end)
+    cr("butterfly", "Butterfly", function(t, i, n, R)
+        local a = (i - 1) / n * TAU
+        local r = math.exp(sin(a)) - 2 * cos(4 * a) + sin((2 * a - PI) / 24) ^ 5
+        local x, y = sin(a) * r * R * 0.45, cos(a) * r * R * 0.45
+        local fold = abs(sin(t * 2.6)) * 0.9
+        return V(x * cos(fold), y, 1.5 + abs(x) * sin(fold))
+    end)
+    cr("swarm", "Swarm", function(t, i, n, R)
+        return V(sin(t * 1.7 + i * 2.1) * cos(t * 0.6 + i) * R, sin(t * 2.3 + i * 1.3) * R * 0.6, cos(t * 1.9 + i * 3.7) * R)
+    end)
+
+    ---------------------------------------------------------- new: geometry
+    local function geo(key, name, fn) add("Geometry", key, name, fn) end
+    local function poly(points, f)
+        local n = #points
+        local seg = (f % 1) * n
+        local k = floor(seg)
+        return points[k + 1]:Lerp(points[(k + 1) % n + 1], seg - k)
+    end
+    local CUBE = { V(1, 1, 1), V(-1, 1, 1), V(-1, -1, 1), V(1, -1, 1), V(1, -1, -1), V(1, 1, -1), V(-1, 1, -1), V(-1, -1, -1) }
+    geo("cube", "Cube cage", function(t, i, n, R) return CFrame.Angles(t * 0.3, t * 0.45, 0) * (poly(CUBE, (i - 1) / n + t * 0.03) * R * 0.75) end)
+    geo("pyramid", "Pyramid", function(t, i, n, R)
+        local base = { V(1, 0, 1), V(-1, 0, 1), V(-1, 0, -1), V(1, 0, -1) }
+        local half = math.ceil(n / 2)
+        if i <= half then return CFrame.Angles(0, t * 0.4, 0) * (poly(base, (i - 1) / half) * R - V(0, 2, 0)) end
+        local k = i - half - 1
+        local corner, seg = k % 4, (floor(k / 4) + 1) / (math.ceil((n - half) / 4) + 1)
+        return CFrame.Angles(0, t * 0.4, 0) * (base[corner + 1] * R * (1 - seg) + V(0, -2 + seg * R * 1.4, 0))
+    end)
+    geo("hexagon", "Hexagon", function(t, i, n, R)
+        local pts = {}
+        for k = 0, 5 do pts[k + 1] = ring(k / 6 * TAU, R) end
+        return poly(pts, (i - 1) / n + t * 0.05)
+    end)
+    geo("torusknot", "Torus knot", function(t, i, n, R)
+        local a = (i - 1) / n * TAU + t * 0.4
+        local r = R * (0.7 + 0.3 * cos(3 * a))
+        return V(r * cos(2 * a), sin(3 * a) * R * 0.45, r * sin(2 * a))
+    end)
+    geo("lissajous", "Lissajous", function(t, i, n, R) local a = (i - 1) / n * TAU + t * 0.5; return V(sin(3 * a) * R, sin(2 * a) * R * 0.7, sin(5 * a) * R) end)
+    geo("grid", "Floor grid", function(t, i, n, R)
+        local cols = math.ceil(sqrt(n))
+        local x, z = (i - 1) % cols, floor((i - 1) / cols)
+        local step = R * 2 / max(1, cols - 1)
+        return V(x * step - R, -2.5 + sin(t * 2 + x + z) * 0.4, z * step - R)
+    end)
+    geo("screen", "Wave screen", function(t, i, n, R)
+        local cols = math.ceil(sqrt(n * 1.6))
+        local x, y = (i - 1) % cols, floor((i - 1) / cols)
+        return V((x - (cols - 1) / 2) * R * 0.45, y * R * 0.45, -R + sin(t * 3 + x * 0.8) * 0.8)
+    end)
+    geo("shield", "Shield dome", function(t, i, n, R)
+        local r = sqrt((i - 0.5) / n)
+        local a = GOLD * i + t * 0.5
+        return V(cos(a) * r * R, sin(a) * r * R + 1, -R * sqrt(max(0, 1 - r * r * 0.75)))
+    end)
+    geo("crown", "Crown", function(t, i, n, R)
+        local f = (i - 1) / n
+        return ring(f * TAU + t * 0.5, R * 0.55, 3.2 + ((i % 2 == 0) and 1.2 or 0) + sin(t * 2) * 0.15)
+    end)
+    geo("hourglass", "Hourglass", function(t, i, n, R) local f = (i - 1) / n; local y = f * 2 - 1; return ring(f * TAU * 4 + t, abs(y) * R + 0.6, y * R) end)
+
+    ---------------------------------------------------------- new: motion
+    local function mo(key, name, fn) add("Motion", key, name, fn) end
+    mo("throne", "Throne", function(t, i, n, R)
+        local layer = (i - 1) % 3
+        return ring((i - 1) / n * TAU + t * (0.4 + layer * 0.3), R * (1.1 - layer * 0.25), -2.5 + layer * 0.5)
+    end)
+    mo("binary", "Binary stars", function(t, i, n, R)
+        local side = (i % 2 == 0) and 1 or -1
+        local centre = ring(t * 0.7, R * side)
+        return centre + ring(floor((i - 1) / 2) / max(1, math.ceil(n / 2)) * TAU - t * 2.4, 2.2, sin(t * 2 + i) * 0.5)
+    end)
+    mo("meteor", "Meteor rain", function(t, i, n, R) local ph = (t * 0.45 + i * 0.618) % 1; return ring(GOLD * i, sqrt(i / n) * R, 12 - ph * 16) end)
+    mo("pendulum", "Pendulum wave", function(t, i, n, R) return V((i - 1 - (n - 1) / 2) * R * 2 / max(1, n - 1), sin(t * (1.6 + i * 0.09)) * 3, -R * 0.6) end)
+    mo("clock", "Clock hands", function(t, i, n, R)
+        local hand = (i - 1) % 3
+        local k = floor((i - 1) / 3) + 1
+        local a = t * ({ 2.4, 0.8, 0.27 })[hand + 1]
+        local d = k / math.ceil(n / 3) * R * ({ 1, 0.8, 0.55 })[hand + 1]
+        return V(sin(a) * d, cos(a) * d + 1, 1.6)
+    end)
+    mo("windmill", "Windmill", function(t, i, n, R)
+        local arm = (i - 1) % 4
+        local k = floor((i - 1) / 4) + 1
+        local a = arm / 4 * TAU + t * 1.8
+        local d = 1 + k / math.ceil(n / 4) * R
+        return V(cos(a) * d, sin(a) * d + 1, 1.8)
+    end)
+    mo("shockwave", "Shockwave", function(t, i, n, R) local ph = (t * 0.6 + (i % 3) / 3) % 1; return ring((i - 1) / n * TAU, 0.8 + ph * R * 1.8, -2 + sin(ph * PI) * 1.5) end)
+    mo("breathe", "Breathing sphere", function(t, i, n, R)
+        local y = 1 - (i - 0.5) / n * 2
+        local d = R * (0.6 + 0.4 * sin(t * 1.5))
+        return ring(GOLD * i, sqrt(max(0, 1 - y * y)) * d, y * d)
+    end)
+    mo("juggle", "Juggle", function(t, i, n, R)
+        local ph = (t * 0.55 + (i - 1) / n) % 1
+        local side = ph < 0.5 and 1 or -1
+        local k = (ph % 0.5) * 2
+        return V(side * (k * 2 - 1) * R * 0.6, sin(k * PI) * (side == 1 and 6 or 1.5), -2)
+    end)
+
+    ---------------------------------------------------------- solving
     -- pure: where part i of n sits (relative to your root, level, facing forward = -Z)
     -- at time t; s = size. Every mode returns a CFrame.
     function L.offset(mode, i, n, t, s)
         local f = (i - 1) / math.max(1, n)
         local spin = CFrame.Angles(t * 0.7 + i, t * 1.1 + i * 0.5, 0)
-        if mode == "halo" then
+        local curve = CURVES[mode]
+        if curve then
+            local p, rot = curve(t, i, math.max(1, n), 4 * s)
+            return CFrame.new(p) * (rot or CFrame.identity)
+        elseif mode == "halo" then
             local a = f * TAU + t
             return CFrame.new(math.cos(a) * 3 * s, 4.5 * s, math.sin(a) * 3 * s) * CFrame.Angles(0, -a, math.rad(90))
         elseif mode == "helix" then
@@ -25774,6 +26397,50 @@ do
         local a = f * TAU + t -- orbit
         return CFrame.new(math.cos(a) * 4 * s, 1, math.sin(a) * 4 * s) * spin
     end
+    -- `offset` with the chosen facing applied (relative to the anchor `base`)
+    function L.place(base, mode, i, n, t, s, face)
+        local rel = L.offset(mode, i, n, t, s)
+        local cf = base * rel
+        if face == "upright" then
+            return base * CFrame.new(rel.Position)
+        elseif face == "center" then
+            local centre = base.Position
+            if (cf.Position - centre).Magnitude > 1e-3 then return CFrame.lookAt(cf.Position, centre) end
+        elseif face == "path" then
+            local ahead = base * L.offset(mode, i, n, t + 0.05, s).Position
+            if (ahead - cf.Position).Magnitude > 1e-4 then return CFrame.lookAt(cf.Position, ahead) end
+        elseif face == "tumble" then
+            return base * CFrame.new(rel.Position) * CFrame.Angles(t * 1.3 + i, t * 0.9 + i * 0.7, t * 0.5)
+        end
+        return cf
+    end
+    -- the frame the formation is centred on: your (reanim) root, another player, or the cursor
+    function L.anchor(root)
+        local at = root.Position
+        local _, yaw = root.CFrame:ToOrientation()
+        if L.target == "player" then
+            local p = L.targetPlayer
+            local ch = p and p.Parent and p.Character
+            local r = ch and ch:FindFirstChild("HumanoidRootPart")
+            if r then
+                at = r.Position
+                local _, y2 = r.CFrame:ToOrientation()
+                yaw = y2
+            end
+        elseif L.target == "cursor" then
+            local cam = workspace.CurrentCamera
+            if cam then
+                local m = UserInputService:GetMouseLocation()
+                local ray = cam:ViewportPointToRay(m.X, m.Y)
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { plr.Character, L.state and L.state.body }
+                local hit = workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+                at = (hit and hit.Position or (ray.Origin + ray.Direction * 40)) + Vector3.new(0, 3, 0)
+            end
+        end
+        return CFrame.new(at + Vector3.new(0, L.height, 0)) * CFrame.Angles(0, yaw, 0)
+    end
 
     local function isPart(p) return p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" end
 
@@ -25796,7 +26463,7 @@ do
         if mode and table.find(L.MODES, mode) then L.mode = mode end
         local api = pupApi()
         if not (api and api.is_reanimated and api.is_reanimated()) then
-            return false, "Reanimate first (reanim), then start the limbs"
+            return false, "Reanimate first (reanim on), then start the limbs"
         end
         local clone = api.get_clone and api.get_clone()
         local real = api.get_real_character and api.get_real_character()
@@ -25805,9 +26472,8 @@ do
         -- puppet = the engine welded your real body to the clone (this game does not ragdoll you)
         local puppet = croot:FindFirstChild("PuppetRoot") ~= nil
         local body = puppet and real or clone
-        local root = puppet and croot or croot
         if L.state then L.stop(true) end
-        local st = { parts = {}, list = {}, motors = {}, body = body, root = root, shared = not puppet }
+        local st = { parts = {}, list = {}, motors = {}, body = body, root = croot, shared = not puppet, from = {}, t0 = os.clock() }
         for _, d in ipairs(body:GetDescendants()) do
             if d:IsA("Motor6D") and d.Enabled and d.Name ~= "PuppetRoot" then
                 pcall(function() d.Enabled = false end)
@@ -25817,6 +26483,7 @@ do
         for _, p in ipairs(body:GetChildren()) do
             if isPart(p) then
                 st.parts[p] = { anchored = p.Anchored, collide = p.CanCollide }
+                st.from[p] = p.CFrame
                 pcall(function() p.Anchored = true; p.CanCollide = false end)
                 table.insert(st.list, p)
             end
@@ -25826,13 +26493,20 @@ do
         L.state, L.on, L.t = st, true, 0
         L.conn = RunService.RenderStepped:Connect(function(dt)
             local ok = pcall(function()
-                if not (api.is_reanimated() and root.Parent and body.Parent) then L.stop(true); return end
+                if not (api.is_reanimated() and croot.Parent and body.Parent) then L.stop(true); return end
                 L.t = L.t + dt * L.speed
-                local _, yaw = root.CFrame:ToOrientation()
-                local base = CFrame.new(root.Position + Vector3.new(0, L.height, 0)) * CFrame.Angles(0, yaw, 0)
+                local base = L.anchor(croot)
                 local n = #st.list
+                local span = L.BUILDS[L.build] or 0
                 for i, p in ipairs(st.list) do
-                    if p.Parent then p.CFrame = base * L.offset(L.mode, i, n, L.t, L.size) end
+                    if p.Parent then
+                        local to = L.place(base, L.mode, i, n, L.t, L.size, L.face)
+                        if span > 0 then -- one limb after another flies out to its place
+                            local k = math.clamp((os.clock() - st.t0 - (i - 1) / n * span) / (span * 0.35), 0, 1)
+                            if k < 1 then to = st.from[p]:Lerp(to, ease(k)) + Vector3.new(0, math.sin(PI * k) * 2, 0) end
+                        end
+                        p.CFrame = to
+                    end
                 end
             end)
             if not ok then L.stop(true) end
@@ -25842,36 +26516,247 @@ do
             st.shared and " - everyone sees it (the game ragdolled you)" or " - only you can see it: this game does not ragdoll you")
     end
 
-    function UIAPI.buildLimbsPanel(screenGui)
-        local W, HGT = 320, 330
-        local f = uiWindow(screenGui, "limbs", "Limbs", UDim2.fromOffset(W, HGT), UDim2.new(0.5, 40, 0.5, -HGT / 2))
-        local IW = W - 32
-        local names = {}
-        for i, m in ipairs(L.MODES) do names[i] = L.LABELS[m] end
-        uiDropdown(f, "Animation: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, 50), names,
-            table.find(L.MODES, L.mode) or 1, function(i)
-                L.mode = L.MODES[i]
-                if L.on then note("Limbs", L.LABELS[L.mode], LIGHT) end
-            end)
-        uiSlider(f, "Size", UDim2.fromOffset(16, 90), IW, { min = 0.4, max = 3, step = 0.1, value = L.size,
-            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.size = v end })
-        uiSlider(f, "Speed", UDim2.fromOffset(16, 136), IW, { min = 0, max = 4, step = 0.1, value = L.speed,
-            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.speed = v end })
-        uiSlider(f, "Height", UDim2.fromOffset(16, 182), IW, { min = -3, max = 12, step = 0.5, value = L.height,
-            format = function(v) return string.format("%+.1f", v) end, onChange = function(v) L.height = v end })
-        local bw = (IW - 8) / 2
-        local startBtn = uiButton(f, "Start", UDim2.fromOffset(bw, 32), UDim2.fromOffset(16, 234), function()
-            local ok, msg = L.start()
-            note("Limbs", msg, ok and LIGHT or RED)
+    ---------------------------------------------------------- the white domain (only you see it)
+    local W = { on = false }
+    L.White = W
+    function W.set(on)
+        if W.conn then W.conn:Disconnect(); W.conn = nil end
+        for _, x in ipairs(W.made or {}) do pcall(function() x:Destroy() end) end
+        W.made = nil
+        if W.saved then for k, v in pairs(W.saved) do pcall(function() Lighting[k] = v end) end; W.saved = nil end
+        W.on = on and true or false
+        if not W.on then return end
+        W.saved = { Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, ExposureCompensation = Lighting.ExposureCompensation }
+        local function ball(flip)
+            local p = make("Part", { Name = "EclipseSpaceDomain", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+                CastShadow = false, Material = Enum.Material.SmoothPlastic, Color = Color3.new(1, 1, 1), Transparency = 0.55,
+                Size = Vector3.new(160, 160, 160) }, workspace)
+            make("SpecialMesh", { MeshType = Enum.MeshType.Sphere, Scale = Vector3.new(flip, flip, flip) }, p)
+            return p
+        end
+        local outer, inner = ball(1), ball(-1)
+        local cc = make("ColorCorrectionEffect", { Brightness = 0.08, Saturation = -0.5, Contrast = -0.15 }, Lighting)
+        local bloom = make("BloomEffect", { Intensity = 0.6, Size = 40, Threshold = 0.8 }, Lighting)
+        W.made = { outer, inner, cc, bloom }
+        Lighting.Ambient, Lighting.OutdoorAmbient = Color3.fromRGB(215, 218, 226), Color3.fromRGB(215, 218, 226)
+        W.conn = RunService.RenderStepped:Connect(function()
+            local ch = plr.Character
+            local r = ch and ch:FindFirstChild("HumanoidRootPart")
+            if r then outer.Position, inner.Position = r.Position, r.Position end
         end)
-        uiButton(f, "Put back", UDim2.fromOffset(bw, 32), UDim2.fromOffset(16 + bw + 8, 234), function() L.stop() end)
-        local status = label(f, { Position = UDim2.fromOffset(16, 274), Size = UDim2.fromOffset(IW, 44), TextSize = 11,
+    end
+
+    ---------------------------------------------------------- the Domain emote (speed emote, from your file)
+    local E = { id = 86497716349806, speed = 0.0001, state = "stopped" }
+    L.Emote = E
+    function E.stop()
+        if E.track then pcall(function() E.track:Stop() end); E.track = nil end
+        E.state = "stopped"
+    end
+    function E.apply()
+        local s = E.speed
+        if E.state == "paused" then s = 0.0000001 elseif E.state == "reverse" then s = -math.abs(E.speed) end
+        if E.track then pcall(function() E.track:AdjustSpeed(s) end) end
+    end
+    function E.play()
+        E.stop()
+        local ch = plr.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        if not animator then return false, "No animator on your character" end
+        -- the emote id is a catalog emote: ask Roblox for its track, else load it as an animation
+        local ok, played, track = pcall(function() return hum:PlayEmoteAndGetAnimTrackById(E.id) end)
+        if not (ok and played and track) then
+            local an = Instance.new("Animation")
+            an.AnimationId = "rbxassetid://" .. E.id
+            ok, track = pcall(function() return animator:LoadAnimation(an) end)
+            an:Destroy()
+            if not (ok and track) then return false, "Roblox would not load the emote here" end
+            track.Priority, track.Looped = Enum.AnimationPriority.Action, true
+            track:Play()
+        end
+        E.track, E.state = track, "playing"
+        E.apply()
+        return true, "Domain emote playing"
+    end
+
+    ---------------------------------------------------------- the window, with a model you can see
+    local function mannequin(world)
+        local parts = {}
+        local ch = plr.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if ch then -- your own limbs, so the model looks like you
+            for _, p in ipairs(ch:GetChildren()) do
+                if isPart(p) then
+                    local was = p.Archivable
+                    p.Archivable = true
+                    local c = p:Clone()
+                    p.Archivable = was
+                    if c then
+                        for _, d in ipairs(c:GetDescendants()) do
+                            if not (d:IsA("SpecialMesh") or d:IsA("Decal") or d:IsA("SurfaceAppearance") or d:IsA("WrapTarget")) then d:Destroy() end
+                        end
+                        c.Anchored, c.Transparency, c.LocalTransparencyModifier = true, 0, 0
+                        c.Parent = world
+                        parts[#parts + 1] = c
+                    end
+                end
+            end
+        end
+        if #parts == 0 then -- no character: a plain 15-block rig
+            local r15 = not hum or hum.RigType == Enum.HumanoidRigType.R15
+            for i = 1, r15 and 15 or 6 do
+                parts[i] = make("Part", { Name = string.format("Limb%02d", i), Anchored = true, Size = Vector3.new(1, 1.2, 1),
+                    Color = i == 1 and Color3.fromRGB(234, 184, 146) or Color3.fromRGB(120, 140, 190) }, world)
+            end
+        end
+        table.sort(parts, function(a, b) return a.Name < b.Name end)
+        return parts
+    end
+
+    function UIAPI.buildLimbsPanel(screenGui)
+        local Wd, HGT = 640, 470
+        local f = uiWindow(screenGui, "limbs", "Limbs & welding", UDim2.fromOffset(Wd, HGT), UDim2.new(0.5, -Wd / 2, 0.5, -HGT / 2))
+        local neu = UIAPI.Neu.on()
+        local function well(pos, size)
+            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, f)
+            corner(w, 14)
+            if neu then UIAPI.Neu.edge(w, true, 2) else stroke(w) end
+            return w
+        end
+
+        -- left: the model
+        local view = well(UDim2.fromOffset(14, 46), UDim2.fromOffset(268, 250))
+        local vp = make("ViewportFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            Ambient = Color3.fromRGB(170, 175, 190), LightColor = Color3.new(1, 1, 1), LightDirection = Vector3.new(-1, -1.5, -1) }, view)
+        local world = make("WorldModel", {}, vp)
+        local cam = make("Camera", { FieldOfView = 50 }, vp)
+        vp.CurrentCamera = cam
+        make("Part", { Name = "You", Anchored = true, Shape = Enum.PartType.Ball, Size = Vector3.new(0.8, 0.8, 0.8),
+            Material = Enum.Material.Neon, Color = Color3.fromRGB(110, 170, 255) }, world)
+        local nameLbl = label(view, { Position = UDim2.fromOffset(10, 6), Size = UDim2.new(1, -20, 0, 18), TextSize = 13, Font = Enum.Font.GothamBold, Text = "" })
+        local models, modelsFor = {}, nil
+
+        uiSlider(f, "Size", UDim2.fromOffset(16, 302), 264, { min = 0.4, max = 3, step = 0.1, value = L.size,
+            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.size = v end })
+        uiSlider(f, "Speed", UDim2.fromOffset(16, 346), 264, { min = 0, max = 4, step = 0.1, value = L.speed,
+            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.speed = v end })
+        uiSlider(f, "Height", UDim2.fromOffset(16, 390), 264, { min = -3, max = 12, step = 0.5, value = L.height,
+            format = function(v) return string.format("%+.1f", v) end, onChange = function(v) L.height = v end })
+
+        -- middle: every pattern, searchable
+        local search = make("TextBox", { Position = UDim2.fromOffset(294, 46), Size = UDim2.fromOffset(160, 28), BackgroundColor3 = PAL.PANEL,
+            BorderSizePixel = 0, Text = "", PlaceholderText = "Search " .. #L.MODES .. " patterns", TextColor3 = PAL.TEXT,
+            PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false }, f)
+        corner(search, 10)
+        if neu then UIAPI.Neu.edge(search, true) end
+        local listWell = well(UDim2.fromOffset(294, 82), UDim2.fromOffset(160, 374))
+        local list = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, listWell)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        local rows, heads = {}, {}
+        local function paintRows()
+            for key, b in pairs(rows) do
+                b.BackgroundTransparency = key == L.mode and 0 or 1
+                b.TextColor3 = key == L.mode and Color3.new(1, 1, 1) or PAL.TEXT
+            end
+        end
+        local order = 0
+        for _, group in ipairs(L.GROUPS) do
+            order = order + 1
+            heads[group] = label(list, { Size = UDim2.new(1, -6, 0, 20), LayoutOrder = order, TextSize = 10, TextColor3 = PAL.DIM,
+                Font = Enum.Font.GothamBold, Text = "  " .. group:upper() })
+            for _, key in ipairs(L.MODES) do
+                if L.GROUP[key] == group then
+                    order = order + 1
+                    local b = make("TextButton", { Size = UDim2.new(1, -6, 0, 23), LayoutOrder = order, BackgroundColor3 = PAL.ACCENT,
+                        BorderSizePixel = 0, AutoButtonColor = false, Text = L.LABELS[key], Font = Enum.Font.GothamSemibold, TextSize = 12 }, list)
+                    corner(b, 8)
+                    b.MouseButton1Click:Connect(function() L.mode = key; paintRows() end)
+                    rows[key] = b
+                end
+            end
+        end
+        paintRows()
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            local q = search.Text:lower()
+            local shown = {}
+            for key, b in pairs(rows) do
+                b.Visible = q == "" or L.LABELS[key]:lower():find(q, 1, true) ~= nil
+                if b.Visible then shown[L.GROUP[key]] = true end
+            end
+            for group, h in pairs(heads) do h.Visible = shown[group] == true end
+        end)
+
+        -- right: where, which way, start
+        local x, wid = 466, 160
+        local targets = { "self", "player", "cursor" }
+        uiDropdown(f, "Around: ", UDim2.fromOffset(wid, 28), UDim2.fromOffset(x, 46), { "You", "A player", "Cursor" },
+            table.find(targets, L.target) or 1, function(i) L.target = targets[i] end)
+        local pick = make("TextBox", { Position = UDim2.fromOffset(x, 80), Size = UDim2.fromOffset(wid, 28), BackgroundColor3 = PAL.PANEL,
+            BorderSizePixel = 0, Text = L.targetPlayer and L.targetPlayer.Name or "", PlaceholderText = "Player name", TextColor3 = PAL.TEXT,
+            PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false }, f)
+        corner(pick, 10)
+        if neu then UIAPI.Neu.edge(pick, true) end
+        pick.FocusLost:Connect(function()
+            local q = pick.Text:lower()
+            if q == "" then L.targetPlayer = nil; return end
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= plr and (p.Name:lower():sub(1, #q) == q or p.DisplayName:lower():sub(1, #q) == q) then
+                    L.targetPlayer, pick.Text = p, p.Name
+                    return
+                end
+            end
+            L.targetPlayer = nil
+            note("Limbs", "No player matches " .. pick.Text, RED)
+        end)
+        local faceNames = { "Own spin", "Upright", "Face centre", "Face the path", "Tumble" }
+        uiDropdown(f, "Facing: ", UDim2.fromOffset(wid, 28), UDim2.fromOffset(x, 114), faceNames,
+            table.find(L.FACES, L.face) or 1, function(i) L.face = L.FACES[i] end)
+        local builds = { "instant", "fast", "slow" }
+        uiDropdown(f, "Build: ", UDim2.fromOffset(wid, 28), UDim2.fromOffset(x, 148), { "Instant", "Fast", "Slow" },
+            table.find(builds, L.build) or 1, function(i) L.build = builds[i] end)
+        local startBtn = uiButton(f, "Start", UDim2.fromOffset(wid, 34), UDim2.fromOffset(x, 188), function()
+            task.spawn(function()
+                local api = pupApi()
+                if not (api and api.is_reanimated and api.is_reanimated()) then
+                    Pup.setActive(true) -- reanimate for you, then wait for the body
+                    local t0 = os.clock()
+                    repeat
+                        task.wait(0.2)
+                        api = pupApi()
+                    until (api and api.is_reanimated and api.is_reanimated() and api.get_clone and api.get_clone()) or os.clock() - t0 > 12
+                    task.wait(0.5)
+                end
+                local ok, msg = L.start()
+                note("Limbs", msg, ok and LIGHT or RED)
+            end)
+        end)
+        uiButton(f, "Put back", UDim2.fromOffset(wid, 30), UDim2.fromOffset(x, 228), function() L.stop() end)
+        uiSwitch(f, "White domain", UDim2.fromOffset(x, 268), wid, W.on, function(v) W.set(v) end)
+        local third = (wid - 8) / 3
+        uiButton(f, "Emote", UDim2.fromOffset(third, 26), UDim2.fromOffset(x, 302), function()
+            if E.state == "stopped" then
+                task.spawn(function() local ok, msg = E.play(); note("Domain", msg, ok and LIGHT or RED) end)
+            else E.stop() end
+        end)
+        uiButton(f, "Pause", UDim2.fromOffset(third, 26), UDim2.fromOffset(x + third + 4, 302), function()
+            if E.track then E.state = E.state == "paused" and "playing" or "paused"; E.apply() end
+        end)
+        uiButton(f, "Back", UDim2.fromOffset(third, 26), UDim2.fromOffset(x + (third + 4) * 2, 302), function()
+            if E.track then E.state = E.state == "reverse" and "playing" or "reverse"; E.apply() end
+        end)
+        uiSlider(f, "Emote speed", UDim2.fromOffset(x, 334), wid, { min = 0, max = 0.3, step = 0.001, value = E.speed,
+            format = function(v) return string.format("%.3f", v) end, onChange = function(v) E.speed = math.max(0.0001, v); E.apply() end })
+        local status = label(f, { Position = UDim2.fromOffset(x, 386), Size = UDim2.fromOffset(wid, 70), TextSize = 11,
             TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = PAL.DIM, Text = "" })
+
         UIAPI.limbsChanged = function()
             local st = L.state
             startBtn.Text = L.on and "Restart" or "Start"
             if not L.on then
-                status.Text = "Reanimate first, then Start. Every body part gets its own path; Put back joins them again."
+                status.Text = "Start reanimates you if needed. Each body part gets its own path; Put back joins them again."
             elseif st and st.shared then
                 status.Text = string.format("%d parts moving. Everyone sees them (this game ragdolled you).", #st.list)
             else
@@ -25879,10 +26764,33 @@ do
             end
         end
         UIAPI.limbsChanged()
+
+        -- the preview runs only while the window is open
+        local pt, yaw = 0, 0
+        table.insert(conns, RunService.RenderStepped:Connect(function(dt)
+            if not (f.Visible and f.Parent) then return end
+            if modelsFor ~= plr.Character or #models == 0 then
+                for _, p in ipairs(models) do p:Destroy() end
+                models, modelsFor = mannequin(world), plr.Character
+            end
+            pt, yaw = pt + dt * L.speed, yaw + dt * 0.25
+            local n = #models
+            local base = CFrame.identity
+            local far = 4
+            for i, p in ipairs(models) do
+                local cf = L.place(base, L.mode, i, n, pt, L.size, L.face)
+                p.CFrame = cf
+                far = math.max(far, cf.Position.Magnitude)
+            end
+            local dist = math.clamp(far * 2.3, 12, 90)
+            local eye = CFrame.Angles(0, yaw, 0) * Vector3.new(0, dist * 0.35, dist)
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(eye, Vector3.zero), math.min(1, dt * 6))
+            nameLbl.Text = L.LABELS[L.mode] or L.mode
+        end))
     end
 
-    table.insert(cleanups, function() L.stop(true) end)
-end
+    table.insert(cleanups, function() L.stop(true); W.set(false); E.stop() end)
+end)()
 
 -- limbs [mode|off] - no argument opens the window
 function H.limbs(a)
@@ -25894,14 +26802,3380 @@ function H.limbs(a)
         return
     end
     if w == "off" or w == "stop" or w == "back" then L.stop(); return end
-    if not table.find(L.MODES, w) then note("Limbs", "Animations: " .. table.concat(L.MODES, ", ") .. " (or off)", RED); return end
+    if w == "list" then note("Limbs", #L.MODES .. " patterns: " .. table.concat(L.MODES, ", "), LIGHT); return end
+    if not table.find(L.MODES, w) then note("Limbs", "No pattern '" .. w .. "' (limbs list shows all, limbs opens the window)", RED); return end
     local ok, msg = L.start(w)
     note("Limbs", msg, ok and LIGHT or RED)
 end
 table.insert(cmds, "limbs")
-cmdDocs.limbs = "limbs [orbit|halo|helix|burst|wings|snake|tornado|float|off] - While reanimated: every body part on its own path (no argument: the Limbs window)"
+cmdDocs.limbs = "limbs [pattern|list|off] - While reanimated: every body part on its own path (no argument: the Limbs & welding window with a model preview)"
 ALIASES.limbanim = "limbs"
 ALIASES.breaklimbs = "limbs"
+ALIASES.weld = "limbs"
+ALIASES.welding = "limbs"
+ALIASES.domain = "limbs"
+
+-- the neumorphic look on / off (windows are built once, so it shows after the next run)
+function H.neu(a)
+    local w = (a[1] or ""):lower()
+    Cfg.neu = (w == "on") or (w ~= "off" and Cfg.neu == false)
+    cfgSave()
+    note("Neumorphism", (Cfg.neu and "On" or "Off") .. ": run `stop`, then execute Eclipse again to rebuild the windows", LIGHT)
+end
+table.insert(cmds, "neu")
+cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
+
+------------------------------------------------------------------------
+-- HUB: the HyperionElite command set, rebuilt as Eclipse commands, with its own window.
+-- A name Eclipse (or its engine) already has is left as Eclipse's. Everything here acts on your
+-- own character and your own screen.
+------------------------------------------------------------------------
+;(function()
+    local Hub = { list = {}, byName = {}, loops = {}, cat = {} }
+    UIAPI.Hub = Hub
+    local Lighting, Terrain = game:GetService("Lighting"), workspace.Terrain
+    local StarterGui, PPS = game:GetService("StarterGui"), game:GetService("ProximityPromptService")
+    local clip = setclipboard or toclipboard
+
+    local function char() return plr.Character end
+    local function root() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
+    local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
+    local function say(t, bad) note("Hub", t, bad and RED or LIGHT) end
+    local function num(v, d) return tonumber(v) or d end
+    local function join(a, i) return table.concat(a, " ", i or 1) end
+    local function need(v, msg) if not v or v == "" then say(msg, true); error("__quiet") end return v end
+    local function me() return need(root(), "No character right now") end
+    local function other(token)
+        need(token, "Name a player")
+        for _, p in ipairs(resolveTargets(token)) do if p ~= plr then return p end end
+        say("No player matches " .. token, true); error("__quiet")
+    end
+    local function proot(p) local c = p.Character; return need(c and c:FindFirstChild("HumanoidRootPart"), p.Name .. " has no character here") end
+    local function copy(t) if clip and pcall(clip, tostring(t)) then say("Copied: " .. tostring(t)) else say(tostring(t)) end end
+    local function goCF(cf) local r = me(); r.AssemblyLinearVelocity = Vector3.zero; r.CFrame = cf end
+    local function tweenTo(cf)
+        local r = me()
+        local t = math.max(0.05, (r.Position - cf.Position).Magnitude / math.max(1, Hub.tweenSpeed or 120))
+        TweenService:Create(r, TweenInfo.new(t, Enum.EasingStyle.Linear), { CFrame = cf }):Play()
+    end
+
+    -- registration ---------------------------------------------------------
+    local function reg(name, aliases, group, usage, desc, fn)
+        if H[name] or ALIASES[name] then return false end
+        H[name] = function(a)
+            local ok, err = pcall(fn, a)
+            if not ok and not tostring(err):find("__quiet", 1, true) then error(err, 0) end
+        end
+        table.insert(cmds, name)
+        cmdDocs[name] = name .. (usage ~= "" and (" " .. usage) or "") .. " - " .. desc
+        for _, al in ipairs(aliases) do
+            if not H[al] and not ALIASES[al] then ALIASES[al] = name end
+        end
+        Hub.list[#Hub.list + 1] = { name = name, group = group, usage = usage, desc = desc }
+        Hub.byName[name] = true
+        Hub.cat[name] = group
+        return true
+    end
+    -- a switch: `name [value]` turns it on, `un<name>` turns it off. `start` returns its undo.
+    local function off(key)
+        local u = Hub.loops[key]
+        Hub.loops[key] = nil
+        if u then pcall(u) end
+    end
+    local function toggle(name, aliases, group, usage, desc, start)
+        local mine = reg(name, aliases, group, usage, desc, function(a)
+            off(name)
+            Hub.loops[name] = start(a)
+            say(name .. " on")
+        end)
+        if mine then
+            local un = {}
+            for _, al in ipairs(aliases) do un[#un + 1] = "un" .. al end
+            reg("un" .. name, un, group, "", "Turn " .. name .. " off", function() off(name); say(name .. " off") end)
+        end
+    end
+    local function every(fn, signal)
+        local c = (signal or RunService.Heartbeat):Connect(function(dt) pcall(fn, dt) end)
+        return function() c:Disconnect() end
+    end
+    -- set properties now, hand back an undo
+    local function hold(inst, props)
+        local was = {}
+        for k, v in pairs(props) do pcall(function() was[k] = inst[k]; inst[k] = v end) end
+        return function() for k, v in pairs(was) do pcall(function() inst[k] = v end) end end
+    end
+    local function keep(getter, props, signal) -- hold a property against the game, undo on off
+        local first = getter()
+        local undo = first and hold(first, props)
+        local stop = every(function()
+            local i = getter()
+            if i then for k, v in pairs(props) do if i[k] ~= v then i[k] = v end end end
+        end, signal)
+        return function() stop(); if undo then undo() end end
+    end
+    local function parts(pred)
+        local out = {}
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") and (not pred or pred(d)) then out[#out + 1] = d end
+        end
+        return out
+    end
+    local function notMine(p)
+        local m = p:FindFirstAncestorOfClass("Model")
+        return not (m and Players:GetPlayerFromCharacter(m))
+    end
+
+    ------------------------------------------------------------ movement
+    reg("walkspeed", { "ws" }, "Movement", "<n>", "Set your walk speed", function(a) need(hum(), "No humanoid").WalkSpeed = num(a[1], 16) end)
+    toggle("loopspeed", { "loopws" }, "Movement", "<n>", "Keep your walk speed", function(a) return keep(hum, { WalkSpeed = num(a[1], 50) }) end)
+    reg("jumppower", { "jp", "jpower" }, "Movement", "<n>", "Set your jump power", function(a)
+        local h = need(hum(), "No humanoid"); h.UseJumpPower = true; h.JumpPower = num(a[1], 50) end)
+    toggle("loopjumppower", { "loopjp" }, "Movement", "<n>", "Keep your jump power", function(a) return keep(hum, { UseJumpPower = true, JumpPower = num(a[1], 100) }) end)
+    reg("jump", {}, "Movement", "", "Jump once", function() need(hum(), "No humanoid"):ChangeState(Enum.HumanoidStateType.Jumping) end)
+    reg("flyjump", {}, "Movement", "[power]", "Launch yourself upward", function(a) me().AssemblyLinearVelocity += Vector3.new(0, num(a[1], 120), 0) end)
+    toggle("autojump", { "ajump" }, "Movement", "", "Jump again whenever you land", function()
+        return every(function() local h = hum(); if h and h.FloorMaterial ~= Enum.Material.Air then h.Jump = true end end) end)
+    toggle("edgejump", { "ejump" }, "Movement", "", "Jump when you walk off an edge", function()
+        local was = false
+        return every(function()
+            local h = hum()
+            if not h then return end
+            local air = h.FloorMaterial == Enum.Material.Air
+            if air and not was and h.MoveDirection.Magnitude > 0 and root().AssemblyLinearVelocity.Y <= 0 then
+                h:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+            was = air
+        end)
+    end)
+    reg("thru", { "walltp" }, "Movement", "[studs]", "Step forward through a wall", function(a) local r = me(); r.CFrame = r.CFrame + r.CFrame.LookVector * num(a[1], 8) end)
+    reg("maxslopeangle", { "msa" }, "Movement", "<degrees>", "Steepest slope you can walk up", function(a) need(hum(), "No humanoid").MaxSlopeAngle = num(a[1], 89) end)
+    reg("gravity", { "grav" }, "Movement", "[n]", "World gravity on your screen (no number: 196.2)", function(a) workspace.Gravity = num(a[1], 196.2) end)
+    reg("breakvelocity", {}, "Movement", "", "Stop dead", function() me(); for _, p in ipairs(char():GetDescendants()) do if p:IsA("BasePart") then p.AssemblyLinearVelocity = Vector3.zero; p.AssemblyAngularVelocity = Vector3.zero end end end)
+    reg("deletevelocity", { "dv", "removeforces" }, "Movement", "", "Remove forces pushing your character", function()
+        me()
+        for _, d in ipairs(char():GetDescendants()) do
+            if d:IsA("BodyMover") or d:IsA("LinearVelocity") or d:IsA("VectorForce") or d:IsA("AlignPosition") then d:Destroy() end
+        end
+    end)
+    toggle("antivoid", {}, "Movement", "", "Put you back before you fall out of the map", function()
+        local safe
+        return every(function()
+            local r, h = root(), hum()
+            if not (r and h) then return end
+            if h.FloorMaterial ~= Enum.Material.Air then safe = r.CFrame end
+            if safe and r.Position.Y < workspace.FallenPartsDestroyHeight + 60 then
+                r.AssemblyLinearVelocity = Vector3.zero; r.CFrame = safe + Vector3.new(0, 4, 0)
+            end
+        end)
+    end)
+    reg("spin", {}, "Movement", "[speed]", "Spin your character", function(a)
+        off("spin")
+        local s = num(a[1], 20)
+        Hub.loops.spin = every(function(dt) local r = root(); if r then r.CFrame = r.CFrame * CFrame.Angles(0, s * dt, 0) end end)
+    end)
+    reg("unspin", {}, "Movement", "", "Stop spinning", function() off("spin") end)
+    toggle("swim", {}, "Movement", "", "Swim through the air", function()
+        local g = workspace.Gravity
+        workspace.Gravity = 0
+        local h = hum()
+        if h then
+            h:ChangeState(Enum.HumanoidStateType.Swimming)
+        end
+        local stop = every(function()
+            local h2, r = hum(), root()
+            if h2 and r then h2:ChangeState(Enum.HumanoidStateType.Swimming); if h2.MoveDirection.Magnitude == 0 then r.AssemblyLinearVelocity = Vector3.zero end end
+        end)
+        return function() stop(); workspace.Gravity = g end
+    end)
+
+    ------------------------------------------------------------ character
+    reg("sit", {}, "Character", "", "Sit down", function() need(hum(), "No humanoid").Sit = true end)
+    reg("lay", { "laydown" }, "Character", "", "Lie flat", function()
+        local h = need(hum(), "No humanoid"); h.Sit = true; task.wait(0.1); local r = me(); r.CFrame = r.CFrame * CFrame.Angles(math.pi / 2, 0, 0)
+        for _, t in ipairs(h:GetPlayingAnimationTracks()) do t:Stop() end
+    end)
+    reg("sitwalk", {}, "Character", "", "Walk while in the sitting pose", function()
+        local c, h = char(), need(hum(), "No humanoid")
+        local anim = c:FindFirstChild("Animate")
+        local sitAnim = anim and anim:FindFirstChild("sit") and anim.sit:FindFirstChildOfClass("Animation")
+        need(sitAnim, "No sit animation on this character")
+        local tr = h:LoadAnimation(sitAnim); tr.Priority = Enum.AnimationPriority.Action; tr:Play()
+        off("sitwalk"); Hub.loops.sitwalk = function() tr:Stop() end
+    end)
+    reg("unsitwalk", {}, "Character", "", "Stop sit-walking", function() off("sitwalk") end)
+    toggle("nosit", {}, "Character", "", "Seats cannot sit you down", function()
+        local h = hum(); if h then h:SetStateEnabled(Enum.HumanoidStateType.Seated, false); h.Sit = false end
+        return function() local h2 = hum(); if h2 then h2:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end end
+    end)
+    reg("stun", { "platformstand" }, "Character", "", "Go limp where you stand", function() need(hum(), "No humanoid").PlatformStand = true end)
+    reg("unstun", { "unplatformstand" }, "Character", "", "Stand up again", function() need(hum(), "No humanoid").PlatformStand = false end)
+    reg("norotate", { "noautorotate" }, "Character", "", "Stop turning with your movement", function() need(hum(), "No humanoid").AutoRotate = false end)
+    reg("autorotate", { "unnorotate" }, "Character", "", "Turn with your movement again", function() need(hum(), "No humanoid").AutoRotate = true end)
+    reg("trip", {}, "Character", "", "Fall over", function() local h = need(hum(), "No humanoid"); h:ChangeState(Enum.HumanoidStateType.FallingDown); me().AssemblyAngularVelocity = Vector3.new(8, 0, 0) end)
+    reg("freeze", { "fr", "anchor" }, "Character", "", "Anchor yourself in place", function() me().Anchored = true end)
+    reg("thaw", { "unfreeze", "unanchor" }, "Character", "", "Move again", function() me().Anchored = false end)
+    reg("refresh", { "re", "respawn" }, "Character", "", "Respawn and come back to this spot", function()
+        local back = me().CFrame
+        local h = need(hum(), "No humanoid"); h.Health = 0
+        plr.CharacterAdded:Wait():WaitForChild("HumanoidRootPart", 10); task.wait(0.4); goCF(back)
+    end)
+    reg("reset", {}, "Character", "", "Reset your character", function() need(hum(), "No humanoid").Health = 0 end)
+    reg("strengthen", {}, "Character", "", "Make your body heavy", function()
+        for _, p in ipairs(need(char(), "No character"):GetChildren()) do if p:IsA("BasePart") then p.CustomPhysicalProperties = PhysicalProperties.new(100, 0.3, 0.5) end end end)
+    reg("weaken", {}, "Character", "", "Make your body light", function()
+        for _, p in ipairs(need(char(), "No character"):GetChildren()) do if p:IsA("BasePart") then p.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0.3, 0.5) end end end)
+    reg("unweaken", { "unstrengthen" }, "Character", "", "Normal body weight", function()
+        for _, p in ipairs(need(char(), "No character"):GetChildren()) do if p:IsA("BasePart") then p.CustomPhysicalProperties = nil end end end)
+    reg("state", {}, "Character", "<name>", "Force a humanoid state (Ragdoll, Climbing, ...)", function(a)
+        need(hum(), "No humanoid"):ChangeState(need(Enum.HumanoidStateType:FromName(need(a[1], "Which state?")), "No such state")) end)
+    reg("disablestate", {}, "Character", "<name>", "Block a humanoid state", function(a)
+        need(hum(), "No humanoid"):SetStateEnabled(need(Enum.HumanoidStateType:FromName(a[1] or ""), "No such state"), false) end)
+    reg("enablestate", {}, "Character", "<name>", "Allow a humanoid state", function(a)
+        need(hum(), "No humanoid"):SetStateEnabled(need(Enum.HumanoidStateType:FromName(a[1] or ""), "No such state"), true) end)
+
+    ------------------------------------------------------------ appearance and animation
+    local function strip(classes)
+        for _, d in ipairs(need(char(), "No character"):GetDescendants()) do
+            for _, k in ipairs(classes) do if d:IsA(k) then d:Destroy(); break end end
+        end
+    end
+    reg("deletehats", { "nohats", "rhats" }, "Look", "", "Remove your accessories", function() strip({ "Accessory" }) end)
+    reg("drophats", {}, "Look", "", "Drop your accessories", function()
+        for _, d in ipairs(need(char(), "No character"):GetChildren()) do if d:IsA("Accessory") then d.Parent = workspace end end end)
+    reg("clearcharappearance", { "clearchar" }, "Look", "", "Remove clothes, accessories and body meshes", function() strip({ "Accessory", "Clothing", "ShirtGraphic", "CharacterMesh", "BodyColors" }) end)
+    reg("noface", {}, "Look", "", "Remove your face", function() local h = need(char(), "No character"):FindFirstChild("Head"); if h then for _, d in ipairs(h:GetChildren()) do if d:IsA("Decal") then d:Destroy() end end end end)
+    reg("blockhead", {}, "Look", "", "Turn your head into a block", function() strip({ "SpecialMesh" }) end)
+    local function dropLimbs(words)
+        for _, p in ipairs(need(char(), "No character"):GetChildren()) do
+            if p:IsA("BasePart") then for _, w in ipairs(words) do if p.Name:find(w) then p:Destroy(); break end end end
+        end
+    end
+    reg("noarms", {}, "Look", "", "Remove your arms", function() dropLimbs({ "Arm", "Hand" }) end)
+    reg("nolegs", {}, "Look", "", "Remove your legs", function() dropLimbs({ "Leg", "Foot" }) end)
+    reg("nolimbs", {}, "Look", "", "Remove arms and legs", function() dropLimbs({ "Arm", "Hand", "Leg", "Foot" }) end)
+    reg("chardelete", { "cd" }, "Look", "<name>", "Delete parts of your character by name", function(a)
+        local n = need(join(a), "Which name?"):lower()
+        for _, d in ipairs(need(char(), "No character"):GetDescendants()) do if d.Name:lower() == n then d:Destroy() end end
+    end)
+    reg("chardeleteclass", { "cdc" }, "Look", "<class>", "Delete parts of your character by class", function(a)
+        local k = need(a[1], "Which class?")
+        for _, d in ipairs(need(char(), "No character"):GetDescendants()) do if d.ClassName:lower() == k:lower() then d:Destroy() end end
+    end)
+
+    local function animator() local h = need(hum(), "No humanoid"); return need(h:FindFirstChildOfClass("Animator"), "No animator") end
+    local function tracks() return animator():GetPlayingAnimationTracks() end
+    local function play(id, loop, speed)
+        local an = Instance.new("Animation")
+        an.AnimationId = tostring(id):match("^%d+$") and ("rbxassetid://" .. id) or tostring(id)
+        local ok, tr = pcall(function() return animator():LoadAnimation(an) end)
+        need(ok and tr, "Could not load that animation")
+        tr.Priority, tr.Looped = Enum.AnimationPriority.Action, loop
+        tr:Play(); tr:AdjustSpeed(speed or 1)
+        return tr
+    end
+    reg("animation", {}, "Animation", "<id> [speed]", "Play an animation id", function(a) play(need(a[1], "Which id?"), false, num(a[2], 1)) end)
+    reg("loopanim", { "loopanimation" }, "Animation", "<id> [speed]", "Loop an animation id", function(a) play(need(a[1], "Which id?"), true, num(a[2], 1)) end)
+    reg("emote", { "em" }, "Animation", "<name>", "Play an emote (wave, dance, cheer, ...)", function(a) need(hum(), "No humanoid"):PlayEmote(need(a[1], "Which emote?")) end)
+    reg("dance", {}, "Animation", "", "Dance", function() need(hum(), "No humanoid"):PlayEmote("dance" .. ({ "", "2", "3" })[math.random(3)]) end)
+    reg("stopanims", { "stopanim", "undance" }, "Animation", "", "Stop running animations", function() for _, t in ipairs(tracks()) do t:Stop() end end)
+    reg("animspeed", {}, "Animation", "<n>", "Speed of the animations playing now", function(a) for _, t in ipairs(tracks()) do t:AdjustSpeed(num(a[1], 1)) end end)
+    reg("freezeanims", {}, "Animation", "", "Pause your animations", function() for _, t in ipairs(tracks()) do t:AdjustSpeed(0) end end)
+    reg("unfreezeanims", {}, "Animation", "", "Resume your animations", function() for _, t in ipairs(tracks()) do t:AdjustSpeed(1) end end)
+    toggle("noanim", {}, "Animation", "", "Switch your animations off", function()
+        local s = char() and char():FindFirstChild("Animate")
+        if s then s.Disabled = true end
+        for _, t in ipairs(tracks()) do t:Stop() end
+        return function() if s and s.Parent then s.Disabled = false end end
+    end)
+    reg("refreshanims", { "refreshanimations" }, "Animation", "", "Restart the animation script", function()
+        local s = need(char() and char():FindFirstChild("Animate"), "No Animate script")
+        for _, t in ipairs(tracks()) do t:Stop() end
+        s.Disabled = true; task.wait(); s.Disabled = false
+    end)
+    local function theirTracks(p)
+        local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+        local an = h and h:FindFirstChildOfClass("Animator")
+        return need(an, p.Name .. " has no animator"):GetPlayingAnimationTracks()
+    end
+    reg("copyanimation", { "copyanim", "copyemote" }, "Animation", "<player>", "Play what they are playing", function(a)
+        for _, t in ipairs(theirTracks(other(a[1]))) do
+            if t.Animation then play(t.Animation.AnimationId, t.Looped, t.Speed).TimePosition = t.TimePosition end
+        end
+    end)
+    reg("copyanimationid", { "copyanimid" }, "Animation", "[player]", "Copy the playing animation ids", function(a)
+        local ids = {}
+        for _, t in ipairs(a[1] and theirTracks(other(a[1])) or tracks()) do if t.Animation then ids[#ids + 1] = t.Animation.AnimationId end end
+        copy(table.concat(ids, ", "))
+    end)
+
+    ------------------------------------------------------------ waypoints and teleports
+    Cfg.hubWaypoints = type(Cfg.hubWaypoints) == "table" and Cfg.hubWaypoints or {}
+    local placeKey = tostring(game.PlaceId)
+    local function wps() local t = Cfg.hubWaypoints[placeKey]; if not t then t = {}; Cfg.hubWaypoints[placeKey] = t end return t end
+    Hub.waypoints = wps
+    local function changed() cfgSave(); if Hub.refresh then Hub.refresh() end end
+    local function wp(name)
+        name = need(name and name:lower(), "Which waypoint?")
+        local v = need(wps()[name], "No waypoint called " .. name)
+        return CFrame.new(v[1], v[2], v[3])
+    end
+    local function save(name, p) wps()[name:lower()] = { p.X, p.Y, p.Z }; changed(); say("Waypoint " .. name .. " saved") end
+    reg("setwaypoint", { "swp", "setwp", "savepos" }, "Teleport", "<name>", "Save where you stand", function(a) save(need(join(a), "Name it"), me().Position) end)
+    reg("waypointpos", { "wpp", "setpos" }, "Teleport", "<name> <x> <y> <z>", "Save a point by numbers", function(a)
+        save(need(a[1], "Name it"), Vector3.new(num(a[2], 0), num(a[3], 0), num(a[4], 0))) end)
+    reg("waypoint", { "wp", "loadpos" }, "Teleport", "<name>", "Teleport to a waypoint", function(a) goCF(wp(join(a))) end)
+    reg("tweenwaypoint", { "twp" }, "Teleport", "<name>", "Glide to a waypoint", function(a) tweenTo(wp(join(a))) end)
+    reg("walktowaypoint", { "wtwp" }, "Teleport", "<name>", "Walk to a waypoint", function(a) need(hum(), "No humanoid"):MoveTo(wp(join(a)).Position) end)
+    reg("waypoints", { "positions" }, "Teleport", "", "List your waypoints", function()
+        local n = {}
+        for k in pairs(wps()) do n[#n + 1] = k end
+        table.sort(n); say(#n > 0 and table.concat(n, ", ") or "No waypoints saved here yet")
+    end)
+    reg("deletewaypoint", { "dwp", "deletepos" }, "Teleport", "<name>", "Delete a waypoint", function(a) wps()[need(a[1], "Which one?"):lower()] = nil; changed() end)
+    reg("clearwaypoints", { "cwp" }, "Teleport", "", "Delete all waypoints for this place", function() Cfg.hubWaypoints[placeKey] = {}; changed() end)
+    reg("tweenspeed", { "tspeed" }, "Teleport", "<studs/s>", "How fast the glide commands move", function(a) Hub.tweenSpeed = num(a[1], 120) end)
+    toggle("showwaypoints", { "showwp" }, "Teleport", "", "Mark your waypoints in the world", function()
+        local made = {}
+        for name, v in pairs(wps()) do
+            local p = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 0.4, Shape = Enum.PartType.Ball,
+                Size = Vector3.new(1.5, 1.5, 1.5), Material = Enum.Material.Neon, Color = Color3.fromRGB(110, 200, 255), Position = Vector3.new(v[1], v[2], v[3]) }, workspace)
+            local bb = make("BillboardGui", { Size = UDim2.fromOffset(140, 20), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 2, 0) }, p)
+            make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = name, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.4, Font = Enum.Font.GothamBold, TextSize = 13 }, bb)
+            made[#made + 1] = p
+        end
+        return function() for _, p in ipairs(made) do p:Destroy() end end
+    end)
+    local function xyz(a) return Vector3.new(need(tonumber(a[1]), "x y z"), need(tonumber(a[2]), "x y z"), need(tonumber(a[3]), "x y z")) end
+    reg("tweentpposition", { "ttppos" }, "Teleport", "<x> <y> <z>", "Glide to coordinates", function(a) tweenTo(CFrame.new(xyz(a))) end)
+    reg("walktopos", { "walktoposition" }, "Teleport", "<x> <y> <z>", "Walk to coordinates", function(a) need(hum(), "No humanoid"):MoveTo(xyz(a)) end)
+    reg("offset", {}, "Teleport", "<x> <y> <z>", "Shift by a vector", function(a) goCF(me().CFrame + xyz(a)) end)
+    reg("tweenoffset", { "toffset" }, "Teleport", "<x> <y> <z>", "Glide by a vector", function(a) tweenTo(me().CFrame + xyz(a)) end)
+    reg("mouseteleport", { "mousetp" }, "Teleport", "", "Teleport to the cursor", function()
+        local m = plr:GetMouse(); need(m.Target, "Point at something first"); goCF(CFrame.new(m.Hit.Position + Vector3.new(0, 3, 0))) end)
+    reg("getposition", { "getpos", "copypos" }, "Teleport", "", "Show and copy your position", function()
+        local p = me().Position; copy(string.format("%.1f, %.1f, %.1f", p.X, p.Y, p.Z)) end)
+    reg("spawnpoint", { "spawn" }, "Teleport", "", "Come back here after respawning", function()
+        off("spawnpoint")
+        local at = me().CFrame
+        local c = plr.CharacterAdded:Connect(function(ch) local r = ch:WaitForChild("HumanoidRootPart", 10); if r then task.wait(0.4); r.CFrame = at end end)
+        Hub.loops.spawnpoint = function() c:Disconnect() end
+        say("Spawn point set")
+    end)
+    reg("nospawnpoint", { "nospawn", "removespawnpoint" }, "Teleport", "", "Forget the spawn point", function() off("spawnpoint") end)
+    do
+        local died
+        local function watch(ch)
+            local h = ch:WaitForChild("Humanoid", 10)
+            if h then table.insert(conns, h.Died:Connect(function() local r = ch:FindFirstChild("HumanoidRootPart"); if r then died = r.CFrame end end)) end
+        end
+        if char() then task.spawn(watch, char()) end
+        table.insert(conns, plr.CharacterAdded:Connect(watch))
+        reg("flashback", { "diedtp" }, "Teleport", "", "Back to where you last died", function() goCF(need(died, "You have not died since Eclipse started")) end)
+    end
+    reg("gotocamera", { "tocam" }, "Teleport", "", "Teleport to the camera", function() goCF(CFrame.new(workspace.CurrentCamera.CFrame.Position)) end)
+    reg("tweengotocamera", { "ttocam" }, "Teleport", "", "Glide to the camera", function() tweenTo(CFrame.new(workspace.CurrentCamera.CFrame.Position)) end)
+    reg("tweengoto", { "tgoto", "tto" }, "Teleport", "<player>", "Glide to a player", function(a) tweenTo(proot(other(a[1])).CFrame * CFrame.new(0, 0, 3)) end)
+    reg("pulsetp", { "ptp" }, "Teleport", "<player>", "Teleport there in short hops", function(a)
+        local p = other(a[1])
+        for _ = 1, 200 do
+            local r, t = me(), proot(p).Position
+            local d = t - r.Position
+            if d.Magnitude < 12 then goCF(CFrame.new(t + Vector3.new(0, 0, 3))); return end
+            r.CFrame = r.CFrame + d.Unit * 10
+            task.wait(0.05)
+        end
+    end)
+    local function named(cls, name)
+        name = need(name, "Which name?"):lower()
+        local out = {}
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA(cls) and d.Name:lower() == name then out[#out + 1] = d end
+        end
+        need(out[1], "Nothing called " .. name)
+        return out
+    end
+    reg("gotopart", { "topart" }, "Teleport", "<name>", "Teleport to a part", function(a) goCF(named("BasePart", join(a))[1].CFrame + Vector3.new(0, 4, 0)) end)
+    reg("tweengotopart", { "ttopart" }, "Teleport", "<name>", "Glide to a part", function(a) tweenTo(named("BasePart", join(a))[1].CFrame + Vector3.new(0, 4, 0)) end)
+    reg("gotomodel", { "tomodel" }, "Teleport", "<name>", "Teleport to a model", function(a) goCF(named("Model", join(a))[1]:GetPivot() + Vector3.new(0, 4, 0)) end)
+    reg("tweengotomodel", { "ttomodel" }, "Teleport", "<name>", "Glide to a model", function(a) tweenTo(named("Model", join(a))[1]:GetPivot() + Vector3.new(0, 4, 0)) end)
+    reg("gotopartclass", { "gpc" }, "Teleport", "<class>", "Teleport to the first part of a class", function(a)
+        local k = need(a[1], "Which class?"):lower()
+        local p = parts(function(d) return d.ClassName:lower() == k end)[1]
+        goCF(need(p, "No part of that class").CFrame + Vector3.new(0, 4, 0))
+    end)
+    reg("vehiclegoto", { "vgoto", "vtp" }, "Teleport", "<player>", "Bring the vehicle you sit in to a player", function(a)
+        local seat = need(hum() and hum().SeatPart, "Sit in a vehicle first")
+        local model = need(seat:FindFirstAncestorOfClass("Model"), "That seat is not in a vehicle")
+        model:PivotTo(proot(other(a[1])).CFrame * CFrame.new(0, 2, 6))
+    end)
+
+    ------------------------------------------------------------ following and players
+    local function follow(p, path)
+        off("walkto")
+        local alive = true
+        Hub.loops.walkto = function() alive = false; local h = hum(); local r = root(); if h and r then h:MoveTo(r.Position) end end
+        task.spawn(function()
+            local PFS = game:GetService("PathfindingService")
+            while alive and p.Parent do
+                local h, r = hum(), root()
+                local t = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                if h and r and t then
+                    if path then
+                        local pa = PFS:CreatePath()
+                        if pcall(pa.ComputeAsync, pa, r.Position, t.Position) and pa.Status == Enum.PathStatus.Success then
+                            local w = pa:GetWaypoints()[2]
+                            if w then h:MoveTo(w.Position); if w.Action == Enum.PathWaypointAction.Jump then h.Jump = true end end
+                        end
+                    else h:MoveTo(t.Position) end
+                end
+                task.wait(0.2)
+            end
+        end)
+    end
+    reg("walkto", { "follow" }, "Players", "<player>", "Walk after a player", function(a) follow(other(a[1]), false) end)
+    reg("pathfindwalkto", { "pathfindfollow" }, "Players", "<player>", "Walk after them around walls", function(a) follow(other(a[1]), true) end)
+    reg("unwalkto", { "unfollow" }, "Players", "", "Stop following", function() off("walkto") end)
+    reg("pathfindwalktowaypoint", { "pathfindwalktowp" }, "Teleport", "<name>", "Walk to a waypoint around walls", function(a)
+        local goal = wp(join(a)).Position
+        local pa = game:GetService("PathfindingService"):CreatePath()
+        need(pcall(pa.ComputeAsync, pa, me().Position, goal) and pa.Status == Enum.PathStatus.Success, "No path there")
+        for _, w in ipairs(pa:GetWaypoints()) do
+            local h = need(hum(), "No humanoid")
+            if w.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
+            h:MoveTo(w.Position); h.MoveToFinished:Wait()
+        end
+    end)
+    local function ride(key, p, offset, sitting) -- your own root held relative to theirs
+        off("ride")
+        local stop = every(function()
+            local r, h = root(), hum()
+            local c = p.Character
+            local t = c and (c:FindFirstChild(key) or c:FindFirstChild("HumanoidRootPart"))
+            if not (r and h and t) then return end
+            if sitting then h.Sit = true end
+            r.CFrame = t.CFrame * offset
+            r.AssemblyLinearVelocity = Vector3.zero
+        end)
+        Hub.loops.ride = function() stop(); local h = hum(); if h then h.Sit = false end end
+    end
+    reg("headsit", {}, "Players", "<player>", "Sit on their head", function(a) ride("Head", other(a[1]), CFrame.new(0, 1.6, 0.3), true) end)
+    reg("backpack", {}, "Players", "<player>", "Ride on their back", function(a) ride("HumanoidRootPart", other(a[1]), CFrame.new(0, 0.3, 1.2), true) end)
+    reg("loopgoto", {}, "Players", "<player>", "Stay right next to them", function(a) ride("HumanoidRootPart", other(a[1]), CFrame.new(3, 0, 0), false) end)
+    for _, n in ipairs({ "unheadsit", "unbackpack", "unloopgoto" }) do reg(n, {}, "Players", "", "Get off", function() off("ride") end) end
+
+    local function view(subject) workspace.CurrentCamera.CameraSubject = subject end
+    reg("spectate", { "spec", "view" }, "Players", "<player>", "Watch a player", function(a)
+        local p = other(a[1]); off("spectate")
+        local stop = every(function() local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid"); if h then view(h) end end)
+        Hub.loops.spectate = function() stop(); view(hum()) end
+    end)
+    reg("unspectate", { "unspec", "unview" }, "Players", "", "Watch yourself again", function() off("spectate") end)
+    reg("stareat", { "stare", "lookat" }, "Players", "<player>", "Keep facing them", function(a)
+        local p = other(a[1]); off("stareat")
+        Hub.loops.stareat = every(function()
+            local r, t = root(), p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if r and t then r.CFrame = CFrame.lookAt(r.Position, Vector3.new(t.Position.X, r.Position.Y, t.Position.Z)) end
+        end)
+    end)
+    reg("unstareat", { "unstare" }, "Players", "", "Stop staring", function() off("stareat") end)
+    reg("listento", {}, "Players", "<player>", "Hear from where they stand", function(a)
+        local p = other(a[1]); game:GetService("SoundService"):SetListener(Enum.ListenerType.ObjectPosition, proot(p)) end)
+    reg("unlistento", {}, "Players", "", "Hear from your camera again", function() game:GetService("SoundService"):SetListener(Enum.ListenerType.Camera) end)
+    local function mark(p, color)
+        local c = need(p.Character, p.Name .. " has no character here")
+        local hl = make("Highlight", { Name = "EclipseHubLocate", FillColor = color, OutlineColor = color, FillTransparency = 0.6 }, c)
+        local bb = make("BillboardGui", { Size = UDim2.fromOffset(160, 20), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 3.4, 0) }, c:FindFirstChild("Head") or c)
+        local txt = make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, TextColor3 = color, TextStrokeTransparency = 0.4, Font = Enum.Font.GothamBold, TextSize = 13 }, bb)
+        local stop = every(function()
+            local r, t = root(), c:FindFirstChild("HumanoidRootPart")
+            txt.Text = p.Name .. (r and t and ("  " .. math.floor((r.Position - t.Position).Magnitude) .. " studs") or "")
+        end)
+        return function() stop(); hl:Destroy(); bb:Destroy() end
+    end
+    reg("locate", {}, "Players", "<player>", "Highlight one player and show the distance", function(a) local p = other(a[1]); off("locate"); Hub.loops.locate = mark(p, Color3.fromRGB(255, 220, 80)) end)
+    reg("nolocate", { "unlocate" }, "Players", "", "Remove that highlight", function() off("locate") end)
+    toggle("chams", {}, "Players", "", "Highlight everyone through walls", function()
+        local made = {}
+        local function scan()
+            for _, p in ipairs(Players:GetPlayers()) do
+                local c = p.Character
+                if p ~= plr and c and not (made[p] and made[p].Parent == c) then
+                    made[p] = make("Highlight", { Name = "EclipseHubChams", FillTransparency = 0.6,
+                        FillColor = p.Team and p.Team.TeamColor.Color or Color3.fromRGB(110, 200, 255) }, c)
+                end
+            end
+        end
+        scan()
+        local nextAt = 0
+        local stop = every(function() if os.clock() > nextAt then nextAt = os.clock() + 1; scan() end end)
+        return function() stop(); for _, h in pairs(made) do h:Destroy() end end
+    end)
+    reg("nochams", {}, "Players", "", "Remove chams", function() off("chams") end)
+    toggle("hovername", {}, "Players", "", "Show a player's name under the cursor", function()
+        local mouse = plr:GetMouse()
+        local gui = make("ScreenGui", { Name = "EclipseHover", ResetOnSpawn = false, DisplayOrder = 40 }, (gethui and gethui()) or plr:FindFirstChildOfClass("PlayerGui"))
+        local txt = make("TextLabel", { Size = UDim2.fromOffset(200, 20), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBold, TextSize = 13, Text = "" }, gui)
+        local stop = every(function()
+            local m = mouse.Target and mouse.Target:FindFirstAncestorOfClass("Model")
+            local p = m and Players:GetPlayerFromCharacter(m)
+            txt.Text = p and (p.DisplayName .. " (@" .. p.Name .. ")") or ""
+            txt.Position = UDim2.fromOffset(mouse.X - 100, mouse.Y - 30)
+        end)
+        return function() stop(); gui:Destroy() end
+    end)
+    reg("clientbring", { "cbring" }, "Players", "<player>", "Move them in front of you, on your screen only", function(a) proot(other(a[1])).CFrame = me().CFrame * CFrame.new(0, 0, -4) end)
+    toggle("hitbox", {}, "Players", "<size>", "Bigger hitboxes on other players, your screen", function(a)
+        local s = math.clamp(num(a[1], 6), 1, 30)
+        local was = {}
+        local stop = every(function()
+            for _, p in ipairs(Players:GetPlayers()) do
+                local r = p ~= plr and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                if r then was[r] = was[r] or { r.Size, r.Transparency }; r.Size = Vector3.new(s, s, s); r.Transparency = 0.7; r.CanCollide = false end
+            end
+        end)
+        return function() stop(); for r, w in pairs(was) do if r.Parent then r.Size, r.Transparency = w[1], w[2] end end end
+    end)
+    reg("friend", {}, "Players", "<player>", "Send a friend request", function(a) StarterGui:SetCore("PromptSendFriendRequest", other(a[1])) end)
+    reg("unfriend", {}, "Players", "<player>", "Unfriend", function(a) StarterGui:SetCore("PromptUnfriend", other(a[1])) end)
+    reg("block", {}, "Players", "<player>", "Block (Roblox asks first)", function(a) StarterGui:SetCore("PromptBlockPlayer", other(a[1])) end)
+    reg("copyname", { "copyuser" }, "Players", "[player]", "Copy a username", function(a) copy(a[1] and other(a[1]).Name or plr.Name) end)
+    reg("userid", { "id", "copyid" }, "Players", "[player]", "Copy a user id", function(a) copy(a[1] and other(a[1]).UserId or plr.UserId) end)
+    local function joined(p) return os.date("%d %b %Y", os.time() - p.AccountAge * 86400) end
+    reg("age", {}, "Players", "<player>", "Account age in days", function(a) local p = other(a[1]); say(p.Name .. ": " .. p.AccountAge .. " days") end)
+    reg("joindate", { "jd" }, "Players", "<player>", "When they joined Roblox", function(a) local p = other(a[1]); say(p.Name .. ": " .. joined(p)) end)
+    reg("appearanceid", { "aid" }, "Players", "[player]", "Copy their avatar id", function(a) copy((a[1] and other(a[1]) or plr).CharacterAppearanceId) end)
+    reg("copytools", {}, "Players", "<player>", "Copy the tools you can see them holding, your screen", function(a)
+        local p, n = other(a[1]), 0
+        local bp = need(plr:FindFirstChildOfClass("Backpack"), "No backpack")
+        for _, src in ipairs({ p:FindFirstChildOfClass("Backpack"), p.Character }) do
+            for _, t in ipairs(src:GetChildren()) do if t:IsA("Tool") then local ar = t.Archivable; t.Archivable = true; t:Clone().Parent = bp; t.Archivable = ar; n += 1 end end
+        end
+        say("Copied " .. n .. " tools (only you have them)")
+    end)
+    local function sounds(p, vol)
+        for _, d in ipairs(need(p.Character, "No character"):GetDescendants()) do if d:IsA("Sound") then d.Volume = vol end end
+    end
+    reg("muteboombox", {}, "Players", "<player>", "Silence their sounds for you", function(a) sounds(other(a[1]), 0) end)
+    reg("unmuteboombox", {}, "Players", "<player>", "Restore their sounds", function(a) sounds(other(a[1]), 0.5) end)
+    local function voice(p, on)
+        local d = p:FindFirstChildOfClass("AudioDeviceInput")
+        need(d, p.Name .. " has no voice input here").Active = on
+    end
+    reg("mutevc", {}, "Players", "<player>", "Stop hearing their voice", function(a) voice(other(a[1]), false) end)
+    reg("unmutevc", {}, "Players", "<player>", "Hear their voice again", function(a) voice(other(a[1]), true) end)
+    for name, on in pairs({ muteallvcs = false, unmuteallvcs = true }) do
+        reg(name, {}, "Players", "", (on and "Hear" or "Stop hearing") .. " everyone's voice", function()
+            for _, p in ipairs(Players:GetPlayers()) do if p ~= plr then pcall(voice, p, on) end end
+        end)
+    end
+
+    ------------------------------------------------------------ camera
+    local function prop(name, aliases, desc, key, default)
+        reg(name, aliases, "Camera", "[n]", desc, function(a) plr[key] = num(a[1], default) end)
+    end
+    prop("maxzoom", { "infzoom" }, "Furthest the camera can go", "CameraMaxZoomDistance", 100000)
+    prop("minzoom", {}, "Closest the camera can go", "CameraMinZoomDistance", 0.5)
+    reg("camdistance", {}, "Camera", "<n>", "Hold the camera at a distance", function(a)
+        local d = num(a[1], 12); plr.CameraMaxZoomDistance = d; plr.CameraMinZoomDistance = d; task.wait(0.2); plr.CameraMinZoomDistance = 0.5 end)
+    reg("firstp", {}, "Camera", "", "Force first person", function() plr.CameraMode = Enum.CameraMode.LockFirstPerson end)
+    reg("thirdp", {}, "Camera", "", "Allow third person", function() plr.CameraMode = Enum.CameraMode.Classic; plr.CameraMaxZoomDistance = math.max(plr.CameraMaxZoomDistance, 40) end)
+    toggle("noclipcam", { "nccam" }, "Camera", "", "Camera passes through walls", function()
+        return hold(plr, { DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Invisicam })
+    end)
+    reg("viewpart", { "viewp" }, "Camera", "<name>", "Look at a part", function(a) view(named("BasePart", join(a))[1]) end)
+    reg("restorecam", {}, "Camera", "", "Give the camera back", function() off("spectate"); local c = workspace.CurrentCamera; c.CameraType = Enum.CameraType.Custom; view(hum()) end)
+    toggle("norender", {}, "Camera", "", "Stop drawing the 3D world (saves power)", function()
+        RunService:Set3dRenderingEnabled(false)
+        return function() RunService:Set3dRenderingEnabled(true) end
+    end)
+    reg("render", {}, "Camera", "", "Draw the world again", function() off("norender"); RunService:Set3dRenderingEnabled(true) end)
+    reg("mousesensitivity", { "ms" }, "Camera", "<n>", "Mouse sensitivity", function(a) UserInputService.MouseDeltaSensitivity = num(a[1], 1) end)
+
+    ------------------------------------------------------------ lighting and world
+    local LIT = { "Brightness", "Ambient", "OutdoorAmbient", "ClockTime", "FogEnd", "FogStart", "GlobalShadows", "ExposureCompensation" }
+    local original = {}
+    for _, k in ipairs(LIT) do original[k] = Lighting[k] end
+    local BRIGHT = { Brightness = 2, Ambient = Color3.new(1, 1, 1), OutdoorAmbient = Color3.new(1, 1, 1), ClockTime = 14, FogEnd = 1e6, GlobalShadows = false }
+    local function set(props) for k, v in pairs(props) do Lighting[k] = v end end
+    reg("fullbright", { "fb" }, "World", "", "Bright, no shadows", function() set(BRIGHT) end)
+    toggle("loopfullbright", { "loopfb" }, "World", "", "Stay bright", function() return keep(function() return Lighting end, BRIGHT, RunService.RenderStepped) end)
+    reg("nofog", {}, "World", "", "Remove fog", function()
+        Lighting.FogEnd = 1e6
+        for _, d in ipairs(Lighting:GetDescendants()) do if d:IsA("Atmosphere") then d.Density, d.Haze = 0, 0 end end
+    end)
+    reg("brightness", {}, "World", "<n>", "Lighting brightness", function(a) Lighting.Brightness = num(a[1], 2) end)
+    reg("globalshadows", { "gshadows" }, "World", "", "Shadows on", function() Lighting.GlobalShadows = true end)
+    reg("noglobalshadows", { "nogshadows" }, "World", "", "Shadows off", function() Lighting.GlobalShadows = false end)
+    reg("restorelighting", { "rlighting" }, "World", "", "Lighting as it was when Eclipse started", function() off("loopfullbright"); set(original) end)
+    toggle("loopxray", {}, "World", "", "Keep walls see-through", function()
+        local seen = {}
+        local nextAt = 0
+        local stop = every(function()
+            if os.clock() < nextAt then return end
+            nextAt = os.clock() + 2
+            for _, p in ipairs(parts(notMine)) do seen[p] = true; p.LocalTransparencyModifier = 0.7 end
+        end)
+        return function() stop(); for p in pairs(seen) do p.LocalTransparencyModifier = 0 end end
+    end)
+    reg("light", {}, "World", "[range]", "Carry a light", function(a)
+        local r = me(); local old = r:FindFirstChild("EclipseHubLight"); if old then old:Destroy() end
+        make("PointLight", { Name = "EclipseHubLight", Range = num(a[1], 30), Brightness = 2 }, r)
+    end)
+    reg("unlight", { "nolight" }, "World", "", "Put the light away", function() local l = me():FindFirstChild("EclipseHubLight"); if l then l:Destroy() end end)
+    reg("destroyheight", { "dh" }, "World", "<y>", "Height where things fall out of the world", function(a) workspace.FallenPartsDestroyHeight = num(a[1], -500) end)
+    reg("removeterrain", { "noterrain" }, "World", "", "Clear terrain, your screen", function() Terrain:Clear() end)
+    local function destroyAll(list) local n = 0; for _, d in ipairs(list) do d:Destroy(); n += 1 end say("Removed " .. n .. " (your screen)") end
+    reg("delete", { "remove" }, "World", "<name>", "Delete things by name, your screen", function(a) destroyAll(named("Instance", join(a))) end)
+    reg("deleteclass", { "dc" }, "World", "<class>", "Delete things by class, your screen", function(a)
+        local k, out = need(a[1], "Which class?"):lower(), {}
+        for _, d in ipairs(workspace:GetDescendants()) do if d.ClassName:lower() == k and d ~= Terrain then out[#out + 1] = d end end
+        destroyAll(out)
+    end)
+    reg("deleteinvisparts", { "dip" }, "World", "", "Delete invisible walls, your screen", function()
+        destroyAll(parts(function(p) return p.Transparency >= 1 and p.CanCollide and p ~= Terrain and notMine(p) end)) end)
+    toggle("invisibleparts", { "invisparts" }, "World", "", "Show invisible parts", function()
+        local seen = parts(function(p) return p.Transparency >= 1 and p ~= Terrain and notMine(p) end)
+        for _, p in ipairs(seen) do p.Transparency = 0.5 end
+        return function() for _, p in ipairs(seen) do if p.Parent then p.Transparency = 1 end end end
+    end)
+    local function locked(v) for _, p in ipairs(parts()) do p.Locked = v end end
+    reg("unlockws", { "unlockworkspace" }, "World", "", "Unlock every part", function() locked(false) end)
+    reg("lockws", { "lockworkspace" }, "World", "", "Lock every part", function() locked(true) end)
+    toggle("freezeunanchored", { "freezeua" }, "World", "", "Hold loose parts still, your screen", function()
+        local seen = parts(function(p) return not p.Anchored and notMine(p) end)
+        for _, p in ipairs(seen) do p.Anchored = true end
+        return function() for _, p in ipairs(seen) do if p.Parent then p.Anchored = false end end end
+    end)
+    reg("thawunanchored", { "thawua" }, "World", "", "Release them", function() off("freezeunanchored") end)
+    reg("bringpart", {}, "World", "<name>", "Bring parts to you, your screen", function(a)
+        local cf = me().CFrame * CFrame.new(0, 0, -5)
+        for _, p in ipairs(named("BasePart", join(a))) do p.CFrame = cf end
+    end)
+    reg("partpath", { "partname" }, "World", "", "Name and path of what you point at", function()
+        local t = plr:GetMouse().Target; copy(need(t, "Point at something first"):GetFullName()) end)
+    local function each(cls, fn)
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do if d:IsA(cls) then pcall(fn, d); n += 1 end end
+        return n
+    end
+    reg("fireclickdetectors", { "firecd" }, "World", "", "Click every click detector", function()
+        need(fireclickdetector, "Executor has no fireclickdetector"); say("Clicked " .. each("ClickDetector", fireclickdetector)) end)
+    reg("noclickdetectorlimits", { "nocdlimits" }, "World", "", "Click from any distance", function() each("ClickDetector", function(d) d.MaxActivationDistance = math.huge end) end)
+    reg("fireproximityprompts", { "firepp" }, "World", "", "Trigger every prompt", function()
+        need(fireproximityprompt, "Executor has no fireproximityprompt"); say("Triggered " .. each("ProximityPrompt", fireproximityprompt)) end)
+    reg("noproximitypromptlimits", { "nopplimits" }, "World", "", "Prompts work from far and through walls", function()
+        each("ProximityPrompt", function(d) d.MaxActivationDistance = 1e6; d.RequiresLineOfSight = false end) end)
+    toggle("instantprompts", { "instantpp" }, "World", "", "Prompts need no holding", function()
+        local c = PPS.PromptButtonHoldBegan:Connect(function(p) if fireproximityprompt then fireproximityprompt(p) end end)
+        return function() c:Disconnect() end
+    end)
+    reg("touchinterests", { "firetouchinterests" }, "World", "[name]", "Touch every touch part", function(a)
+        need(firetouchinterest, "Executor has no firetouchinterest")
+        local r, want, n = me(), a[1] and join(a):lower(), 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("TouchTransmitter") and d.Parent:IsA("BasePart") and (not want or d.Parent.Name:lower() == want) then
+                firetouchinterest(r, d.Parent, 0); firetouchinterest(r, d.Parent, 1); n += 1
+            end
+        end
+        say("Touched " .. n)
+    end)
+
+    ------------------------------------------------------------ tools
+    local function bag() return need(plr:FindFirstChildOfClass("Backpack"), "No backpack") end
+    local function held() return need(char() and char():FindFirstChildOfClass("Tool"), "Hold a tool first") end
+    local function allTools()
+        local out = {}
+        for _, src in ipairs({ bag(), char() }) do for _, t in ipairs(src:GetChildren()) do if t:IsA("Tool") then out[#out + 1] = t end end end
+        return out
+    end
+    reg("equiptools", {}, "Tools", "", "Hold every tool", function() for _, t in ipairs(bag():GetChildren()) do if t:IsA("Tool") then t.Parent = char() end end end)
+    reg("unequiptools", {}, "Tools", "", "Put tools away", function() need(hum(), "No humanoid"):UnequipTools() end)
+    reg("usetools", {}, "Tools", "", "Use every tool once", function()
+        for _, t in ipairs(bag():GetChildren()) do if t:IsA("Tool") then t.Parent = char() end end
+        task.wait(0.1)
+        for _, t in ipairs(char():GetChildren()) do if t:IsA("Tool") then t:Activate() end end
+    end)
+    reg("toolcount", { "gears" }, "Tools", "", "How many tools you have", function() say(#allTools() .. " tools") end)
+    reg("notools", { "removetools", "dtools" }, "Tools", "", "Delete your tools", function() for _, t in ipairs(allTools()) do t:Destroy() end end)
+    reg("deleteselectedtool", { "dst" }, "Tools", "", "Delete the held tool", function() held():Destroy() end)
+    reg("droptools", { "droptool" }, "Tools", "", "Drop your tools", function()
+        for _, t in ipairs(allTools()) do t.Parent = char(); if t.CanBeDropped then t.Parent = workspace end end end)
+    reg("droppabletools", {}, "Tools", "", "Let your tools be dropped", function() for _, t in ipairs(allTools()) do t.CanBeDropped = true end end)
+    toggle("grabtools", {}, "Tools", "", "Pick up dropped tools", function()
+        local function take(d) if d:IsA("Tool") then task.defer(function() local h = hum(); if h then h:EquipTool(d) end end) end end
+        for _, d in ipairs(workspace:GetChildren()) do take(d) end
+        local c = workspace.ChildAdded:Connect(take)
+        return function() c:Disconnect() end
+    end)
+    reg("removespecifictool", {}, "Tools", "<name>", "Keep deleting a tool", function(a)
+        local n = need(join(a), "Which tool?"):lower()
+        off("removetool:" .. n)
+        Hub.loops["removetool:" .. n] = every(function() for _, t in ipairs(allTools()) do if t.Name:lower() == n then t:Destroy() end end end)
+    end)
+    reg("clearremovespecifictool", { "unremovespecifictool" }, "Tools", "", "Stop deleting tools", function()
+        for k in pairs(Hub.loops) do if k:sub(1, 11) == "removetool:" then off(k) end end end)
+    toggle("reach", { "boxreach" }, "Tools", "<size>", "Longer reach on the held tool", function(a)
+        local h = need(held():FindFirstChild("Handle"), "That tool has no handle")
+        return hold(h, { Size = Vector3.new(h.Size.X, h.Size.Y, num(a[1], 30)), Massless = true })
+    end)
+    reg("grippos", {}, "Tools", "<x> <y> <z> [rx ry rz]", "Move the held tool in your hand", function(a)
+        local t = held()
+        t.Grip = CFrame.new(num(a[1], 0), num(a[2], 0), num(a[3], 0)) * CFrame.Angles(math.rad(num(a[4], 0)), math.rad(num(a[5], 0)), math.rad(num(a[6], 0)))
+        t.Parent = bag(); task.wait(); t.Parent = char()
+    end)
+
+    ------------------------------------------------------------ interface
+    local function guis(visible, from, to)
+        local pg = need(plr:FindFirstChildOfClass("PlayerGui"), "No PlayerGui")
+        local out = {}
+        for _, d in ipairs(pg:GetDescendants()) do
+            if (d:IsA("Frame") or d:IsA("ScrollingFrame") or d:IsA("ImageLabel")) and d.Visible == from then d.Visible = to; out[#out + 1] = d end
+        end
+        return out
+    end
+    toggle("showguis", {}, "Interface", "", "Show hidden game menus", function()
+        local t = guis(true, false, true); return function() for _, d in ipairs(t) do d.Visible = false end end end)
+    toggle("hideguis", {}, "Interface", "", "Hide game menus", function()
+        local t = guis(false, true, false); return function() for _, d in ipairs(t) do d.Visible = true end end end)
+    toggle("guidelete", {}, "Interface", "", "Backspace deletes the menu under the cursor", function()
+        local c = UserInputService.InputBegan:Connect(function(i, busy)
+            if busy or i.KeyCode ~= Enum.KeyCode.Backspace then return end
+            local m = UserInputService:GetMouseLocation()
+            local inset = game:GetService("GuiService"):GetGuiInset()
+            local g = plr.PlayerGui:GetGuiObjectsAtPosition(m.X, m.Y - inset.Y)[1]
+            if g then g:Destroy() end
+        end)
+        return function() c:Disconnect() end
+    end)
+    local CORE = { chat = "Chat", backpack = "Backpack", playerlist = "PlayerList", health = "Health", emotes = "EmotesMenu", all = "All" }
+    for name, on in pairs({ enable = true, disable = false }) do
+        reg(name, {}, "Interface", "<chat|backpack|playerlist|health|emotes|all>", (on and "Show" or "Hide") .. " a Roblox menu", function(a)
+            local k = need(CORE[(a[1] or ""):lower()], "chat, backpack, playerlist, health, emotes or all")
+            StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType[k], on)
+        end)
+    end
+    reg("console", {}, "Interface", "", "Open the developer console", function() StarterGui:SetCore("DevConsoleVisible", true) end)
+    reg("screenshot", { "scrnshot" }, "Interface", "", "Take a Roblox screenshot", function() game:GetService("CoreGui"):TakeScreenshot() end)
+    reg("record", { "rec" }, "Interface", "", "Start or stop the Roblox recorder", function() game:GetService("CoreGui"):ToggleRecording() end)
+    reg("togglefullscreen", { "togglefs" }, "Interface", "", "Toggle fullscreen", function() game:GetService("GuiService"):ToggleFullscreen() end)
+    reg("removeads", { "adblock" }, "Interface", "", "Delete billboard ad parts", function()
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("AdGui") then local p = d.Parent; d:Destroy(); n += 1; if p and p:IsA("BasePart") then p.Transparency = 1 end end
+        end
+        say("Removed " .. n .. " ads")
+    end)
+    toggle("noprompts", { "nopurchaseprompts" }, "Interface", "", "Hide purchase popups", function()
+        local g = game:GetService("CoreGui"):FindFirstChild("PurchasePromptApp")
+        need(g, "Purchase popup not found")
+        return hold(g, { Enabled = false })
+    end)
+    reg("clearerror", {}, "Interface", "", "Dismiss the error popup", function() game:GetService("GuiService"):ClearError() end)
+
+    ------------------------------------------------------------ chat
+    local function send(text)
+        local ch = TextChatService:FindFirstChild("TextChannels")
+        local general = ch and ch:FindFirstChild("RBXGeneral")
+        need(general, "No chat channel"):SendAsync(text)
+    end
+    reg("chat", { "say" }, "Chat", "<text>", "Send one chat message", function(a) send(need(join(a), "Say what?")) end)
+    reg("whisper", { "pm" }, "Chat", "<player> <text>", "Whisper to a player", function(a) send("/w " .. other(a[1]).Name .. " " .. need(join(a, 2), "Say what?")) end)
+    reg("chatage", {}, "Chat", "<player>", "Say their account age", function(a) local p = other(a[1]); send(p.DisplayName .. "'s account is " .. p.AccountAge .. " days old") end)
+    reg("chatjoindate", { "cjd" }, "Chat", "<player>", "Say when they joined", function(a) local p = other(a[1]); send(p.DisplayName .. " joined Roblox on " .. joined(p)) end)
+    local function chatCfg(name) return need(TextChatService:FindFirstChild(name), name .. " not found") end
+    reg("bubblechat", {}, "Chat", "", "Bubbles on", function() chatCfg("BubbleChatConfiguration").Enabled = true end)
+    reg("unbubblechat", { "nobubblechat" }, "Chat", "", "Bubbles off", function() chatCfg("BubbleChatConfiguration").Enabled = false end)
+    reg("chatwindow", {}, "Chat", "", "Chat window on", function() chatCfg("ChatWindowConfiguration").Enabled = true end)
+    reg("unchatwindow", { "nochatwindow" }, "Chat", "", "Chat window off", function() chatCfg("ChatWindowConfiguration").Enabled = false end)
+    reg("darkchat", {}, "Chat", "", "Dark chat window", function()
+        local c = chatCfg("ChatWindowConfiguration"); c.BackgroundColor3 = Color3.fromRGB(10, 10, 12); c.BackgroundTransparency = 0.1 end)
+    toggle("joinlogs", { "jlogs" }, "Chat", "", "Tell you who joins and leaves", function()
+        local a = Players.PlayerAdded:Connect(function(p) say(p.DisplayName .. " (@" .. p.Name .. ") joined") end)
+        local b = Players.PlayerRemoving:Connect(function(p) say(p.DisplayName .. " left") end)
+        return function() a:Disconnect(); b:Disconnect() end
+    end)
+    toggle("staffwatch", {}, "Chat", "", "Warn when the game's group staff are here", function()
+        need(game.CreatorType == Enum.CreatorType.Group, "This game is not owned by a group")
+        local function check(p) task.spawn(function()
+            local ok, rank = pcall(p.GetRankInGroup, p, game.CreatorId)
+            if ok and rank > 1 and p ~= plr then say("Staff here: " .. p.Name .. " (rank " .. rank .. ")", true) end
+        end) end
+        for _, p in ipairs(Players:GetPlayers()) do check(p) end
+        local c = Players.PlayerAdded:Connect(check)
+        return function() c:Disconnect() end
+    end)
+    reg("findfriendgroups", {}, "Chat", "", "Which players here are friends with each other", function()
+        local list, out = Players:GetPlayers(), {}
+        for i = 1, #list do for j = i + 1, #list do
+            local ok, f = pcall(list[i].IsFriendsWith, list[i], list[j].UserId)
+            if ok and f then out[#out + 1] = list[i].Name .. " + " .. list[j].Name end
+        end end
+        say(#out > 0 and table.concat(out, ", ") or "No friend pairs found")
+    end)
+
+    ------------------------------------------------------------ server
+    reg("serverinfo", { "sinfo" }, "Server", "", "Server details", function()
+        say(string.format("%d/%d players, up %d min, place %d", #Players:GetPlayers(), Players.MaxPlayers, math.floor(workspace.DistributedGameTime / 60), game.PlaceId)) end)
+    reg("jobid", {}, "Server", "", "Copy this server's JobId", function() copy(game.JobId) end)
+    reg("copyplaceid", { "placeid" }, "Server", "", "Copy the PlaceId", function() copy(game.PlaceId) end)
+    reg("copygameid", { "gameid" }, "Server", "", "Copy the GameId", function() copy(game.GameId) end)
+    reg("creatorid", { "creator" }, "Server", "", "Copy the creator's id", function() copy(game.CreatorId) end)
+    reg("gametp", { "gameteleport" }, "Server", "<placeId>", "Go to another place", function(a)
+        game:GetService("TeleportService"):Teleport(need(tonumber(a[1]), "Which PlaceId?"), plr) end)
+    reg("canceltp", { "cancelteleport" }, "Server", "", "Cancel a pending teleport", function() game:GetService("TeleportService"):TeleportCancel() end)
+    toggle("autorejoin", { "autorj" }, "Server", "", "Rejoin if you get disconnected", function()
+        local c = game:GetService("GuiService").ErrorMessageChanged:Connect(function()
+            task.wait(3); game:GetService("TeleportService"):Teleport(game.PlaceId, plr) end)
+        return function() c:Disconnect() end
+    end)
+    reg("leave", { "exit" }, "Server", "", "Leave the game", function() game:Shutdown() end)
+    reg("notifyping", { "ping" }, "Server", "", "Your ping", function() say(math.floor(plr:GetNetworkPing() * 2000) .. " ms") end)
+    reg("volume", { "vol" }, "Server", "<0-10>", "Game volume", function(a) UserSettings():GetService("UserGameSettings").MasterVolume = math.clamp(num(a[1], 5), 0, 10) / 10 end)
+    reg("setfpscap", { "fpscap", "maxfps" }, "Server", "[n]", "Frame cap (0 = none)", function(a) need(setfpscap, "Executor has no setfpscap")(num(a[1], 0)) end)
+    reg("notify", {}, "Server", "<text>", "Show a notification", function(a) say(join(a)) end)
+    reg("savegame", { "saveplace" }, "Server", "", "Save the place to your workspace", function() need(saveinstance, "Executor has no saveinstance")() end)
+    reg("lastcommand", { "lastcmd" }, "Server", "", "Run the previous command again", function() need(Hub.last, "Nothing to repeat"); Hub.run(Hub.last) end)
+    reg("breakloops", { "break" }, "Server", "", "Stop everything the Hub switched on", function()
+        for k in pairs(Hub.loops) do off(k) end
+        say("Hub switches off")
+    end)
+
+    ------------------------------------------------------------ keybinds and your own aliases
+    Cfg.hubBinds = type(Cfg.hubBinds) == "table" and Cfg.hubBinds or {}
+    Cfg.hubAliases = type(Cfg.hubAliases) == "table" and Cfg.hubAliases or {}
+    function Hub.run(line)
+        local args = splitArgs(line)
+        local c = table.remove(args, 1)
+        if not c then return end
+        c = c:lower()
+        c = ALIASES[c] or c
+        local fn = H[c]
+        if not (fn and table.find(cmds, c)) then say("Unknown command: " .. c, true); return end
+        if c ~= "lastcommand" then Hub.last = line end
+        task.spawn(function()
+            local ok, err = pcall(fn, args)
+            if not ok then say(c .. ": " .. tostring(err):sub(1, 80), true) end
+            if UIAPI.sync then UIAPI.sync() end
+        end)
+    end
+    reg("bind", {}, "Binds", "<key> <command>", "Run a command with a key", function(a)
+        local key = need(a[1], "Which key?")
+        local found
+        for _, k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:lower() == key:lower() then found = k.Name end end
+        Cfg.hubBinds[need(found, "No key called " .. key)] = need(join(a, 2), "Which command?")
+        changed(); say(found .. " runs: " .. join(a, 2))
+    end)
+    reg("unbind", {}, "Binds", "<key>", "Remove a key bind", function(a)
+        local key = need(a[1], "Which key?"):lower()
+        for k in pairs(Cfg.hubBinds) do if k:lower() == key then Cfg.hubBinds[k] = nil end end
+        changed()
+    end)
+    table.insert(conns, UserInputService.InputBegan:Connect(function(i, busy)
+        local line = not busy and Cfg.hubBinds[i.KeyCode.Name]
+        if line then Hub.run(line) end
+    end))
+    reg("addalias", {}, "Binds", "<alias> <command>", "Your own short name for a command", function(a)
+        local al, c = need(a[1], "addalias <alias> <command>"):lower(), need(a[2], "Which command?"):lower()
+        c = ALIASES[c] or c
+        need(H[c], "No command called " .. c)
+        need(not H[al] and not ALIASES[al], al .. " is taken")
+        ALIASES[al] = c; Cfg.hubAliases[al] = c; cfgSave(); say(al .. " = " .. c)
+    end)
+    reg("removealias", {}, "Binds", "<alias>", "Remove your alias", function(a)
+        local al = need(a[1], "Which alias?"):lower()
+        need(Cfg.hubAliases[al], "Not one of yours")
+        Cfg.hubAliases[al] = nil; ALIASES[al] = nil; cfgSave()
+    end)
+    reg("clraliases", {}, "Binds", "", "Remove all your aliases", function()
+        for al in pairs(Cfg.hubAliases) do ALIASES[al] = nil end
+        Cfg.hubAliases = {}; cfgSave()
+    end)
+    task.defer(function() -- after every command is registered
+        for al, c in pairs(Cfg.hubAliases) do if H[c] and not H[al] and not ALIASES[al] then ALIASES[al] = c end end
+    end)
+
+    ------------------------------------------------------------ the window
+    local GROUPS = { "All", "Movement", "Character", "Look", "Animation", "Teleport", "Players", "Camera", "World", "Tools", "Interface", "Chat", "Server", "Binds" }
+    function UIAPI.buildHubPanel(screenGui)
+        local W, HGT = 620, 460
+        local f = uiWindow(screenGui, "hub", "Eclipse menu", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local neu = UIAPI.Neu.on()
+        local function field(pos, size, hint)
+            local b = make("TextBox", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Text = "",
+                PlaceholderText = hint, TextColor3 = PAL.TEXT, PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12,
+                ClearTextOnFocus = false }, f)
+            corner(b, 10)
+            if neu then UIAPI.Neu.edge(b, true) else stroke(b) end
+            return b
+        end
+        local function scroller(pos, size)
+            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, f)
+            corner(w, 14)
+            if neu then UIAPI.Neu.edge(w, true, 2) else stroke(w) end
+            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
+                BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, w)
+            make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, s)
+            return s
+        end
+        local tab, group, picked, limit = "Home", "All", nil, 40
+        local search = field(UDim2.fromOffset(130, 46), UDim2.fromOffset(W - 144, 28), "Search")
+        local side = scroller(UDim2.fromOffset(14, 82), UDim2.fromOffset(108, HGT - 176))
+        local list = scroller(UDim2.fromOffset(130, 82), UDim2.fromOffset(W - 144, HGT - 176))
+        local target = field(UDim2.fromOffset(14, HGT - 86), UDim2.fromOffset(150, 30), "Player")
+        local argBox = field(UDim2.fromOffset(172, HGT - 86), UDim2.fromOffset(W - 290, 30), "Values / command")
+        local info = label(f, { Position = UDim2.fromOffset(14, HGT - 50), Size = UDim2.fromOffset(W - 28, 40), TextSize = 11,
+            TextWrapped = true, TextColor3 = PAL.DIM, Text = "Pick a command, fill in what it needs, press Run." })
+
+        local function row(order, text, sub, onClick, height)
+            local b = make("TextButton", { Size = UDim2.new(1, -8, 0, height or 28), LayoutOrder = order, BackgroundColor3 = PAL.CARD,
+                BorderSizePixel = 0, AutoButtonColor = true, Text = "", BackgroundTransparency = 0.1 }, list)
+            corner(b, 9)
+            label(b, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 150, 1, 0), TextSize = 12, Font = Enum.Font.GothamBold, Text = text })
+            label(b, { Position = UDim2.fromOffset(166, 0), Size = UDim2.new(1, -172, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
+                TextTruncate = Enum.TextTruncate.AtEnd, Text = sub or "" })
+            b.MouseButton1Click:Connect(onClick)
+            return b
+        end
+        local function clear(s) for _, c in ipairs(s:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end end
+        local function actions(order, p) -- a player's buttons
+            local holder = make("Frame", { Size = UDim2.new(1, -8, 0, 64), LayoutOrder = order, BackgroundTransparency = 1 }, list)
+            make("UIGridLayout", { CellSize = UDim2.fromOffset(88, 28), CellPadding = UDim2.fromOffset(5, 6) }, holder)
+            for _, b in ipairs({ { "Goto", "tp" }, { "Spectate", "spectate" }, { "Locate", "locate" }, { "Follow", "walkto" }, { "Head sit", "headsit" },
+                { "Backpack", "backpack" }, { "Mute", "mute" }, { "Hide", "hide" }, { "Friend", "friend" }, { "Copy id", "userid" } }) do
+                uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), function() Hub.run(b[2] .. " " .. p.Name) end)
+            end
+        end
+        local openPlayer
+        local function fill()
+            clear(list)
+            local q = search.Text:lower()
+            local n = 0
+            if tab == "Home" then
+                local Menu = UIAPI.Menu
+                for _, cat in ipairs(Menu and Menu.CATEGORIES or {}) do
+                    local found = {}
+                    for _, it in ipairs(cat[3]) do
+                        if it[2] ~= "hub" and (q == "" or it[1]:lower():find(q, 1, true) or it[3]:lower():find(q, 1, true)) then found[#found + 1] = it end
+                    end
+                    if #found > 0 and cat[1] ~= "Hub" then
+                        n += 1
+                        label(list, { Size = UDim2.new(1, -8, 0, 20), LayoutOrder = n, Font = Enum.Font.GothamBlack, TextSize = 12,
+                            TextColor3 = PAL.ACCENT, Text = cat[1]:upper() })
+                        n += 1
+                        local holder = make("Frame", { Size = UDim2.new(1, -8, 0, math.ceil(#found / 3) * 40), LayoutOrder = n, BackgroundTransparency = 1 }, list)
+                        make("UIGridLayout", { CellSize = UDim2.new(1 / 3, -6, 0, 34), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+                        for i, it in ipairs(found) do
+                            local b = uiButton(holder, it[1], UDim2.new(), UDim2.new(), function() Menu.open(it[2]); f.Visible = false end)
+                            b.LayoutOrder = i
+                            b.MouseEnter:Connect(function() info.Text = it[3] end)
+                        end
+                    end
+                end
+            elseif tab == "Commands" then
+                for _, c in ipairs(Hub.list) do
+                    if (group == "All" or c.group == group) and (q == "" or c.name:find(q, 1, true) or c.desc:lower():find(q, 1, true)) then
+                        n += 1
+                        if n <= limit then row(n, c.name, c.desc, function()
+                            picked = c.name
+                            info.Text = c.name .. (c.usage ~= "" and (" " .. c.usage) or "") .. " - " .. c.desc
+                            if c.usage == "" then Hub.run(c.name) end
+                        end) end
+                    end
+                end
+                if n == 0 then row(1, "Nothing found", "", function() end) end
+                if n > limit then row(n + 1, "Show more", (n - limit) .. " left", function() limit += 60; fill() end) end
+            elseif tab == "Players" then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= plr and (q == "" or p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
+                        n += 2
+                        row(n, p.DisplayName, "@" .. p.Name .. "  -  " .. p.AccountAge .. " days", function()
+                            openPlayer = openPlayer ~= p and p or nil
+                            target.Text = p.Name
+                            fill()
+                        end)
+                        if openPlayer == p then actions(n + 1, p) end
+                    end
+                end
+                if n == 0 then row(1, "Nobody else here", "", function() end) end
+            elseif tab == "Waypoints" then
+                row(0, "+ Save here", "uses the name in the values box", function()
+                    Hub.run("setwaypoint " .. (argBox.Text ~= "" and argBox.Text or ("point" .. math.random(100, 999))))
+                end)
+                for name, v in pairs(wps()) do
+                    n += 1
+                    local b = row(n, name, string.format("%.0f, %.0f, %.0f  (click: go, right-click: delete)", v[1], v[2], v[3]), function() Hub.run("waypoint " .. name) end)
+                    b.MouseButton2Click:Connect(function() Hub.run("deletewaypoint " .. name) end)
+                end
+            elseif tab == "Binds" then
+                row(0, "+ Add bind", "values box: key command, e.g.  G fullbright", function() Hub.run("bind " .. argBox.Text) end)
+                for key, line in pairs(Cfg.hubBinds) do
+                    n += 1
+                    row(n, key, line .. "  (click to remove)", function() Hub.run("unbind " .. key) end)
+                end
+            elseif tab == "Grip" then
+                local grip = { 0, 0, 0, 0, 0, 0 }
+                for i, name in ipairs({ "X", "Y", "Z", "Turn X", "Turn Y", "Turn Z" }) do
+                    local holder = make("Frame", { Size = UDim2.new(1, -8, 0, 44), LayoutOrder = i, BackgroundTransparency = 1 }, list)
+                    local limit = i <= 3 and 5 or 180
+                    uiSlider(holder, name, UDim2.fromOffset(4, 2), W - 180, { min = -limit, max = limit, step = i <= 3 and 0.1 or 5, value = 0,
+                        format = function(v) return string.format(i <= 3 and "%.1f" or "%.0f", v) end,
+                        onChange = function(v) grip[i] = v end })
+                end
+                row(7, "Apply grip", "hold the tool first", function() Hub.run("grippos " .. table.concat(grip, " ")) end)
+            end
+        end
+        Hub.refresh = function() if f.Parent then fill() end end
+
+        for i, g in ipairs({}) do -- the group list is replaced by the pages below
+            uiButton(side, g, UDim2.new(1, -8, 0, 24), UDim2.new(), function() group = g; tab = "Commands"; fill() end).LayoutOrder = i
+        end
+        local tabs = { "Home", "Commands", "Waypoints", "Binds", "Grip" }
+        for i, t in ipairs(tabs) do
+            uiButton(side, t, UDim2.new(1, -8, 0, 34), UDim2.new(), function()
+                tab = t; if t == "Commands" then group = "All" end; fill()
+            end).LayoutOrder = i
+        end
+        uiButton(f, "Run", UDim2.fromOffset(100, 30), UDim2.fromOffset(W - 114, HGT - 86), function()
+            if picked then
+                local parts_ = { picked }
+                local usage = ""
+                for _, c in ipairs(Hub.list) do if c.name == picked then usage = c.usage end end
+                if usage:find("player", 1, true) and target.Text ~= "" then parts_[#parts_ + 1] = target.Text end
+                if argBox.Text ~= "" then parts_[#parts_ + 1] = argBox.Text end
+                Hub.run(table.concat(parts_, " "))
+            elseif argBox.Text ~= "" then Hub.run(argBox.Text) end
+        end)
+        uiButton(f, "Stop all", UDim2.fromOffset(100, 28), UDim2.fromOffset(14, 46), function() Hub.run("breakloops") end, true)
+        search:GetPropertyChangedSignal("Text"):Connect(fill)
+        table.insert(conns, Players.PlayerAdded:Connect(function() if f.Visible and tab == "Players" then fill() end end))
+        table.insert(conns, Players.PlayerRemoving:Connect(function() if f.Visible and tab == "Players" then task.defer(fill) end end))
+        fill()
+    end
+
+    table.insert(cleanups, function() for k in pairs(Hub.loops) do off(k) end end)
+end)()
+
+-- the Hub window
+function H.hub() UIAPI.togglePanel("hub") end
+table.insert(cmds, "hub")
+cmdDocs.hub = "hub - The Hub window: commands, players, waypoints, key binds and grip editor"
+ALIASES.elite = "hub"
+
+------------------------------------------------------------------------
+-- DOCK, STATUS BAR and PROFILE flyout (the HyperionElite shell, the Eclipse way)
+-- dock: icons open windows, hover for the name, hold and drag to reorder, bottom / top / left /
+--       right / free, optional auto-hide. status: draggable badge with clock, ping, FPS.
+-- profile: touch the right edge of the screen.
+------------------------------------------------------------------------
+;(function()
+    local D = { items = {}, ITEM = 42, GAP = 8, PAD = 10, THICK = 58 }
+    UIAPI.Dock = D
+    local GuiService = game:GetService("GuiService")
+    local ACCENT = Color3.fromRGB(120, 200, 255)
+    D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
+        { "hub", "ðŸ“‹", "Menu", "menu" },
+        { "players", "ðŸ‘¥", "Player list", "players" }, { "rng", "ðŸŽ²", "Aura RNG", "rng" }, { "library", "ðŸ”®", "Aura library", "library" }, { "credits", "â¤", "Credits", "credits" },
+        { "reanim", "ðŸ•º", "Reanimation", "reanim" },
+        { "limbs", "ðŸ”—", "Limbs & welding", "limbs" }, { "ifly", "ðŸš€", "Fly & space", "ifly" }, { "move", "ðŸƒ", "Movement", "moveui" },
+        { "esp", "ðŸ‘", "ESP", "esp" }, { "emotes", "ðŸ’ƒ", "Emotes", "emotes" }, { "vfx", "âœ¨", "VFX & sky", "vfx" },
+        { "tools", "ðŸ› ", "Tools", "tools" }, { "finder", "ðŸŒ", "Servers", "finder" }, { "settings", "âš™", "Settings", "settings" },
+    }
+    local function neu() return UIAPI.Neu.on() end
+    local function surface(inst, radius, sunk)
+        corner(inst, radius)
+        if neu() then return UIAPI.Neu.edge(inst, sunk, 2) end
+        stroke(inst)
+    end
+    local function order()
+        local out, seen, byId = {}, {}, {}
+        for _, d in ipairs(D.LIST) do byId[d[1]] = d end
+        for id in tostring(Cfg.dockOrder or ""):gmatch("[^,]+") do
+            if byId[id] and not seen[id] then seen[id] = true; out[#out + 1] = byId[id] end
+        end
+        for _, d in ipairs(D.LIST) do if not seen[d[1]] then out[#out + 1] = d end end
+        return out
+    end
+    local function viewport() local c = workspace.CurrentCamera; return c and c.ViewportSize or Vector2.new(1280, 720) end
+    local function isOpen(id) local p = rawget(UIAPI.panels, id); return p ~= nil and p.Visible end -- rawget: reading would build the window
+
+    ------------------------------------------------------------ dock
+    local POS = {
+        bottom = { Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -14), UDim2.new(0.5, 0, 1, 90) },
+        top = { Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 14), UDim2.new(0.5, 0, 0, -90) },
+        left = { Vector2.new(0, 0.5), UDim2.new(0, 14, 0.5, 0), UDim2.new(0, -90, 0.5, 0) },
+        right = { Vector2.new(1, 0.5), UDim2.new(1, -14, 0.5, 0), UDim2.new(1, 90, 0.5, 0) },
+    }
+    local function mode() return (POS[Cfg.dockPos] or Cfg.dockPos == "free") and Cfg.dockPos or "bottom" end
+    function D.layout()
+        local f = D.frame
+        if not f then return end
+        local m = mode()
+        local vertical = m == "left" or m == "right"
+        local n = #D.LIST
+        local long = n * D.ITEM + (n - 1) * D.GAP + D.PAD * 2
+        f.Size = vertical and UDim2.fromOffset(D.THICK, long) or UDim2.fromOffset(long, D.THICK)
+        D.scale.Scale = math.clamp((vertical and viewport().Y or viewport().X) / (long + 60), 0.55, 1)
+        if m == "free" then
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.Position = UDim2.new(0.5, Cfg.dockX or 0, 0.5, Cfg.dockY or 240)
+        else
+            f.AnchorPoint = POS[m][1]
+            f.Position = D.hidden and POS[m][3] or POS[m][2]
+        end
+        D.grip.Visible = m == "free"
+        for i, def in ipairs(order()) do
+            local it = D.items[def[1]]
+            local at = D.PAD + (i - 1) * (D.ITEM + D.GAP)
+            local goal = vertical and UDim2.fromOffset((D.THICK - D.ITEM) / 2, at) or UDim2.fromOffset(at, (D.THICK - D.ITEM) / 2)
+            it.index = i
+            if it.button ~= D.dragging then TweenService:Create(it.button, TweenInfo.new(0.18), { Position = goal }):Play() end
+            it.tip.AnchorPoint = (m == "left" and Vector2.new(0, 0.5)) or (m == "right" and Vector2.new(1, 0.5)) or (m == "top" and Vector2.new(0.5, 0)) or Vector2.new(0.5, 1)
+            it.tip.Position = (m == "left" and UDim2.new(1, 10, 0.5, 0)) or (m == "right" and UDim2.new(0, -10, 0.5, 0))
+                or (m == "top" and UDim2.new(0.5, 0, 1, 10)) or UDim2.new(0.5, 0, 0, -10)
+        end
+    end
+    local function slide(hide)
+        local m = mode()
+        if m == "free" or D.hidden == hide or not D.frame then return end
+        D.hidden = hide
+        TweenService:Create(D.frame, TweenInfo.new(0.28, Enum.EasingStyle.Quint), { Position = POS[m][hide and 3 or 2] }):Play()
+    end
+    -- auto-hide: comes up when the cursor touches the dock's edge, leaves a moment after the cursor does
+    local function autoHide(now)
+        if not (Cfg.dockAuto and D.frame and D.frame.Visible) then if D.hidden then slide(false) end return end
+        local m, at, vp = mode(), UserInputService:GetMouseLocation(), viewport()
+        local edge = (m == "bottom" and at.Y >= vp.Y - 8) or (m == "top" and at.Y <= 8) or (m == "left" and at.X <= 8) or (m == "right" and at.X >= vp.X - 8)
+        local p, s = D.frame.AbsolutePosition, D.frame.AbsoluteSize
+        local inset = GuiService:GetGuiInset()
+        local y = at.Y - inset.Y
+        local inside = not D.hidden and at.X >= p.X - 40 and at.X <= p.X + s.X + 40 and y >= p.Y - 40 and y <= p.Y + s.Y + 40
+        if edge or inside then D.away = nil; slide(false)
+        else
+            D.away = D.away or now
+            if now - D.away > 0.45 then slide(true) end
+        end
+    end
+
+    local function press(def)
+        local id = def[1]
+        if id == "reanim" then Pup.setOpen(); return end
+        if isOpen(id) then UIAPI.panels[id].Visible = false; UIAPI.sync(); return end
+        if UIAPI.panels[id] then UIAPI.togglePanel(id); return end
+        local fn = H[def[4]]
+        if fn then local ok, err = pcall(fn, {}); if not ok then note("Dock", tostring(err):sub(1, 80), RED) end end
+        if UIAPI.sync then UIAPI.sync() end
+    end
+
+    local function build(screenGui)
+        local f = make("Frame", { Name = "EclipseDock", BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true, ZIndex = 20 }, screenGui)
+        surface(f, 20)
+        D.frame = f
+        D.scale = make("UIScale", {}, f)
+        D.grip = make("TextButton", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -4), Size = UDim2.fromOffset(40, 14),
+            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, AutoButtonColor = false, Text = "â€¢ â€¢ â€¢", TextColor3 = PAL.DIM, TextSize = 10,
+            Font = Enum.Font.GothamBold, ZIndex = 21 }, f)
+        surface(D.grip, 7)
+
+        for _, def in ipairs(D.LIST) do
+            local id = def[1]
+            local b = make("TextButton", { Name = id, Size = UDim2.fromOffset(D.ITEM, D.ITEM), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0,
+                AutoButtonColor = false, Text = def[2], TextColor3 = PAL.TEXT, TextSize = 19, Font = Enum.Font.GothamBold, ZIndex = 22 }, f)
+            local edge = surface(b, 13)
+            local dot = make("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3), Size = UDim2.fromOffset(14, 3),
+                BackgroundColor3 = ACCENT, BorderSizePixel = 0, Visible = false, ZIndex = 23 }, b)
+            corner(dot, 2)
+            local tip = make("TextLabel", { Size = UDim2.fromOffset(112, 22), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, Text = def[3],
+                TextColor3 = PAL.TEXT, TextSize = 11, Font = Enum.Font.GothamBold, Visible = false, ZIndex = 30 }, b)
+            corner(tip, 7)
+            local it = { button = b, edge = edge, dot = dot, tip = tip, def = def }
+            D.items[id] = it
+            b.MouseEnter:Connect(function() tip.Visible = D.dragging == nil end)
+            b.MouseLeave:Connect(function() tip.Visible = false end)
+            -- click opens; holding 0.35 s picks the icon up to reorder it
+            b.InputBegan:Connect(function(i)
+                if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+                local token = {}
+                D.hold, D.moved = token, false
+                task.delay(0.35, function()
+                    if D.hold == token then D.dragging, D.moved = b, true; tip.Visible = false; b.ZIndex = 26 end
+                end)
+            end)
+            b.MouseButton1Click:Connect(function() if not D.moved then press(def) end end)
+        end
+
+        local gripFrom
+        D.grip.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                gripFrom = { i.Position, Cfg.dockX or 0, Cfg.dockY or 240 }
+            end
+        end)
+        table.insert(conns, UserInputService.InputChanged:Connect(function(i)
+            if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+            if gripFrom then
+                local d = i.Position - gripFrom[1]
+                Cfg.dockX, Cfg.dockY = gripFrom[2] + d.X, gripFrom[3] + d.Y
+                D.layout()
+            elseif D.dragging then
+                local m = mode()
+                local vertical = m == "left" or m == "right"
+                local scale = D.scale.Scale
+                local rel = (Vector2.new(i.Position.X, i.Position.Y) - f.AbsolutePosition) / scale
+                local along = vertical and rel.Y or rel.X
+                local at = math.clamp(math.floor((along - D.PAD) / (D.ITEM + D.GAP)) + 1, 1, #D.LIST)
+                D.dragging.Position = vertical and UDim2.fromOffset((D.THICK - D.ITEM) / 2, along - D.ITEM / 2) or UDim2.fromOffset(along - D.ITEM / 2, (D.THICK - D.ITEM) / 2)
+                local ids, mine = {}, D.dragging.Name
+                for _, def in ipairs(order()) do if def[1] ~= mine then ids[#ids + 1] = def[1] end end
+                table.insert(ids, at, mine)
+                local text = table.concat(ids, ",")
+                if text ~= Cfg.dockOrder then Cfg.dockOrder = text; D.layout() end
+            end
+        end))
+        table.insert(conns, UserInputService.InputEnded:Connect(function(i)
+            if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+            D.hold = nil
+            if gripFrom then gripFrom = nil; cfgSave() end
+            if D.dragging then D.dragging.ZIndex = 22; D.dragging = nil; D.layout(); cfgSave() end
+        end))
+        f.Visible = Cfg.dockOn ~= false
+        D.layout()
+
+        -------------------------------------------------------- status bar
+        local S = make("TextButton", { Name = "EclipseStatus", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10),
+            Size = UDim2.fromOffset(300, 62), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 20 }, screenGui)
+        D.status = S
+        local fit = make("UIScale", {}, S)
+        local head = make("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, ZIndex = 21 }, S)
+        surface(head, 11)
+        local title = make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "E C L I P S E", TextColor3 = Color3.new(1, 1, 1),
+            TextSize = 14, Font = Enum.Font.GothamBlack, ZIndex = 22 }, head)
+        local shine = make("UIGradient", { Offset = Vector2.new(-1, 0), Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(140, 145, 160)),
+            ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 145, 160)) }) }, title)
+        TweenService:Create(shine, TweenInfo.new(2.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1.2), { Offset = Vector2.new(1, 0) }):Play()
+        local function chip(x, w)
+            local c = make("Frame", { Position = UDim2.fromOffset(x, 36), Size = UDim2.fromOffset(w, 26), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, ZIndex = 21 }, S)
+            surface(c, 9, true)
+            return make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, TextColor3 = PAL.TEXT, TextSize = 11,
+                Font = Enum.Font.GothamBold, ZIndex = 22, Text = "" }, c)
+        end
+        local clock, ping, fps, who = chip(0, 72), chip(78, 68), chip(152, 68), chip(226, 74)
+        local from, moved
+        S.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from, moved = { i.Position, S.Position }, false end
+        end)
+        table.insert(conns, UserInputService.InputChanged:Connect(function(i)
+            if from and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - from[1]
+                if d.Magnitude > 4 then moved = true end
+                S.Position = from[2] + UDim2.fromOffset(d.X, d.Y)
+            end
+        end))
+        table.insert(conns, UserInputService.InputEnded:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from = nil end
+        end))
+        -- click the badge: hide every open window, click again to bring them back
+        local tucked
+        S.MouseButton1Click:Connect(function()
+            if moved then return end
+            if tucked then
+                for _, p in ipairs(tucked) do p.Visible = true end
+                tucked = nil
+            else
+                tucked = {}
+                for _, p in pairs(UIAPI.panels) do if p.Visible then p.Visible = false; tucked[#tucked + 1] = p end end
+            end
+            UIAPI.sync()
+        end)
+        S.Visible = Cfg.statusOn ~= false
+
+        -------------------------------------------------------- profile flyout
+        local P = make("Frame", { Name = "EclipseProfile", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 270, 0.5, 0),
+            Size = UDim2.fromOffset(250, 318), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true, ZIndex = 40 }, screenGui)
+        surface(P, 18)
+        D.profile = P
+        local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 14), Size = UDim2.fromOffset(84, 84),
+            BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, ZIndex = 41 }, P)
+        surface(pic, 42, true)
+        task.spawn(function()
+            local ok, url = pcall(Players.GetUserThumbnailAsync, Players, plr.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size180x180)
+            if ok then pic.Image = url end
+        end)
+        local function line(y, size, color, text)
+            return make("TextLabel", { Position = UDim2.fromOffset(10, y), Size = UDim2.new(1, -20, 0, 18), BackgroundTransparency = 1, Text = text,
+                TextColor3 = color, TextSize = size, Font = Enum.Font.GothamBold, ZIndex = 41, TextTruncate = Enum.TextTruncate.AtEnd }, P)
+        end
+        line(104, 15, PAL.TEXT, plr.DisplayName)
+        line(122, 11, PAL.DIM, "@" .. plr.Name)
+        line(146, 11, PAL.DIM, "User id " .. plr.UserId)
+        line(162, 11, PAL.DIM, "Account " .. plr.AccountAge .. " days old")
+        local server = line(178, 11, PAL.DIM, "")
+        local clip = setclipboard or toclipboard
+        local function btn(x, y, text, fn)
+            local b = make("TextButton", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(110, 28), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0,
+                AutoButtonColor = false, Text = text, TextColor3 = PAL.TEXT, TextSize = 11, Font = Enum.Font.GothamBold, ZIndex = 41 }, P)
+            local e = surface(b, 10)
+            if e then
+                b.MouseButton1Down:Connect(function() UIAPI.Neu.set(e, true) end)
+                b.MouseButton1Up:Connect(function() UIAPI.Neu.set(e, false) end)
+                b.MouseLeave:Connect(function() UIAPI.Neu.set(e, false) end)
+            end
+            b.MouseButton1Click:Connect(function() local ok, err = pcall(fn); if not ok then note("Profile", tostring(err):sub(1, 80), RED) end end)
+        end
+        btn(10, 204, "Copy user id", function() clip(tostring(plr.UserId)) end)
+        btn(130, 204, "Copy JobId", function() clip(game.JobId) end)
+        btn(10, 240, "Rejoin", function() H.rejoin({}) end)
+        btn(130, 240, "Server hop", function() H.serverhop({}) end)
+        btn(10, 276, "Hub", function() UIAPI.togglePanel("hub") end)
+        btn(130, 276, "Dock on / off", function() H.dock({}) end)
+
+        local shown, leftAt = false, nil
+        local function showProfile(v)
+            if v == shown then return end
+            shown = v
+            TweenService:Create(P, TweenInfo.new(0.3, Enum.EasingStyle.Quint), { Position = v and UDim2.new(1, -14, 0.5, 0) or UDim2.new(1, 270, 0.5, 0) }):Play()
+        end
+        local acc = 0
+        local frames, since = 0, os.clock()
+        table.insert(conns, RunService.RenderStepped:Connect(function(dt)
+            frames += 1
+            local now = os.clock()
+            acc += dt
+            if acc < 0.1 then return end
+            acc = 0
+            autoHide(now)
+            local at, vp = UserInputService:GetMouseLocation(), viewport()
+            if Cfg.profileOn ~= false and at.X >= vp.X - 4 and math.abs(at.Y - vp.Y / 2) < 170 then
+                showProfile(true); leftAt = nil
+            elseif shown then
+                if Cfg.profileOn ~= false and at.X >= vp.X - 280 and math.abs(at.Y - vp.Y / 2) < 190 then leftAt = nil
+                else
+                    leftAt = leftAt or now
+                    if now - leftAt > 0.9 then showProfile(false) end
+                end
+            end
+            for id, it in pairs(D.items) do
+                local open = isOpen(id)
+                if it.open ~= open then
+                    it.open = open
+                    it.dot.Visible = open
+                    it.button.TextColor3 = open and ACCENT or PAL.TEXT
+                    if it.edge then UIAPI.Neu.set(it.edge, open) end
+                end
+            end
+            if now - since >= 0.5 then
+                fps.Text = math.floor(frames / (now - since) + 0.5) .. " FPS"
+                frames, since = 0, now
+                clock.Text = os.date("%H:%M:%S")
+                ping.Text = math.floor(plr:GetNetworkPing() * 2000) .. " ms"
+                who.Text = #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+                server.Text = "Place " .. game.PlaceId
+                fit.Scale = math.clamp(vp.X / 1500, 0.6, 1)
+            end
+        end))
+        if workspace.CurrentCamera then
+            table.insert(conns, workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(D.layout))
+        end
+        table.insert(cleanups, function() f:Destroy(); S:Destroy(); P:Destroy() end)
+
+        -- the command bar gets the same surface as everything else
+        if neu() and UIAPI.bar then
+            UIAPI.bar.BackgroundColor3, UIAPI.bar.BackgroundTransparency = PAL.PANEL, 0
+            surface(UIAPI.bar, 16)
+            local box = UIAPI.cmdInput and UIAPI.cmdInput.Parent
+            if box and box:IsA("GuiObject") then box.BackgroundColor3, box.BackgroundTransparency = PAL.PANEL, 0; surface(box, 10, true) end
+        end
+    end
+
+    -- the window's ScreenGui exists once the command bar does
+    task.spawn(function()
+        local t0 = os.clock()
+        while not UIAPI.bar and os.clock() - t0 < 30 do task.wait(0.2) end
+        local gui = UIAPI.bar and UIAPI.bar:FindFirstAncestorOfClass("ScreenGui")
+        if not gui then return end
+        local ok, err = pcall(build, gui)
+        if not ok then warn("[Eclipse] dock: " .. tostring(err)) end
+    end)
+end)()
+
+-- dock [on|off|bottom|top|left|right|free|autohide|reset]
+function H.dock(a)
+    local D = UIAPI.Dock
+    local w = (a[1] or ""):lower()
+    if w == "bottom" or w == "top" or w == "left" or w == "right" or w == "free" then
+        Cfg.dockPos, Cfg.dockOn, D.hidden = w, true, false
+    elseif w == "autohide" then
+        Cfg.dockAuto = not Cfg.dockAuto
+    elseif w == "reset" then
+        Cfg.dockPos, Cfg.dockAuto, Cfg.dockOrder, Cfg.dockX, Cfg.dockY, Cfg.dockOn, D.hidden = "bottom", false, "", nil, nil, true, false
+    else
+        Cfg.dockOn = (w == "on") or (w ~= "off" and Cfg.dockOn == false)
+    end
+    cfgSave()
+    if D.frame then D.frame.Visible = Cfg.dockOn ~= false; D.layout() end
+    note("Dock", (Cfg.dockOn == false and "Hidden" or ("At the " .. (Cfg.dockPos or "bottom"))) .. (Cfg.dockAuto and ", auto-hide on" or ""), LIGHT)
+end
+table.insert(cmds, "dock")
+cmdDocs.dock = "dock [on|off|bottom|top|left|right|free|autohide|reset] - The icon dock: click opens, hold and drag to reorder"
+
+function H.statusbar()
+    Cfg.statusOn = Cfg.statusOn == false
+    cfgSave()
+    if UIAPI.Dock.status then UIAPI.Dock.status.Visible = Cfg.statusOn end
+end
+table.insert(cmds, "statusbar")
+cmdDocs.statusbar = "statusbar - Show or hide the Eclipse badge with clock, ping and FPS"
+
+function H.profile()
+    Cfg.profileOn = Cfg.profileOn == false
+    cfgSave()
+    note("Profile", Cfg.profileOn and "Touch the right edge of the screen" or "Off", LIGHT)
+end
+table.insert(cmds, "profile")
+cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
+
+------------------------------------------------------------------------
+-- RARITY AURAS: original animated auras with a weighted roll. Only you see them.
+-- Also the tab row inside the VFX window (Effects / Auras / Shaders).
+------------------------------------------------------------------------
+;(function()
+    local A = { live = nil, name = nil }
+    UIAPI.Rarity = A
+    local TAU, PI = math.pi * 2, math.pi
+    local V, rgb = Vector3.new, Color3.fromRGB
+    local SPARK = "rbxasset://textures/particles/sparkles_main.dds"
+    local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
+    local FIRE = "rbxasset://textures/particles/fire_main.dds"
+    local Lighting = game:GetService("Lighting")
+
+    -- { name, "1 in N", colour, second colour, layers }
+    local function P(tex, rate, size, up, life, spread) return { "particles", tex = tex, rate = rate, size = size, up = up, life = life, spread = spread or 2.5 } end
+    local function RING(r, y, n, speed, tilt, shape) return { "ring", r = r, y = y, n = n, speed = speed, tilt = tilt or 0, shape = shape or "bar" } end
+    local function ORB(n, r, y, speed, size, shape) return { "orbit", n = n, r = r, y = y, speed = speed, size = size, shape = shape or "ball" } end
+    local function WINGS(span, n, flap) return { "wings", span = span, n = n, flap = flap } end
+    local function RUNE(r, spokes, speed) return { "rune", r = r, n = spokes, speed = speed } end
+    local function PILLAR(r, h) return { "pillar", r = r, h = h } end
+    local function BOLTS(n, r, h) return { "bolts", n = n, r = r, h = h } end
+    local function RAIN(n, r, h, fall, size, shape) return { "rain", n = n, r = r, h = h, fall = fall, size = size, shape = shape or "ball" } end
+    local function HALO(r, y) return { "halo", r = r, y = y } end
+    local function SPIKES(n, r, h) return { "spikes", n = n, r = r, h = h } end
+
+    A.LIST = {
+        { "Pebble Glow", 2, rgb(190, 200, 210), rgb(120, 130, 150), { ORB(4, 2.6, -1.5, 0.8, 0.35) } },
+        { "Drizzle", 4, rgb(130, 190, 255), rgb(60, 110, 200), { RAIN(24, 3, 6, 8, 0.15, "bar") } },
+        { "Ember Spark", 8, rgb(255, 140, 60), rgb(255, 60, 30), { P(SPARK, 24, 0.35, 5, 1.2) } },
+        { "Moss Whisper", 16, rgb(120, 220, 120), rgb(40, 140, 80), { P(SPARK, 14, 0.5, 2, 2), ORB(6, 3, -2, 0.5, 0.25, "cube") } },
+        { "Breeze", 24, rgb(220, 245, 255), rgb(140, 210, 230), { RING(2.8, -1, 14, 2.4, 0.15), RING(3.4, 1, 14, -1.8, -0.2) } },
+        { "Firefly Jar", 32, rgb(255, 240, 120), rgb(180, 255, 90), { ORB(14, 3.6, 0, 0.45, 0.2) } },
+        { "Petal Drift", 48, rgb(255, 170, 205), rgb(255, 215, 230), { RAIN(40, 4.5, 7, 2.2, 0.28, "cube") } },
+        { "Snowfall", 64, rgb(235, 245, 255), rgb(170, 200, 255), { RAIN(50, 5, 8, 2.8, 0.2), P(SMOKE, 6, 2, 0.5, 2) } },
+        { "Copper Ring", 96, rgb(255, 160, 100), rgb(150, 80, 40), { RING(3.2, 0, 24, 1.2), RUNE(3.5, 6, 0.6) } },
+        { "Tidal Loop", 128, rgb(60, 190, 255), rgb(20, 90, 200), { RING(3, 0, 20, 2, 0.6, "ball"), RING(3, 0, 20, -2, -0.6, "ball"), P(SPARK, 12, 0.3, 1.5, 1.5) } },
+        { "Static Charge", 200, rgb(150, 220, 255), rgb(255, 255, 255), { BOLTS(4, 2.2, 5), P(SPARK, 30, 0.2, 0, 0.4) } },
+        { "Amethyst Orbit", 256, rgb(190, 120, 255), rgb(110, 50, 200), { ORB(8, 3.4, 0.3, 1.1, 0.7, "cube"), RUNE(3, 8, -0.8) } },
+        { "Sunflare", 400, rgb(255, 200, 70), rgb(255, 110, 20), { HALO(1.6, 3), P(FIRE, 20, 1.2, 4, 0.8), ORB(3, 4, 0, 1.4, 0.8) } },
+        { "Frost Crown", 512, rgb(170, 230, 255), rgb(255, 255, 255), { SPIKES(10, 4, 3), HALO(1.3, 2.6), RAIN(20, 4, 6, 2, 0.15) } },
+        { "Toxic Bloom", 750, rgb(150, 255, 40), rgb(40, 120, 0), { P(SMOKE, 16, 2.4, 2, 2), SPIKES(8, 3, 2), ORB(10, 3, -1, 0.9, 0.3) } },
+        { "Voltage", 1000, rgb(255, 240, 60), rgb(80, 180, 255), { BOLTS(7, 3.2, 7), RING(3, -2.6, 24, 4), P(SPARK, 40, 0.3, 3, 0.5) } },
+        { "Crimson Oath", 1500, rgb(255, 40, 60), rgb(90, 0, 10), { RUNE(5, 5, 0.9), SPIKES(12, 5, 4), P(SMOKE, 10, 2, 3, 1.6) } },
+        { "Seraph Light", 2500, rgb(255, 245, 200), rgb(255, 215, 110), { WINGS(5, 9, 2), HALO(1.4, 2.8), P(SPARK, 16, 0.5, 2, 2) } },
+        { "Nebula Veil", 4000, rgb(130, 90, 255), rgb(255, 90, 200), { P(SMOKE, 24, 3.2, 1, 3, 3.5), ORB(18, 4.5, 0.5, 0.5, 0.22), RING(4.5, 0, 36, 0.5, 0.35, "ball") } },
+        { "Clockwork", 6000, rgb(230, 190, 90), rgb(130, 100, 50), { RUNE(5, 12, 0.5), RING(3.4, 2.2, 12, 1.5, 0, "cube"), RING(2.6, -1.4, 8, -2.2, 0, "cube"), RING(4, 0.4, 30, 0.7, 1.2) } },
+        { "Dragonfire", 10000, rgb(255, 90, 20), rgb(255, 210, 60), { WINGS(6.5, 7, 3), P(FIRE, 50, 2.2, 6, 1, 3), ORB(2, 4.2, 1, 2.6, 1.1), RUNE(4.5, 6, 1.4) } },
+        { "Abyssal Tide", 16000, rgb(0, 150, 190), rgb(0, 30, 80), { RING(5, -2.6, 40, 1, 0, "ball"), RING(4, -1.8, 30, -1.6, 0, "ball"), P(SMOKE, 20, 3, 1, 2.5, 4), PILLAR(2.4, 14) } },
+        { "Prism Heart", 25000, rgb(255, 80, 180), rgb(90, 220, 255), { rainbow = true, ORB(10, 3.6, 0.4, 1.6, 0.8, "cube"), RING(3, 2.4, 20, 2), P(SPARK, 30, 0.5, 3, 1.5), RUNE(4, 8, 1) } },
+        { "Starforge", 40000, rgb(255, 225, 150), rgb(120, 170, 255), { PILLAR(1.4, 30), ORB(5, 4.4, 1.5, 1.8, 0.9), RING(5, 1.5, 40, 1, 0.45), RAIN(30, 7, 14, 14, 0.22, "bar") } },
+        { "Thunder Monarch", 75000, rgb(120, 170, 255), rgb(255, 255, 255), { WINGS(6, 8, 1.4), BOLTS(10, 5, 14), HALO(1.8, 3.2), RUNE(6, 8, 2) } },
+        { "Lunar Eclipse", 100000, rgb(20, 10, 40), rgb(190, 160, 255), { { "moon", r = 3.4, y = 3 }, RING(4.6, 3, 44, 0.6, 1.35, "ball"), P(SMOKE, 14, 2.6, 0.5, 3, 4), ORB(12, 5.5, 1, 0.4, 0.3) } },
+        { "Phantom Reaper", 150000, rgb(60, 255, 190), rgb(10, 40, 40), { P(SMOKE, 30, 2.6, 4, 1.4, 2), ORB(6, 4, 1.4, -1.3, 0.8), WINGS(5.5, 6, 0.9), SPIKES(9, 4.5, 3.5) } },
+        { "Celestial Wings", 250000, rgb(255, 255, 255), rgb(130, 200, 255), { WINGS(8, 12, 1.6), WINGS(4.5, 7, 2.4), HALO(1.5, 3), HALO(2.2, 3.6), RAIN(36, 6, 10, 2, 0.2) } },
+        { "Void Emperor", 500000, rgb(170, 40, 255), rgb(10, 0, 20), { { "moon", r = 2.2, y = 5.5 }, PILLAR(3, 40), SPIKES(16, 7, 7), RUNE(7, 10, -1), BOLTS(8, 6, 16), P(SMOKE, 24, 3, 2, 2, 5) } },
+        { "Supernova", 750000, rgb(255, 250, 220), rgb(255, 120, 40), { { "moon", r = 2.6, y = 7 }, RING(7, 7, 50, 1.6, 0.5), RING(9, 7, 60, -1, -0.8, "ball"), P(FIRE, 60, 2.8, 1, 1.2, 6), RAIN(40, 10, 18, 22, 0.3, "bar") } },
+        { "Chrono Warden", 1000000, rgb(90, 255, 230), rgb(255, 200, 80), { RUNE(8, 12, 0.4), RUNE(5, 6, -1.6), RING(6, 2, 12, 0.3, 1.57, "cube"), RING(6, 2, 24, -0.9, 0.9), ORB(12, 6, 2, -0.7, 0.6, "cube"), PILLAR(1, 24) } },
+        { "Galaxy Sovereign", 2500000, rgb(150, 130, 255), rgb(255, 170, 240), { rainbow = true, ORB(30, 8, 2, 0.35, 0.3), ORB(8, 5, 1, 1.2, 1), RING(10, 1, 70, 0.3, 0.25, "ball"), WINGS(7, 9, 1.2), P(SPARK, 40, 0.7, 1, 3, 8) } },
+        { "Infernal Throne", 5000000, rgb(255, 50, 0), rgb(40, 0, 0), { RUNE(9, 9, 1.2), SPIKES(20, 9, 10), WINGS(9, 10, 1.1), P(FIRE, 70, 3.5, 8, 1.2, 7), PILLAR(5, 36), BOLTS(6, 8, 20) } },
+        { "Aurora Deity", 10000000, rgb(80, 255, 170), rgb(150, 90, 255), { rainbow = true, { "curtain", r = 9, n = 48, h = 14 }, WINGS(10, 13, 0.9), HALO(2, 3.4), HALO(3, 4.2), RAIN(60, 9, 16, 1.6, 0.25) } },
+        { "Singularity", 33333333, rgb(255, 160, 60), rgb(0, 0, 0), { { "moon", r = 4, y = 8, dark = true }, RING(6, 8, 60, 2.6, 0.3), RING(7.5, 8, 70, 2, 0.3, "ball"), RING(9, 8, 80, 1.5, 0.3), { "suck", n = 60, r = 14, y = 8 }, RUNE(8, 7, -2) } },
+        { "Eclipse Absolute", 100000000, rgb(255, 255, 255), rgb(110, 200, 255), { { "moon", r = 5, y = 12, dark = true }, RING(7.5, 12, 80, 0.8, 1.45), HALO(3, 3.6), WINGS(12, 15, 1), RUNE(11, 12, 0.5), RUNE(7, 8, -0.9), PILLAR(2, 60), BOLTS(10, 10, 24), ORB(16, 9, 3, 0.8, 0.7, "cube"), P(SPARK, 60, 1, 3, 3, 10) } },
+    }
+
+    function A.find(q)
+        q = tostring(q or ""):lower()
+        if q == "" then return nil end
+        for _, a in ipairs(A.LIST) do if a[1]:lower() == q then return a end end
+        for _, a in ipairs(A.LIST) do if a[1]:lower():find(q, 1, true) then return a end end
+    end
+    local function commas(n) local s = tostring(math.floor(n)); repeat local k; s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2") until k == 0; return s end
+    A.commas = commas
+
+    function A.off()
+        local live = A.live
+        A.live, A.name = nil, nil
+        if not live then return end
+        live.conn:Disconnect()
+        live.folder:Destroy()
+    end
+
+    local SHAPES = { ball = Enum.PartType.Ball, cube = Enum.PartType.Block, bar = Enum.PartType.Block }
+    -- each builder makes its parts once and returns step(t, base CFrame, colourA, colourB)
+    local BUILD = {}
+    local function new(ctx, shape, size, color, alpha)
+        local p = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false,
+            Material = Enum.Material.Neon, Shape = SHAPES[shape] or Enum.PartType.Block, Size = size, Color = color,
+            Transparency = alpha or 0 }, ctx.folder)
+        return p
+    end
+    local function put(ctx, p, cf) ctx.n += 1; ctx.parts[ctx.n] = p; ctx.cfs[ctx.n] = cf end
+    local function trail(p, color, life, width)
+        local a = make("Attachment", { Position = V(0, width, 0) }, p)
+        local b = make("Attachment", { Position = V(0, -width, 0) }, p)
+        make("Trail", { Attachment0 = a, Attachment1 = b, Lifetime = life, Color = ColorSequence.new(color), LightEmission = 1,
+            Transparency = NumberSequence.new(0.2, 1), FaceCamera = true }, p)
+    end
+    local function seg(ctx, p, from, to, thick)
+        local d = to - from
+        local len = d.Magnitude
+        if len < 0.01 then return end
+        p.Size = V(thick, thick, len)
+        put(ctx, p, CFrame.lookAt(from + d / 2, to))
+    end
+
+    function BUILD.ring(ctx, l, c1, c2)
+        local list = {}
+        local length = TAU * l.r / l.n * 0.65
+        for i = 1, l.n do
+            local size = l.shape == "bar" and V(0.16, 0.16, length) or V(0.34, 0.34, 0.34)
+            list[i] = new(ctx, l.shape, size, i % 2 == 0 and c1 or c2)
+        end
+        return function(t, base)
+            local frame = base * CFrame.new(0, l.y, 0) * CFrame.Angles(l.tilt, t * 0.3, 0)
+            for i, p in ipairs(list) do
+                local a = i / l.n * TAU + t * l.speed
+                put(ctx, p, frame * CFrame.new(math.cos(a) * l.r, math.sin(t * 2 + i) * 0.1, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+            end
+        end
+    end
+    function BUILD.orbit(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n do
+            list[i] = new(ctx, l.shape, V(l.size, l.size, l.size), i % 2 == 0 and c1 or c2)
+            trail(list[i], i % 2 == 0 and c1 or c2, 0.45, l.size * 0.4)
+        end
+        return function(t, base)
+            for i, p in ipairs(list) do
+                local a = i / l.n * TAU + t * l.speed
+                local r = l.r + math.sin(t * 1.3 + i * 2) * 0.5
+                local pos = base * V(math.cos(a) * r, l.y + math.sin(t * 2 + i * 1.7) * 1.1, math.sin(a) * r)
+                put(ctx, p, CFrame.new(pos) * CFrame.Angles(t + i, t * 1.7 + i, 0))
+            end
+        end
+    end
+    function BUILD.wings(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n * 2 do
+            list[i] = new(ctx, "bar", V(0.12, 0.55, 1), i % 4 < 2 and c1 or c2, 0.15)
+        end
+        return function(t, base)
+            local flap = math.sin(t * l.flap) * 0.28
+            for i, p in ipairs(list) do
+                local side = i % 2 == 0 and 1 or -1
+                local k = math.ceil(i / 2)
+                local f = k / l.n
+                local len = l.span * (0.35 + 0.65 * math.sin(f * PI * 0.8))
+                local angle = math.rad(72) - f * math.rad(105) + flap * (1.2 - f * 0.5)
+                local root = V(side * 0.45, 0.7 - f * 0.7, 0.75 + f * 0.25)
+                local tip = root + V(side * math.cos(angle) * len, math.sin(angle) * len, 0.5 + f * 0.6 - flap * 0.8)
+                p.Size = V(0.14, math.max(0.12, l.span * 0.085 * (1 - f * 0.4)), len)
+                put(ctx, p, CFrame.lookAt(base * (root + (tip - root) / 2), base * tip))
+            end
+        end
+    end
+    function BUILD.rune(ctx, l, c1, c2)
+        local outer, inner, spokes = {}, {}, {}
+        for i = 1, 36 do outer[i] = new(ctx, "bar", V(0.14, 0.06, TAU * l.r / 36 * 1.02), c1, 0.1) end
+        for i = 1, l.n do inner[i] = new(ctx, "bar", V(0.1, 0.06, 1), c2, 0.15) end
+        for i = 1, l.n do spokes[i] = new(ctx, "cube", V(0.45, 0.06, 0.45), c2, 0.1) end
+        return function(t, base)
+            local floor = base * CFrame.new(0, -2.85, 0)
+            local turn = t * l.speed
+            for i, p in ipairs(outer) do
+                local a = i / 36 * TAU + turn
+                put(ctx, p, floor * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+            end
+            local function point(i, r, off) local a = i / l.n * TAU + off; return floor * V(math.cos(a) * r, 0, math.sin(a) * r) end
+            local skip = math.max(2, math.floor(l.n / 2) - (l.n % 2 == 0 and 1 or 0))
+            for i, p in ipairs(inner) do seg(ctx, p, point(i, l.r * 0.92, -turn), point(i + skip, l.r * 0.92, -turn), 0.09) end
+            for i, p in ipairs(spokes) do put(ctx, p, CFrame.new(point(i, l.r * 1.12, turn * 0.5)) * CFrame.Angles(0, turn * 2, 0)) end
+        end
+    end
+    function BUILD.pillar(ctx, l, c1, c2)
+        local core = new(ctx, "bar", V(l.h, l.r, l.r), c1, 0.85)
+        core.Shape = Enum.PartType.Cylinder
+        local shell = new(ctx, "bar", V(l.h, l.r * 1.6, l.r * 1.6), c2, 0.93)
+        shell.Shape = Enum.PartType.Cylinder
+        return function(t, base)
+            local at = CFrame.new(base.Position + V(0, l.h / 2 - 3, 0)) * CFrame.Angles(0, 0, PI / 2)
+            local pulse = 1 + math.sin(t * 3) * 0.12
+            core.Size = V(l.h, l.r * pulse, l.r * pulse)
+            put(ctx, core, at); put(ctx, shell, at)
+        end
+    end
+    function BUILD.bolts(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n * 4 do list[i] = new(ctx, "bar", V(0.1, 0.1, 1), i % 2 == 0 and c1 or c2) end
+        local paths, nextAt = {}, 0
+        return function(t, base)
+            if t >= nextAt then
+                nextAt = t + 0.09
+                for b = 1, l.n do
+                    local a = math.random() * TAU
+                    local r = l.r * (0.5 + math.random() * 0.5)
+                    local pts = {}
+                    for k = 0, 4 do
+                        pts[k + 1] = V(math.cos(a) * r + math.random() - 0.5, l.h * (1 - k / 4) - 3, math.sin(a) * r + math.random() - 0.5)
+                    end
+                    paths[b] = math.random() < 0.7 and pts or nil
+                end
+            end
+            for b = 1, l.n do
+                for k = 1, 4 do
+                    local p = list[(b - 1) * 4 + k]
+                    local path = paths[b]
+                    p.Transparency = path and 0 or 1
+                    if path then seg(ctx, p, base * path[k], base * path[k + 1], 0.12) end
+                end
+            end
+        end
+    end
+    function BUILD.rain(ctx, l, c1, c2)
+        local list, seed = {}, {}
+        for i = 1, l.n do
+            local size = l.shape == "bar" and V(l.size * 0.5, l.size * 7, l.size * 0.5) or V(l.size, l.size, l.size)
+            list[i] = new(ctx, l.shape, size, i % 3 == 0 and c2 or c1, 0.1)
+            seed[i] = { math.random() * TAU, math.sqrt(math.random()) * l.r, math.random() }
+        end
+        return function(t, base)
+            for i, p in ipairs(list) do
+                local s = seed[i]
+                local ph = (s[3] + t * l.fall / l.h) % 1
+                local sway = math.sin(t * 1.5 + i) * 0.4
+                put(ctx, p, CFrame.new(base.Position + V(math.cos(s[1]) * s[2] + sway, l.h - 3 - ph * l.h, math.sin(s[1]) * s[2]))
+                    * (l.shape == "cube" and CFrame.Angles(t + i, t * 0.7, i) or CFrame.identity))
+            end
+        end
+    end
+    function BUILD.halo(ctx, l, c1)
+        local list = {}
+        for i = 1, 28 do list[i] = new(ctx, "bar", V(0.18, 0.12, TAU * l.r / 28 * 1.05), c1) end
+        return function(t, base)
+            local at = base * CFrame.new(0, l.y + math.sin(t * 1.6) * 0.15, 0) * CFrame.Angles(math.sin(t * 0.8) * 0.12, t * 0.6, 0)
+            for i, p in ipairs(list) do
+                local a = i / 28 * TAU
+                put(ctx, p, at * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+            end
+        end
+    end
+    function BUILD.spikes(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n do
+            list[i] = make("WedgePart", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false,
+                Material = Enum.Material.Neon, Color = i % 2 == 0 and c1 or c2, Transparency = 0.2 }, ctx.folder)
+        end
+        return function(t, base)
+            for i, p in ipairs(list) do
+                local a = i / l.n * TAU + t * 0.25
+                local rise = 0.55 + 0.45 * math.sin(t * 2 + i * 2.3)
+                local h = l.h * rise
+                p.Size = V(0.35, h, 0.8)
+                put(ctx, p, base * CFrame.new(math.cos(a) * l.r, -3 + h / 2, math.sin(a) * l.r) * CFrame.Angles(0, -a + PI / 2, 0))
+            end
+        end
+    end
+    function BUILD.moon(ctx, l, c1, c2)
+        local ball = new(ctx, "ball", V(l.r, l.r, l.r), l.dark and Color3.new(0, 0, 0) or c1)
+        if l.dark then ball.Material = Enum.Material.SmoothPlastic end
+        local glow = new(ctx, "ball", V(l.r, l.r, l.r) * 1.35, c2, 0.75)
+        return function(t, base)
+            local at = CFrame.new(base * V(0, l.y + math.sin(t) * 0.3, 1.5))
+            local s = l.r * (1.3 + math.sin(t * 2.5) * 0.08)
+            glow.Size = V(s, s, s)
+            put(ctx, ball, at); put(ctx, glow, at)
+        end
+    end
+    function BUILD.curtain(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n do list[i] = new(ctx, "bar", V(TAU * l.r / l.n * 0.8, l.h, 0.08), c1:Lerp(c2, i / l.n), 0.82) end
+        return function(t, base)
+            for i, p in ipairs(list) do
+                local a = i / l.n * TAU + t * 0.12
+                local h = l.h * (0.5 + 0.5 * math.abs(math.sin(i * 0.45 + t)))
+                p.Size = V(p.Size.X, h, 0.08)
+                put(ctx, p, CFrame.lookAt(base * V(math.cos(a) * l.r, -3 + h / 2, math.sin(a) * l.r), base * V(0, -3 + h / 2, 0)))
+            end
+        end
+    end
+    function BUILD.suck(ctx, l, c1, c2)
+        local list = {}
+        for i = 1, l.n do list[i] = new(ctx, "bar", V(0.12, 0.12, 1.4), i % 2 == 0 and c1 or c2) end
+        return function(t, base)
+            local centre = base * V(0, l.y, 1.5)
+            for i, p in ipairs(list) do
+                local ph = (i * 0.618 + t * 0.35) % 1
+                local r = l.r * (1 - ph) + 2
+                local a = i * 2.39996 + ph * 5
+                local pos = centre + V(math.cos(a) * r, math.sin(i) * r * 0.35, math.sin(a) * r)
+                p.Size = V(0.12, 0.12, 0.4 + ph * 2.5)
+                put(ctx, p, CFrame.lookAt(pos, centre))
+            end
+        end
+    end
+    function BUILD.particles(ctx, l, c1, c2)
+        local holder = new(ctx, "bar", V(l.spread * 2, 0.2, l.spread * 2), c1, 1)
+        make("ParticleEmitter", { Texture = l.tex, Rate = l.rate, Lifetime = NumberRange.new(l.life * 0.7, l.life),
+            Speed = NumberRange.new(l.up * 0.6, l.up), EmissionDirection = Enum.NormalId.Top, LightEmission = l.tex == SMOKE and 0.3 or 1,
+            Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, l.size * 0.4), NumberSequenceKeypoint.new(0.4, l.size), NumberSequenceKeypoint.new(1, 0) }),
+            Transparency = NumberSequence.new(l.tex == SMOKE and 0.55 or 0.1, 1), Color = ColorSequence.new(c1, c2),
+            Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-60, 60), SpreadAngle = Vector2.new(20, 20) }, holder)
+        return function(_, base) put(ctx, holder, CFrame.new(base.Position - V(0, 2.6, 0))) end
+    end
+
+    local function banner(a)
+        local gui = make("ScreenGui", { Name = "EclipseRoll", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60 },
+            (gethui and gethui()) or plr:FindFirstChildOfClass("PlayerGui"))
+        local flash = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = a[3], BorderSizePixel = 0, BackgroundTransparency = a[2] >= 10000 and 0.15 or 0.75 }, gui)
+        local title = make("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.32), Size = UDim2.fromScale(0.8, 0.12),
+            BackgroundTransparency = 1, Text = a[1]:upper(), TextScaled = true, Font = Enum.Font.GothamBlack, TextColor3 = Color3.new(1, 1, 1), TextTransparency = 1 }, gui)
+        local edge = make("UIStroke", { Color = a[4], Thickness = 3, Transparency = 1 }, title)
+        local sub = make("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.4), Size = UDim2.fromScale(0.5, 0.04),
+            BackgroundTransparency = 1, Text = "1 in " .. commas(a[2]), TextScaled = true, Font = Enum.Font.GothamBold, TextColor3 = a[3], TextStrokeTransparency = 0.3 }, gui)
+        TweenService:Create(flash, TweenInfo.new(1.2), { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(title, TweenInfo.new(0.5, Enum.EasingStyle.Back), { TextTransparency = 0, Size = UDim2.fromScale(0.9, 0.14) }):Play()
+        TweenService:Create(edge, TweenInfo.new(0.5), { Transparency = 0 }):Play()
+        task.delay(2.6, function()
+            TweenService:Create(title, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+            TweenService:Create(edge, TweenInfo.new(0.5), { Transparency = 1 }):Play()
+            sub:Destroy()
+            task.wait(0.6)
+            gui:Destroy()
+        end)
+    end
+
+    function A.wear(name)
+        local a = A.find(name)
+        if not a then return false, "No aura called " .. tostring(name) end
+        A.off()
+        local folder, step = A.spawn(a, function()
+            local c = plr.Character
+            return c and c:FindFirstChild("HumanoidRootPart")
+        end, workspace)
+        local conn = RunService.RenderStepped:Connect(function() step() end)
+        A.live, A.name = { folder = folder, conn = conn }, a[1]
+        return true, a[1] .. " (1 in " .. commas(a[2]) .. ") - only you see it"
+    end
+
+    -- builds the aura around whatever getRoot() returns; call step() every frame
+    function A.spawn(a, getRoot, parent)
+        local folder = make("Folder", { Name = "EclipseSpaceRarityAura" }, parent)
+        local ctx = { folder = folder, parts = {}, cfs = {}, n = 0 }
+        local steps = {}
+        for _, l in ipairs(a[5]) do steps[#steps + 1] = BUILD[l[1]](ctx, l, a[3], a[4]) end
+        local anchor = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = V(0.2, 0.2, 0.2) }, folder)
+        make("PointLight", { Color = a[3], Range = math.clamp(8 + math.log10(a[2]) * 4, 8, 40), Brightness = 2 }, anchor)
+        local tag = make("BillboardGui", { Size = UDim2.fromOffset(240, 40), StudsOffsetWorldSpace = V(0, 4.6, 0), LightInfluence = 0, MaxDistance = 200, Enabled = not a.quiet }, anchor)
+        local nameLbl = make("TextLabel", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = a[1], Font = Enum.Font.GothamBlack,
+            TextSize = 18, TextColor3 = a[3], TextStrokeTransparency = 0.2 }, tag)
+        make("TextLabel", { Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1, Text = "1 in " .. commas(a[2]),
+            Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.3 }, tag)
+        local rainbow = a[5].rainbow
+        local recolor = {}
+        if rainbow then for _, d in ipairs(folder:GetChildren()) do if d:IsA("BasePart") and d ~= anchor then recolor[#recolor + 1] = d end end end
+        local t0 = os.clock()
+        local function step()
+            local root = getRoot()
+            if not root or not root.Parent then return end
+            local t = os.clock() - t0
+            local _, yaw = root.CFrame:ToOrientation()
+            local base = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0)
+            ctx.n = 0
+            for _, step in ipairs(steps) do step(t, base) end
+            put(ctx, anchor, base)
+            for i = ctx.n + 1, #ctx.parts do ctx.parts[i], ctx.cfs[i] = nil, nil end
+            workspace:BulkMoveTo(ctx.parts, ctx.cfs, Enum.BulkMoveMode.FireCFrameChanged)
+            if rainbow then
+                for i, p in ipairs(recolor) do p.Color = Color3.fromHSV((t * 0.15 + i / #recolor) % 1, 0.65, 1) end
+                nameLbl.TextColor3 = Color3.fromHSV((t * 0.3) % 1, 0.6, 1)
+            end
+        end
+        return folder, step
+    end
+
+    -- pure: pick by rarity (u in [0,1)); `luck` flattens the odds
+    function A.pick(u, luck)
+        local total, weights = 0, {}
+        for i, a in ipairs(A.LIST) do weights[i] = 1 / (a[2] ^ (1 / math.max(1, luck or 1))); total += weights[i] end
+        local at = u * total
+        for i, a in ipairs(A.LIST) do at -= weights[i]; if at <= 0 then return a end end
+        return A.LIST[#A.LIST]
+    end
+    function A.roll(luck)
+        Cfg.rolls = (tonumber(Cfg.rolls) or 0) + 1 -- shown nowhere else now
+        cfgSave()
+        local a = A.pick(math.random(), luck)
+        A.wear(a[1])
+        banner(a)
+        return a
+    end
+
+    ------------------------------------------------------------ the VFX window's tabs
+    function UIAPI.vfxTabs(f)
+        local content = {}
+        for _, c in ipairs(f:GetChildren()) do
+            if c:IsA("GuiObject") and c.Position.Y.Scale == 0 and c.Position.Y.Offset >= 38 then content[#content + 1] = c end
+        end
+        for _, c in ipairs(content) do
+            c.Position = c.Position + UDim2.fromOffset(0, 36)
+            if c.Name == "EclipseWindowScroll" then c.Size = c.Size - UDim2.fromOffset(0, 36) end -- short screens wrap the content
+        end
+        f.Size = f.Size + UDim2.fromOffset(0, 36)
+        local W = f.Size.X.Offset
+        local pages = {}
+        local function page()
+            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 80), Size = UDim2.new(1, -24, 1, -92), BackgroundTransparency = 1,
+                BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false }, f)
+            make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, s)
+            make("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, s)
+            return s
+        end
+        pages.shaders = page()
+        local function show(which)
+            for _, c in ipairs(content) do c.Visible = which == "effects" end
+            for key, p in pairs(pages) do p.Visible = key == which end
+        end
+        A.showTab = show
+        local third = (W - 24 - 8) / 2
+        for i, t in ipairs({ { "effects", "Effects" }, { "shaders", "Shaders" } }) do
+            uiButton(f, t[2], UDim2.fromOffset(third, 30), UDim2.fromOffset(12 + (i - 1) * (third + 8), 44), function() show(t[1]) end)
+        end
+
+        -- auras
+        local function btn(parent, order, text, h, fn, danger)
+            local b = uiButton(parent, text, UDim2.new(1, 0, 0, h), UDim2.new(), fn, danger)
+            b.LayoutOrder = order
+            return b
+        end
+        -- shaders
+        local Fx = UIAPI.Fx
+        if Fx and Fx.LOOKS then
+            btn(pages.shaders, 1, "Shaders off (game lighting)", 30, function() Fx.shaderSet(false) end, true)
+            btn(pages.shaders, 2, "Fine-tune with sliders...", 28, function() UIAPI.togglePanel("shaders") end)
+            for i, look in ipairs(Fx.LOOKS) do
+                local b = btn(pages.shaders, 10 + i, look[1], 34, function() Fx.useLook(look[1]); note("Shaders", look[1], LIGHT) end)
+                make("Frame", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(0, 8, 0.5, -11), BackgroundColor3 = look[2], BorderSizePixel = 0 }, b)
+                make("Frame", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -30, 0.5, -11), BackgroundColor3 = look[3], BorderSizePixel = 0 }, b)
+            end
+        end
+        show(A.wantTab or "effects")
+        A.wantTab = nil
+    end
+
+    table.insert(cleanups, A.off)
+end)()
+
+function H.rarity(a)
+    local A = UIAPI.Rarity
+    local q = table.concat(a, " ")
+    if q == "" then
+        H.library()
+        if UIAPI.Library.showTab then UIAPI.Library.showTab("rarity") end
+        return
+    end
+    if q:lower() == "off" then A.off(); note("Aura", "Off", LIGHT); return end
+    local ok, msg = A.wear(q)
+    note("Aura", msg, ok and LIGHT or RED)
+end
+table.insert(cmds, "rarity")
+cmdDocs.rarity = "rarity [name|off] - Rarity auras (no name: opens the list in the VFX window). Only you see them"
+function H.roll(a) UIAPI.Rarity.roll(tonumber(a[1]) or 1) end
+table.insert(cmds, "roll")
+cmdDocs.roll = "roll [luck] - Roll a random rarity aura"
+
+------------------------------------------------------------------------
+-- UI SKINS: whole-interface looks (colours, shape, edge light, font, motion) on top of the
+-- Standard style. Listed in Settings > Look and `uistyle <name>`.
+------------------------------------------------------------------------
+;(function()
+    local K = { active = nil, saved = setmetatable({}, { __mode = "k" }), added = {}, grads = setmetatable({}, { __mode = "k" }), conns = {}, hooked = {} }
+    UIAPI.Skin = K
+    local c = Color3.fromRGB
+    local F = Enum.Font
+    -- name, bg, surface, text, dim, accent, on, corner, edge width, edge colours, motion, font
+    local function S(name, bg, surface, text, dim, accent, on, radius, line, edge, anim, font)
+        return { name = name, theme = { bg = bg, surface = surface, text = text, dim = dim, accent = accent, on = on, border = edge[1] },
+            radius = radius, line = line, edge = edge, anim = anim, font = font }
+    end
+    local W = c(255, 255, 255)
+    K.LIST = {
+        S("LuaBlox", c(30, 30, 30), c(45, 45, 45), c(230, 230, 230), c(140, 140, 140), c(0, 162, 255), c(60, 200, 90), 4, 2, { c(226, 35, 26), c(255, 176, 0), c(0, 162, 255) }, "flow", F.Code),
+        S("Neon Grid", c(8, 8, 18), c(18, 18, 38), c(220, 250, 255), c(110, 140, 180), c(0, 255, 240), c(0, 255, 140), 6, 2, { c(0, 255, 240), c(255, 0, 220), c(0, 255, 240) }, "spin", F.Michroma),
+        S("Synthwave", c(26, 10, 46), c(46, 18, 72), c(255, 230, 250), c(180, 130, 200), c(255, 80, 180), c(80, 230, 255), 12, 3, { c(255, 80, 180), c(255, 170, 60), c(90, 60, 255) }, "flow", F.Sarpanch),
+        S("Matrix", c(2, 10, 4), c(6, 24, 10), c(140, 255, 150), c(60, 150, 75), c(60, 255, 90), c(60, 255, 90), 2, 1.5, { c(0, 90, 20), c(90, 255, 110), c(0, 90, 20) }, "flow", F.Code),
+        S("Blood Moon", c(20, 4, 8), c(40, 8, 14), c(255, 220, 220), c(170, 100, 105), c(230, 30, 50), c(255, 90, 60), 10, 2.5, { c(60, 0, 0), c(255, 40, 50), c(60, 0, 0) }, "pulse", F.Fantasy),
+        S("Gold Royale", c(18, 14, 8), c(34, 27, 14), c(255, 238, 195), c(170, 145, 95), c(255, 196, 60), c(120, 220, 110), 8, 2.5, { c(120, 85, 20), c(255, 225, 130), c(120, 85, 20) }, "spin", F.Antique),
+        S("Ice Crystal", c(225, 242, 255), c(200, 228, 250), c(15, 45, 75), c(85, 120, 155), c(40, 140, 230), c(30, 180, 160), 16, 2.5, { W, c(130, 200, 255), W }, "spin", F.Nunito),
+        S("Lava Forge", c(22, 12, 8), c(44, 22, 12), c(255, 225, 200), c(180, 130, 105), c(255, 110, 20), c(255, 200, 40), 5, 3, { c(120, 20, 0), c(255, 140, 20), c(255, 225, 90) }, "flow", F.Oswald),
+        S("Night City", c(14, 14, 16), c(28, 28, 32), c(252, 238, 10), c(150, 145, 80), c(252, 238, 10), c(0, 240, 255), 0, 2.5, { c(252, 238, 10), c(0, 240, 255), c(255, 0, 60) }, "flow", F.Michroma),
+        S("Vaporwave", c(255, 214, 236), c(214, 236, 255), c(70, 30, 110), c(130, 100, 170), c(255, 90, 190), c(60, 200, 220), 18, 3, { c(255, 113, 206), c(1, 205, 254), c(185, 103, 255) }, "spin", F.Fantasy),
+        S("Amber Terminal", c(16, 10, 0), c(30, 20, 0), c(255, 184, 40), c(160, 110, 30), c(255, 170, 0), c(255, 200, 80), 0, 2, { c(255, 170, 0), c(120, 75, 0), c(255, 170, 0) }, nil, F.Code),
+        S("Galaxy", c(10, 8, 30), c(24, 18, 56), c(230, 225, 255), c(140, 130, 190), c(160, 110, 255), c(100, 220, 255), 16, 2, { c(60, 40, 160), c(255, 150, 240), c(80, 200, 255) }, "spin", F.Jura),
+        S("Toxic", c(12, 18, 6), c(24, 36, 10), c(225, 255, 180), c(130, 170, 80), c(170, 255, 0), c(170, 255, 0), 10, 3, { c(170, 255, 0), c(30, 80, 0), c(170, 255, 0) }, "pulse", F.Creepster),
+        S("Sakura", c(255, 240, 245), c(255, 222, 234), c(95, 30, 60), c(165, 100, 130), c(235, 95, 145), c(110, 190, 120), 20, 2.5, { c(255, 150, 190), W, c(255, 150, 190) }, "spin", F.IndieFlower),
+        S("Abyss", c(2, 16, 30), c(6, 32, 54), c(205, 240, 255), c(95, 150, 175), c(0, 200, 220), c(0, 230, 170), 14, 2, { c(0, 60, 110), c(0, 230, 255), c(0, 60, 110) }, "flow", F.Nunito),
+        S("Chrome", c(190, 194, 202), c(214, 218, 226), c(20, 22, 30), c(80, 85, 100), c(60, 90, 160), c(60, 150, 90), 10, 3, { W, c(90, 95, 110), W, c(90, 95, 110) }, "spin", F.TitilliumWeb),
+        S("Holo Prism", c(20, 20, 30), c(34, 34, 50), W, c(165, 165, 200), c(190, 160, 255), c(130, 255, 200), 16, 3, { c(255, 90, 90), c(255, 240, 90), c(90, 255, 160), c(90, 170, 255), c(220, 90, 255) }, "spin", F.GothamMedium),
+        S("Arcade 8-Bit", c(16, 16, 60), c(34, 34, 100), W, c(160, 170, 255), c(255, 60, 90), c(90, 255, 90), 0, 4, { c(255, 60, 90), c(255, 220, 0), c(60, 200, 255) }, "flow", F.Arcade),
+        S("Comic Pop", c(255, 232, 60), W, c(20, 20, 20), c(90, 90, 90), c(235, 40, 60), c(40, 180, 90), 8, 4, { c(10, 10, 10), c(10, 10, 10) }, nil, F.Bangers),
+        S("Paper Ink", c(245, 238, 220), c(234, 224, 200), c(40, 32, 24), c(115, 100, 82), c(160, 60, 40), c(80, 130, 70), 3, 2, { c(60, 48, 36), c(60, 48, 36) }, nil, F.SpecialElite),
+        S("Blueprint", c(14, 52, 110), c(22, 68, 136), c(235, 245, 255), c(150, 185, 230), W, c(120, 240, 190), 0, 1.5, { W, c(120, 170, 230), W }, nil, F.Code),
+        S("Void", c(0, 0, 0), c(12, 12, 14), c(235, 235, 240), c(110, 110, 120), W, c(150, 255, 190), 22, 1.5, { c(20, 20, 24), W, c(20, 20, 24) }, "spin", F.Gotham),
+        S("Candy", c(255, 250, 255), c(232, 245, 255), c(90, 40, 120), c(150, 110, 175), c(255, 90, 160), c(70, 210, 170), 22, 4, { c(255, 120, 170), c(255, 200, 90), c(120, 220, 255) }, "flow", F.FredokaOne),
+        S("Circuit", c(6, 24, 18), c(10, 40, 30), c(215, 255, 235), c(100, 170, 140), c(255, 190, 60), c(60, 255, 160), 3, 2, { c(10, 110, 70), c(255, 200, 80), c(10, 110, 70) }, "flow", F.RobotoMono),
+        S("Phantom", c(12, 14, 18), c(24, 30, 36), c(200, 255, 240), c(110, 150, 145), c(60, 255, 200), c(60, 255, 200), 18, 2, { c(10, 40, 40), c(60, 255, 200), c(10, 40, 40) }, "pulse", F.Jura),
+        S("Aurora Glass", c(14, 28, 40), c(24, 48, 62), c(230, 255, 248), c(140, 185, 185), c(90, 255, 200), c(120, 200, 255), 20, 2, { c(90, 255, 180), c(90, 160, 255), c(190, 90, 255) }, "spin", F.Nunito),
+        S("Sunset Strip", c(46, 18, 40), c(78, 30, 50), c(255, 235, 215), c(200, 140, 140), c(255, 130, 70), c(255, 210, 80), 14, 3, { c(255, 80, 100), c(255, 180, 60), c(120, 60, 180) }, "flow", F.Oswald),
+        S("Highway", c(24, 26, 30), c(38, 42, 48), W, c(160, 170, 180), c(255, 140, 0), c(60, 200, 90), 6, 2.5, { c(255, 140, 0), c(255, 255, 255), c(255, 140, 0) }, "flow", F.Highway),
+    }
+    function K.find(name)
+        local q = tostring(name or ""):lower():gsub("[%s%-_]", "")
+        for _, s in ipairs(K.LIST) do if s.name:lower():gsub("[%s%-_]", "") == q then return s end end
+    end
+    for _, s in ipairs(K.LIST) do
+        if UIAPI.KHStyle and not table.find(UIAPI.KHStyle.STYLES, s.name) then table.insert(UIAPI.KHStyle.STYLES, s.name) end
+    end
+
+    local function sequence(cols)
+        local keys = {}
+        for i, col in ipairs(cols) do keys[i] = ColorSequenceKeypoint.new((i - 1) / math.max(1, #cols - 1), col) end
+        return ColorSequence.new(keys)
+    end
+    local function remember(inst, prop)
+        local rec = K.saved[inst]
+        if not rec then rec = {}; K.saved[inst] = rec end
+        if rec[prop] == nil then rec[prop] = inst[prop] end
+    end
+    local function set(inst, prop, value) remember(inst, prop); inst[prop] = value end
+
+    local function edge(stroke_, s)
+        set(stroke_, "Color", Color3.new(1, 1, 1))
+        set(stroke_, "Thickness", s.line)
+        set(stroke_, "Transparency", 0)
+        local g = stroke_:FindFirstChildOfClass("UIGradient")
+        if not g then g = Instance.new("UIGradient"); g.Parent = stroke_; K.added[#K.added + 1] = g end
+        set(g, "Color", sequence(s.edge))
+        set(g, "Transparency", NumberSequence.new(0))
+        set(g, "Rotation", 45)
+        K.grads[g] = true
+    end
+    local function style(inst, s)
+        if inst.Name == "EclipseSwatch" or inst:FindFirstAncestor("EclipseGameBoard") then return end
+        if inst:IsA("UICorner") then
+            local p = inst.Parent
+            -- pills, knobs and dots keep their round shape
+            if p and p:IsA("GuiObject") and inst.CornerRadius.Scale == 0 and inst.CornerRadius.Offset >= 6 and math.max(p.AbsoluteSize.Y, p.Size.Y.Offset) >= 26 then
+                set(inst, "CornerRadius", UDim.new(0, s.radius))
+            end
+        elseif inst:IsA("UIStroke") then
+            local p = inst.Parent
+            local text = p and (p:IsA("TextLabel") or p:IsA("TextBox") or p:IsA("TextButton")) and inst.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual
+            if not text then edge(inst, s) end
+        elseif inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            set(inst, "Font", s.font)
+        elseif inst:IsA("Frame") and inst.Parent and inst.Parent:IsA("ScreenGui") and inst:FindFirstChildOfClass("UICorner")
+            and not inst:FindFirstChildOfClass("UIStroke") then
+            local st = Instance.new("UIStroke")
+            st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            st.Parent = inst
+            K.added[#K.added + 1] = st
+            edge(st, s)
+        end
+    end
+
+    -- the two places that show the script's name wear the skin's name
+    local function brand(s)
+        local roots = Theme.roots
+        for _, r in ipairs(roots) do
+            for _, d in ipairs(r:GetDescendants()) do
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    local rec = K.saved[d]
+                    local was = rec and rec.Text or d.Text
+                    if was == "ECLIPSE" or was == "E C L I P S E" then
+                        local word = s.name:upper()
+                        set(d, "Text", was == "ECLIPSE" and word or (word:gsub(".", "%0 "):sub(1, -2)))
+                    end
+                end
+            end
+        end
+    end
+
+    local function strip()
+        for _, cn in ipairs(K.conns) do cn:Disconnect() end
+        K.conns = {}
+        K.active = nil
+        for inst, rec in pairs(K.saved) do
+            for prop, v in pairs(rec) do pcall(function() inst[prop] = v end) end
+        end
+        table.clear(K.saved)
+        table.clear(K.grads)
+        for _, a in ipairs(K.added) do a:Destroy() end
+        table.clear(K.added)
+    end
+
+    function K.clear()
+        if not (K.active or Cfg.uiSkin) then return end
+        strip()
+        Cfg.uiSkin = nil
+        local prev = Cfg.skinPrev
+        if type(prev) == "table" then
+            local t = {}
+            for role, v in pairs(prev) do t[role] = c(v[1], v[2], v[3]) end
+            Theme.set(t, nil)
+        end
+        Cfg.skinPrev = nil
+        cfgSave()
+    end
+
+    function K.apply(name)
+        local s = K.find(name)
+        if not s then return false, "No UI style called " .. tostring(name) end
+        strip()
+        if not Cfg.skinPrev then
+            local prev = {}
+            for role, col in pairs(Theme.copy()) do prev[role] = { math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5) } end
+            Cfg.skinPrev = prev
+        end
+        Cfg.uiSkin = s.name
+        Theme.set(s.theme, nil)
+        K.active = s
+        for _, root in ipairs(Theme.roots) do
+            for _, d in ipairs(root:GetDescendants()) do pcall(style, d, s) end
+            table.insert(K.conns, root.DescendantAdded:Connect(function(d)
+                task.delay(0.03, function() if K.active == s and d.Parent then pcall(style, d, s) end end)
+            end))
+        end
+        pcall(brand, s)
+        if s.anim then
+            local last = 0
+            table.insert(K.conns, RunService.RenderStepped:Connect(function()
+                local now = os.clock()
+                if now - last < 1 / 30 then return end
+                last = now
+                for g in pairs(K.grads) do
+                    if s.anim == "spin" then g.Rotation = (now * 60) % 360
+                    elseif s.anim == "flow" then g.Rotation = 0; g.Offset = Vector2.new((now * 0.5) % 2 - 1, 0)
+                    else g.Transparency = NumberSequence.new(0.5 + 0.45 * math.sin(now * 2.5)) end
+                end
+            end))
+        end
+        cfgSave()
+        return true, "UI style: " .. s.name
+    end
+
+    -- bring back the chosen skin once the interface is up
+    task.spawn(function()
+        task.wait(3)
+        if Cfg.uiSkin and K.find(Cfg.uiSkin) then pcall(K.apply, Cfg.uiSkin) end
+    end)
+    table.insert(cleanups, strip)
+end)()
+
+function H.styles() note("UI styles", table.concat(UIAPI.KHStyle.STYLES, ", "), LIGHT) end
+table.insert(cmds, "styles")
+cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
+
+------------------------------------------------------------------------
+-- AURA LIBRARY: the rigs in AURAS.rbxm become auras. They (and the rarity auras) are
+-- registered like any other aura, so what an owner gives out is shared through auras.json
+-- and drawn by every copy of the script that has the model file.
+------------------------------------------------------------------------
+;(function()
+    local L = { models = {}, rarity = {}, status = "not loaded yet", loading = false }
+    UIAPI.Library = L
+    local FILE = "Eclipse/AURAS.rbxm"
+    local PLACES = { FILE, "AURAS.rbxm", "Eclipse/AURAS.rbxmx", "AURAS.rbxmx" }
+    local URL = "https://raw.githubusercontent.com/SynapseXowner/Eclipse/main/AURAS.rbxm"
+    -- template body part -> parts of a character to hang it on, best first (R6 and R15)
+    local BODY = {
+        Head = { "Head" }, Torso = { "UpperTorso", "Torso" }, UpperTorso = { "UpperTorso", "Torso" }, LowerTorso = { "LowerTorso", "Torso" },
+        HumanoidRootPart = { "HumanoidRootPart" },
+        ["Left Arm"] = { "Left Arm", "LeftLowerArm" }, ["Right Arm"] = { "Right Arm", "RightLowerArm" },
+        ["Left Leg"] = { "Left Leg", "LeftLowerLeg" }, ["Right Leg"] = { "Right Leg", "RightLowerLeg" },
+        LeftUpperArm = { "LeftUpperArm", "Left Arm" }, LeftLowerArm = { "LeftLowerArm", "Left Arm" }, LeftHand = { "LeftHand", "Left Arm" },
+        RightUpperArm = { "RightUpperArm", "Right Arm" }, RightLowerArm = { "RightLowerArm", "Right Arm" }, RightHand = { "RightHand", "Right Arm" },
+        LeftUpperLeg = { "LeftUpperLeg", "Left Leg" }, LeftLowerLeg = { "LeftLowerLeg", "Left Leg" }, LeftFoot = { "LeftFoot", "Left Leg" },
+        RightUpperLeg = { "RightUpperLeg", "Right Leg" }, RightLowerLeg = { "RightLowerLeg", "Right Leg" }, RightFoot = { "RightFoot", "Right Leg" },
+    }
+    local DROP = { "LuaSourceContainer", "Sound", "Camera", "Humanoid", "AnimationController", "Animator", "Animation",
+        "KeyframeSequence", "ValueBase", "BodyColors", "Clothing", "BodyPartDescription", "HumanoidDescription", "ProximityPrompt" }
+
+    -- pure: "POF:RE AURA: Chain God" -> "chain_god", "Chain God"
+    function L.clean(raw)
+        local s = tostring(raw or ""):gsub("[Pp][Oo][Ff]%s*:%s*[Rr][Ee]", " "):gsub("[Aa][Uu][Rr][Aa]", " "):gsub("[Ss]ubmission", " ")
+        local words = {}
+        for w in s:gmatch("%w+") do words[#words + 1] = w:sub(1, 1):upper() .. w:sub(2):lower() end
+        local shown = table.concat(words, " ")
+        local id = shown:lower():gsub("%s+", "_"):sub(1, 32)
+        return id, shown
+    end
+
+    -- rigs the file leaves unnamed (or calls "s", "R6", "uh"...). The three in NAMED are taken from the file's
+    -- own sign, description or README; the MARKED ones are titles made up from a part name inside the rig.
+    local NAMED = { s = "Dark Oracle", Noob = "Chromantic: Remedy", R6 = "Sandevistan Of Santo" }
+    local MARKED = {
+        { "Outtake", "Sonar Star" }, { "petal1", "Sakura" }, { "WaterDrops", "Rainfall" }, { "clockdistortion", "Clockwork" },
+        { "Galaxy3", "Galaxy" }, { "ZEnergy", "Z Energy" }, { "Magic Circle", "Magic Circle" }, { "blade4", "Whirl Blade" },
+        { "raiment1", "Raiment" }, { "Five", "Five Stars" }, { "CLOUD", "Cloud Hand" }, { "DarkAura", "Dark Aura" },
+        { "Orb Particles", "Orbs" }, { "DarkEmmission", "Dark Slashes" }, { "Fire Flames", "Fireworks" },
+        { "FlameFrontal", "Frontal Flame" }, { "AwakeningD", "Awakening" }, { "beem", "Beam" }, { "Dots", "Star Burst" },
+    }
+    local function title(rig)
+        if NAMED[rig.Name] then return NAMED[rig.Name] end
+        local id = L.clean(rig.Name)
+        if #id > 2 and id ~= "model" and id ~= "dummy" then return rig.Name end
+        for _, m in ipairs(MARKED) do
+            if rig:FindFirstChild(m[1], true) then return m[2] end
+        end
+        return ""
+    end
+
+    -- pure: "1/250,000,000" / "1 In 3,400,000" / "1 in 20B" -> number
+    function L.odds(text)
+        local digits, unit = tostring(text):gsub(",", ""):lower():match("1%s*[/i]n?%s*([%d%.]+)%s*([kmb]?)")
+        local n = tonumber(digits)
+        if not n then return nil end
+        return n * (({ k = 1e3, m = 1e6, b = 1e9 })[unit] or 1)
+    end
+
+    -- what the rig's own scripts did, read from their source (never run): timed bursts and spinning
+    local function behaviour(rig, spins)
+        for _, s in ipairs(rig:GetDescendants()) do
+            if s:IsA("LuaSourceContainer") then
+                local ok, src = pcall(function() return s.Source end)
+                local host = s.Parent
+                if ok and type(src) == "string" and host then
+                    local loop = src:match("while true do(.*)") or ""
+                    local every = 0
+                    for seconds in loop:gmatch("wait%(([%d%.]+)%)") do every = every + tonumber(seconds) end
+                    local count = tonumber(src:match("emitter:Emit%((%d+)%)"))
+                    if host:IsA("ParticleEmitter") and count and every > 0 then
+                        host:SetAttribute("EclipseBurst", count)
+                        host:SetAttribute("EclipseEvery", every)
+                    end
+                    for attachment, name, n in src:gmatch("script%.Parent%.([%w_]+)%.([%w_]+):Emit%((%d+)%)") do
+                        local holder = host:FindFirstChild(attachment)
+                        local emitter = holder and holder:FindFirstChild(name)
+                        if emitter and every > 0 then
+                            emitter:SetAttribute("EclipseBurst", (emitter:GetAttribute("EclipseBurst") or 0) + tonumber(n))
+                            emitter:SetAttribute("EclipseEvery", every)
+                        end
+                    end
+                    for attachment, name in src:gmatch("script%.Parent%.([%w_]+)%.([%w_]+)%.Enabled%s*=%s*true") do
+                        local holder = host:FindFirstChild(attachment)
+                        local emitter = holder and holder:FindFirstChild(name)
+                        if emitter then emitter.Enabled = true end
+                    end
+                    -- "Angles(0, -.05, 0)" once a frame -> radians per second
+                    local step = tonumber(src:match("Angles%w*%(%s*%.0%s*,%s*(-?[%d%.]+)")) or tonumber(src:match("CFrame%.Angles%(0, (-?[%d%.]+), 0%)"))
+                        or tonumber(src:match("local speed = ([%d%.]+)"))
+                    if step then
+                        if host:IsA("BasePart") then
+                            spins[host] = { speed = step * 60, pivot = host }
+                        elseif host:IsA("Model") then
+                            local pivot = host.PrimaryPart or host:FindFirstChild("Part")
+                            if pivot then
+                                for _, part in ipairs(host:GetDescendants()) do
+                                    if part:IsA("BasePart") then spins[part] = { speed = step * 30, pivot = pivot } end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function prepare(rig)
+        local body = {}
+        for _, c in ipairs(rig:GetChildren()) do
+            if c:IsA("BasePart") and BODY[c.Name] then body[c.Name] = c end
+        end
+        local anchor = body.Torso or body.UpperTorso or body.HumanoidRootPart or rig:FindFirstChildWhichIsA("BasePart", true)
+        if not anchor then return nil end
+        local spins = {}
+        behaviour(rig, spins)
+        -- which limb each part belongs to: inside it in the tree, else joined to it, else the torso
+        local limbOf, queue, links = {}, {}, {}
+        for _, p in ipairs(rig:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local limb = p
+                while limb ~= rig and not (limb.Parent == rig and BODY[limb.Name]) do limb = limb.Parent end
+                if limb ~= rig then limbOf[p] = limb; queue[#queue + 1] = p end
+            elseif p:IsA("JointInstance") or p:IsA("WeldConstraint") then
+                local a, b = p.Part0, p.Part1
+                if a and b then
+                    links[a] = links[a] or {}; table.insert(links[a], b)
+                    links[b] = links[b] or {}; table.insert(links[b], a)
+                end
+            end
+        end
+        local head = 1
+        while queue[head] do
+            local p = queue[head]; head += 1
+            for _, q in ipairs(links[p] or {}) do
+                if not limbOf[q] and q:IsDescendantOf(rig) then limbOf[q] = limbOf[p]; queue[#queue + 1] = q end
+            end
+        end
+        for _, p in ipairs(rig:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local limb = limbOf[p] or anchor
+                p:SetAttribute("EclipseOn", BODY[limb.Name] and limb.Name or "Torso")
+                p:SetAttribute("EclipseOffset", limb.CFrame:ToObjectSpace(p.CFrame))
+                local spin = spins[p]
+                if spin then
+                    p:SetAttribute("EclipseSpin", spin.speed)
+                    p:SetAttribute("EclipsePivot", limb.CFrame:ToObjectSpace(spin.pivot.CFrame))
+                end
+            end
+        end
+        local drop = {}
+        for _, d in ipairs(rig:GetDescendants()) do
+            local bad = d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("Constraint") or d.Name == "AnimSaves"
+            for _, class in ipairs(DROP) do bad = bad or d:IsA(class) end
+            if bad then drop[#drop + 1] = d end
+        end
+        for _, d in ipairs(drop) do d:Destroy() end
+        for _, p in pairs(body) do
+            p.Transparency = 1
+            for _, c in ipairs(p:GetChildren()) do
+                if c:IsA("Decal") or c:IsA("SpecialMesh") then c:Destroy() end
+            end
+        end
+        for _, p in ipairs(rig:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Massless, p.CastShadow = false, false, false, false, true, false
+            end
+        end
+        return rig
+    end
+    local function wearTemplate(template, c)
+        local copy = template:Clone()
+        copy.Name = "EclipseModelAura"
+        local spins, bursts = {}, {}
+        for _, p in ipairs(copy:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local limbName = p:GetAttribute("EclipseOn")
+                local target
+                for _, candidate in ipairs(BODY[limbName] or BODY.Torso) do
+                    target = c.char:FindFirstChild(candidate)
+                    if target then break end
+                end
+                target = target or c.hrp
+                local offset = p:GetAttribute("EclipseOffset") or CFrame.identity
+                p.CFrame = target.CFrame * offset
+                local weld = Instance.new("Weld")
+                weld.Part0, weld.Part1, weld.C0 = target, p, offset
+                weld.Parent = p
+                local speed = p:GetAttribute("EclipseSpin")
+                if speed then
+                    local pivot = p:GetAttribute("EclipsePivot") or offset
+                    spins[#spins + 1] = { weld, pivot, pivot:ToObjectSpace(offset), speed }
+                end
+            elseif p:IsA("BillboardGui") then
+                p.Enabled = false -- the file's floating labels would cover the name tag
+            elseif p:IsA("ParticleEmitter") and p:GetAttribute("EclipseBurst") then
+                bursts[#bursts + 1] = { p, p:GetAttribute("EclipseBurst"), p:GetAttribute("EclipseEvery"), os.clock() + 0.2 }
+            end
+        end
+        copy.Parent = Aura.getFolder()
+        return { objs = { copy }, step = (#spins > 0 or #bursts > 0) and function()
+            local now = os.clock()
+            for _, s in ipairs(spins) do s[1].C0 = s[2] * CFrame.Angles(0, (now * s[4]) % (math.pi * 2), 0) * s[3] end
+            for _, b in ipairs(bursts) do
+                if now >= b[4] then b[1]:Emit(b[2]); b[4] = now + b[3] end
+            end
+        end or nil }
+    end
+    -- auras another player was already given before these were registered
+    local function applyShared(names)
+        for uid, set in pairs(AuraSync.shared) do
+            for name, color in pairs(set) do
+                if names[name] then
+                    local id = tonumber(uid)
+                    local p = Players:GetPlayerByUserId(id)
+                    local col = color and Color3.fromRGB(color[1], color[2], color[3]) or nil
+                    if p then Aura.apply(p, name, col)
+                    else Aura.state[id] = Aura.state[id] or {}; Aura.state[id][name] = { color = col } end
+                end
+            end
+        end
+    end
+
+    -- the rarity auras, under r_<name>
+    do
+        local names = {}
+        for _, a in ipairs(UIAPI.Rarity.LIST) do
+            local id = "r_" .. a[1]:lower():gsub("%s+", "_")
+            Aura.register(id, "Rarity aura: " .. a[1], function(c)
+                local folder, step = UIAPI.Rarity.spawn(a, function() return c.hrp end, Aura.getFolder())
+                return { objs = { folder }, step = step }
+            end, { ownColors = true })
+            L.rarity[#L.rarity + 1] = { id = id, name = a[1], color = a[3] }
+            names[id] = true
+        end
+        task.defer(applyShared, names)
+    end
+
+    local function findFile()
+        if isfile then
+            for _, path in ipairs(PLACES) do
+                local ok, there = pcall(isfile, path)
+                if ok and there then return path end
+            end
+        end
+        -- not on this device yet: fetch the copy kept next to the script
+        if not writefile then return nil, "this executor has no writefile" end
+        local ok, body = pcall(function() return game:HttpGet(URL) end)
+        if not ok or type(body) ~= "string" or body:sub(1, 7) ~= "<roblox" then
+            return nil, "AURAS.rbxm is not in the workspace and could not be downloaded from the repository"
+        end
+        pcall(function() if isfolder and makefolder and not isfolder("Eclipse") then makefolder("Eclipse") end end)
+        if not pcall(writefile, FILE, body) then return nil, "could not save the download" end
+        return FILE
+    end
+
+    local function fail(why)
+        L.loading, L.status = false, why
+        return false, why
+    end
+
+    function L.load() -- yields
+        if L.loading or #L.models > 0 then return true end
+        L.loading, L.status = true, "loading..."
+        local getAsset = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
+        if not getAsset then return fail("this executor has no getcustomasset") end
+        local path, why = findFile()
+        if not path then return fail(why) end
+        local ok, objects = pcall(function() return game:GetObjects(getAsset(path)) end)
+        if not ok or type(objects) ~= "table" or #objects == 0 then return fail("Roblox could not open " .. path .. ": " .. tostring(objects)) end
+        local names, unnamed, skipped = {}, 0, 0
+        local seen = {}
+        local function signature(m)
+            local list = {}
+            for _, d in ipairs(m:GetDescendants()) do
+                if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then
+                    list[#list + 1] = d.ClassName .. d.Texture .. tostring(d.Color)
+                elseif d:IsA("BasePart") then
+                    list[#list + 1] = d.Name .. tostring(d.Color) .. tostring(d.Size)
+                end
+            end
+            table.sort(list)
+            return table.concat(list, ";")
+        end
+        local function add(rig)
+            local print_ = signature(rig)
+            if seen[print_] then return end
+            seen[print_] = true
+            local label = title(rig) -- before prepare: it reads parts and names that are dropped there
+            local okRig, template = pcall(prepare, rig)
+            if not okRig or not template then skipped += 1; return end
+            local id, shown = L.clean(label)
+            if id == "" then
+                unnamed += 1
+                id, shown = "unnamed_" .. unnamed, "Unnamed " .. unnamed
+            end
+            local base, n = id, 1
+            while Aura.defs[id] do n += 1; id = base .. "_" .. n end
+            if n > 1 then shown = shown .. " " .. n end
+            Aura.register(id, "From AURAS: " .. shown, function(c) return wearTemplate(template, c) end, { ownColors = true })
+            local score, odds = 0, nil
+            for _, d in ipairs(template:GetDescendants()) do
+                if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then score += 1
+                elseif d:IsA("PointLight") or d:IsA("BillboardGui") then score += 3
+                elseif d:IsA("BasePart") then score += 0.25
+                elseif d:IsA("TextLabel") then odds = odds or L.odds(d.Text) end
+            end
+            L.models[#L.models + 1] = { id = id, name = shown, score = score, odds = odds }
+            names[id] = true
+        end
+        local function isRig(m)
+            return m:FindFirstChildOfClass("Humanoid") or m:FindFirstChild("Torso") or m:FindFirstChild("HumanoidRootPart")
+        end
+        local function walk(node)
+            if (node:IsA("Model") or node:IsA("Folder")) and isRig(node) then add(node); return end
+            for _, c in ipairs(node:GetChildren()) do
+                if c:IsA("Model") or c:IsA("Folder") then walk(c) end
+            end
+        end
+        for i, object in ipairs(objects) do
+            walk(object)
+            if i % 4 == 0 then task.wait() end
+        end
+        L.loading = false
+        L.status = #L.models .. " auras from your file" .. (skipped > 0 and (" (" .. skipped .. " could not be used)") or "")
+        applyShared(names)
+        if Cfg.myAura and names[Cfg.myAura] then Aura.apply(plr, Cfg.myAura) end
+        if L.refresh then L.refresh() end
+        return true
+    end
+
+    function L.wearSelf(id)
+        Aura.remove(plr)
+        Cfg.myAura = id
+        cfgSave()
+        if id then return Aura.apply(plr, id) end
+        return true
+    end
+
+    ------------------------------------------------------------ window
+    local GOLD = Color3.fromRGB(255, 205, 90)
+    function UIAPI.buildLibraryPanel(screenGui)
+        local W, HGT = 640, 540
+        local owner = canEditTags()
+        local f = uiWindow(screenGui, "library", "Aura library", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local tab, selected, shown = "models", nil, 90
+        f:SetAttribute("EclipseScrollBody", true) -- the grid takes the spare height itself on short screens
+        local search = uiBox(f, UDim2.fromOffset(12, 80), UDim2.fromOffset(W - 24, 28), "Search auras")
+        local foot = owner and 96 or 52
+        local grid = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 116), Size = UDim2.new(1, -24, 1, -116 - foot), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+        make("UIGridLayout", { CellSize = UDim2.fromOffset(146, 62), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, grid)
+        local status = label(f, { Position = UDim2.new(0, 12, 1, -foot + 4), Size = UDim2.new(1, -24, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
+
+        local function list()
+            if tab == "models" then return L.models end
+            if tab == "rarity" then return L.rarity end
+            local mine, out = {}, {}
+            for _, m in ipairs(L.models) do mine[m.id] = true end
+            for _, m in ipairs(L.rarity) do mine[m.id] = true end
+            for _, id in ipairs(Aura.order) do
+                if not mine[id] then out[#out + 1] = { id = id, name = id:sub(1, 1):upper() .. id:sub(2) } end
+            end
+            return out
+        end
+        local cards = {}
+        local function mark()
+            for id, card in pairs(cards) do
+                card.Color = id == selected and GOLD or PAL.STROKE
+                card.Thickness = id == selected and 2.5 or 1
+            end
+        end
+        local function fill()
+            for _, c in ipairs(grid:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+            table.clear(cards)
+            local q = search.Text:lower()
+            local n, total = 0, 0
+            for _, entry in ipairs(list()) do
+                if q == "" or entry.name:lower():find(q, 1, true) then
+                    total += 1
+                    if n < shown then
+                        n += 1
+                        local hue = entry.color or Color3.fromHSV((n * 0.137) % 1, 0.55, 1)
+                        local b = make("TextButton", { LayoutOrder = n, BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, grid)
+                        corner(b, 10)
+                        cards[entry.id] = make("UIStroke", { Color = PAL.STROKE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+                        local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
+                        corner(dot, 5)
+                        label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
+                            Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
+                        b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
+                        b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundColor3 = PAL.CARD }):Play() end)
+                        b.MouseButton1Click:Connect(function()
+                            selected = entry.id
+                            mark()
+                            L.wearSelf(entry.id)
+                            status.Text = "Wearing " .. entry.name .. " (only you see it until an owner gives it to you)"
+                        end)
+                    end
+                end
+            end
+            if total > n then
+                local more = uiButton(grid, "Show more (" .. (total - n) .. ")", UDim2.new(), UDim2.new(), function() shown += 90; fill() end)
+                more.LayoutOrder = n + 1
+            end
+            status.Text = total .. " auras   |   " .. L.status
+            mark()
+        end
+        L.refresh = function() if f.Parent then fill() end end
+
+        uiButton(f, "Roll for auras (RNG)", UDim2.fromOffset(W - 24, 30), UDim2.fromOffset(12, 44), function() H.rng() end)
+        search:GetPropertyChangedSignal("Text"):Connect(function() shown = 90; fill() end)
+        L.showTab = function(which) tab, shown = which, 90; fill() end
+
+        uiButton(f, "Take mine off", UDim2.fromOffset(150, 28), UDim2.new(0, 12, 1, -36), function()
+            selected = nil; L.wearSelf(nil); mark(); status.Text = "Aura off"
+        end, true)
+        uiButton(f, "Load my model file", UDim2.fromOffset(170, 28), UDim2.new(0, 170, 1, -36), function()
+            task.spawn(function() L.load(); fill() end)
+        end)
+        if owner then
+            local who = uiBox(f, UDim2.new(0, 12, 1, -72), UDim2.fromOffset(300, 28), "Owner: give to (names, all, others)")
+            f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible and L.giveTo then who.Text, L.giveTo = L.giveTo, nil end end)
+            if L.giveTo then who.Text, L.giveTo = L.giveTo, nil end
+            uiButton(f, "Give selected", UDim2.fromOffset(150, 28), UDim2.new(0, 320, 1, -72), function()
+                if not selected then status.Text = "Pick an aura first"; return end
+                H.aura({ selected, who.Text ~= "" and who.Text or "me" })
+            end)
+            uiButton(f, "Take from them", UDim2.fromOffset(150, 28), UDim2.new(0, 478, 1, -72), function()
+                H.unaura({ "all", who.Text ~= "" and who.Text or "me" })
+            end, true)
+        end
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if f.Visible and #L.models == 0 and not L.loading then task.spawn(function() L.load(); fill() end) end
+        end)
+        fill()
+    end
+
+    ------------------------------------------------------------ credits
+    function L.openLink(url, userId)
+        local copy = setclipboard or toclipboard
+        local copied = copy ~= nil and pcall(copy, url)
+        if userId then
+            pcall(function() game:GetService("GuiService"):InspectPlayerFromUserId(userId) end)
+        end
+        pcall(function() game:GetService("GuiService"):OpenBrowserWindow(url) end) -- most clients refuse this
+        note("Credits", (copied and "Link copied: " or "Open this link: ") .. url, LIGHT)
+    end
+    function UIAPI.buildCreditsPanel(screenGui)
+        local W, HGT = 420, 420
+        local f = uiWindow(screenGui, "credits", "Credits", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local rings = {}
+        local function card(y, colour, id, title, sub)
+            local c = make("Frame", { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(W - 24, 82), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, f)
+            corner(c, 14)
+            make("UIStroke", { Color = colour, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
+            local pic = make("ImageLabel", { Position = UDim2.fromOffset(12, 11), Size = UDim2.fromOffset(60, 60), BackgroundColor3 = colour,
+                BorderSizePixel = 0, Image = "rbxthumb://type=AvatarHeadShot&id=" .. id .. "&w=150&h=150" }, c)
+            corner(pic, 30)
+            local ring = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 3 }, pic)
+            rings[#rings + 1] = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, colour),
+                ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, colour) }) }, ring)
+            label(c, { Position = UDim2.fromOffset(86, 14), Size = UDim2.new(1, -200, 0, 22), Text = title, Font = Enum.Font.GothamBlack, TextSize = 16 })
+            label(c, { Position = UDim2.fromOffset(86, 38), Size = UDim2.new(1, -200, 0, 30), Text = sub, TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true })
+            uiButton(c, "Profile", UDim2.fromOffset(92, 28), UDim2.new(1, -102, 0, 10), function()
+                L.openLink("https://www.roblox.com/users/" .. id .. "/profile", id)
+            end)
+            return c
+        end
+        card(48, GOLD, 11506817656, "INTERNETPUPPY", "Owner  -  @InternetPuppyboy")
+        local sharp = card(138, Color3.fromRGB(255, 45, 110), 8108749019, "SHARP", "Co-owner  -  @ByePkSharp")
+        uiButton(sharp, "TikTok", UDim2.fromOffset(92, 28), UDim2.new(1, -102, 0, 44), function()
+            L.openLink("http://tiktok.com/qtsharp")
+        end)
+        card(228, Color3.fromRGB(0, 162, 255), 19137174, "LuaBlox", "Helper  -  helped with the script")
+        label(f, { Position = UDim2.fromOffset(16, 320), Size = UDim2.new(1, -32, 0, 60), TextWrapped = true, TextSize = 12, TextColor3 = PAL.DIM,
+            Text = "Profile buttons open the in-game profile card and copy the link." })
+        local turn = RunService.RenderStepped:Connect(function()
+            if not f.Visible then return end
+            for _, g in ipairs(rings) do g.Rotation = (os.clock() * 120) % 360 end
+        end)
+        table.insert(cleanups, function() turn:Disconnect() end)
+    end
+
+    -- owner entries are only listed for owners (the commands themselves refuse everyone else)
+    if not canEditTags() then
+        for _, name in ipairs({ "owner", "kick", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "tagui" }) do cmdDocs[name] = nil end
+    end
+
+    -- the model file loads in the background, so auras shared with other players show up
+    task.spawn(function()
+        task.wait(4)
+        if genv.EclipseActive == true then pcall(L.load) end
+    end)
+end)()
+
+-- Peer auras: every copy of the script in a server sees what the others wear, with no server and no
+-- token. Your own character's animation tracks replicate to everyone, so each worn aura plays one
+-- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
+;(function()
+    local BASE, SPAN, LIMIT = 1000000, 1000003, 8 -- speeds BASE .. BASE+SPAN are ours (exact in a float32)
+    local sent = {}    -- aura name -> { track, animator, speed }
+    local applied = {} -- userId -> name -> polls since last seen (only auras this block put on them)
+    local byHash = {}
+    local real = plr.Character -- reanimation shows you a local clone: tracks must go on the server's character
+
+    local function hash(name)
+        local h = 0
+        for i = 1, #name do h = (h * 31 + name:byte(i)) % SPAN end
+        return h
+    end
+    local function learn()
+        for _, name in ipairs(Aura.order) do byHash[hash(name)] = name end
+        if UIAPI.vfxIds then
+            for _, id in ipairs(UIAPI.vfxIds()) do byHash[hash("vfx_" .. id)] = "vfx_" .. id end
+        end
+    end
+    local function animatorOf(char)
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        return hum and hum:FindFirstChildOfClass("Animator"), hum
+    end
+    -- an animation this game already uses (the character's own idle), so no id is assumed
+    local function carrier(char, animator)
+        local animate = char:FindFirstChild("Animate")
+        local idle = animate and animate:FindFirstChild("idle")
+        local anim = (idle and idle:FindFirstChildOfClass("Animation")) or (animate and animate:FindFirstChildWhichIsA("Animation", true))
+        if not anim then
+            local track = animator:GetPlayingAnimationTracks()[1]
+            anim = track and track.Animation
+        end
+        return anim and anim.AnimationId ~= "" and anim.AnimationId or nil
+    end
+
+    local function stop(name)
+        local s = sent[name]
+        sent[name] = nil
+        if s then pcall(function() s.track:Stop(0); s.track:Destroy() end) end
+    end
+
+    local status = "starting"
+    local function send()
+        local current = plr.Character
+        if current ~= real and (not real or not real.Parent) then real = current end
+        local animator, hum = animatorOf(real)
+        if not animator then status = "no animator on your character"; return end
+        local worn, names = {}, {}
+        for name in pairs(Aura.state[plr.UserId] or {}) do names[#names + 1] = name end
+        table.sort(names)
+        for i = 1, math.min(#names, LIMIT) do worn[names[i]] = true end
+        for name, s in pairs(sent) do
+            if not worn[name] or s.animator ~= animator or not s.track.IsPlaying or math.abs(s.track.Speed - s.speed) > 0.5 then stop(name) end
+        end
+        local count = 0
+        for name in pairs(worn) do
+            if not sent[name] then
+                local id = carrier(real, animator)
+                if not id then status = "no animation to carry the signal"; return end
+                pcall(function()
+                    local anim = Instance.new("Animation")
+                    anim.AnimationId = id
+                    local track = animator:LoadAnimation(anim)
+                    local speed = BASE + hash(name)
+                    track.Priority = Enum.AnimationPriority.Core
+                    track.Looped = true
+                    track:Play(0, 0.001, speed)
+                    sent[name] = { track = track, animator = animator, speed = speed }
+                end)
+            end
+            if sent[name] then count += 1 end
+        end
+        status = "sending " .. count .. (hum.Health <= 0 and " (your character is dead: others cannot see it)" or "")
+    end
+
+    -- the aura names another player's character is signalling
+    local function read(char)
+        local animator = animatorOf(char)
+        local out, unknown = {}, false
+        if not animator then return out end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            local speed = track.Speed
+            if speed >= BASE - 0.5 and speed < BASE + SPAN then
+                local name = byHash[math.floor(speed - BASE + 0.5)]
+                if name then out[name] = true else unknown = true end
+            end
+        end
+        return out, unknown
+    end
+
+    local function receive()
+        local relearn = false
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr and p.Character then
+                local found, unknown = read(p.Character)
+                relearn = relearn or unknown
+                local mine = applied[p.UserId] or {}
+                for name in pairs(found) do
+                    local st = Aura.state[p.UserId]
+                    if mine[name] then
+                        mine[name] = 0
+                    elseif not (st and st[name]) and Aura.apply(p, name) then
+                        mine[name] = 0
+                    end
+                end
+                for name, missed in pairs(mine) do
+                    if not found[name] then
+                        if missed >= 3 then
+                            Aura.remove(p, name)
+                            mine[name] = nil
+                        else
+                            mine[name] = missed + 1
+                        end
+                    end
+                end
+                applied[p.UserId] = mine
+            end
+        end
+        if relearn then learn() end
+    end
+
+    UIAPI.peerAuras = { read = read, hash = hash, status = function() return status end, learn = learn }
+    genv.EclipsePeerAuras = UIAPI.peerAuras
+
+    table.insert(conns, Players.PlayerRemoving:Connect(function(p)
+        applied[p.UserId] = nil
+        local st = Aura.state[p.UserId]
+        if st then for name in pairs(st) do Aura.remove(p, name) end end
+    end))
+    table.insert(cleanups, function()
+        for name in pairs(sent) do stop(name) end
+        genv.EclipsePeerAuras = nil
+    end)
+    task.spawn(function()
+        learn()
+        while genv.EclipseActive == true do
+            pcall(send)
+            pcall(receive)
+            task.wait(1)
+        end
+        for name in pairs(sent) do stop(name) end
+    end)
+end)()
+
+function H.library() UIAPI.togglePanel("library") end
+table.insert(cmds, "library")
+cmdDocs.library = "library - The aura library: your model auras and the rarity auras"
+function H.credits() UIAPI.togglePanel("credits") end
+table.insert(cmds, "credits")
+cmdDocs.credits = "credits - Who made Eclipse, with links"
+
+------------------------------------------------------------------------
+-- PLAYER LIST: replaces Roblox's list with one that shows Eclipse tags, owners, script users
+-- and auras. Tab (or `players`) shows / hides it. Click a row for that player's actions.
+------------------------------------------------------------------------
+;(function()
+    local PL = { open = nil, rows = {} }
+    UIAPI.PlayerList = PL
+    local StarterGui = game:GetService("StarterGui")
+    local GOLD, HELPER = Color3.fromRGB(255, 205, 90), Color3.fromRGB(0, 162, 255)
+    local HELPER_ID = 19137174
+    -- shown order: owner, co-owner, helper, then the other admin accounts
+    local function roleOf(p)
+        if p.UserId == 11506817656 then return "OWNER", 1, GOLD end
+        if p.UserId == 8108749019 then return "CO-OWNER", 2, Color3.fromRGB(255, 45, 110) end
+        if p.UserId == HELPER_ID or p.Name:lower() == "warsha5052" then return "HELPER", 3, HELPER end
+        if Moderation.isOwnerId(p.UserId) then return "ADMIN", 4, Color3.fromRGB(180, 140, 255) end
+        return nil
+    end
+
+    local hadList = true
+    pcall(function() hadList = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList) end)
+    local function coreList(on) pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.PlayerList, on) end
+
+    local gui = make("ScreenGui", { Name = "EclipsePlayers", ResetOnSpawn = false, DisplayOrder = 40, ZIndexBehavior = Enum.ZIndexBehavior.Sibling },
+        (gethui and gethui()) or plr:FindFirstChildOfClass("PlayerGui"))
+    local f = make("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 84), Size = UDim2.fromOffset(280, 300),
+        BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.08, BorderSizePixel = 0 }, gui)
+    PL.frame = f
+    corner(f, 16)
+    local rim = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, f)
+    local rimG = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, PAL.ACCENT),
+        ColorSequenceKeypoint.new(0.5, PAL.STROKE), ColorSequenceKeypoint.new(1, PAL.ACCENT) }) }, rim)
+    local head = label(f, { Position = UDim2.fromOffset(14, 6), Size = UDim2.new(1, -60, 0, 28), Font = Enum.Font.GothamBlack, TextSize = 14, Text = "PLAYERS" })
+    local close = make("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 6), Size = UDim2.fromOffset(28, 28),
+        BackgroundTransparency = 1, Text = "X", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 13 }, f)
+    local list = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 38), Size = UDim2.new(1, -12, 1, -46), BackgroundTransparency = 1,
+        BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+    make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+
+    function PL.show(on)
+        gui.Enabled = on
+        Cfg.playerList = on
+        cfgSave()
+        if on then PL.refresh(true) end
+    end
+    close.MouseButton1Click:Connect(function() PL.show(false) end)
+
+    local function run(line)
+        if UIAPI.Hub and UIAPI.Hub.run then UIAPI.Hub.run(line) end
+    end
+    local function rank(p)
+        local _, order = roleOf(p)
+        if order then return order end
+        if Presence and Presence.isActive(p.UserId) then return 5 end
+        return p == plr and 6 or 7
+    end
+    local function colorOfTag(def)
+        local c = def and def.color
+        return type(c) == "table" and Color3.fromRGB(c[1] or 255, c[2] or 255, c[3] or 255) or PAL.DIM
+    end
+    local function auraOf(p)
+        local st = Aura.state[p.UserId]
+        local name = st and next(st)
+        return name and (name:gsub("^r_", ""):gsub("_", " ")) or nil
+    end
+    -- everything a row shows, so rows are only rebuilt when something changed
+    local function info(p)
+        local def = Tags.defFor(p)
+        local sub = "@" .. p.Name
+        local tag = def and tostring(def.text or "") or ""
+        local role, _, roleColor = roleOf(p)
+        local aura = auraOf(p)
+        return { def = def, sub = sub, tag = tag, role = role, roleColor = roleColor, aura = aura,
+            key = table.concat({ p.UserId, p.DisplayName, tag, role or "", aura or "", def and tostring(def.rainbow) or "",
+                def and tostring(colorOfTag(def)) or "", tostring(PL.open == p.UserId) }, "|") }
+    end
+
+    local function actions(row, p)
+        local holder = make("Frame", { Position = UDim2.fromOffset(6, 50), Size = UDim2.new(1, -12, 0, 62), BackgroundTransparency = 1 }, row)
+        make("UIGridLayout", { CellSize = UDim2.fromOffset(60, 28), CellPadding = UDim2.fromOffset(5, 5), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+        local list_ = {
+            { "Goto", function() run("tp " .. p.Name) end },
+            { UIAPI.watching == p and "Stop" or "Watch", function()
+                if UIAPI.watching == p then H.unspectate() else H.spectate({ p.Name }) end
+                PL.refresh(true)
+            end },
+            { Mute.players[p.UserId] and "Unmute" or "Mute", function()
+                if Mute.players[p.UserId] then H.unmute({ p.Name }) else H.mute({ p.Name }) end
+                PL.refresh(true)
+            end },
+            { Hide.map[p.UserId] and "Unhide" or "Hide", function()
+                if Hide.map[p.UserId] then H.unhide({ p.Name }) else H.hide({ p.Name }) end
+                PL.refresh(true)
+            end },
+            { "Profile", function() pcall(function() game:GetService("GuiService"):InspectPlayerFromUserId(p.UserId) end) end },
+        }
+        if canEditTags() then
+            list_[#list_ + 1] = { "Aura", function()
+                UIAPI.Library.giveTo = p.Name
+                H.library()
+            end }
+            list_[#list_ + 1] = { "Tags", function() H.tagui() end }
+            if not Moderation.isOwnerId(p.UserId) then list_[#list_ + 1] = { "Kick", function() H.kick({ p.Name }) end } end
+        end
+        for i, a in ipairs(list_) do
+            local b = uiButton(holder, a[1], UDim2.fromOffset(60, 28), UDim2.new(), a[2], a[1] == "Kick")
+            b.LayoutOrder, b.TextSize = i, 11
+        end
+    end
+
+    local function build(p, data)
+        local open = PL.open == p.UserId
+        local row = make("TextButton", { Size = UDim2.new(1, -6, 0, open and 118 or 46), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.15,
+            BorderSizePixel = 0, AutoButtonColor = false, Text = "", ClipsDescendants = true }, list)
+        corner(row, 12)
+        local ringColor = data.roleColor or (data.def and colorOfTag(data.def)) or PAL.STROKE
+        local pic = make("ImageLabel", { Position = UDim2.fromOffset(6, 5), Size = UDim2.fromOffset(36, 36), BackgroundColor3 = PAL.ELEVATED,
+            BorderSizePixel = 0, Image = "rbxthumb://type=AvatarHeadShot&id=" .. p.UserId .. "&w=100&h=100" }, row)
+        corner(pic, 18)
+        local ring = make("UIStroke", { Color = ringColor, Thickness = 2 }, pic)
+        local spin
+        if data.role then
+            ring.Color = Color3.new(1, 1, 1)
+            spin = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, ringColor),
+                ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, ringColor) }) }, ring)
+        end
+        label(row, { Position = UDim2.fromOffset(50, 5), Size = UDim2.new(1, -128, 0, 18), Text = p.DisplayName, Font = Enum.Font.GothamBold,
+            TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd })
+        local under = label(row, { Position = UDim2.fromOffset(50, 23), Size = UDim2.new(1, -58, 0, 16), TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd,
+            Text = (data.tag ~= "" and data.tag or data.sub) .. (data.aura and ("   *  " .. data.aura) or ""),
+            TextColor3 = data.tag ~= "" and colorOfTag(data.def) or PAL.DIM })
+        if data.role then
+            local badge = make("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 7), Size = UDim2.fromOffset(66, 16),
+                BackgroundColor3 = ringColor, BorderSizePixel = 0, Text = data.role, Font = Enum.Font.GothamBlack, TextSize = 10,
+                TextColor3 = Color3.fromRGB(20, 16, 8) }, row)
+            corner(badge, 8)
+        end
+        row.MouseButton1Click:Connect(function()
+            PL.open = PL.open ~= p.UserId and p.UserId or nil
+            PL.refresh()
+        end)
+        if open then actions(row, p) end
+        return { frame = row, key = data.key, spin = spin, under = under, rainbow = data.def and data.def.rainbow and data.tag ~= "" }
+    end
+
+    function PL.refresh(force)
+        if not gui.Enabled then return end
+        local players = Players:GetPlayers()
+        table.sort(players, function(a, b)
+            local ra, rb = rank(a), rank(b)
+            if ra ~= rb then return ra < rb end
+            return a.DisplayName:lower() < b.DisplayName:lower()
+        end)
+        local present, height = {}, 0
+        for i, p in ipairs(players) do
+            present[p.UserId] = true
+            local data = info(p)
+            local r = PL.rows[p.UserId]
+            if force or not r or r.key ~= data.key then
+                if r then r.frame:Destroy() end
+                r = build(p, data)
+                PL.rows[p.UserId] = r
+            end
+            r.frame.LayoutOrder = i
+            height += r.frame.Size.Y.Offset + 4
+        end
+        for id, r in pairs(PL.rows) do
+            if not present[id] then r.frame:Destroy(); PL.rows[id] = nil end
+        end
+        head.Text = "PLAYERS  " .. #players .. "/" .. Players.MaxPlayers
+        local cam = workspace.CurrentCamera
+        local max = cam and cam.ViewportSize.Y * 0.5 or 480
+        f.Size = UDim2.fromOffset(280, math.min(height + 48, max))
+    end
+
+    local last = 0
+    local anim = RunService.RenderStepped:Connect(function()
+        local now = os.clock()
+        if not gui.Enabled or now - last < 1 / 30 then return end
+        last = now
+        rimG.Rotation = (now * 40) % 360
+        for _, r in pairs(PL.rows) do
+            if r.spin then r.spin.Rotation = (now * 120) % 360 end
+            if r.rainbow then r.under.TextColor3 = Color3.fromHSV((now * 0.25) % 1, 0.6, 1) end
+        end
+    end)
+    local key = UserInputService.InputBegan:Connect(function(input)
+        if input.KeyCode == Enum.KeyCode.Tab and not UserInputService:GetFocusedTextBox() then PL.show(not gui.Enabled) end
+    end)
+
+    table.insert(cleanups, function()
+        anim:Disconnect()
+        key:Disconnect()
+        gui:Destroy()
+        coreList(hadList)
+    end)
+
+    task.spawn(function()
+        task.wait(2)
+        if genv.EclipseActive ~= true then return end
+        coreList(false)
+        gui.Enabled = Cfg.playerList ~= false
+        while gui.Parent do
+            pcall(PL.refresh)
+            task.wait(1)
+        end
+    end)
+    gui.Enabled = false
+end)()
+
+function H.players() UIAPI.PlayerList.show(not (Cfg.playerList ~= false)) end
+if not table.find(cmds, "players") then table.insert(cmds, "players") end
+cmdDocs.players = "players - Show or hide the Eclipse player list (also the Tab key)"
+
+------------------------------------------------------------------------
+-- WATCH: replaces the engine's spectate, whose helper functions are never defined
+------------------------------------------------------------------------
+;(function()
+    local keep, left
+    local function stop()
+        if keep then keep:Disconnect(); keep = nil end
+        if left then left:Disconnect(); left = nil end
+        UIAPI.watching = nil
+        local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+        if hum then workspace.CurrentCamera.CameraSubject = hum end
+    end
+    function H.spectate(a)
+        local target
+        for _, p in ipairs(a[1] and resolveTargets(a[1]) or {}) do
+            if p ~= plr then target = p; break end
+        end
+        if not target then note("Watch", a[1] and ("No player matches " .. a[1]) or "Usage: spectate [name]", RED); return end
+        stop()
+        UIAPI.watching = target
+        keep = RunService.RenderStepped:Connect(function()
+            local hum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+            local cam = workspace.CurrentCamera
+            if hum and cam and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
+        end)
+        left = Players.PlayerRemoving:Connect(function(p) if p == target then stop() end end)
+        note("Watch", "Watching " .. target.DisplayName, LIGHT)
+    end
+    function H.unspectate()
+        stop()
+        note("Watch", "Watching yourself", LIGHT)
+    end
+    table.insert(cleanups, stop)
+end)()
+
+------------------------------------------------------------------------
+-- NOTHING ON TOP OF NOTHING: screen panels step aside while something else needs their space
+------------------------------------------------------------------------
+;(function()
+    pcall(function() -- chat bubbles go above the name tags instead of through them
+        local bubbles = game:GetService("TextChatService").BubbleChatConfiguration
+        local was = bubbles.VerticalStudsOffset
+        bubbles.VerticalStudsOffset = was + 2.5
+        table.insert(cleanups, function() bubbles.VerticalStudsOffset = was end)
+    end)
+    local hidden = setmetatable({}, { __mode = "k" })
+    local function rect(g)
+        local p, s = g.AbsolutePosition, g.AbsoluteSize
+        return { x = p.X, y = p.Y, w = s.X, h = s.Y }
+    end
+    local function overlaps(a, b)
+        return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+    end
+    local function step()
+        local main = UIAPI.bar and UIAPI.bar:FindFirstAncestorOfClass("ScreenGui")
+        if not main then return end
+        local window
+        for _, w in pairs(UIAPI.panels) do
+            if w.Visible and w:GetAttribute("EclipseWindow") then window = w end
+        end
+        local blockers = {}
+        if window then blockers[1] = rect(window) end
+        local profile = main:FindFirstChild("EclipseProfile")
+        local cam = workspace.CurrentCamera
+        local panels = { UIAPI.bar, main:FindFirstChild("EclipseDock"), main:FindFirstChild("EclipseStatus"),
+            UIAPI.PlayerList and UIAPI.PlayerList.frame }
+        local flyout = profile and cam and profile.AbsolutePosition.X < cam.ViewportSize.X and rect(profile)
+        for _, panel in pairs(panels) do
+            local mine, covered = rect(panel), false
+            for _, b in ipairs(blockers) do covered = covered or overlaps(mine, b) end
+            if flyout and panel == (UIAPI.PlayerList and UIAPI.PlayerList.frame) then covered = covered or overlaps(mine, flyout) end
+            if covered and panel.Visible then
+                hidden[panel] = true
+                panel.Visible = false
+            elseif not covered and hidden[panel] then
+                hidden[panel] = nil
+                panel.Visible = not (panel == UIAPI.bar and Cfg.barHidden)
+            end
+        end
+    end
+    -- the top left of the screen belongs to the chat: a window opened there moves aside
+    local function clearChat(w)
+        task.delay(0.3, function()
+            if not w.Visible then return end
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local r = rect(w)
+            if r.x < 440 and r.y < 330 and 446 + r.w < cam.ViewportSize.X then
+                w.Position = w.Position + UDim2.fromOffset(446 - r.x, 0)
+            end
+        end)
+    end
+    local watched = setmetatable({}, { __mode = "k" })
+    task.spawn(function()
+        task.wait(2)
+        while genv.EclipseActive == true do
+            for _, w in pairs(UIAPI.panels) do
+                if not watched[w] and w:GetAttribute("EclipseWindow") then
+                    watched[w] = true
+                    w:GetPropertyChangedSignal("Visible"):Connect(function() if w.Visible then clearChat(w) end end)
+                    if w.Visible then clearChat(w) end
+                end
+            end
+            pcall(step)
+            task.wait(0.1)
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------
+-- ALWAYS ON: the tag and your auras stay on the body you see, through reanimation, ragdoll
+-- games, death and respawn.
+------------------------------------------------------------------------
+;(function()
+    function UIAPI.visibleChar(p)
+        if p == plr and Reanim.active then return Reanim.clone end
+        return nil
+    end
+    local tried = setmetatable({}, { __mode = "k" })
+    local names = setmetatable({}, { __mode = "k" }) -- humanoid -> how the game showed its name
+    table.insert(cleanups, function()
+        for hum, kind in pairs(names) do pcall(function() hum.DisplayDistanceType = kind end) end
+    end)
+    local function keep()
+        -- one tag per player: any other tag billboard is a leftover and would sit on the real one
+        local mineNow = {}
+        for _, g in pairs(Tags.gui) do mineNow[g] = true end
+        for _, g in ipairs(game:GetService("CoreGui"):GetChildren()) do
+            if g.Name == "EclipseTag" and not mineNow[g] then g:Destroy() end
+        end
+        -- the aura you chose is put back whenever it is missing (reload, respawn)
+        local mine = Cfg.myAura
+        if mine and Aura.defs[mine] and not (Aura.state[plr.UserId] and Aura.state[plr.UserId][mine]) then
+            pcall(Aura.apply, plr, mine)
+        end
+        for _, p in ipairs(Players:GetPlayers()) do
+            local char = UIAPI.visibleChar(p) or p.Character
+            local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+            if head and head:IsDescendantOf(workspace) then
+                if Tags.defFor(p) then
+                    local g = Tags.gui[p.UserId]
+                    if not g or not g.Parent or g.Adornee ~= head then pcall(Tags.build, p, char) end
+                end
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                local tag = Tags.gui[p.UserId]
+                if hum then
+                    if tag and not Cfg.tagsHidden then
+                        if not names[hum] then names[hum] = hum.DisplayDistanceType end
+                        hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                    elseif names[hum] then
+                        hum.DisplayDistanceType = names[hum]; names[hum] = nil
+                    end
+                end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                local st = root and Aura.state[p.UserId]
+                if st then
+                    for name, entry in pairs(st) do
+                        local now = os.clock()
+                        if (not entry.h or entry.hrp ~= root) and now - (tried[entry] or 0) > 1.5 then
+                            tried[entry] = now
+                            pcall(Aura.build, p, char, name)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    task.spawn(function()
+        task.wait(3)
+        while genv.EclipseActive == true do
+            pcall(keep)
+            task.wait(0.4)
+        end
+    end)
+end)()
+
+------------------------------------------------------------------------
+-- AURA RNG: roll for the auras in AURAS.rbxm. Rarity goes by how much effect an aura has,
+-- so every copy of the script agrees on the odds.
+------------------------------------------------------------------------
+;(function()
+    local G = { auto = false, rolling = false }
+    UIAPI.RNG = G
+    local L = UIAPI.Library
+    local rgb = Color3.fromRGB
+    local TIERS = {
+        { 100, "COMMON", rgb(180, 190, 200) }, { 1000, "UNCOMMON", rgb(100, 220, 120) }, { 10000, "RARE", rgb(80, 160, 255) },
+        { 100000, "EPIC", rgb(180, 110, 255) }, { 1000000, "LEGENDARY", rgb(255, 195, 60) }, { 10000000, "MYTHIC", rgb(255, 70, 90) },
+        { math.huge, "DIVINE", rgb(255, 255, 255) },
+    }
+    local function tierOf(n)
+        for i, t in ipairs(TIERS) do if n < t[1] then return t, i end end
+        return TIERS[#TIERS], #TIERS
+    end
+    local function commas(n) return UIAPI.Rarity.commas(n) end
+
+    -- the pool, rarest last (built once the model file is in)
+    function G.pool()
+        if G.list and G.count == #L.models then return G.list end
+        local list = {}
+        for i, m in ipairs(L.models) do list[i] = { id = m.id, name = m.name, score = m.score or 0, rarity = m.odds } end
+        local ranked = {}
+        for _, e in ipairs(list) do if not e.rarity then ranked[#ranked + 1] = e end end
+        table.sort(ranked, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.id < b.id end)
+        for i, e in ipairs(ranked) do
+            local raw = 2 * (1000000 / 2) ^ (#ranked > 1 and (i - 1) / (#ranked - 1) or 0)
+            local step = 10 ^ math.max(0, math.floor(math.log10(raw)) - 1)
+            e.rarity = math.floor(raw / step + 0.5) * step
+        end
+        table.sort(list, function(a, b) if a.rarity ~= b.rarity then return a.rarity < b.rarity end return a.id < b.id end)
+        local n = #list        G.list, G.count = list, n
+        return list
+    end
+    function G.data()
+        local d = type(Cfg.rng) == "table" and Cfg.rng or { rolls = 0, owned = {} }
+        d.owned = type(d.owned) == "table" and d.owned or {}
+        Cfg.rng = d
+        return d
+    end
+    function G.entry(id)
+        for _, e in ipairs(G.pool()) do if e.id == id then return e end end
+    end
+    -- pure: u in [0,1); luck above 1 flattens the odds towards the rare end
+    function G.pick(list, u, luck)
+        local total, weights = 0, {}
+        for i, e in ipairs(list) do weights[i] = 1 / (e.rarity ^ (1 / math.max(1, luck))); total += weights[i] end
+        local at = u * total
+        for i, e in ipairs(list) do at -= weights[i]; if at <= 0 then return e end end
+        return list[#list]
+    end
+
+    local function sound(speed, volume)
+        local s = make("Sound", { SoundId = "rbxasset://sounds/electronicpingshort.wav", PlaybackSpeed = speed, Volume = volume or 0.4 },
+            game:GetService("SoundService"))
+        s:Play()
+        task.delay(2, function() s:Destroy() end)
+    end
+
+    -- the reveal: flash, turning light rays and falling confetti, bigger the rarer it is
+    local function reveal(e)
+        local tier, level = tierOf(e.rarity)
+        local gui = make("ScreenGui", { Name = "EclipseRoll", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60 },
+            (gethui and gethui()) or plr:FindFirstChildOfClass("PlayerGui"))
+        local shade = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0,
+            BackgroundTransparency = level >= 4 and 0.35 or 1 }, gui)
+        local hub = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1 }, gui)
+        local rays = {}
+        for i = 1, level >= 3 and level * 3 or 0 do
+            local r = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(160 + level * 110, 3 + level),
+                BackgroundColor3 = tier[3], BorderSizePixel = 0, Rotation = i / (level * 3) * 180 }, hub)
+            make("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.25), NumberSequenceKeypoint.new(1, 1) }) }, r)
+            rays[i] = r
+        end
+        local title = make("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.fromScale(0.2, 0.04),
+            BackgroundTransparency = 1, Text = e.name:upper(), TextScaled = true, Font = Enum.Font.GothamBlack, TextColor3 = Color3.new(1, 1, 1) }, gui)
+        make("UIStroke", { Color = tier[3], Thickness = 4 }, title)
+        local sub = make("TextLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.52), Size = UDim2.fromScale(0.5, 0.035),
+            BackgroundTransparency = 1, Text = tier[2] .. "   -   1 in " .. commas(e.rarity), TextScaled = true, Font = Enum.Font.GothamBold,
+            TextColor3 = tier[3], TextStrokeTransparency = 0.3 }, gui)
+        TweenService:Create(title, TweenInfo.new(0.55, Enum.EasingStyle.Back), { Size = UDim2.fromScale(0.45 + level * 0.06, 0.07 + level * 0.012) }):Play()
+        for i = 1, level * 14 do
+            local bit = make("Frame", { Position = UDim2.fromScale(math.random(), -0.05 - math.random() * 0.3), Size = UDim2.fromOffset(6 + math.random(0, 6), 10 + math.random(0, 8)),
+                BackgroundColor3 = i % 2 == 0 and tier[3] or Color3.new(1, 1, 1), BorderSizePixel = 0, Rotation = math.random(0, 360) }, gui)
+            TweenService:Create(bit, TweenInfo.new(1.6 + math.random() * 1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+                { Position = bit.Position + UDim2.fromScale((math.random() - 0.5) * 0.2, 1.4), Rotation = bit.Rotation + 360 }):Play()
+        end
+        sound(0.6 + level * 0.18, 0.7)
+        local hold = 1.2 + level * 0.45
+        local t0 = os.clock()
+        local conn = RunService.RenderStepped:Connect(function()
+            local t = os.clock() - t0
+            for i, r in ipairs(rays) do r.Rotation = i / #rays * 180 + t * 40 end
+            if level == #TIERS then sub.TextColor3 = Color3.fromHSV((t * 0.6) % 1, 0.6, 1) end
+        end)
+        task.delay(hold, function()
+            conn:Disconnect()
+            TweenService:Create(shade, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+            TweenService:Create(title, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+            task.wait(0.4)
+            gui:Destroy()
+        end)
+    end
+
+    function UIAPI.buildRngPanel(screenGui)
+        local W, HGT = 640, 470
+        local f = uiWindow(screenGui, "rng", "Aura RNG", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local STEP, CARD = 134, 126
+        local window = make("Frame", { Position = UDim2.fromOffset(12, 46), Size = UDim2.fromOffset(W - 24, 104), BackgroundColor3 = PAL.CARD,
+            BorderSizePixel = 0, ClipsDescendants = true }, f)
+        corner(window, 14)
+        local strip = make("Frame", { Size = UDim2.new(0, 60 * STEP, 1, 0), BackgroundTransparency = 1 }, window)
+        local marker = make("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0, 3, 1, 0),
+            BackgroundColor3 = rgb(255, 205, 90), BorderSizePixel = 0, ZIndex = 5 }, window)
+        local result = label(f, { Position = UDim2.fromOffset(12, 154), Size = UDim2.fromOffset(W - 24, 24), Font = Enum.Font.GothamBlack, TextSize = 16,
+            TextXAlignment = Enum.TextXAlignment.Center, Text = "Press ROLL" })
+        local stats = label(f, { Position = UDim2.fromOffset(12, 252), Size = UDim2.fromOffset(W - 24, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
+        local owned = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 274), Size = UDim2.fromOffset(W - 24, HGT - 286), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+        make("UIGridLayout", { CellSize = UDim2.fromOffset(146, 46), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, owned)
+
+        local function card(parent, e, count)
+            local tier = tierOf(e.rarity)
+            local b = make("TextButton", { BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, parent)
+            corner(b, 10)
+            make("UIStroke", { Color = tier[3], Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+            label(b, { Position = UDim2.fromOffset(6, 4), Size = UDim2.new(1, -12, 0.55, 0), Text = e.name .. (count and count > 1 and ("  x" .. count) or ""),
+                Font = Enum.Font.GothamBold, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center })
+            label(b, { Position = UDim2.new(0, 6, 0.6, 0), Size = UDim2.new(1, -12, 0.35, 0), Text = "1 in " .. commas(e.rarity), TextSize = 10,
+                TextColor3 = tier[3], TextXAlignment = Enum.TextXAlignment.Center })
+            return b
+        end
+        local function refresh()
+            local d = G.data()
+            for _, c in ipairs(owned:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+            local mine = {}
+            for _, e in ipairs(G.pool()) do if d.owned[e.id] then mine[#mine + 1] = e end end
+            for i = #mine, 1, -1 do
+                local e = mine[i]
+                local b = card(owned, e, d.owned[e.id])
+                b.LayoutOrder = #mine - i
+                b.MouseButton1Click:Connect(function()
+                    L.wearSelf(e.id)
+                    result.Text = "Equipped " .. e.name
+                    refresh()
+                end)
+                if Cfg.myAura == e.id then b.BackgroundColor3 = PAL.ELEVATED end
+            end
+            stats.Text = "Rolls: " .. d.rolls .. "   |   Collected: " .. #mine .. " / " .. #G.pool() .. "   |   next bonus roll in " .. (10 - d.rolls % 10) .. "   (click a card to wear it)"
+        end
+
+        function G.roll(quick)
+            if G.rolling then return end
+            G.rolling = true
+            local ok, err = pcall(function()
+                if #L.models == 0 then result.Text = "Loading your auras..."; L.load() end
+                local list = G.pool()
+                if #list == 0 then result.Text = "No auras: " .. L.status; return end
+                local d = G.data()
+                d.rolls += 1
+                local bonus = d.rolls % 10 == 0
+                local e = G.pick(list, math.random(), bonus and 3 or 1)
+                for _, c in ipairs(strip:GetChildren()) do c:Destroy() end
+                local LAND = 46
+                for i = 1, 55 do
+                    local shown = i == LAND and e or G.pick(list, math.random(), 5)
+                    local b = card(strip, shown)
+                    b.Position, b.Size = UDim2.fromOffset((i - 1) * STEP, 8), UDim2.fromOffset(CARD, 88)
+                end
+                strip.Position = UDim2.fromOffset(0, 0)
+                local half = (W - 24) / 2
+                local goal = -((LAND - 1) * STEP + CARD / 2 - half) + math.random(-45, 45)
+                local seconds = quick and 0.9 or 3.4
+                result.TextColor3, result.Text = PAL.TEXT, bonus and "BONUS ROLL (luck x3)" or "Rolling..."
+                local tween = TweenService:Create(strip, TweenInfo.new(seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(goal, 0) })
+                local lastCard = 0
+                local ticks = RunService.RenderStepped:Connect(function()
+                    local at = math.floor((half - strip.Position.X.Offset) / STEP)
+                    if at ~= lastCard then lastCard = at; sound(2.2, 0.08) end
+                end)
+                tween:Play()
+                task.wait(seconds + 0.1)
+                ticks:Disconnect()
+                local tier, level = tierOf(e.rarity)
+                local new = not d.owned[e.id]
+                d.owned[e.id] = (d.owned[e.id] or 0) + 1
+                result.TextColor3, result.Text = tier[3], (new and "NEW  " or "") .. e.name .. "  -  " .. tier[2] .. "  1 in " .. commas(e.rarity)
+                local worn = Cfg.myAura and G.entry(Cfg.myAura)
+                if Cfg.rngAutoEquip ~= false and (not worn or e.rarity > worn.rarity) then L.wearSelf(e.id) end
+                if level >= 3 or not quick then reveal(e) else sound(1.4) end
+                cfgSave()
+                refresh()
+            end)
+            G.rolling = false
+            if not ok then warn("[Eclipse] roll: " .. tostring(err)) end
+        end
+
+        uiButton(f, "ROLL", UDim2.fromOffset(220, 46), UDim2.fromOffset(12, 196), function() task.spawn(G.roll, false) end)
+        local autoBtn
+        autoBtn = uiButton(f, "Auto roll: off", UDim2.fromOffset(150, 46), UDim2.fromOffset(240, 196), function()
+            G.auto = not G.auto
+            autoBtn.Text = "Auto roll: " .. (G.auto and "ON" or "off")
+            if G.auto then
+                task.spawn(function()
+                    while G.auto and f.Parent and genv.EclipseActive == true do
+                        G.roll(true)
+                        task.wait(0.35)
+                    end
+                end)
+            end
+        end)
+        local equipBtn
+        equipBtn = uiButton(f, "Auto wear best: " .. (Cfg.rngAutoEquip ~= false and "ON" or "off"), UDim2.fromOffset(W - 410, 46), UDim2.fromOffset(398, 196), function()
+            Cfg.rngAutoEquip = Cfg.rngAutoEquip == false
+            equipBtn.Text = "Auto wear best: " .. (Cfg.rngAutoEquip and "ON" or "off")
+            cfgSave()
+        end)
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if not f.Visible then G.auto = false; autoBtn.Text = "Auto roll: off"; return end
+            task.spawn(function() if #L.models == 0 then L.load() end refresh() end)
+        end)
+        task.spawn(function() if #L.models == 0 then L.load() end refresh() end)
+    end
+
+    function G.open()
+        local p = UIAPI.panels.rng
+        if p then p.Visible = true; UIAPI.sync() end
+    end
+    table.insert(cleanups, function() G.auto = false end)
+end)()
+
+function H.rng() UIAPI.togglePanel("rng") end
+table.insert(cmds, "rng")
+cmdDocs.rng = "rng - Roll for your auras, see your collection and wear one"
+function H.rarity() UIAPI.RNG.open() end
+cmdDocs.rarity = "rarity - Opens the aura RNG"
+function H.roll() UIAPI.RNG.open(); if UIAPI.RNG.roll then task.spawn(UIAPI.RNG.roll, false) end end
+cmdDocs.roll = "roll - Roll for one of your auras"
 
 
 
@@ -25915,7 +30189,11 @@ do
     local M = {}
     UIAPI.Menu = M
     -- { category, description, { { label, command / function, description } } }
+    UIAPI.Menu = M
     M.CATEGORIES = {
+        { "Hub", "Hundreds of extra commands in one window.", {
+            { "Hub", "hub", "Commands, players, waypoints, key binds and grip editor." },
+        } },
         { "Character", "Reanimate, animate your limbs, fly and move.", {
             { "Reanim", "reanim", "Reanimation: play and import animations, tricks." },
             { "Limbs", "limbs", "While reanimated: every body part on its own path." },
@@ -25955,6 +30233,11 @@ do
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
             { "Script users", "scriptusers", "Who here uses AK Admin or Novoline, with their tags." },
         } },
+        { "Community", "Auras and credits.", {
+            { "Aura RNG", "rng", "Roll for your auras and build a collection." },
+            { "Aura library", "library", "Every aura of yours, to wear or give." },
+            { "Credits", "credits", "Who made Eclipse, with links." },
+        } },
         { "Owner", "Owner tools (owners only).", {
             { "Owner", "owner", "Kick, ban, auras and tag tools." },
             { "Blacklist", "blacklist", "Everyone banned from the script." },
@@ -25968,6 +30251,12 @@ do
             { "Windows", function() UIAPI.settingsTab("Windows") end, "A button for every window." },
         } },
     }
+
+    if not canEditTags() then
+        for i = #M.CATEGORIES, 1, -1 do
+            if M.CATEGORIES[i][1] == "Owner" then table.remove(M.CATEGORIES, i) end
+        end
+    end
 
     -- ECLIPSETIME: seconds you actively used Eclipse. Counts while the script runs and
     -- the Roblox window is focused (time tabbed out doesn't count); the all-time total is
@@ -26211,7 +30500,7 @@ do
 
     function H.menu()
         if not M.allowed() then
-            note("Menu", "The menu is part of the Kingdom Hearts and Sword Art Online UI styles: uistyle kh or uistyle sao (Settings > Look)", RED)
+            H.hub()
             return
         end
         if Cfg.uiStyle == "Sword Art Online" and UIAPI.SAOStyle then UIAPI.SAOStyle.toggleMenu(); return end
@@ -26221,7 +30510,7 @@ do
 
     -- the style changed: the MENU button follows it, and the menu closes without it
     function M.styleChanged()
-        if UIAPI.menuBtn then UIAPI.menuBtn.Visible = M.allowed() end
+        if UIAPI.menuBtn then UIAPI.menuBtn.Visible = true end
         if Cfg.uiStyle ~= "Kingdom Hearts" then
             local p = rawget(UIAPI.panels, "menu")
             if p then p.Visible = false end
@@ -26264,6 +30553,8 @@ do
     }
     function UIAPI.cmdCategory(name)
         if byName[name] then return byName[name] end
+        local hubGroup = UIAPI.Hub and UIAPI.Hub.cat[name]
+        if hubGroup then return ({ Look = "Character", Animation = "Character", Teleport = "Movement", World = "Camera", Tools = "Tools & auras", Interface = "Settings", Chat = "Players", Binds = "Settings" })[hubGroup] or hubGroup end
         for _, c in ipairs(PUP_MOVE) do if c.name == name then return "Movement" end end
         for _, c in ipairs(PUP_PERF) do if c.name == name then return "Performance" end end
         local doc = tostring(cmdDocs[name] or ""):lower()
@@ -26285,7 +30576,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", scriptusers = "scriptusers", evade = "evade",
-        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx",
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", rng = "rng",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -26874,7 +31165,7 @@ local function createUI()
     fieldLabel(look, "UI style (Kingdom Hearts: blue menus, glove / Sword Art Online: light panels, icon menu)", 4)
     local KH = UIAPI.KHStyle
     uiDropdown(look, "UI style: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 24), KH.STYLES,
-        table.find(KH.STYLES, Cfg.uiStyle) or 1, function(_, name)
+        table.find(KH.STYLES, Cfg.uiSkin or Cfg.uiStyle) or 1, function(_, name)
             task.spawn(function()
                 local ok, msg = KH.set(name)
                 note("UI style", msg, ok and LIGHT or RED)
