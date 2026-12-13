@@ -9,7 +9,9 @@ local block = src:sub(a, b - 1)
 -- the black hole (its own block after the VFX library) runs on the same Space tables
 do
     local h1 = src:find("-- Black hole (`UIAPI.BlackHole`", 1, true)
-    if h1 then block = block .. src:sub(h1, assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", h1, true)) - 1) end
+    -- up to the Aegis Station block (build 191; tools/test_station.lua tests that one)
+    local h2 = src:find("-- AEGIS STATION in space (`UIAPI.Station`", h1 or 1, true) or src:find("-- Menu sounds (`UIAPI.MenuSound`", h1 or 1, true)
+    if h1 then block = block .. src:sub(h1, assert(h2) - 1) end
 end
 
 local fails = 0

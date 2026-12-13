@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.13-190" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.13-191" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19576,7 +19576,7 @@ end)()
     local Lighting = game:GetService("Lighting")
 
     S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true,
-        travel = "above", travelVer = 0 }
+        travel = "above", travelVer = 0, station = true, stationFloat = false, stationTextures = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -20980,10 +20980,12 @@ end)()
             Text = "WAY OUT", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
         corner(b, 8)
         b.MouseButton1Click:Connect(function() S.wayOut() end)
-        if S.station() then
+        do -- shown while the station is up there (it loads after the HUD: S.hudUpdate keeps this in step)
             local sb = make("TextButton", { Size = UDim2.fromOffset(86, 30), Position = UDim2.new(1, 8, 0, 11), BackgroundColor3 = Color3.fromRGB(46, 52, 68),
-                Text = "STATION", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true }, box)
+                Text = "STATION", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true,
+                Visible = S.station() ~= nil }, box)
             corner(sb, 8)
+            S.hudStation = sb
             sb.MouseButton1Click:Connect(function()
                 local st = S.station()
                 if st and st.dock then
@@ -20996,6 +20998,10 @@ end)()
     end
     function S.hudUpdate()
         if not S.hudText then return end
+        if S.hudStation then
+            local st = S.station()
+            S.hudStation.Visible = st ~= nil and (st.shown == nil or st.shown() == true)
+        end
         local s
         local W = UIAPI.PlanetWalk
         if S.aboardNow then
@@ -22039,6 +22045,21 @@ end)()
         uiSwitch(body, "Hide the map way: refresh the graphics after the switch", UDim2.fromOffset(12, add(32)), IW, sc.renderKick ~= false, function(v)
             S.setKey("renderKick", v and true or false)
         end)
+        do -- the Aegis Station (UIAPI.Station)
+            local ST = UIAPI.Station
+            if ST then
+                uiSwitch(body, "Aegis Station in space (with a label like the planets)", UDim2.fromOffset(12, add(32)), IW, sc.station ~= false, function(v)
+                    ST.setKey("station", v and true or false)
+                end)
+                uiSwitch(body, "Station surface textures", UDim2.fromOffset(12, add(32)), IW, sc.stationTextures ~= false, function(v)
+                    ST.setKey("stationTextures", v and true or false)
+                end)
+                uiSwitch(body, "Station floats (drifts and bobs; moves every part, heavier)", UDim2.fromOffset(12, add(32)), IW, sc.stationFloat == true, function(v)
+                    ST.setKey("stationFloat", v and true or false)
+                end)
+                uiButton(body, "Dock at the station (airlock)", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() ST.dock() end)
+            end
+        end
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
             local key = d[2]
             uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = sc[key],
@@ -25250,6 +25271,207 @@ end)()
     table.insert(cleanups, BH.clear)
     table.insert(cleanups, function() pcall(BH.cardHide, true) end)
 end)()
+
+------------------------------------------------------------------------
+-- AEGIS STATION in space (`UIAPI.Station` = ST; owner: "incorporate these fully into the space area fully
+-- textured, with a positioning indicator like the planets", with the station script and AegisStation.blend).
+-- The station is the owner's (6714 parts + 185 moving ones: doors, lift, reactor, dish, drones...), kept as
+-- a downloaded module (space/station-<version>.lua, cached in Eclipse/engine) that runs the first time you
+-- are up in space. It floats ahead of where you come out of the space Earth (the module's own placing, from
+-- genv.EclipseSpace). Its surfaces are picture files (assets/space/station, tools/make_station_textures.py),
+-- because a live game normally refuses the runtime drawing the script used (that stays as a fallback).
+-- The label over it works like the planets': name and studs to its hull, always on top.
+------------------------------------------------------------------------
+;(function()
+    local S, I = UIAPI.Space, UIAPI.IFly
+    if not S then return end
+    local ST = {}
+    UIAPI.Station = ST
+    ST.MODULE = { version = "1895a18a0e", bytes = 418481 }
+    ST.CACHE = "Eclipse/engine"
+    ST.TEX_VER = "v1"
+    ST.TEX = { "hull", "interior", "floor", "metal", "fabric", "wood", "solar", "radiator", "hazard", "leaf", "screen" }
+    ST.RETRY = 30 -- seconds before a failed download is tried again
+    ST.tex = {}
+    ST.COLOR = Color3.fromRGB(120, 220, 255)
+
+    function ST.fileName() return "station-" .. ST.MODULE.version .. ".lua" end
+    function ST.valid(src)
+        local head = "-- Eclipse station " .. ST.MODULE.version
+        return type(src) == "string" and #src == ST.MODULE.bytes and src:sub(1, #head) == head
+    end
+    -- pure: the label over the station (distance to its hull; 0 = you are at it)
+    function ST.labelText(dist, aboard)
+        if aboard then return "Aegis Station\naboard" end
+        return string.format("Aegis Station\n%s studs  |  STATION docks you", S.commas(math.max(0, math.floor((tonumber(dist) or 0) + 0.5))))
+    end
+
+    function ST.source()
+        local path = ST.CACHE .. "/" .. ST.fileName()
+        local src
+        pcall(function() if isfile and isfile(path) then src = readfile(path) end end)
+        if ST.valid(src) then return src end
+        local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "space/" .. ST.fileName()) end)
+        if not (ok and ST.valid(body)) then error("station download failed or was incomplete", 0) end
+        pcall(function()
+            if makefolder and isfolder and not isfolder(ST.CACHE) then makefolder(ST.CACHE) end
+            writefile(path, body)
+        end)
+        return body
+    end
+    -- every surface picture, once (cached on the device by urlImageAsset); a missing one falls back to the
+    -- module's own runtime drawing for that surface
+    function ST.loadTextures()
+        for _, kind in ipairs(ST.TEX) do
+            if ST.tex[kind] == nil then
+                local ok, id = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. "assets/space/station/" .. kind .. "_" .. ST.TEX_VER .. ".png", "station")
+                ST.tex[kind] = ok and id or false
+            end
+        end
+    end
+
+    function ST.start()
+        if ST.api or ST.loading then return end
+        if ST.failedAt and os.clock() - ST.failedAt < ST.RETRY then return end
+        ST.loading = true
+        task.spawn(function()
+            local ok, err = pcall(function()
+                local c = S.cfg()
+                if c.stationTextures ~= false then ST.loadTextures() end
+                local fn, cerr = (loadstring or load)(ST.source(), "=EclipseStation")
+                if not fn then error("station did not compile: " .. tostring(cerr), 0) end
+                local api = fn({
+                    genv = genv,
+                    float = c.stationFloat == true,
+                    textures = c.stationTextures ~= false,
+                    texture = function(kind) return ST.tex[kind] or nil end,
+                    log = function() end,
+                })
+                if type(api) ~= "table" then error("station module gave nothing back", 0) end
+                if genv.EclipseActive == false then pcall(api.destroy) return end -- Eclipse stopped meanwhile
+                ST.api = api
+            end)
+            ST.loading = false
+            if not ok then
+                ST.failedAt = os.clock()
+                note("Aegis Station", tostring(err):sub(1, 120), RED)
+            else
+                ST.failedAt = nil
+            end
+        end)
+    end
+    function ST.stop()
+        local api = ST.api
+        ST.api = nil
+        if api and api.destroy then pcall(api.destroy) end
+        if ST.mark then ST.mark.Parent = nil end
+    end
+    function ST.setKey(k, v)
+        S.setKey(k, v)
+        if k == "station" and not v then ST.stop() end
+        if k == "stationFloat" and ST.api and ST.api.setFloat then ST.api.setFloat(v == true) end
+        if k == "stationTextures" and ST.api then ST.stop() end -- built again (with or without) on the next tick in space
+    end
+    function ST.shown()
+        local api = ST.api
+        return api ~= nil and api.alive ~= false and (api.shown == nil or api.shown() == true)
+    end
+    function ST.dock()
+        if not ST.shown() then
+            note("Aegis Station", S.inSpace and "It is still being built, give it a moment" or "It is up in space: fly up there first (ifly, then tospace)", RED)
+            return false
+        end
+        if I and I.flying then pcall(I.stop, true) end
+        pcall(ST.api.dock)
+        return true
+    end
+
+    -- the marker over it, like the planets' labels: an invisible point at its middle with a label on top
+    function ST.marker()
+        if ST.mark and ST.mark.Parent then return ST.mark end
+        local f = Instance.new("Folder")
+        f.Name = "EclipseSpaceStationMark"
+        local p = Instance.new("Part")
+        p.Name = "Anchor"
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow, p.Transparency = true, false, false, false, false, 1
+        p.Size = Vector3.new(1, 1, 1)
+        p.Parent = f
+        local bg = Instance.new("BillboardGui")
+        bg.Name = "EclipseSpaceStationLabel"
+        bg.Adornee, bg.AlwaysOnTop, bg.LightInfluence, bg.MaxDistance = p, true, 0, 1e6
+        bg.Size = UDim2.fromOffset(240, 46)
+        local t = Instance.new("TextLabel")
+        t.BackgroundTransparency, t.Size, t.Font, t.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.GothamBold, 16
+        t.TextColor3, t.TextStrokeTransparency, t.Text = ST.COLOR, 0.4, "Aegis Station"
+        t.Parent = bg
+        bg.Parent = f
+        ST.mark, ST.markPart, ST.markText, ST.markGui = f, p, t, bg
+        return f
+    end
+    function ST.tick()
+        local c = S.cfg()
+        if c.station == false then
+            if ST.api then ST.stop() end
+            return
+        end
+        if S.inSpace and S.folder and not ST.api then ST.start() end
+        local root = getRootPart(plr.Character)
+        if not (ST.shown() and root) then
+            if ST.mark then ST.mark.Parent = nil end
+            return
+        end
+        local api = ST.api
+        local okC, centre = pcall(api.centre)
+        local okD, dist = pcall(api.distance, root.Position)
+        if not (okC and okD) then return end
+        local m = ST.marker()
+        ST.markPart.CFrame = CFrame.new(centre)
+        ST.markGui.StudsOffsetWorldSpace = Vector3.new(0, (api.half and api.half.Y or 70) + 30, 0)
+        ST.markText.Text = ST.labelText(dist, S.aboardNow)
+        if m.Parent ~= workspace then m.Parent = workspace end
+    end
+    -- the hide-the-map way keeps it on your screen
+    local keepRoots = S.keepRoots
+    function S.keepRoots()
+        local list = keepRoots()
+        if ST.mark then list[#list + 1] = ST.mark end
+        return list
+    end
+    local acc = 0
+    table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+        acc = acc + dt
+        if acc < 0.2 then return end
+        acc = 0
+        pcall(ST.tick)
+    end))
+    table.insert(cleanups, function()
+        ST.stop()
+        if ST.mark then pcall(function() ST.mark:Destroy() end) end
+    end)
+end)()
+
+-- station [on|off|go|float|textures] - the Aegis Station in space
+function H.station(a)
+    local ST, S = UIAPI.Station, UIAPI.Space
+    if not (ST and S) then return end
+    local w = (a[1] or ""):lower()
+    local c = S.cfg()
+    if w == "on" or w == "off" then
+        ST.setKey("station", w == "on")
+        note("Aegis Station", w == "on" and "On: it appears in space" or "Off", LIGHT)
+    elseif w == "float" then
+        ST.setKey("stationFloat", not c.stationFloat)
+        note("Aegis Station", c.stationFloat and "Holds still" or "Floats (drifts and bobs; heavier)", LIGHT)
+    elseif w == "textures" then
+        ST.setKey("stationTextures", c.stationTextures == false)
+        note("Aegis Station", c.stationTextures == false and "Surface textures on" or "Surface textures off (plain colours)", LIGHT)
+    else
+        if ST.dock() then note("Aegis Station", "At the airlock: press E to go in", LIGHT) end
+    end
+end
+table.insert(cmds, "station")
+cmdDocs.station = "station [on|off|go|float|textures] - The Aegis Station in space: dock at its airlock, switch it, its float or its textures"
+ALIASES.aegis = "station"
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
 -- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
