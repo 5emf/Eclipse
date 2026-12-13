@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.13-191" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.13-192" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -19576,7 +19576,7 @@ end)()
     local Lighting = game:GetService("Lighting")
 
     S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true,
-        travel = "above", travelVer = 0, station = true, stationFloat = false, stationTextures = true }
+        travel = "above", travelVer = 0, station = true, stationFloat = false, stationTextures = true, shared = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
         layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
     local function cfgOf(name, defaults)
@@ -19828,6 +19828,10 @@ end)()
             if r then list[#list + 1] = r end
         end)
         for _, ch in ipairs(S.carried()) do list[#list + 1] = ch end
+        -- everyone else stays on your screen too (a social sky: other players up there are seen)
+        for _, other in ipairs(Players:GetPlayers()) do
+            if other ~= plr and other.Character then list[#list + 1] = other.Character end
+        end
         local st = S.station()
         if st and st.root then list[#list + 1] = st.root end
         return list
@@ -19896,7 +19900,13 @@ end)()
         active = function() return S.inSpace and S.folder ~= nil end,
         anchor = function()
             if not (S.exitPoint and S.origin) then return nil end
-            return S.exitPoint, S.origin + (S.shiftV or Vector3.zero)
+            local shift = S.shiftV or Vector3.zero
+            -- shared sky: the station is placed from the shared Earth, so it is in the same spot for everyone
+            if S.shared() then
+                local top = S.earthTop(S.origin)
+                if top then return top + shift, S.origin + shift end
+            end
+            return S.exitPoint, S.origin + shift
         end,
     }
     table.insert(cleanups, function() genv.EclipseSpace = nil end)
@@ -19950,7 +19960,7 @@ end)()
         S.hideDone = false
         table.insert(S.conns, workspace.DescendantAdded:Connect(function(d)
             task.defer(function()
-                if S.inSpace and S.hideGen == gen and d.Parent and not S.kept(d, S.rootsNow()) then pcall(S.hideOne, d) end
+                if S.inSpace and S.hideGen == gen and d.Parent and not S.kept(d, S.rootsNow()) and not S.ofPlayer(d) then pcall(S.hideOne, d) end
             end)
         end))
         -- (owner: "when exiting and reentering there is a major lag spike"): this used to take every object in
@@ -19985,6 +19995,20 @@ end)()
             end
             if S.hideGen == gen and S.inSpace then S.hideDone = true end
         end)
+    end
+    -- is this part of a player's body (a new one after a respawn is not in the cached kept roots yet)?
+    function S.ofPlayer(d)
+        local ok, yes = pcall(function()
+            local m = d:IsA("Model") and d or d:FindFirstAncestorOfClass("Model")
+            local guard = 0
+            while m and guard < 8 do
+                if Players:GetPlayerFromCharacter(m) then return true end
+                m = m.Parent and m.Parent:FindFirstAncestorOfClass("Model")
+                guard = guard + 1
+            end
+            return false
+        end)
+        return ok and yes == true
     end
     -- the kept roots, worked out at most once a second (the DescendantAdded check runs for every object a
     -- game adds while you are in space)
@@ -20196,8 +20220,21 @@ end)()
     -- builds the Sun, the planets, their labels and their way-out rings (local parts: they collide for
     -- you only; kept visible by S.keepRoots)
     -- where the Sun goes (the map's frame): once a session, ahead of and above where you first came up
+    -- (owner: "build the shared solar system per server"): every copy of the script puts the Sun at the same
+    -- point of the map's frame, so the Sun, planets, black hole and Aegis Station are where everyone else's are
+    -- (each screen still builds its own, the same). With the same way up (Getting to space), you come out over
+    -- the same space Earth as every other Eclipse user and can meet them, stand on the same planet, board the
+    -- same station. `Cfg.space.shared` false = the old private sky, placed ahead of wherever you came up.
+    -- Y: the default edge (1500) + S.SUN_RISE over a map whose ground is near 0; out in the void / above the map
+    -- the shift is added on top, so there the map's height does not matter.
+    S.SHARED_ORIGIN = Vector3.new(0, 3100, 0)
+    function S.shared() return S.cfg().shared ~= false end
     function S.ensureOrigin(root)
         if S.origin then return S.origin end
+        if S.shared() then
+            S.origin = S.SHARED_ORIGIN
+            return S.origin
+        end
         local p = root.Position - ((S.shiftV and S.inVoid(root)) and S.shiftV or Vector3.zero)
         local look = workspace.CurrentCamera.CFrame.LookVector
         local f = Vector3.new(look.X, 0, look.Z)
@@ -22039,6 +22076,12 @@ end)()
             S.setKey("travelVer", S.TRAVEL_VER)
             if S.inSpace then note("Space", "Used from your next trip up", LIGHT) end
         end)
+        uiSwitch(body, "Shared sky: same planets and station as other Eclipse users (meet them up there)", UDim2.fromOffset(12, add(32)), IW,
+            sc.shared ~= false, function(v)
+                S.setKey("shared", v and true or false)
+                if not S.inSpace then S.origin = nil end -- placed again on the next trip up
+                note("Space", (v and "Shared sky" or "Private sky") .. (S.inSpace and ": from your next trip up" or ""), LIGHT)
+            end)
         uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
             S.setKey("cinematic", v and true or false)
         end)
@@ -22135,6 +22178,14 @@ end)()
             return
         end
         if w == "up" or w == "go" then I.goSpace(); return end
+        if w == "shared" or w == "private" then
+            local on = w == "shared"
+            S.setKey("shared", on)
+            if not S.inSpace then S.origin = nil end
+            note("Space", (on and "Shared sky: the same planets and station as other Eclipse users" or "Private sky: placed ahead of where you come up")
+                .. (S.inSpace and " (from your next trip up)" or ""), LIGHT)
+            return
+        end
         UIAPI.togglePanel("ifly")
     end
     function H.tospace() I.goSpace() end
@@ -22145,7 +22196,7 @@ end)()
     for _, n in ipairs({ "ifly", "unifly", "space", "tospace", "spaceout" }) do table.insert(cmds, n) end
     cmdDocs.ifly = "ifly [on|off|ui] - Invincible fly: WASD floats, Shift boosts along the camera, F lands / takes off (also: invinciblefly)"
     cmdDocs.unifly = "unifly - Invincible fly off"
-    cmdDocs.space = "space [on|off|up] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
+    cmdDocs.space = "space [on|off|up|shared|private] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
     cmdDocs.tospace = "tospace - fly straight up with Invincible fly until you reach space"
     ALIASES.invinciblefly = "ifly"
     cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"

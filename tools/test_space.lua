@@ -165,7 +165,7 @@ math.randomseed(20261209) -- prominences pick random places / sizes: the same ru
 local ARTS = {}
 env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
 env.genv = env.genv or {} -- build 189: the space scene publishes genv.EclipseSpace for other scripts
-env.Players = env.Players or { GetPlayers = function() return {} end } -- build 189: S.carried looks for players you carry
+env.Players = env.Players or { GetPlayers = function() return {} end, GetPlayerFromCharacter = function() return nil end } -- build 189: S.carried looks for players you carry; 192: S.ofPlayer
 local CARD_ARTS = {} -- the black hole's title card pictures (build 155), counted apart from the Sun's
 env.urlImageAsset = function(url, tag)
     local list = url:find("/blackhole_", 1, true) and CARD_ARTS or ARTS
