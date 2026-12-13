@@ -162,6 +162,8 @@ math.randomseed(20261209) -- prominences pick random places / sizes: the same ru
 -- the owner's space pictures (assets/space): a fake download that counts and names what it fetched
 local ARTS = {}
 env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
+env.genv = env.genv or {} -- build 189: the space scene publishes genv.EclipseSpace for other scripts
+env.Players = env.Players or { GetPlayers = function() return {} end } -- build 189: S.carried looks for players you carry
 local CARD_ARTS = {} -- the black hole's title card pictures (build 155), counted apart from the Sun's
 env.urlImageAsset = function(url, tag)
     local list = url:find("/blackhole_", 1, true) and CARD_ARTS or ARTS

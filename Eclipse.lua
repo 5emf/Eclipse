@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.13-189" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.13-190" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2249,7 +2249,7 @@ function Tags.declutter()
             e.v.g.Enabled = false
         else
             e.v.g.SizeOffset = Vector2.new(0, h > 0 and lift / h or 0)
-            box.y -= lift
+            box.y = box.y - (lift)
             placed[#placed + 1] = box
         end
     end
@@ -2391,10 +2391,10 @@ end)
 -- compared case-insensitively). This is a client-side gate inside the script, not
 -- real security: anyone who can edit the file can change this list.
 local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052", "byepksharp" }
-local OWNER_IDS = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
+SETTINGS.OwnerIds = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
 
 local function canEditTags()
-    if OWNER_IDS[plr.UserId] then return true end
+    if SETTINGS.OwnerIds[plr.UserId] then return true end
     local n = plr.Name:lower()
     for _, name in ipairs(TAG_EDITORS) do
         if n == name then return true end
@@ -3120,7 +3120,7 @@ do
     local function isOwnerId(uid)
         uid = tonumber(uid)
         if uid == plr.UserId then return canEditTags() end
-        if uid and OWNER_IDS[uid] then return true end
+        if uid and SETTINGS.OwnerIds[uid] then return true end
         local p = Players:GetPlayerByUserId(uid or 0)
         if not p then return false end
         local n = p.Name:lower()
@@ -16398,7 +16398,7 @@ end)()
             end
             if o.star ~= nil then
                 local star = make("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -24, 0, 2), BackgroundTransparency = 1,
-                    Text = o.star and "â˜…" or "â˜†", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
+                    Text = o.star and "★" or "☆", TextColor3 = Color3.fromRGB(255, 210, 80), TextSize = 16, Font = Enum.Font.GothamBold }, c)
                 star.MouseButton1Click:Connect(o.onStar)
             end
             if o.badge then
@@ -16945,7 +16945,7 @@ end)()
         local g = Instance.new("ScreenGui")
         g.Name, g.ResetOnSpawn, g.DisplayOrder = "EclipseRewindButton", false, 60
         local b = make("TextButton", { Size = UDim2.fromOffset(76, 76), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -110, 1, -150),
-            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = "â—€â—€\nHold", TextColor3 = PAL.TEXT, TextSize = 14,
+            BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = "◀◀\nHold", TextColor3 = PAL.TEXT, TextSize = 14,
             Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
         corner(b, 38)
         b.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then F.rw.holding = true end end)
@@ -17999,7 +17999,7 @@ end)()
                 for _, x in ipairs(r.l) do tags[#tags + 1] = x.text end
                 label(card, { Position = UDim2.fromOffset(46, 3), Size = UDim2.new(1, -140, 0, 20), Text = r.p.DisplayName .. "  @" .. r.p.Name,
                     TextTruncate = Enum.TextTruncate.AtEnd, RichText = false })
-                label(card, { Position = UDim2.fromOffset(46, 22), Size = UDim2.new(1, -140, 0, 18), Text = table.concat(tags, "  Â·  "),
+                label(card, { Position = UDim2.fromOffset(46, 22), Size = UDim2.new(1, -140, 0, 18), Text = table.concat(tags, "  ·  "),
                     TextSize = 11, TextColor3 = PAL.DIM, RichText = false })
                 uiButton(card, "Go to", UDim2.fromOffset(80, 28), UDim2.new(1, -86, 0, 8), function()
                     local mine = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
@@ -26932,7 +26932,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         local h = need(hum(), "No humanoid"); h.UseJumpPower = true; h.JumpPower = num(a[1], 50) end)
     toggle("loopjumppower", { "loopjp" }, "Movement", "<n>", "Keep your jump power", function(a) return keep(hum, { UseJumpPower = true, JumpPower = num(a[1], 100) }) end)
     reg("jump", {}, "Movement", "", "Jump once", function() need(hum(), "No humanoid"):ChangeState(Enum.HumanoidStateType.Jumping) end)
-    reg("flyjump", {}, "Movement", "[power]", "Launch yourself upward", function(a) me().AssemblyLinearVelocity += Vector3.new(0, num(a[1], 120), 0) end)
+    reg("flyjump", {}, "Movement", "[power]", "Launch yourself upward", function(a) me().AssemblyLinearVelocity = me().AssemblyLinearVelocity + (Vector3.new(0, num(a[1], 120), 0)) end)
     toggle("autojump", { "ajump" }, "Movement", "", "Jump again whenever you land", function()
         return every(function() local h = hum(); if h and h.FloorMaterial ~= Enum.Material.Air then h.Jump = true end end) end)
     toggle("edgejump", { "ejump" }, "Movement", "", "Jump when you walk off an edge", function()
@@ -27348,7 +27348,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         local p, n = other(a[1]), 0
         local bp = need(plr:FindFirstChildOfClass("Backpack"), "No backpack")
         for _, src in ipairs({ p:FindFirstChildOfClass("Backpack"), p.Character }) do
-            for _, t in ipairs(src:GetChildren()) do if t:IsA("Tool") then local ar = t.Archivable; t.Archivable = true; t:Clone().Parent = bp; t.Archivable = ar; n += 1 end end
+            for _, t in ipairs(src:GetChildren()) do if t:IsA("Tool") then local ar = t.Archivable; t.Archivable = true; t:Clone().Parent = bp; t.Archivable = ar; n = n + (1) end end
         end
         say("Copied " .. n .. " tools (only you have them)")
     end)
@@ -27424,7 +27424,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
     reg("unlight", { "nolight" }, "World", "", "Put the light away", function() local l = me():FindFirstChild("EclipseHubLight"); if l then l:Destroy() end end)
     reg("destroyheight", { "dh" }, "World", "<y>", "Height where things fall out of the world", function(a) workspace.FallenPartsDestroyHeight = num(a[1], -500) end)
     reg("removeterrain", { "noterrain" }, "World", "", "Clear terrain, your screen", function() Terrain:Clear() end)
-    local function destroyAll(list) local n = 0; for _, d in ipairs(list) do d:Destroy(); n += 1 end say("Removed " .. n .. " (your screen)") end
+    local function destroyAll(list) local n = 0; for _, d in ipairs(list) do d:Destroy(); n = n + (1) end say("Removed " .. n .. " (your screen)") end
     reg("delete", { "remove" }, "World", "<name>", "Delete things by name, your screen", function(a) destroyAll(named("Instance", join(a))) end)
     reg("deleteclass", { "dc" }, "World", "<class>", "Delete things by class, your screen", function(a)
         local k, out = need(a[1], "Which class?"):lower(), {}
@@ -27455,7 +27455,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         local t = plr:GetMouse().Target; copy(need(t, "Point at something first"):GetFullName()) end)
     local function each(cls, fn)
         local n = 0
-        for _, d in ipairs(workspace:GetDescendants()) do if d:IsA(cls) then pcall(fn, d); n += 1 end end
+        for _, d in ipairs(workspace:GetDescendants()) do if d:IsA(cls) then pcall(fn, d); n = n + (1) end end
         return n
     end
     reg("fireclickdetectors", { "firecd" }, "World", "", "Click every click detector", function()
@@ -27474,7 +27474,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         local r, want, n = me(), a[1] and join(a):lower(), 0
         for _, d in ipairs(workspace:GetDescendants()) do
             if d:IsA("TouchTransmitter") and d.Parent:IsA("BasePart") and (not want or d.Parent.Name:lower() == want) then
-                firetouchinterest(r, d.Parent, 0); firetouchinterest(r, d.Parent, 1); n += 1
+                firetouchinterest(r, d.Parent, 0); firetouchinterest(r, d.Parent, 1); n = n + (1)
             end
         end
         say("Touched " .. n)
@@ -27561,7 +27561,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
     reg("removeads", { "adblock" }, "Interface", "", "Delete billboard ad parts", function()
         local n = 0
         for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("AdGui") then local p = d.Parent; d:Destroy(); n += 1; if p and p:IsA("BasePart") then p.Transparency = 1 end end
+            if d:IsA("AdGui") then local p = d.Parent; d:Destroy(); n = n + (1); if p and p:IsA("BasePart") then p.Transparency = 1 end end
         end
         say("Removed " .. n .. " ads")
     end)
@@ -27759,10 +27759,10 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                         if it[2] ~= "hub" and (q == "" or it[1]:lower():find(q, 1, true) or it[3]:lower():find(q, 1, true)) then found[#found + 1] = it end
                     end
                     if #found > 0 and cat[1] ~= "Hub" then
-                        n += 1
+                        n = n + (1)
                         label(list, { Size = UDim2.new(1, -8, 0, 20), LayoutOrder = n, Font = Enum.Font.GothamBlack, TextSize = 12,
                             TextColor3 = PAL.ACCENT, Text = cat[1]:upper() })
-                        n += 1
+                        n = n + (1)
                         local holder = make("Frame", { Size = UDim2.new(1, -8, 0, math.ceil(#found / 3) * 40), LayoutOrder = n, BackgroundTransparency = 1 }, list)
                         make("UIGridLayout", { CellSize = UDim2.new(1 / 3, -6, 0, 34), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
                         for i, it in ipairs(found) do
@@ -27775,7 +27775,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             elseif tab == "Commands" then
                 for _, c in ipairs(Hub.list) do
                     if (group == "All" or c.group == group) and (q == "" or c.name:find(q, 1, true) or c.desc:lower():find(q, 1, true)) then
-                        n += 1
+                        n = n + (1)
                         if n <= limit then row(n, c.name, c.desc, function()
                             picked = c.name
                             info.Text = c.name .. (c.usage ~= "" and (" " .. c.usage) or "") .. " - " .. c.desc
@@ -27784,11 +27784,11 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                     end
                 end
                 if n == 0 then row(1, "Nothing found", "", function() end) end
-                if n > limit then row(n + 1, "Show more", (n - limit) .. " left", function() limit += 60; fill() end) end
+                if n > limit then row(n + 1, "Show more", (n - limit) .. " left", function() limit = limit + (60); fill() end) end
             elseif tab == "Players" then
                 for _, p in ipairs(Players:GetPlayers()) do
                     if p ~= plr and (q == "" or p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
-                        n += 2
+                        n = n + (2)
                         row(n, p.DisplayName, "@" .. p.Name .. "  -  " .. p.AccountAge .. " days", function()
                             openPlayer = openPlayer ~= p and p or nil
                             target.Text = p.Name
@@ -27803,14 +27803,14 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                     Hub.run("setwaypoint " .. (argBox.Text ~= "" and argBox.Text or ("point" .. math.random(100, 999))))
                 end)
                 for name, v in pairs(wps()) do
-                    n += 1
+                    n = n + (1)
                     local b = row(n, name, string.format("%.0f, %.0f, %.0f  (click: go, right-click: delete)", v[1], v[2], v[3]), function() Hub.run("waypoint " .. name) end)
                     b.MouseButton2Click:Connect(function() Hub.run("deletewaypoint " .. name) end)
                 end
             elseif tab == "Binds" then
                 row(0, "+ Add bind", "values box: key command, e.g.  G fullbright", function() Hub.run("bind " .. argBox.Text) end)
                 for key, line in pairs(Cfg.hubBinds) do
-                    n += 1
+                    n = n + (1)
                     row(n, key, line .. "  (click to remove)", function() Hub.run("unbind " .. key) end)
                 end
             elseif tab == "Grip" then
@@ -27874,13 +27874,42 @@ ALIASES.elite = "hub"
     local GuiService = game:GetService("GuiService")
     local ACCENT = Color3.fromRGB(120, 200, 255)
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
-        { "hub", "ðŸ“‹", "Menu", "menu" },
-        { "players", "ðŸ‘¥", "Player list", "players" }, { "rng", "ðŸŽ²", "Aura RNG", "rng" }, { "library", "ðŸ”®", "Aura library", "library" }, { "credits", "â¤", "Credits", "credits" },
-        { "reanim", "ðŸ•º", "Reanimation", "reanim" },
-        { "limbs", "ðŸ”—", "Limbs & welding", "limbs" }, { "ifly", "ðŸš€", "Fly & space", "ifly" }, { "move", "ðŸƒ", "Movement", "moveui" },
-        { "esp", "ðŸ‘", "ESP", "esp" }, { "emotes", "ðŸ’ƒ", "Emotes", "emotes" }, { "vfx", "âœ¨", "VFX & sky", "vfx" },
-        { "tools", "ðŸ› ", "Tools", "tools" }, { "finder", "ðŸŒ", "Servers", "finder" }, { "settings", "âš™", "Settings", "settings" },
+        { "hub", "📋", "Menu", "menu" },
+        { "players", "👥", "Player list", "players" }, { "rng", "🎲", "Aura RNG", "rng" }, { "library", "🔮", "Aura library", "library" }, { "credits", "❤", "Credits", "credits" },
+        { "reanim", "🕺", "Reanimation", "reanim" },
+        { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
+        { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "VFX & sky", "vfx" },
+        { "tools", "🛠", "Tools", "tools" }, { "finder", "🌐", "Servers", "finder" }, { "settings", "⚙", "Settings", "settings" },
     }
+    -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
+    -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
+    D.ICON_ART = "assets/dock/icons_v1.png"
+    D.ICON_CELL, D.ICON_COLS = 128, 4
+    D.ICON_ORDER = { "hub", "players", "rng", "library", "credits", "reanim", "limbs", "ifly",
+        "move", "esp", "emotes", "vfx", "tools", "finder", "settings" }
+    -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
+    function D.iconRect(id)
+        for i, name in ipairs(D.ICON_ORDER) do
+            if name == id then return ((i - 1) % D.ICON_COLS) * D.ICON_CELL, math.floor((i - 1) / D.ICON_COLS) * D.ICON_CELL end
+        end
+        return nil
+    end
+    function D.loadIcons()
+        if D.iconsLoading then return end
+        D.iconsLoading = true
+        task.spawn(function()
+            local ok, img = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. D.ICON_ART, "dock")
+            D.iconImage = ok and img or nil
+            if not D.iconImage then D.iconsLoading = false; return end
+            for _, it in pairs(D.items) do
+                if it.icon and it.icon.Parent then
+                    it.icon.Image = D.iconImage
+                    it.icon.Visible = true
+                    it.button.TextTransparency = 1
+                end
+            end
+        end)
+    end
     local function neu() return UIAPI.Neu.on() end
     local function surface(inst, radius, sunk)
         corner(inst, radius)
@@ -27973,7 +28002,7 @@ ALIASES.elite = "hub"
         D.frame = f
         D.scale = make("UIScale", {}, f)
         D.grip = make("TextButton", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -4), Size = UDim2.fromOffset(40, 14),
-            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, AutoButtonColor = false, Text = "â€¢ â€¢ â€¢", TextColor3 = PAL.DIM, TextSize = 10,
+            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, AutoButtonColor = false, Text = "• • •", TextColor3 = PAL.DIM, TextSize = 10,
             Font = Enum.Font.GothamBold, ZIndex = 21 }, f)
         surface(D.grip, 7)
 
@@ -27985,10 +28014,21 @@ ALIASES.elite = "hub"
             local dot = make("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -3), Size = UDim2.fromOffset(14, 3),
                 BackgroundColor3 = ACCENT, BorderSizePixel = 0, Visible = false, ZIndex = 23 }, b)
             corner(dot, 2)
+            local icon
+            local ix, iy = D.iconRect(id)
+            if ix then
+                icon = make("ImageLabel", { Name = "Icon", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+                    Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, Image = D.iconImage or "", ImageColor3 = b.TextColor3,
+                    ImageRectOffset = Vector2.new(ix, iy), ImageRectSize = Vector2.new(D.ICON_CELL, D.ICON_CELL),
+                    ScaleType = Enum.ScaleType.Fit, Visible = D.iconImage ~= nil, ZIndex = 23 }, b)
+                if D.iconImage then b.TextTransparency = 1 end
+                -- themes, skins and the contrast fix recolour the button's text: the icon follows it
+                table.insert(conns, b:GetPropertyChangedSignal("TextColor3"):Connect(function() icon.ImageColor3 = b.TextColor3 end))
+            end
             local tip = make("TextLabel", { Size = UDim2.fromOffset(112, 22), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, Text = def[3],
                 TextColor3 = PAL.TEXT, TextSize = 11, Font = Enum.Font.GothamBold, Visible = false, ZIndex = 30 }, b)
             corner(tip, 7)
-            local it = { button = b, edge = edge, dot = dot, tip = tip, def = def }
+            local it = { button = b, edge = edge, dot = dot, tip = tip, def = def, icon = icon }
             D.items[id] = it
             b.MouseEnter:Connect(function() tip.Visible = D.dragging == nil end)
             b.MouseLeave:Connect(function() tip.Visible = false end)
@@ -28039,6 +28079,7 @@ ALIASES.elite = "hub"
         end))
         f.Visible = Cfg.dockOn ~= false
         D.layout()
+        D.loadIcons()
 
         -------------------------------------------------------- status bar
         local S = make("TextButton", { Name = "EclipseStatus", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10),
@@ -28137,9 +28178,9 @@ ALIASES.elite = "hub"
         local acc = 0
         local frames, since = 0, os.clock()
         table.insert(conns, RunService.RenderStepped:Connect(function(dt)
-            frames += 1
+            frames = frames + (1)
             local now = os.clock()
-            acc += dt
+            acc = acc + (dt)
             if acc < 0.1 then return end
             acc = 0
             autoHide(now)
@@ -28324,7 +28365,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
             Transparency = alpha or 0 }, ctx.folder)
         return p
     end
-    local function put(ctx, p, cf) ctx.n += 1; ctx.parts[ctx.n] = p; ctx.cfs[ctx.n] = cf end
+    local function put(ctx, p, cf) ctx.n = ctx.n + (1); ctx.parts[ctx.n] = p; ctx.cfs[ctx.n] = cf end
     local function trail(p, color, life, width)
         local a = make("Attachment", { Position = V(0, width, 0) }, p)
         local b = make("Attachment", { Position = V(0, -width, 0) }, p)
@@ -28611,9 +28652,9 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
     -- pure: pick by rarity (u in [0,1)); `luck` flattens the odds
     function A.pick(u, luck)
         local total, weights = 0, {}
-        for i, a in ipairs(A.LIST) do weights[i] = 1 / (a[2] ^ (1 / math.max(1, luck or 1))); total += weights[i] end
+        for i, a in ipairs(A.LIST) do weights[i] = 1 / (a[2] ^ (1 / math.max(1, luck or 1))); total = total + (weights[i]) end
         local at = u * total
-        for i, a in ipairs(A.LIST) do at -= weights[i]; if at <= 0 then return a end end
+        for i, a in ipairs(A.LIST) do at = at - (weights[i]); if at <= 0 then return a end end
         return A.LIST[#A.LIST]
     end
     function A.roll(luck)
@@ -29028,7 +29069,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         end
         local head = 1
         while queue[head] do
-            local p = queue[head]; head += 1
+            local p = queue[head]; head = head + (1)
             for _, q in ipairs(links[p] or {}) do
                 if not limbOf[q] and q:IsDescendantOf(rig) then limbOf[q] = limbOf[p]; queue[#queue + 1] = q end
             end
@@ -29185,21 +29226,21 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             seen[print_] = true
             local label = title(rig) -- before prepare: it reads parts and names that are dropped there
             local okRig, template = pcall(prepare, rig)
-            if not okRig or not template then skipped += 1; return end
+            if not okRig or not template then skipped = skipped + (1); return end
             local id, shown = L.clean(label)
             if id == "" then
-                unnamed += 1
+                unnamed = unnamed + (1)
                 id, shown = "unnamed_" .. unnamed, "Unnamed " .. unnamed
             end
             local base, n = id, 1
-            while Aura.defs[id] do n += 1; id = base .. "_" .. n end
+            while Aura.defs[id] do n = n + (1); id = base .. "_" .. n end
             if n > 1 then shown = shown .. " " .. n end
             Aura.register(id, "From AURAS: " .. shown, function(c) return wearTemplate(template, c) end, { ownColors = true })
             local score, odds = 0, nil
             for _, d in ipairs(template:GetDescendants()) do
-                if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then score += 1
-                elseif d:IsA("PointLight") or d:IsA("BillboardGui") then score += 3
-                elseif d:IsA("BasePart") then score += 0.25
+                if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then score = score + (1)
+                elseif d:IsA("PointLight") or d:IsA("BillboardGui") then score = score + (3)
+                elseif d:IsA("BasePart") then score = score + (0.25)
                 elseif d:IsA("TextLabel") then odds = odds or L.odds(d.Text) end
             end
             L.models[#L.models + 1] = { id = id, name = shown, score = score, odds = odds }
@@ -29275,9 +29316,9 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             local n, total = 0, 0
             for _, entry in ipairs(list()) do
                 if q == "" or entry.name:lower():find(q, 1, true) then
-                    total += 1
+                    total = total + (1)
                     if n < shown then
-                        n += 1
+                        n = n + (1)
                         local hue = entry.color or Color3.fromHSV((n * 0.137) % 1, 0.55, 1)
                         local b = make("TextButton", { LayoutOrder = n, BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, grid)
                         corner(b, 10)
@@ -29298,7 +29339,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 end
             end
             if total > n then
-                local more = uiButton(grid, "Show more (" .. (total - n) .. ")", UDim2.new(), UDim2.new(), function() shown += 90; fill() end)
+                local more = uiButton(grid, "Show more (" .. (total - n) .. ")", UDim2.new(), UDim2.new(), function() shown = shown + (90); fill() end)
                 more.LayoutOrder = n + 1
             end
             status.Text = total .. " auras   |   " .. L.status
@@ -29464,7 +29505,7 @@ end)()
                     sent[name] = { track = track, animator = animator, speed = speed }
                 end)
             end
-            if sent[name] then count += 1 end
+            if sent[name] then count = count + (1) end
         end
         status = "sending " .. count .. (hum.Health <= 0 and " (your character is dead: others cannot see it)" or "")
     end
@@ -29709,7 +29750,7 @@ cmdDocs.credits = "credits - Who made Eclipse, with links"
                 PL.rows[p.UserId] = r
             end
             r.frame.LayoutOrder = i
-            height += r.frame.Size.Y.Offset + 4
+            height = height + (r.frame.Size.Y.Offset + 4)
         end
         for id, r in pairs(PL.rows) do
             if not present[id] then r.frame:Destroy(); PL.rows[id] = nil end
@@ -29984,9 +30025,9 @@ end)()
     -- pure: u in [0,1); luck above 1 flattens the odds towards the rare end
     function G.pick(list, u, luck)
         local total, weights = 0, {}
-        for i, e in ipairs(list) do weights[i] = 1 / (e.rarity ^ (1 / math.max(1, luck))); total += weights[i] end
+        for i, e in ipairs(list) do weights[i] = 1 / (e.rarity ^ (1 / math.max(1, luck))); total = total + (weights[i]) end
         local at = u * total
-        for i, e in ipairs(list) do at -= weights[i]; if at <= 0 then return e end end
+        for i, e in ipairs(list) do at = at - (weights[i]); if at <= 0 then return e end end
         return list[#list]
     end
 
@@ -30097,7 +30138,7 @@ end)()
                 local list = G.pool()
                 if #list == 0 then result.Text = "No auras: " .. L.status; return end
                 local d = G.data()
-                d.rolls += 1
+                d.rolls = d.rolls + (1)
                 local bonus = d.rolls % 10 == 0
                 local e = G.pick(list, math.random(), bonus and 3 or 1)
                 for _, c in ipairs(strip:GetChildren()) do c:Destroy() end

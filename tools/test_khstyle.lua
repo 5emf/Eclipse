@@ -1,8 +1,10 @@
 -- Kingdom Hearts UI style smoke test: lua5.4 tools/test_khstyle.lua Eclipse.lua (fake Roblox objects)
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find('-- Optional "Kingdom Hearts" UI style', 1, true))
-local b = assert(src:find("-- Command directory tabs: every command has one category", a, true))
-local block = src:sub(a, b - 1)
+local b = assert(src:find("-- the neumorphic look on / off", a, true)) -- build 189 put the Hub, dock, auras... between the limbs and the command directory
+local m0 = assert(src:find("-- Main menu (`menu`, MENU on the bar", b, true))
+local m1 = assert(src:find("-- Command directory tabs: every command has one category", m0, true))
+local block = src:sub(a, b - 1) .. "\n" .. src:sub(m0, m1 - 1)
 local function V2(x, y) return { X = x, Y = y, __v2 = true } end
 local v2mt = { __add = function(p, q) return V2(p.X + q.X, p.Y + q.Y) end }
 local function vec(x, y) return setmetatable(V2(x, y), v2mt) end
@@ -75,8 +77,8 @@ local env = setmetatable({
     task = { spawn = function(f) f() end, defer = function(f) f() end }, game = { GetService = function() return { GetGuiInset = function() return vec(0, 36) end } end },
     ColorSequence = { new = function(a, b) return { a, b } end }, Color3 = { new = function() return {} end, fromRGB = function() return {} end },
     UDim2 = U2, Vector2 = { zero = vec(0, 0), new = function(x, y) return vec(x, y) end },
-    UDim = { new = function(a, b) return { a, b } end },
-    Enum = setmetatable({}, { __index = function() return setmetatable({}, { __index = function(_, k) return k end }) end }), cleanups = {}, cfgSave = function() applied.saved = (applied.saved or 0) + 1 end,
+    UDim = { new = function(a, b) return { a, b } end }, Vector3 = { new = function(x, y, z) return { X = x, Y = y, Z = z } end, zero = { X = 0, Y = 0, Z = 0 } },
+    Enum = setmetatable({}, { __index = function() return setmetatable({}, { __index = function(_, k) return k end }) end }), cleanups = {}, cfgSave = function() applied.saved = (applied.saved or 0) + 1 end, canEditTags = function() return false end, isOwner = function() return false end,
 }, { __index = _G })
 env.math = setmetatable({ clamp = function(x, lo, hi) return math.max(lo, math.min(hi, x)) end }, { __index = math })
 assert(load(block, "kh", "t", env))()
@@ -243,16 +245,16 @@ local menuPanel = { Visible = false }
 env.UIAPI.panels = setmetatable({ menu = menuPanel }, { __index = function() return nil end })
 env.UIAPI.sync = function() end
 env.UIAPI.menuBtn = { Visible = true }
-local said
-env.note = function(_, m) said = m end
+local hubOpened
+env.H.hub = function() hubOpened = true end -- build 189: the standard style's menu is the Hub window
 env.H.menu()
-check(menuPanel.Visible == false and said and said:find("Kingdom Hearts", 1, true), "standard style: menu refused with a hint")
+check(menuPanel.Visible == false and hubOpened, "standard style: menu opens the Hub")
 K.set("Kingdom Hearts")
 check(env.UIAPI.menuBtn.Visible == true, "KH style shows the MENU button")
 env.H.menu()
 check(menuPanel.Visible == true, "KH style: menu opens")
 K.set("Standard")
-check(menuPanel.Visible == false and env.UIAPI.menuBtn.Visible == false, "leaving the KH style closes the menu and hides MENU")
+check(menuPanel.Visible == false and env.UIAPI.menuBtn.Visible == true, "leaving the KH style closes the menu; MENU stays (it opens the Hub)")
 -- three styles: Standard, Kingdom Hearts, Sword Art Online (KHStyle.set switches between them)
 local saoOn
 env.UIAPI.SAOStyle = { apply = function(on) saoOn = on end }

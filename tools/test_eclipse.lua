@@ -148,7 +148,7 @@ do
     local OLD = "Pup" .. "py" .. "Admin"
     local ALLOW = { "5emf/" .. OLD, 'repo = "' .. OLD .. '"', 'LegacyDir = "' .. OLD .. '"', 'LegacyConfig = "' .. needle .. 'admin.json"',
         '"' .. needle .. 'time"', needle .. "boy", "toyos" .. needle, "Puppy Fighter", needle .. "_fighter",
-        "Puppy Companion", '"' .. needle .. '"' }
+        "Puppy Companion", '"' .. needle .. '"', "InternetPuppyboy", "INTERNETPUPPY" } -- the owner's Roblox account (build 189's owner list and credits)
     local inGames = false
     local left = {}
     local n = 0

@@ -2,7 +2,7 @@
 -- Runs the Limbs block from Eclipse.lua with a tiny CFrame and fake reanim engine.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("-- Limb animations (`limbs`", 1, true))
-local b = assert(src:find("-- Command directory tabs: every command has one category", a, true))
+local b = assert(src:find("-- the neumorphic look on / off", a, true)) -- build 189 put the Hub, dock, auras... before the command directory
 local block = src:sub(a, b - 1)
 
 -- minimal CFrame / Vector3 (rotation as 3x3 rows)
@@ -12,6 +12,21 @@ local function vec(x, y, z) return setmetatable({ X = x, Y = y, Z = z }, V3) end
 V3.__add = function(p, q) return vec(p.X + q.X, p.Y + q.Y, p.Z + q.Z) end
 V3.__sub = function(p, q) return vec(p.X - q.X, p.Y - q.Y, p.Z - q.Z) end
 function V3:len() return math.sqrt(self.X ^ 2 + self.Y ^ 2 + self.Z ^ 2) end
+V3.__mul = function(p, q)
+    if type(p) == "number" then p, q = q, p end
+    if type(q) == "number" then return vec(p.X * q, p.Y * q, p.Z * q) end
+    return vec(p.X * q.X, p.Y * q.Y, p.Z * q.Z)
+end
+function V3:Lerp(o, k) return vec(self.X + (o.X - self.X) * k, self.Y + (o.Y - self.Y) * k, self.Z + (o.Z - self.Z) * k) end
+function V3:Dot(o) return self.X * o.X + self.Y * o.Y + self.Z * o.Z end
+function V3:Cross(o) return vec(self.Y * o.Z - self.Z * o.Y, self.Z * o.X - self.X * o.Z, self.X * o.Y - self.Y * o.X) end
+V3.__div = function(p, q) return vec(p.X / q, p.Y / q, p.Z / q) end
+V3.__unm = function(p) return vec(-p.X, -p.Y, -p.Z) end
+V3.__index = function(t, k)
+    if k == "Magnitude" then return t:len() end
+    if k == "Unit" then local m = t:len() return m > 0 and vec(t.X / m, t.Y / m, t.Z / m) or vec(0, 0, 0) end
+    return rawget(V3, k)
+end
 local CF = {}
 CF.__index = function(t, k)
     if k == "Position" then return vec(t.p[1], t.p[2], t.p[3]) end
@@ -25,12 +40,18 @@ local function matmul(A, B)
     return C
 end
 CF.__mul = function(A, B)
+    if getmetatable(B) == V3 then -- CFrame * Vector3 = a point
+        local q = {}
+        for i = 1, 3 do q[i] = A.p[i] + A.r[i][1] * B.X + A.r[i][2] * B.Y + A.r[i][3] * B.Z end
+        return vec(q[1], q[2], q[3])
+    end
     local p = {}
     for i = 1, 3 do p[i] = A.p[i] + A.r[i][1] * B.p[1] + A.r[i][2] * B.p[2] + A.r[i][3] * B.p[3] end
     return mk(p, matmul(A.r, B.r))
 end
 function CF:ToOrientation() return 0, math.atan(self.r[1][3], self.r[3][3]), 0 end
 local CFrame = {
+    identity = mk({ 0, 0, 0 }, I),
     new = function(x, y, z)
         if type(x) == "table" then return mk({ x.X, x.Y, x.Z }, I) end
         return mk({ x or 0, y or 0, z or 0 }, I)
@@ -87,7 +108,9 @@ end
 local RS = signal()
 local notes = {}
 local env = setmetatable({
-    UIAPI = {}, CFrame = CFrame, Vector3 = { new = vec }, RunService = { RenderStepped = RS },
+    UIAPI = {}, CFrame = CFrame, Vector3 = { new = vec, zero = vec(0, 0, 0) }, RunService = { RenderStepped = RS },
+    -- build 189 (the owner's Domain formations): services looked up when the block loads
+    game = { GetService = function(_, name) return setmetatable({ Name = name }, { __index = function() return function() end end }) end },
     pupApi = function() return api end, note = function(t, m) notes[#notes + 1] = m end, LIGHT = 1, RED = 2,
     cleanups = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, H = {},
     genv = { EclipseActive = false }, conns = {}, cfgSave = function() end,
@@ -97,8 +120,18 @@ env.table = setmetatable({ find = function(t, v) for i, x in ipairs(t) do if x =
 assert(load(block, "limbs", "t", env))()
 local L = env.UIAPI.Limbs
 
--- shapes: every mode gives 15 distinct, finite, nearby positions
+-- every mode (build 189 added the owner's Domain formations) gives finite positions
 for _, mode in ipairs(L.MODES) do
+    local finite = true
+    for i = 1, 15 do
+        local okM, cf = pcall(L.offset, mode, i, 15, 1.3, 1)
+        local p = okM and cf.Position
+        if not (p and p.X == p.X and p.Y == p.Y and p.Z == p.Z) then finite = false end
+    end
+    if not finite then check(false, "mode " .. mode .. " gives finite positions") end
+end
+-- the original shapes: 15 distinct, finite, nearby positions
+for _, mode in ipairs({ "orbit", "halo", "helix", "burst", "wings", "snake", "tornado", "float" }) do
     local pts, ok = {}, true
     for i = 1, 15 do
         local cf = L.offset(mode, i, 15, 1.3, 1)

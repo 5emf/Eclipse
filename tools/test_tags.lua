@@ -79,6 +79,7 @@ local def = { text = "Pup", sub = "", color = { 255, 255, 255 }, size = 20, offs
 function Tags.defFor() return def end
 local benv = setmetatable({
     Tags = Tags, Cfg = { tagsHidden = false, tagClickTp = false }, Hide = { map = {} }, SETTINGS = { TagView = { renderDistance = 500 } },
+    UIAPI = {}, -- build 189: Tags.build asks UIAPI.visibleChar for the body you see
     plr = {}, make = function(class, props, parent) return inst(class, props, parent) end, parentGui = function() end,
     tagColor = function() return { Lerp = function(s2) return s2 end } end, textWidth = function(t) return #t * 10 end,
     UDim2 = { fromOffset = function(x2, y2) return { x2, y2 } end, fromScale = function(x2, y2) return { x2, y2 } end, new = function() return {} end },
