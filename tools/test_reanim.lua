@@ -139,7 +139,7 @@ win.onChanged()
 check(true, "opened and synced without errors")
 
 -- tabs
-for _, t in ipairs({ "Main", "Library", "States", "Live", "Tricks", "Copy", "Keys" }) do
+for _, t in ipairs({ "Main", "Preloaded", "Library", "States", "Live", "Tricks", "Copy", "Keys" }) do
     check(find(function(o) return o.Text == t and o.click end) ~= nil, "tab " .. t)
 end
 
@@ -249,5 +249,47 @@ check(rs.speedBinds[1].speed == 5 and sp.o.format(5) == "0.5x", "speed key speed
 press("Remove")
 check(#rs.speedBinds == 0, "speed key removed")
 
+
+-- Preloaded (build 193): second tab, nothing fetched until it is opened
+do
+    check(src:find('local TABS = { "Main", "Preloaded", "Library"', 1, true) ~= nil, "Preloaded is the second tab")
+    local gets, files = {}, {}
+    local index = '[{"name":"Wave","file":"Wave.lua","bytes":20},{"name":"bad","file":"../x.lua"},{"name":"Dance Fast","file":"Dance Fast.lua"}]'
+    env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
+    env.HttpService = { JSONDecode = function(_, s2)
+        -- the stand-in only needs this one index
+        return { { name = "Wave", file = "Wave.lua", bytes = 20 }, { name = "bad", file = "../x.lua" }, { name = "Dance Fast", file = "Dance Fast.lua" } }
+    end }
+    env.game = { HttpGet = function(_, url)
+        gets[#gets + 1] = url
+        if url:find("index_v1.json", 1, true) then return index end
+        return ("x"):rep(20)
+    end }
+    env.isfile = function(p2) return files[p2] ~= nil end
+    env.readfile = function(p2) return files[p2] end
+    env.writefile = function(p2, s2) files[p2] = s2 end
+    env.isfolder = function() return true end
+    env.makefolder = function() end
+    check(#gets == 0, "nothing downloaded while the window is built")
+    local P = env.UIAPI.Preloaded
+    local clean = P.clean({ { name = "b", file = "b.lua" }, { name = "A", file = "A.lua", bytes = 3 }, { name = "x", file = "../evil.lua" }, "junk", { name = "y" } })
+    check(#clean == 2 and clean[1].name == "A" and clean[2].name == "b", "the index is cleaned (no paths out of the folder) and sorted")
+    check(#P.filter(clean, "a") == 1 and #P.filter(clean, "") == 2 and #P.filter(clean, "zz") == 0, "search keeps names with every word")
+    local tab = find(function(o) return o.Text == "Preloaded" and o.click end)
+    tab.click()
+    check(#gets == 1 and gets[1] == "https://repo/anims/index_v1.json", "opening the tab loads the list (once)")
+    tab.click()
+    check(#gets == 1, "opening it again does not load it again")
+    local row = find(function(o) return o.Text == "  Wave" end)
+    check(row ~= nil and find(function(o) return o.Text == "  bad" end) == nil, "the list shows the clean entries")
+    local played
+    rs.playAnim = function(n, path) played = { n, path } end
+    local path = P.fetch({ name = "Wave", file = "Wave.lua", bytes = 20 })
+    check(path == "Eclipse/preloaded/Wave.lua" and files[path] and gets[#gets] == "https://repo/anims/Wave.lua", "a file is downloaded the first time")
+    local n = #gets
+    P.fetch({ name = "Wave", file = "Wave.lua", bytes = 20 })
+    check(#gets == n, "then served from the device")
+    check(P.fetch({ name = "Wave", file = "Wave.lua", bytes = 21 }) == nil, "a download of the wrong size is refused")
+end
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

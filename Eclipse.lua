@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.13-192" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.13-193" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3839,7 +3839,7 @@ local function importLink(url)
         local have = false
         for _, it in ipairs(rs.customItems) do if it.url == path then have = true end end
         if not have then pcall(rs.reanimAddItem, base, path, rs.customItems, "Imported") end
-        if rs.localAnimCache then rs.localAnimCache[path] = nil end
+        if rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
     end
     return true, base, path
 end
@@ -3925,7 +3925,7 @@ local function addToYourAnimations(name, path, category)
     if type(rs) ~= "table" or type(rs.reanimAddItem) ~= "function" or type(rs.customItems) ~= "table" then return end
     for _, it in ipairs(rs.customItems) do if it.url == path then return end end
     pcall(rs.reanimAddItem, name, path, rs.customItems, category)
-    if rs.localAnimCache then rs.localAnimCache[path] = nil end
+    if rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
 end
 
 function Pup.hookRecordings()
@@ -4100,7 +4100,7 @@ function Pup.importCatalog(raw)
         local have = false
         for _, it in ipairs(rs.customItems) do if it.url == path then have = true end end
         if not have then pcall(rs.reanimAddItem, display, path, rs.customItems, "Imported") end
-        if rs.localAnimCache then rs.localAnimCache[path] = nil end
+        if rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
     end
     return true, display, path
 end
@@ -8734,11 +8734,13 @@ local function buildReanimPanel(screenGui)
     end)
 
     -- tabs ------------------------------------------------------------------
-    local TABS = { "Main", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
+    local TABS = { "Main", "Preloaded", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
+    local onTab = {} -- name -> run the first time (and every time) the tab is shown
     local tabW = math.floor((W - 32 - 4 * (#TABS - 1)) / #TABS)
     local function showTab(name)
         current = name
+        if onTab[name] then task.spawn(onTab[name]) end
         for n, pg in pairs(pages) do pg.Visible = n == name end
         for n, b in pairs(tabBtns) do b.BackgroundColor3 = n == name and PAL.ELEVATED or PAL.CARD end
     end
@@ -8755,6 +8757,130 @@ local function buildReanimPanel(screenGui)
         local s = uiSwitch(body, text, UDim2.fromOffset(12, add(32)), IW, false, function(on) if ready() then set(on) end end)
         table.insert(syncers, function() local ok, v = pcall(get); if ok then s.set(v == true) end end)
         return s
+    end
+
+    -- Preloaded ---------------------------------------------------------------
+    -- (owner: "Add back the preloaded animations tab ... make this tab the secondary tab and only first load
+    -- the animations when you click on it"): the owner's animation files live in the repository under anims/,
+    -- listed in anims/index_v1.json (tools/make_anim_index.py). Nothing is fetched until the tab is first
+    -- opened; a file is downloaded the first time it is played and kept in Eclipse/preloaded (re-downloaded
+    -- when the index says its size changed). UIAPI.Preloaded holds the pure parts for the test.
+    do
+        local page = pages.Preloaded
+        local P = UIAPI.Preloaded or {}
+        UIAPI.Preloaded = P
+        P.INDEX = "anims/index_v1.json"
+        P.DIR = "Eclipse/preloaded"
+        -- pure: the index file's entries that are usable ({ name, file, bytes }), sorted by name
+        function P.clean(list)
+            local out = {}
+            if type(list) ~= "table" then return out end
+            for _, e in ipairs(list) do
+                if type(e) == "table" and type(e.name) == "string" and type(e.file) == "string"
+                    and e.file:match("^[%w%s%-_%.%(%)]+%.[%w]+$") and not e.file:find("..", 1, true) then
+                    out[#out + 1] = { name = e.name:sub(1, 60), file = e.file, bytes = tonumber(e.bytes) }
+                end
+            end
+            table.sort(out, function(a, b) return a.name:lower() < b.name:lower() end)
+            return out
+        end
+        -- pure: the entries whose name holds every word of the search
+        function P.filter(list, query)
+            local words = {}
+            for w in tostring(query or ""):lower():gmatch("%S+") do words[#words + 1] = w end
+            if #words == 0 then return list end
+            local out = {}
+            for _, e in ipairs(list) do
+                local n, ok = e.name:lower(), true
+                for _, w in ipairs(words) do if not n:find(w, 1, true) then ok = false; break end end
+                if ok then out[#out + 1] = e end
+            end
+            return out
+        end
+        -- the local copy of an entry, downloaded the first time (yields)
+        function P.fetch(e)
+            local path = P.DIR .. "/" .. e.file
+            local have
+            pcall(function() if isfile and isfile(path) then have = readfile(path) end end)
+            if type(have) == "string" and #have > 0 and (not e.bytes or #have == e.bytes) then return path end
+            local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "anims/" .. e.file:gsub(" ", "%%20")) end)
+            if not ok or type(body) ~= "string" or #body < 10 or (e.bytes and #body ~= e.bytes) then return nil, "download failed" end
+            pcall(function()
+                if makefolder and isfolder and not isfolder("Eclipse") then makefolder("Eclipse") end
+                if makefolder and isfolder and not isfolder(P.DIR) then makefolder(P.DIR) end
+            end)
+            if not pcall(writefile, path, body) then return nil, "could not save " .. path end
+            local rs = RS()
+            if type(rs) == "table" and rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
+            return path
+        end
+
+        local info = label(page, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 16), TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "Opens the list the first time you click this tab." })
+        local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW - 76, 28), "Search")
+        local reloadB
+        local list = make("ScrollingFrame", {
+            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -62), BackgroundColor3 = PAL.CARD,
+            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
+            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        }, page)
+        corner(list, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        local entries, loaded, loading = {}, false, false
+        local rows = {}
+        local function play(e, row)
+            if not Reanim.active then note("Preloaded", "Reanimate first (the Reanimate button above), then pick an animation", RED); return end
+            row.Text = "  " .. e.name .. "   (loading...)"
+            local path, why = P.fetch(e)
+            row.Text = "  " .. e.name
+            if not path then note("Preloaded", e.name .. ": " .. tostring(why), RED); return end
+            local rs = RS()
+            if type(rs) == "table" and type(rs.playAnim) == "function" then
+                local ok, err = pcall(rs.playAnim, e.name, path)
+                if not ok then note("Preloaded", tostring(err):sub(1, 80), RED) end
+            else
+                note("Preloaded", "Reanimation is not ready yet - try again in a moment", RED)
+            end
+        end
+        local function fill()
+            for i = #rows, 1, -1 do rows[i]:Destroy(); rows[i] = nil end
+            local shown = P.filter(entries, search.Text)
+            for i, e in ipairs(shown) do
+                if i > 300 then break end
+                local row = make("TextButton", {
+                    Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3, BorderSizePixel = 0,
+                    AutoButtonColor = true, LayoutOrder = i, Text = "  " .. e.name, TextColor3 = PAL.TEXT, Font = Enum.Font.GothamSemibold,
+                    TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+                }, list)
+                corner(row, 6)
+                row.MouseButton1Click:Connect(function() task.spawn(play, e, row) end)
+                rows[#rows + 1] = row
+            end
+            if loaded then
+                info.Text = #entries == 0 and "No preloaded animations yet." or
+                    (#shown .. " of " .. #entries .. " animations. Click one to play it (reanimate first).")
+            end
+        end
+        local function load(force)
+            if loading or (loaded and not force) then return end
+            loading = true
+            info.Text = "Loading the list..."
+            local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. P.INDEX) end)
+            local okJ, data = false, nil
+            if ok and type(body) == "string" then okJ, data = pcall(function() return HttpService:JSONDecode(body) end) end
+            loading = false
+            if not okJ then
+                info.Text = "Could not load the list (" .. (ok and "bad index" or "no connection") .. "). Press Reload to try again."
+                return
+            end
+            entries, loaded = P.clean(data), true
+            fill()
+        end
+        reloadB = uiButton(page, "Reload", UDim2.fromOffset(64, 28), UDim2.fromOffset(16 + IW - 64, 20), function() task.spawn(load, true) end)
+        reloadB.TextSize = 11
+        search:GetPropertyChangedSignal("Text"):Connect(function() if loaded then fill() end end)
+        onTab.Preloaded = function() load(false) end
     end
 
     -- Main --------------------------------------------------------------------
@@ -19466,6 +19592,10 @@ end)()
     R.parsed = {}
     function R.parseFile(rs, path)
         if path:match("%.json$") then return nil end -- the engine's own JSON reader is not exposed
+        -- the engine keeps a parsed copy until the file is rewritten (it drops its cache entry then): while it
+        -- has one, so do we, without reading the whole file again on every play
+        local known = R.parsed[path]
+        if known and rs.localAnimCache and (rs.localAnimCache[path] ~= nil or rs.localAnimCache[path .. "#R6"] ~= nil) then return known.kfs, known.name end
         local ok, src = pcall(readfile, path)
         if not ok or type(src) ~= "string" then return nil end
         local p = R.parsed[path]
@@ -29379,10 +29509,16 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         end
         return rig
     end
+    -- (owner: "reanim ... causes major lag with every animation"): the parts used to be welded to the
+    -- body's limbs (unanchored, massless), which made them part of the character's physics assembly. While a
+    -- reanim animation plays, the engine rewrites every joint's C0 each frame, and Roblox then rebuilds the
+    -- joints of the whole assembly, aura parts included; the spins wrote weld C0s every frame too. Now the
+    -- parts are anchored and moved with the limb every frame (one BulkMoveTo), like the VFX library: the
+    -- body's assembly stays the body.
     local function wearTemplate(template, c)
         local copy = template:Clone()
         copy.Name = "EclipseModelAura"
-        local spins, bursts = {}, {}
+        local parts, targets, offsets, spins, bursts = {}, {}, {}, {}, {}
         for _, p in ipairs(copy:GetDescendants()) do
             if p:IsA("BasePart") then
                 local limbName = p:GetAttribute("EclipseOn")
@@ -29393,14 +29529,14 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 end
                 target = target or c.hrp
                 local offset = p:GetAttribute("EclipseOffset") or CFrame.identity
+                p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
                 p.CFrame = target.CFrame * offset
-                local weld = Instance.new("Weld")
-                weld.Part0, weld.Part1, weld.C0 = target, p, offset
-                weld.Parent = p
+                local i = #parts + 1
+                parts[i], targets[i], offsets[i] = p, target, offset
                 local speed = p:GetAttribute("EclipseSpin")
                 if speed then
                     local pivot = p:GetAttribute("EclipsePivot") or offset
-                    spins[#spins + 1] = { weld, pivot, pivot:ToObjectSpace(offset), speed }
+                    spins[#spins + 1] = { i, pivot, pivot:ToObjectSpace(offset), speed }
                 end
             elseif p:IsA("BillboardGui") then
                 p.Enabled = false -- the file's floating labels would cover the name tag
@@ -29409,13 +29545,22 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             end
         end
         copy.Parent = Aura.getFolder()
-        return { objs = { copy }, step = (#spins > 0 or #bursts > 0) and function()
+        local cfs = table.create and table.create(#parts) or {}
+        return { objs = { copy }, step = function()
             local now = os.clock()
-            for _, s in ipairs(spins) do s[1].C0 = s[2] * CFrame.Angles(0, (now * s[4]) % (math.pi * 2), 0) * s[3] end
+            for _, s2 in ipairs(spins) do offsets[s2[1]] = s2[2] * CFrame.Angles(0, (now * s2[4]) % (math.pi * 2), 0) * s2[3] end
+            local n = 0
+            for i = 1, #parts do
+                local t = targets[i]
+                if t.Parent then n = n + 1; cfs[n] = t.CFrame * offsets[i] end
+            end
+            if n == #parts and n > 0 then
+                pcall(function() workspace:BulkMoveTo(parts, cfs, Enum.BulkMoveMode.FireCFrameChanged) end)
+            end
             for _, b in ipairs(bursts) do
                 if now >= b[4] then b[1]:Emit(b[2]); b[4] = now + b[3] end
             end
-        end or nil }
+        end }
     end
     -- auras another player was already given before these were registered
     local function applyShared(names)
