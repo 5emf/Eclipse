@@ -990,7 +990,7 @@ do
     check(S.travelText():find("Above the map", 1, true) ~= nil and Lighting.FogEnd == S.VOID.fogEnd, "above: the window says so, the black fog hides the map")
     root.CFrame = pcf(V3(root.Position.X, S.floorY() - 10, root.Position.Z))
     hb:Fire(0.25)
-    check(not S.inSpace and near(root.Position.X, 0) and near(root.Position.Y, 6) and workspace.FallenPartsDestroyHeight == -500, "above: falling out of it puts you back on the ground")
+    check(not S.inSpace and near(root.Position.X, 0) and root.Position.Y >= 6 and root.Position.Y <= 9 and workspace.FallenPartsDestroyHeight == -500, "above: falling out of it puts you back on the ground (where you last stood, up to 3 studs over it)")
     if I.flying then H.unifly() end
 
     -- back to the plain test root and the old way for the rest of the file

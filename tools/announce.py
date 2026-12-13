@@ -26,9 +26,8 @@ REPO = "5emf/Eclipse"
 BRANCH = "ccr-3b4dfcff-nyfy0w"
 SCRIPT_FILE = "Eclipse.lua"
 PAYLOAD_FILE = "companion/puppy_companion/_payload.py"
-LOADSTRING = ('local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet('
-              '"https://api.github.com/repos/%s/commits/%s")).sha end) loadstring(game:HttpGet('
-              '"https://raw.githubusercontent.com/%s/"..(ok and sha or "%s").."/Eclipse.lua"))()') % (REPO, BRANCH, REPO, BRANCH)
+# what the bot posts (owner's own loader link, which keeps the GitHub repository out of the post)
+LOADSTRING = 'loadstring(game:HttpGet("https://project--9d654a1b-ef79-44a5-86e3-934e864cd4d0.lovable.app/api/public/s/0ce765c5-433a-4665-8753-68fba508e033"))()'
 COLOR_SCRIPT = 0xF59B28     # orange
 COLOR_COMPANION = 0x5AA9FF  # blue
 COLOR_NOTE = 0x9B9CA8

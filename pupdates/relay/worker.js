@@ -36,7 +36,8 @@
 
 import { adminMod, installCommands, interactionsRoute } from "./mod.js";
 
-export const LOADSTRING = 'local H=game:GetService("HttpService") local ok,sha=pcall(function() return H:JSONDecode(game:HttpGet("https://api.github.com/repos/5emf/Eclipse/commits/ccr-3b4dfcff-nyfy0w")).sha end) loadstring(game:HttpGet("https://raw.githubusercontent.com/5emf/Eclipse/"..(ok and sha or "ccr-3b4dfcff-nyfy0w").."/Eclipse.lua"))()';
+// what the bot posts (owner's own loader link, which keeps the GitHub repository out of the post)
+export const LOADSTRING = 'loadstring(game:HttpGet("https://project--9d654a1b-ef79-44a5-86e3-934e864cd4d0.lovable.app/api/public/s/0ce765c5-433a-4665-8753-68fba508e033"))()';
 export const MAX_IMAGE = 8 * 1024 * 1024;
 export const MAX_VIDEO = 50 * 1024 * 1024;
 export const RATE_PER_MINUTE = 10;
