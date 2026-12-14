@@ -9,6 +9,6 @@
   "offset": 3,
   "font": "SciFi",
   "backdrop": { "on": false, "color": [0, 0, 0], "transparency": 0.35, "image": "", "imageTransparency": 0, "round": true },
-  "pfp": { "mode": "custom", "image": "https://raw.githubusercontent.com/5emf/Eclipse/ccr-3b4dfcff-nyfy0w/assets/tags/eclipsed_admin_v1.png", "round": true },
+  "pfp": { "mode": "custom", "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/f3b7413f3be6360c.png", "round": true },
   "members": []
 }
