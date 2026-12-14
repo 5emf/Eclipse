@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-212" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-213" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -18901,6 +18901,11 @@ end)()
             V.animWhy = "Invincible fly is flying: its own animations play."
             return
         end
+        if UIAPI.BlackHole and UIAPI.BlackHole.cutscene then
+            if V.anim.cur or V.anim.track then V.animStop() end
+            V.animWhy = "The black hole cutscene is playing."
+            return
+        end
         if reanimOn() and not c.reanim then
             if V.anim.cur or V.anim.track then V.animStop() end
             V.animWhy = "Reanimated: turn on Keep running while reanimated."
@@ -20827,9 +20832,16 @@ end)()
         S.well, S.wellDist = body, dist
         -- the black hole far out (UIAPI.BlackHole): its pull where no body holds you, and past its edge it takes you
         local BH, hx, hy, hz = UIAPI.BlackHole, nil, nil, nil
+        if BH and BH.cutscene then S.holePull = false; S.gravityOff(); return end -- the cutscene holds you
         if BH and BH.center then
             local gone
             hx, hy, hz, gone = BH.pullFor(p)
+            -- about to be sucked in: the black hole cutscene takes over (UIAPI.BlackHoleCutscene), which takes you home
+            local CS = UIAPI.BlackHoleCutscene
+            if (hx or gone) and CS and CS.wants(p) then
+                local okCS, started = pcall(CS.start)
+                if okCS and started then S.gravityOff(); return end
+            end
             if gone then BH.swallow(); return end
             if body then hx = nil end
             -- inside its reach it cuts Invincible fly and will not let it start again (owner: "make it disable
@@ -24541,13 +24553,14 @@ end)()
     function BH.clear()
         if BH.fx then pcall(UIAPI.Vfx.destroy, BH.fx) end
         BH.letGo()
-        pcall(BH.cardHide)
+        if not BH.cutscene then pcall(BH.cardHide) end -- the cutscene keeps the title card on top until it ends
         BH.fx, BH.center, BH.view, BH.texts, BH.look, BH.caught, BH.lastStep = nil, nil, nil, nil, nil, false, nil
     end
     function BH.spawn()
         BH.clear()
         if not (S.folder and S.origin) then return end
         pcall(BH.cardArt) -- the title card's pictures, ready before you get close
+        if UIAPI.BlackHoleCutscene then pcall(UIAPI.BlackHoleCutscene.prefetch) end -- and the cutscene's animation
         local o = S.origin + (S.shiftV or Vector3.zero)
         local x, y, z = BH.place(o.X, o.Y, o.Z)
         local c = Vector3.new(x, y, z)
@@ -25022,6 +25035,421 @@ end)()
     table.insert(cleanups, function() pcall(function() RunService:UnbindFromRenderStep("EclipseBlackHoleFx") end) end)
     table.insert(cleanups, BH.clear)
     table.insert(cleanups, function() pcall(BH.cardHide, true) end)
+end)()
+
+------------------------------------------------------------------------
+-- BLACK HOLE CUTSCENE (`UIAPI.BlackHoleCutscene` = CS; owner: "Use these to create a cutscene when you are about
+-- to be sucked into the blackhole and transported home. Don't copy the toggle, allow the Eclipsed Moments cutscene
+-- to play on top as the animated cutscene plays. Also if they're in r6 please do the usual conversion of
+-- animations"). The owner's 20 s cutscene script (camera shots, debris pulled in, shockwaves, the black flash as
+-- you are sucked in, a white hole spitting you out, the landing) and their keyframe file "Swallowed by a black hole"
+-- (assets/blackhole/Swallowed_v1.lua, R15, posed by Invincible fly's keyframe player: I.playFrames, R6 bodies
+-- through the reanim window's conversion). It starts when the hole's pull has you within CS.AT studs of its edge;
+-- you are held still, "behind you" faces the real black hole, and under the black flash (CS.HOME_AT) you are taken
+-- home (space ends, you are put on the ground you last stood on) so the white hole and the landing play on the
+-- map. The black hole title card ("Eclipsed Moments...") stays on top the whole time and bursts as you are sucked
+-- in. The owner's B key / button and their own black hole model (off in their script) are left out; it has no
+-- sound until an uploaded id is put in CS.SOUND. Everything is local: others see you held still in space, then
+-- standing on the map.
+------------------------------------------------------------------------
+;(function()
+    local S, I, BH = UIAPI.Space, UIAPI.IFly, UIAPI.BlackHole
+    if not (S and I and BH) then return end
+    local CS = { AT = 400, HOME_AT = 11.9, HOLD = 12.5, HOLD_MAX = 8, LENGTH = 20, SOUND = "",
+        FILE = { "Swallowed_v1.lua", 692746, "Swallowed by a black hole" }, DIR = "Eclipse/blackhole" }
+    UIAPI.BlackHoleCutscene = CS
+    local V, C, rgb = Vector3.new, CFrame.new, Color3.fromRGB
+    local SPARK = "rbxasset://textures/particles/sparkles_main.dds"
+    local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
+    local ORANGE, PURPLE, WHITE, BLUE = rgb(255, 140, 40), rgb(150, 60, 255), rgb(255, 255, 255), rgb(120, 200, 255)
+
+    --// BHCUT-BEGIN (pure; the owner's timeline)
+    function CS.clamp01(x) return math.max(0, math.min(1, x)) end
+    function CS.smooth(x) x = CS.clamp01(x); return x * x * (3 - 2 * x) end
+    -- the camera shots: {start, end, from, to, fov from, fov to, look at the hole?} in the cutscene's own frame
+    -- (+z = behind you, toward the black hole); no look target = follow your body
+    CS.SHOTS = {
+        { 0, 2.35, { 5, 1, -11 }, { 3.5, 0.5, -8 }, 60, 55 },
+        { 2.35, 2.95, { 2, 1.5, -6 }, { 1.5, 1.5, -5 }, 45, 32 },
+        { 2.95, 5.0, { 14, 3, 0 }, { 13, 1, 5 }, 70, 65 },
+        { 5.0, 6.45, { 5, -0.5, -7 }, { 4, -1, -3 }, 75, 60 },
+        { 6.45, 7.55, { -5, 4, -3 }, { -4, 3, 1 }, 55, 45 },
+        { 7.55, 9.5, { 20, 9, -4 }, { -17, 12, 0 }, 70, 75, true },
+        { 9.5, 11.4, { 17, 4, 9 }, { 11, 3, 11 }, 65, 45 },
+        { 11.4, 12.6, { 8, 3, 3 }, { 5, 3, 7 }, 50, 30, true },
+        { 12.6, 13.35, { 13, 1, -17 }, { 11, 0, -14 }, 80, 75 },
+        { 13.35, 14.4, { 6, -2, -10 }, { 4, -2, -8 }, 70, 62 },
+        { 14.4, 15.5, { 1, 0, -7 }, { 0.5, 0.5, -5 }, 45, 38 },
+        { 15.5, 18.4, { -4, 1, -10 }, { 3, 1, -9 }, 55, 52 },
+        { 18.4, 20.01, { -3, 2, -7 }, { -1.5, 1.8, -5 }, 55, 35 },
+    }
+    CS.HOLE, CS.WHITEHOLE = { 0, 2.2, 15 }, { 0, 8, -5 }
+    -- the shot at time t and how far through it (eased), or nil
+    function CS.shotAt(t)
+        for _, s in ipairs(CS.SHOTS) do
+            if t >= s[1] and t < s[2] then return s, CS.smooth((t - s[1]) / (s[2] - s[1])) end
+        end
+        return nil
+    end
+    -- the flash over the screen: alpha and whether it is black (the black as you are sucked in, white as the white
+    -- hole opens, a dim flash on landing, black at the very end)
+    function CS.flashAt(t)
+        if t > 11.75 and t < 12.6 then return CS.smooth((t - 11.75) / 0.12), true end
+        if t >= 12.6 and t < 13.2 then return 1 - CS.smooth((t - 12.6) / 0.6), false end
+        if t >= 13.5 and t < 13.8 then return 0.6 * (1 - (t - 13.5) / 0.3), false end
+        if t > 19.55 then return CS.smooth((t - 19.55) / 0.3), true end
+        return 0, false
+    end
+    function CS.bars(t) return 0.1 * CS.smooth(t / 0.6) * (1 - CS.smooth((t - 19.6) / 0.4)) end
+    function CS.dread(t) return CS.smooth((t - 2.3) / 5) * (1 - CS.smooth((t - 12.4) / 0.2)) + 0.5 * CS.smooth((t - 18.5) / 1) end
+    function CS.whiteAt(t) return t >= 12.55 and CS.smooth((t - 12.55) / 0.08) * (1 - CS.smooth((t - 12.9) / 0.6)) or 0 end
+    function CS.hidden(t) return t > 11.68 and t < 12.6 end
+    function CS.pulling(t) return t > 2.6 and t < 11.8 end
+    function CS.streaking(t) return (t > 7.55 and t < 11.4) or (t > 12.65 and t < 13.5) end
+    function CS.smoking(t) return (t > 3.4 and t < 4.9) or (t > 5.3 and t < 6.3) end
+    function CS.rumble(t) return (t > 3 and t < 11.75) and 0.25 * CS.smooth((t - 3) / 8) or 0 end
+    function CS.roll(t) return (t > 7.55 and t < 11.4) and math.sin((t - 7.55) * 1.6) * 0.25 or 0 end
+    -- the clock: held at CS.HOLD (under the black) until you are home, at most CS.HOLD_MAX seconds
+    function CS.advance(t, dt, home, held)
+        local nt = t + dt
+        if not home and nt > CS.HOLD and held < CS.HOLD_MAX then return CS.HOLD, held + dt end
+        return nt, held
+    end
+    -- does the pull have you close enough to start (studs from the hole's centre, its radius)?
+    function CS.near(d, r) return d - r <= CS.AT end
+    -- how far your feet are under your root (R6 legs + half the root; R15 HipHeight + half the root)
+    function CS.floorDrop(rig, hip, rootHalf)
+        if rig == "R6" then return 2 + rootHalf end
+        return (hip > 0 and hip or 2) + rootHalf
+    end
+    -- the cutscene's frame: level, facing away from the hole (so +z, "behind you", points at it)
+    function CS.frameAt(pos, toHole, fallback)
+        local flat = V(toHole.X, 0, toHole.Z)
+        if flat.Magnitude < 1e-3 then flat = V(fallback.X, 0, fallback.Z) end
+        if flat.Magnitude < 1e-3 then flat = V(0, 0, 1) end
+        return CFrame.lookAt(pos, pos - flat.Unit)
+    end
+    --// BHCUT-END
+
+    -- the animation file: downloaded once (size checked) and read as text, never run
+    function CS.fetch()
+        if CS.frames then return CS.frames end
+        if CS.loading then return nil end
+        CS.loading = true
+        pcall(function()
+            if makefolder and isfolder and not isfolder("Eclipse") then makefolder("Eclipse") end
+            if makefolder and isfolder and not isfolder(CS.DIR) then makefolder(CS.DIR) end
+        end)
+        local f = CS.FILE
+        local path = CS.DIR .. "/" .. f[1]
+        local have
+        pcall(function() if isfile and isfile(path) then have = readfile(path) end end)
+        if not (type(have) == "string" and #have == f[2]) then
+            local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "assets/blackhole/" .. f[1]) end)
+            if ok and type(body) == "string" and #body == f[2] then
+                pcall(writefile, path, body)
+                have = body
+            else
+                have = nil
+                CS.why = "Could not download the black hole animation"
+            end
+        end
+        if have then
+            local frames = I.parseKeyframes(have)
+            if frames then CS.frames = frames else CS.why = f[1] .. " has no keyframes this build can read" end
+        end
+        CS.loading = false
+        return CS.frames
+    end
+    function CS.prefetch() if not CS.frames and not CS.loading then task.spawn(function() pcall(CS.fetch) end) end end
+
+    local function new(class, props, parent)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do pcall(function() o[k] = v end) end
+        o.Parent = parent
+        return o
+    end
+    local function part(folder, color, size, material, shape, transparency)
+        return new("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false,
+            Color = color, Size = size, Material = material or Enum.Material.Neon, Shape = shape or Enum.PartType.Block,
+            Transparency = transparency or 0 }, folder)
+    end
+    local function emitter(parent, texture, c1, c2, size, life, speed, rate)
+        return new("ParticleEmitter", { Texture = texture, Color = ColorSequence.new(c1, c2),
+            Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, size), NumberSequenceKeypoint.new(1, 0) }),
+            Lifetime = NumberRange.new(life * 0.6, life), Speed = NumberRange.new(speed * 0.5, speed),
+            Rate = rate, SpreadAngle = Vector2.new(180, 180), LightEmission = texture == SPARK and 1 or 0,
+            Transparency = NumberSequence.new(0.1, 1) }, parent)
+    end
+    local function rootOf()
+        local ch = plr.Character
+        local root = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        return root, hum, ch
+    end
+
+    -- from S.gravityStep while the hole holds you: start once you are close enough
+    function CS.wants(p)
+        if CS.run or not BH.center then return false end
+        return CS.near((BH.center - p).Magnitude, BH.SIZE / 2)
+    end
+
+    function CS.start()
+        if CS.run then return true end
+        local root, hum, char = rootOf()
+        local torso = char and (char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso"))
+        local cam = workspace.CurrentCamera
+        if not (root and hum and torso and cam and BH.center) then return false end
+        if I.flying then pcall(I.stop) end
+        BH.letGo()
+        BH.cutscene = true
+        local rig = char:FindFirstChild("UpperTorso") and "R15" or "R6"
+        local R = {
+            t = 0, held = 0, home = false, root = root, hum = hum, char = char, torso = torso, cam = cam,
+            drop = CS.floorDrop(rig, hum.HipHeight, root.Size.Y / 2),
+            wasAnchored = root.Anchored, oldType = cam.CameraType, oldFov = cam.FieldOfView,
+            shake = 0, rings = {}, temps = {}, nextEvent = 1, debris = {},
+        }
+        CS.run = R
+        R.base = CS.frameAt(root.Position, BH.center - root.Position, root.CFrame.LookVector)
+        pcall(function()
+            root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+            root.CFrame = R.base
+            root.Anchored = true
+        end)
+        cam.CameraType = Enum.CameraType.Scriptable
+        local folder = new("Folder", { Name = "EclipseBlackHoleCutscene" }, workspace)
+        R.folder = folder
+        -- the screen: letterbox and flash UNDER the title card (DisplayOrder 46), so "Eclipsed Moments" stays on top
+        local gui = new("ScreenGui", { Name = "EclipseBlackHoleCutsceneGui", IgnoreGuiInset = true, ResetOnSpawn = false, DisplayOrder = 44 }, nil)
+        R.top = new("Frame", { BackgroundColor3 = Color3.new(), BorderSizePixel = 0, Size = UDim2.fromScale(1, 0) }, gui)
+        R.bottom = new("Frame", { BackgroundColor3 = Color3.new(), BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1), Size = UDim2.fromScale(1, 0) }, gui)
+        R.flash = new("Frame", { BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0 }, gui)
+        local ok, host = pcall(function() return gethui and gethui() end)
+        gui.Parent = (ok and host) or CoreGui
+        R.gui = gui
+        -- post effects on the camera (space puts away post effects added to Lighting while you are up there)
+        R.cc = new("ColorCorrectionEffect", { Name = "EclipseBlackHoleCutsceneCC" }, cam)
+        R.bloom = new("BloomEffect", { Name = "EclipseBlackHoleCutsceneBloom", Intensity = 0.6, Size = 30, Threshold = 1.2 }, cam)
+        R.blur = new("BlurEffect", { Name = "EclipseBlackHoleCutsceneBlur", Size = 0 }, cam)
+        -- debris pulled into the hole, the white hole, the trails that follow you
+        for i = 1, 45 do
+            local s = 0.2 + math.random() * 0.7
+            R.debris[i] = { p = part(folder, rgb(90, 80, 75), V(s, s * 0.7, s * 1.2), Enum.Material.Slate),
+                a = math.random() * 6.28, r = 6 + math.random() * 18, phase = math.random(), y = math.random() * 3 }
+        end
+        R.white = part(folder, WHITE, V(0.1, 0.1, 0.1), Enum.Material.Neon, Enum.PartType.Ball, 1)
+        R.burst = emitter(R.white, SPARK, WHITE, BLUE, 2.5, 1.2, 45, 0)
+        R.aura = part(folder, WHITE, V(2, 3, 2), nil, nil, 1)
+        R.streak = emitter(R.aura, SPARK, WHITE, PURPLE, 0.9, 0.5, 2, 0)
+        R.dust = part(folder, WHITE, V(3, 0.2, 3), nil, nil, 1)
+        R.smoke = emitter(R.dust, SMOKE, rgb(170, 160, 150), rgb(110, 100, 95), 2.5, 0.9, 7, 0)
+        if CS.SOUND ~= "" then
+            R.sound = new("Sound", { SoundId = CS.SOUND, Volume = 1 }, game:GetService("SoundService"))
+            pcall(function() R.sound:Play() end)
+        end
+        -- the animation (R6 bodies get the usual conversion inside the player)
+        local frames = CS.frames
+        if frames then
+            I.playFrames(frames, CS.FILE[3], false)
+            I.anim.cur = "BlackHoleCutscene" -- so ifly's landing timer does not stop it
+        else
+            CS.prefetch()
+        end
+        -- the title card stays on top for the whole cutscene
+        pcall(BH.cardShow)
+        R.died = plr.CharacterRemoving:Connect(function() pcall(CS.stop) end)
+        RunService:BindToRenderStep("EclipseBlackHoleCutscene", Enum.RenderPriority.Camera.Value + 1, function(dt)
+            local okStep, err = pcall(CS.step, dt)
+            if not okStep then warn("[Eclipse] black hole cutscene: " .. tostring(err)); pcall(CS.stop) end
+        end)
+        note("???", BH.glitch("Something has you now", 0.25, math.random), RED)
+        return true
+    end
+
+    -- the way home, under the black flash: space ends, you are put down on the ground you last stood on
+    function CS.goHome()
+        local R = CS.run
+        if not R then return end
+        local root = R.root
+        local cf = S.groundCF or CFrame.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z)
+        S.crashArmed = false
+        if S.inSpace then
+            S.cinematic = true -- no cloud cover of its own: the cutscene's black is over the screen
+            pcall(S.leave, true)
+            S.cinematic = false
+        end
+        if CS.run ~= R then return end
+        local rot = R.base - R.base.Position
+        pcall(function()
+            root.Anchored = true
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.CFrame = CFrame.new(cf.Position) * rot
+        end)
+        R.base = CFrame.new(cf.Position) * rot
+        R.home = true
+    end
+
+    function CS.step(dt)
+        local R = CS.run
+        if not R then return end
+        local t
+        t, R.held = CS.advance(R.t, dt, R.home, R.held)
+        R.t = t
+        if t >= CS.HOME_AT and not R.homeAsked then
+            R.homeAsked = true
+            task.spawn(function() pcall(CS.goHome); if CS.run == R then R.home = true end end)
+        end
+        if t >= CS.LENGTH then CS.stop(); return end
+        local base, cam, torso = R.base, R.cam, R.torso
+        local function W(v) return base * V(v[1], v[2], v[3]) end
+        local HOLE, WHITEHOLE = W(CS.HOLE), W(CS.WHITEHOLE)
+        local floorY = base.Position.Y - R.drop + 0.15
+        local function floorAt(p) return V(p.X, floorY, p.Z) end
+        local function kick(n) R.shake = math.max(R.shake, n) end
+        local function shockwave(at, pos, color, size, dur, flat)
+            local segs = {}
+            for i = 1, 48 do segs[i] = part(R.folder, color, V(1, 1, 1)) end
+            table.insert(R.rings, { t = at, pos = pos, size = size, dur = dur, segs = segs, flat = flat })
+        end
+        local function chunk(pos, size, vel, color, life, at)
+            table.insert(R.temps, { p = part(R.folder, color, size, Enum.Material.Slate), pos = pos, vel = vel, t = at, life = life })
+        end
+        local tp = torso.Position
+        local events = CS.EVENTS
+        while events[R.nextEvent] and t >= events[R.nextEvent][1] do
+            events[R.nextEvent][2](R, { kick = kick, shockwave = shockwave, chunk = chunk, floorAt = floorAt, tp = tp, HOLE = HOLE, WHITEHOLE = WHITEHOLE })
+            R.nextEvent = R.nextEvent + 1
+        end
+        -- debris spiralling up into the hole while it pulls
+        local pull = CS.pulling(t)
+        for _, d in ipairs(R.debris) do
+            local u = (t * 0.35 + d.phase) % 1
+            local a, r = d.a + u * u * 8, d.r * (1 - u * u)
+            local fy = floorY - 0.15 + d.y
+            local y = fy + (HOLE.Y - fy) * u ^ 3
+            d.p.CFrame = C(HOLE.X + math.cos(a) * r, y, HOLE.Z + math.sin(a) * r) * CFrame.Angles(t * 3 + d.a, t * 2, 0)
+            d.p.Transparency = pull and CS.clamp01(1 - u * 8) or 1
+        end
+        -- the white hole
+        local w = CS.whiteAt(t)
+        R.white.Position = WHITEHOLE
+        R.white.Size = V(1, 1, 1) * math.max(0.1, w * 7)
+        R.white.Transparency = 1 - w
+        -- trails, dust, and you vanishing as you are sucked in
+        R.aura.Position, R.dust.Position = tp, floorAt(tp)
+        R.streak.Rate = CS.streaking(t) and 120 or 0
+        R.smoke.Rate = CS.smoking(t) and 35 or 0
+        local hide = CS.hidden(t)
+        if hide ~= R.hiddenNow then
+            R.hiddenNow = hide
+            for _, d in ipairs(R.char:GetDescendants()) do
+                if d:IsA("BasePart") or d:IsA("Decal") then pcall(function() d.LocalTransparencyModifier = hide and 1 or 0 end) end
+            end
+        end
+        for _, ring in ipairs(R.rings) do
+            local u = (t - ring.t) / ring.dur
+            if u < 1.2 then
+                local r = ring.size * (1 - (1 - CS.clamp01(u)) ^ 3)
+                local frame = ring.flat and C(ring.pos) or CFrame.lookAt(ring.pos, cam.CFrame.Position) * CFrame.Angles(math.pi / 2, 0, 0)
+                for i, p in ipairs(ring.segs) do
+                    p.Size = V(math.max(0.05, r * 0.135), 0.15, math.max(0.05, 0.9 * (1 - CS.clamp01(u))))
+                    p.CFrame = frame * CFrame.Angles(0, i / #ring.segs * math.pi * 2, 0) * C(0, 0, -r)
+                    p.Transparency = (u < 0 or u >= 1) and 1 or u
+                end
+            end
+        end
+        for _, c in ipairs(R.temps) do
+            local a = t - c.t
+            local pos = c.pos + c.vel * a + V(0, -35 * a * a, 0)
+            pos = V(pos.X, math.max(pos.Y, c.pos.Y), pos.Z)
+            c.p.CFrame = C(pos) * CFrame.Angles(a * 7, a * 5, 0)
+            c.p.Transparency = CS.clamp01((a - c.life + 0.4) / 0.4)
+        end
+        -- the screen
+        local bars = CS.bars(t)
+        R.top.Size, R.bottom.Size = UDim2.fromScale(1, bars), UDim2.fromScale(1, bars)
+        local alpha, black = CS.flashAt(t)
+        R.flash.BackgroundColor3, R.flash.BackgroundTransparency = black and Color3.new() or WHITE, 1 - alpha
+        local dread = CS.dread(t)
+        R.cc.Saturation, R.cc.Contrast, R.cc.Brightness = -0.45 * dread, 0.3 * dread, -0.08 * dread
+        R.cc.TintColor = WHITE:Lerp(rgb(200, 170, 255), CS.clamp01(dread))
+        R.blur.Size = (t > 9.5 and t < 11.75) and 6 * CS.smooth((t - 10.6) / 1.1) or 0
+        R.bloom.Intensity = 0.6 + 2 * w
+        -- the camera
+        local shot, u = CS.shotAt(t)
+        if shot then
+            local pos = base * V(shot[3][1], shot[3][2], shot[3][3]):Lerp(V(shot[4][1], shot[4][2], shot[4][3]), u)
+            local target = shot[7] and HOLE or tp
+            R.shake = R.shake * math.exp(-3 * dt)
+            local n = R.shake + CS.rumble(t)
+            local offset = V(math.noise(t * 25, 1), math.noise(t * 25, 2), math.noise(t * 25, 3)) * n * 1.5
+            cam.CameraType = Enum.CameraType.Scriptable
+            cam.CFrame = CFrame.lookAt(pos + offset, target + offset * 0.5) * CFrame.Angles(0, 0, CS.roll(t))
+            cam.FieldOfView = shot[5] + (shot[6] - shot[5]) * u
+        end
+    end
+
+    -- the owner's events (time, what happens); ctx = the step's helpers for this frame
+    CS.EVENTS = {
+        { 2.35, function(R, x) x.kick(0.25) end },
+        { 2.95, function(R, x) x.kick(0.8); R.smoke:Emit(20); x.shockwave(2.95, x.floorAt(x.tp), PURPLE, 8, 0.5, true) end },
+        { 5.0, function(R, x)
+            x.kick(1.4); R.smoke:Emit(60); x.shockwave(5.0, x.floorAt(x.tp), rgb(200, 190, 180), 11, 0.6, true)
+            for _ = 1, 20 do x.chunk(x.floorAt(x.tp), V(0.4, 0.3, 0.4), R.base:VectorToWorldSpace(V(math.random(-12, 12), math.random(8, 22), math.random(0, 20))), rgb(100, 90, 80), 1.2, 5.0) end
+        end },
+        { 7.3, function(R, x) x.kick(1); R.smoke:Emit(30) end },
+        { 11.75, function(R, x) x.kick(2); x.shockwave(11.75, x.HOLE, PURPLE, 45, 0.8); pcall(BH.cardBurst) end },
+        { 12.6, function(R, x)
+            x.kick(2.5); R.burst:Emit(250)
+            x.shockwave(12.6, x.WHITEHOLE, WHITE, 35, 0.7); x.shockwave(12.72, x.WHITEHOLE, BLUE, 25, 0.7)
+        end },
+        { 13.5, function(R, x)
+            local g = x.floorAt(x.tp)
+            x.kick(2.2); R.smoke:Emit(100)
+            x.shockwave(13.5, g, BLUE, 22, 0.8, true); x.shockwave(13.62, g, WHITE, 14, 0.6, true)
+            for i = 1, 14 do -- cracked ground
+                local a, len = i / 14 * 6.28 + math.random() * 0.3, 3 + math.random() * 5
+                local c = part(R.folder, rgb(30, 25, 35), V(0.18, 0.08, len), Enum.Material.Slate)
+                c.CFrame = C(g) * CFrame.Angles(0, a, 0) * C(0, -0.08, -len / 2)
+            end
+            for _ = 1, 35 do x.chunk(g, V(0.5, 0.4, 0.5), V(math.random(-22, 22), math.random(10, 35), math.random(-22, 22)), rgb(105, 95, 85), 1.6, 13.5) end
+        end },
+        { 16.05, function(R) R.smoke:Emit(5) end },
+        { 16.45, function(R) R.smoke:Emit(5) end },
+        { 18.55, function(R, x) x.kick(0.9) end },
+    }
+
+    -- one cleanup for the end, a death, a respawn and shutdown
+    function CS.stop()
+        local R = CS.run
+        if not R then return end
+        CS.run = nil
+        pcall(function() RunService:UnbindFromRenderStep("EclipseBlackHoleCutscene") end)
+        if R.died then pcall(function() R.died:Disconnect() end) end
+        for _, o in ipairs({ R.folder, R.gui, R.cc, R.bloom, R.blur, R.sound }) do pcall(function() o:Destroy() end) end
+        pcall(function()
+            for _, d in ipairs(R.char:GetDescendants()) do
+                if d:IsA("BasePart") or d:IsA("Decal") then d.LocalTransparencyModifier = 0 end
+            end
+        end)
+        if I.anim.cur == "BlackHoleCutscene" then pcall(I.animStop) end
+        pcall(function()
+            if R.root.Parent then
+                R.root.Anchored = R.wasAnchored
+                R.root.AssemblyLinearVelocity = Vector3.zero
+            end
+        end)
+        pcall(function() R.cam.CameraType, R.cam.FieldOfView = R.oldType, R.oldFov end)
+        BH.cutscene = false
+        BH.caught, BH.eating = false, false
+        pcall(BH.cardHide)
+        -- cut short out in space (died / shutdown mid-way): the plain way home
+        if not R.home and S.inSpace and genv.EclipseActive == true then pcall(S.wayOut, "The black hole spat you back out") end
+        pcall(S.tick)
+    end
+    table.insert(cleanups, function() pcall(CS.stop) end)
 end)()
 
 ------------------------------------------------------------------------
