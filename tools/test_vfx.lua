@@ -331,47 +331,17 @@ do
     check(hg.dead, "follow: gone with the part")
 end
 
--- the window: no freeze on open (owner: "Game freezes for a long period of time upon opening vfx menu")
+-- the window (build 195; owner: "Remove the old vfx section and poses and transfer luminos stuff to the new shaders
+-- section"): the effects list is gone; the window is the Shaders page (UIAPI.vfxShaders: looks + Luminos skies)
 do
-    local made, delays = 0, {}
-    local function widget(c) local o = new(c); o.GetPropertyChangedSignal = function() return { Connect = function(_, f) o.onText = f end } end; return o end
-    env.uiWindow = function() return widget("Frame") end
-    env.uiBox = function() local b = widget("TextBox"); b.Text = ""; return b end
-    env.uiButton = function(parent, text, size, pos, fn) made = made + 1; local b = widget("TextButton"); b.Text = text; b.click = fn; b.Parent = parent; return b end
-    env.uiSwitch = function() return widget("Frame") end
-    env.uiDropdown = function() return { set = function() end, refresh = function() end } end
-    env.label = function() return widget("TextLabel") end
-    env.make = function(c, props, parent) local o = widget(c); for k, v in pairs(props or {}) do o[k] = v end; o.Parent = parent; return o end
-    env.corner = function() end
-    env.PAL = { CARD = {} }
-    env.UDim2 = { new = function() return {} end, fromOffset = function() return {} end }
-    env.UDim = { new = function() return {} end }
-    env.Enum.TextXAlignment = { Left = "Left" }; env.Enum.TextYAlignment = { Top = "Top" }; env.Enum.SortOrder = { LayoutOrder = 1 }; env.Enum.AutomaticSize = { Y = "Y" }
-    local oldDelay = env.task.delay
-    env.task.delay = function(t, f) delays[#delays + 1] = f end
-    X.takeAllOff()
+    local titled
+    env.uiWindow = function(_, key, title) titled = title; return new("Frame") end
+    env.UDim2 = env.UDim2 or { new = function() return {} end, fromOffset = function() return {} end }
     local okP, errP = pcall(UIAPI.buildVfxPanel, new("ScreenGui"))
-    check(okP, "VFX window builds" .. (okP and "" or (": " .. tostring(errP))))
-    local opened = made
-    check(opened <= X.PAGE + 12, "opening makes at most a page of rows (" .. opened .. " buttons, was 150+)")
-    -- typing: nothing until the pause, then the same buttons are reused
-    local box
-    for _, o in ipairs(all) do if o.ClassName == "TextBox" and o.onText then box = o end end
-    box.Text = "s"; box.onText(); box.Text = "so"; box.onText(); box.Text = "sol"; box.onText()
-    check(made == opened and #delays >= 3, "typing waits for a pause (no rebuild per key)")
-    for i = 1, #delays - 1 do delays[i]() end
-    check(made == opened, "only the last key's search runs")
-    delays[#delays]()
-    check(made == opened, "the search reuses the row buttons (none made)")
-    local more
-    for _, o in ipairs(all) do if o.ClassName == "TextButton" and type(o.Text) == "string" and o.Text:find("^Show more") then more = o end end
-    box.Text = ""; delays[#delays + 1] = nil; box.onText(); delays[#delays]()
-    check(more and more.Visible, "more than a page: a Show more button")
-    local before = made
-    more.click()
-    check(made - before == X.PAGE, "Show more adds one page of rows (" .. (made - before) .. ")")
-    check(X.rowText({ name = "Solar", pack = "Mike's Auras", body = true }, true, false) == "[worn] Solar   Mike's Auras | body", "row text")
-    env.task.delay = oldDelay
+    check(okP and titled == "Shaders", "the window builds as the Shaders window" .. (okP and "" or (": " .. tostring(errP))))
+    check(X.rowText == nil and X.PAGE == nil, "the old effects list is gone")
+    check(not src:find("Mike's auras: play their pose", 1, true) and not src:find("mike_poses", 1, true), "Mike's poses are gone")
+    check(src:find('heading(500, "Skies (Luminos)")', 1, true) ~= nil, "the Luminos skies are on the Shaders page")
 end
 
 -- shared auras
@@ -454,40 +424,6 @@ do
     X.destroy(hp)
 end
 
--- Mike's poses
-do
-    me.Character = body("R6")
-    local list
-    X.need(X.POSES, function(d) list = d end)
-    check(type(list) == "table" and #list == 13, "poses: 13 of Mike's auras have a body pose (" .. tostring(list and #list) .. ")")
-    local solar = X.poseFor("mike_solar")
-    local fr = X.poseFrames(solar)
-    check(#fr == 121 and fr[1].Data.Torso ~= nil and fr[#fr].Time == 2, "poses: Solar has 121 keys over 2 s, every body part")
-    local a = X.poseSample(fr, 0.5, true)
-    local b = X.poseSample(fr, 2.5, true)
-    check(a.Torso.Position.X == b.Torso.Position.X and a.Torso.Position.Y == b.Torso.Position.Y, "poses: loop")
-    for _, e in ipairs(idx) do if X.byId[e.id] == nil then X.effect(e.id, function() end) end end
-    X.wear("mike_solar", true)
-    check(X.pose.id == "mike_solar" and X.pose.auto == true, "poses: wearing Solar plays its pose")
-    presim.fns[1](0, 1 / 60)
-    local torso = me.Character:FindFirstChild("HumanoidRootPart"):FindFirstChild("RootJoint")
-    local la = me.Character:FindFirstChild("Torso"):FindFirstChild("Left Arm joint")
-    check(torso.Transform ~= nil and la.Transform ~= nil, "poses: the joints are posed directly (Motor6D.Transform)")
-    X.wear("mike_solar", false)
-    check(X.pose.id == nil and la.Transform.Position.X == 0, "poses: taking the aura off stops the pose and lets go of the joints")
-    H.vfx({ "pose", "sound" })
-    check(X.pose.id == "mike_soundninja" and X.pose.auto == false, "poses: vfx pose <name> plays one by hand")
-    X.wear("mike_poison", true)
-    X.wear("mike_poison", false)
-    check(X.pose.id == "mike_soundninja", "poses: a pose picked by hand stays when auras change")
-    X.cfg().poses = false
-    H.vfx({ "pose", "off" })
-    X.wear("mike_solar", true)
-    check(X.pose.id == nil, "poses: switch off = auras worn without their pose")
-    X.cfg().poses = true
-    X.takeAllOff()
-end
-
 -- sharing can be undone (owner: "when sharing vfx it makes it unable to be removed")
 do
     local uid = tostring(me.UserId)
@@ -500,8 +436,8 @@ do
     X.takeAllOff()
     check(#X.sharedIds() == 0, "take all off also unshares every VFX aura on you")
     X.share("mike_fire", true)
-    H.vfx({ "unshare", "all" })
-    check(#X.sharedIds() == 0, "vfx unshare all")
+    H.vfx({ "off" })
+    check(#X.sharedIds() == 0, "vfx off unshares a VFX aura still on you")
     X.share("mike_fire", true)
     tagManager = false
     local ok2, why = X.share("mike_fire", false)
@@ -531,8 +467,8 @@ end
 -- commands
 H.vfx({})
 check(UIAPI_TOGGLED == "vfx", "vfx with nothing opens the window")
-H.vfx({ "wear", "solar" })
-check(X.worn.mike_solar ~= nil, "vfx wear <name>")
+X.wear("mike_solar", true)
+check(X.worn.mike_solar ~= nil, "an effect worn through the engine (the black hole's swirl uses the same builder)")
 H.vfx({ "off" })
 check(next(X.worn) == nil, "vfx off takes everything off")
 

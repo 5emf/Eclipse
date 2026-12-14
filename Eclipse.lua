@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-194" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-195" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -23810,7 +23810,6 @@ end)()
         if type(c.worn) ~= "table" then c.worn = {} end
         if type(c.sky) ~= "string" then c.sky = "" end
         if type(c.low) ~= "boolean" then c.low = false end
-        if type(c.poses) ~= "boolean" then c.poses = true end
         return c
     end
 
@@ -24285,116 +24284,6 @@ end)()
             X.start(h, true)
         end)
     end
-    ------------------------------------------------------------------ Mike's poses (owner: "Add Mike's poses from his pack")
-    -- His dummies play a looping body animation with each aura (KeyframeSequences in his pack; the uploaded ids his
-    -- scripts load belong to him and would not load here). tools/vfx_import.py exported the body poses into
-    -- assets/vfx/mike_poses_v1.json (every body part at every key, Constant keys held, the rest linear); they are posed
-    -- DIRECTLY like ifly's flight poses: each joint's Motor6D.Transform every PreSimulation / Stepped, R15 bodies through
-    -- UIAPI.IFly.toR15. Only you see it (others see it on your reanim body while reanimated). It steps aside while
-    -- Invincible fly flies.
-    X.POSES = "mike_poses_v1.json"
-    X.pose = { id = nil, frames = nil, t = 0, loop = true, char = nil, motors = nil, touched = {} }
-    function X.poseList() local d = X.packs[X.POSES]; return type(d) == "table" and d or nil end
-    function X.poseFor(id)
-        for _, p in ipairs(X.poseList() or {}) do if p.id == id then return p end end
-    end
-    -- pure: the file's frames -> { Time, Data = { part = CFrame } } (one-key poses get a second key)
-    function X.poseFrames(p)
-        local out = {}
-        for _, f in ipairs(p.frames or {}) do
-            local d = {}
-            for part, c in pairs(f[2]) do d[part] = X.cf(c) end
-            out[#out + 1] = { Time = f[1], Data = d }
-        end
-        if #out == 1 then out[2] = { Time = 1, Data = out[1].Data } end
-        return out
-    end
-    -- pure: the pose at time t (blend between the two keys around it; loops or holds the last)
-    function X.poseSample(frames, t, loop)
-        local n = #frames
-        if n == 0 then return {} end
-        local len = frames[n].Time
-        if loop and len > 0 then t = t % len else t = math.min(math.max(t, 0), len) end
-        local a, b = frames[1], frames[n]
-        for i = 1, n - 1 do
-            if t <= frames[i + 1].Time then a, b = frames[i], frames[i + 1]; break end
-        end
-        local span = b.Time - a.Time
-        local k = span > 0 and (t - a.Time) / span or 0
-        local out = {}
-        for part, ca in pairs(a.Data) do out[part] = ca:Lerp(b.Data[part] or ca, k) end
-        for part, cb in pairs(b.Data) do if not out[part] then out[part] = cb end end
-        return out
-    end
-    local function motorsOf(ch)
-        local m = {}
-        for _, d in ipairs(ch:GetDescendants()) do
-            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = d end
-        end
-        return m
-    end
-    function X.poseStop()
-        local P = X.pose
-        for m in pairs(P.touched or {}) do pcall(function() m.Transform = CFrame.new() end) end
-        P.id, P.frames, P.touched, P.motors, P.char, P.auto = nil, nil, {}, nil, nil, nil
-    end
-    -- auto = started because you wear its aura (stops when you take it off); false = picked by hand
-    function X.poseStart(id, auto)
-        X.need(X.POSES, function()
-            local p = X.poseFor(id)
-            if not p then return end
-            local _, ch = root()
-            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-            if not hum then return end
-            local frames = X.poseFrames(p)
-            local r15 = false
-            pcall(function() r15 = hum.RigType == Enum.HumanoidRigType.R15 end)
-            if r15 then
-                local I = UIAPI.IFly
-                local ok, f15 = pcall(function() return I.toR15(frames) end)
-                if not ok or type(f15) ~= "table" then note("VFX", "Could not turn " .. p.name .. "'s pose into R15", RED); return end
-                frames = f15
-            end
-            X.poseStop()
-            local P = X.pose
-            P.id, P.frames, P.t, P.loop, P.auto = id, frames, 0, p.loop ~= false, auto and true or false
-        end)
-    end
-    function X.poseStep(dt)
-        local P = X.pose
-        if not P.frames then return end
-        if UIAPI.IFly and UIAPI.IFly.flying then return end
-        local _, ch = root()
-        if not ch then return end
-        if P.char ~= ch or not P.motors then P.char, P.motors, P.touched = ch, motorsOf(ch), {} end
-        P.t = P.t + dt
-        for part, cf in pairs(X.poseSample(P.frames, P.t, P.loop)) do
-            local m = P.motors[part]
-            if m and m.Parent then
-                pcall(function() m.Transform = cf end)
-                P.touched[m] = true
-            end
-        end
-    end
-    do
-        local ev = RunService.PreSimulation or RunService.Stepped
-        if ev then table.insert(conns, ev:Connect(function(a, b) pcall(X.poseStep, tonumber(b) or tonumber(a) or 1 / 60) end)) end
-    end
-    -- the pose of the last worn aura that has one (switch "play their pose while worn")
-    function X.posesForWorn()
-        if not X.cfg().poses then return end
-        local list = X.cfg().worn
-        X.need(X.POSES, function()
-            for i = #list, 1, -1 do
-                if X.poseFor(list[i]) then
-                    if X.pose.id ~= list[i] then X.poseStart(list[i], true) end
-                    return
-                end
-            end
-            if X.pose.id and X.pose.auto then X.poseStop() end
-        end)
-    end
-
     ------------------------------------------------------------------ shared (aura) on you
     function X.sharedOnMe(id)
         local set = AuraSync and AuraSync.shared and AuraSync.shared[tostring(plr.UserId)]
@@ -24440,10 +24329,7 @@ end)()
             X.start(h, false)
             X.worn[id] = h
         end) end
-        if not on and X.pose.id == id and X.pose.auto then X.poseStop() end
-        X.poseAuto()
     end
-    function X.poseAuto() X.posesForWorn() end
     function X.isWorn(id)
         for _, w in ipairs(X.cfg().worn) do if w == id then return true end end
         return false
@@ -24465,7 +24351,6 @@ end)()
         for id, h in pairs(X.worn) do X.destroy(h); X.worn[id] = nil end
         X.cfg().worn = {}
         cfgSave()
-        X.poseStop()
         local shared = X.sharedIds()
         if #shared > 0 then
             if canEditTags() then
@@ -24480,7 +24365,6 @@ end)()
             ch:WaitForChild("HumanoidRootPart", 10)
             for id in pairs(X.worn) do X.worn[id] = nil end
             X.wearAll()
-            if X.pose.id then X.pose.char, X.pose.motors = nil, nil end
         end)
     end))
     -- click-to-place: the next click in the world plays it there
@@ -24646,61 +24530,23 @@ end)()
     table.insert(cleanups, function()
         for _, h in ipairs(X.live) do pcall(X.destroy, h) end
         X.live, X.worn = {}, {}
-        pcall(X.poseStop)
         pcall(X.skyOff)
     end)
-    -- start-up: what you wore and the sky you picked come back
+    -- start-up: the sky you picked comes back. (Build 195, owner: "Remove the old vfx section and poses": the
+    -- effects list is gone, so effects you wore through it are not put back on.)
     task.delay(3, function()
         if genv.EclipseActive ~= true then return end
         local c = X.cfg()
-        if #c.worn > 0 then X.need(X.INDEX, function() X.wearAll(); X.poseAuto() end) end
+        if #c.worn > 0 then c.worn = {}; cfgSave() end
         if c.sky ~= "" then X.sky(c.sky) end
     end)
 
     ------------------------------------------------------------------ commands
+    -- the old effects list and Mike's poses were removed (build 195); `vfx` opens the Shaders window
     function H.vfx(a)
         local w = string.lower(tostring(a and a[1] or ""))
-        local rest = table.concat(a or {}, " ", 2)
-        if w == "" or w == "ui" then UIAPI.togglePanel("vfx"); return end
         if w == "off" then X.takeAllOff(); note("VFX", "Took every effect off", LIGHT); return end
-        if w == "low" then local c = X.cfg(); c.low = not c.low; cfgSave(); note("VFX", "Low effects " .. (c.low and "on" or "off"), LIGHT); return end
-        if w == "pose" then
-            local q = rest:lower()
-            if q == "" or q == "off" then X.poseStop(); note("VFX", "Pose off", LIGHT); return end
-            X.need(X.POSES, function(list)
-                for _, p in ipairs(list) do
-                    if p.id == q or p.name:lower() == q or p.name:lower():find(q, 1, true) then
-                        X.poseStart(p.id, false)
-                        note("VFX", "Pose: " .. p.name, LIGHT)
-                        return
-                    end
-                end
-                note("VFX", "No pose called '" .. rest .. "'", RED)
-            end)
-            return
-        end
-        if w == "unshare" then
-            if rest:lower() == "all" or rest == "" then
-                local n = 0
-                for _, id in ipairs(X.sharedIds()) do if X.share(id, false) then n = n + 1 end end
-                note("VFX", "Unshared " .. n, LIGHT)
-                return
-            end
-        end
-        local q = (w == "play" or w == "wear" or w == "here" or w == "front" or w == "share" or w == "unshare") and rest or table.concat(a, " ")
-        X.need(X.INDEX, function(list)
-            local e = X.find(list, q)
-            if not e then note("VFX", "No effect called '" .. q .. "' (open the VFX window to browse)", RED); return end
-            if w == "share" or w == "unshare" then
-                local ok, msg = X.share(e.id, w == "share")
-                note("VFX", e.name .. ": " .. msg, ok and LIGHT or RED)
-            elseif w == "wear" then
-                local on = not X.isWorn(e.id)
-                X.wear(e.id, on)
-                note("VFX", (on and "Wearing " or "Took off ") .. e.name, LIGHT)
-            elseif w == "front" then X.play(e.id, "front"); note("VFX", e.name, LIGHT)
-            else X.play(e.id, (e.body or w == "here") and "me" or "front"); note("VFX", e.name, LIGHT) end
-        end)
+        UIAPI.togglePanel("vfx")
     end
     function H.sky(a)
         local q = table.concat(a or {}, " ")
@@ -24710,150 +24556,17 @@ end)()
     for _, n in ipairs({ "vfx", "sky" }) do table.insert(cmds, n) end
     ALIASES.effects = "vfx"
     ALIASES.skies = "sky"
-    cmdDocs.vfx = "vfx [name | play <name> | wear <name> | front <name> | share / unshare <name|all> | pose <name|off> | off | low] - The purchased VFX packs: 507 effects to play or wear, Mike's poses (opens the window without a name)"
+    cmdDocs.vfx = "vfx [off] - The Shaders window: lighting looks and the Luminos skies (off: takes any effect still on you off)"
     cmdDocs.sky = "sky <preset|off> - Luminos sky and lighting presets (Another Planet, Blue Nebula, Cold Sunset ...)"
 
     ------------------------------------------------------------------ window
-    X.PAGE, X.ROWS_PER_FRAME, X.SEARCH_WAIT = 30, 8, 0.25
-    -- pure: one list row's text
-    function X.rowText(e, worn, shared)
-        return (worn and "[worn] " or "") .. (shared and "[shared] " or "") .. e.name .. "   " .. e.pack
-            .. (e.burst and " | burst" or "") .. (e.body and " | body" or "")
-    end
+    -- (owner: "Remove the old vfx section and poses and transfer luminos stuff to the new shaders section"):
+    -- the window is the Shaders page only (UIAPI.vfxShaders, in the rarity-aura block: the lighting looks, the
+    -- slider window, then every Luminos sky preset).
     function UIAPI.buildVfxPanel(screenGui)
-        local W, HGT = 480, 668
-        local f = uiWindow(screenGui, "vfx", "VFX", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
-        task.defer(function() if UIAPI.vfxTabs and f.Parent then UIAPI.vfxTabs(f) end end)
-        local IW = W - 32
-        local y = 46
-        local search = uiBox(f, UDim2.fromOffset(16, y), UDim2.fromOffset(IW, 30), "Search effects", "")
-        y = y + 38
-        local packs = { "All packs", "Mike's Auras", "Anime aura", "Anime aura II", "StartUp", "Mega", "Naruto", "Galaxy" }
-        local kinds = { "Everything", "Wearable", "Bursts", "On the body" }
-        local KIND = { "", "worn", "bursts", "body" }
-        local packI, kindI = 1, 1
-        local half = (IW - 8) / 2
-        local render
-        uiDropdown(f, "Pack: ", UDim2.fromOffset(half, 28), UDim2.fromOffset(16, y), packs, 1, function(i) packI = i; render() end)
-        uiDropdown(f, "Show: ", UDim2.fromOffset(half, 28), UDim2.fromOffset(16 + half + 8, y), kinds, 1, function(i) kindI = i; render() end)
-        y = y + 36
-        local list = make("ScrollingFrame", { Position = UDim2.fromOffset(16, y), Size = UDim2.new(0, IW, 0, 250), BackgroundColor3 = PAL.CARD,
-            BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
-        corner(list, 8)
-        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-        make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, list)
-        y = y + 258
-        local info = label(f, { Position = UDim2.fromOffset(16, y), Size = UDim2.fromOffset(IW, 34), TextWrapped = true, TextSize = 12,
-            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, RichText = false, Text = "Pick an effect." })
-        y = y + 38
-        local sel
-        local third = (IW - 16) / 3
-        uiButton(f, "Play on me", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function() if sel then X.play(sel.id, "me") end end)
-        uiButton(f, "Play in front", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function() if sel then X.play(sel.id, "front") end end)
-        uiButton(f, "Click to place", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() if sel then X.armPlace(sel.id) end end)
-        y = y + 36
-        local wearBtn = uiButton(f, "Wear", UDim2.fromOffset(third, 30), UDim2.fromOffset(16, y), function()
-            if not sel then return end
-            X.wear(sel.id, not X.isWorn(sel.id))
-            task.delay(0.1, function() if render then render(true) end end)
-        end)
-        local shareBtn
-        shareBtn = uiButton(f, "Share (aura)", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + third + 8, y), function()
-            if not sel then return end
-            local ok, msg = X.share(sel.id, not X.sharedOnMe(sel.id))
-            note("VFX", sel.name .. ": " .. msg, ok and LIGHT or RED)
-            task.delay(0.1, function() if render then render(true) end end)
-        end)
-        uiButton(f, "Take all off", UDim2.fromOffset(third, 30), UDim2.fromOffset(16 + 2 * (third + 8), y), function() X.takeAllOff(); render() end, true)
-        y = y + 38
-        uiSwitch(f, "Low effects (half the particles)", UDim2.fromOffset(16, y), IW, X.cfg().low, function(v) X.cfg().low = v; cfgSave() end)
-        y = y + 34
-        uiSwitch(f, "Mike's auras: play their pose while worn", UDim2.fromOffset(16, y), IW, X.cfg().poses, function(v)
-            X.cfg().poses = v; cfgSave()
-            if v then X.poseAuto() elseif X.pose.auto then X.poseStop() end
-        end)
-        y = y + 34
-        local poseNames, poseIds = { "No pose" }, { false }
-        local poseDd = uiDropdown(f, "Pose: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, y), function() return poseNames end, 1, function(i)
-            if i == 1 then X.poseStop() else X.poseStart(poseIds[i], false) end
-        end)
-        y = y + 34
-        local skyNames = { "Game's own sky" }
-        local skyDd
-        skyDd = uiDropdown(f, "Sky: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(16, y), function() return skyNames end, 1, function(i)
-            X.sky(i == 1 and "off" or skyNames[i], function(ok, msg) note("Sky", msg, ok and LIGHT or RED) end)
-        end)
-        -- The list (owner: "Game freezes for a long period of time upon opening vfx menu"): it used to destroy and rebuild
-        -- up to 150 styled buttons on every open and every key typed in the search box (each button gets the theme,
-        -- contrast and font watchers, and the KH faces in that style). Now X.PAGE rows at a time with "Show more", the
-        -- row buttons are made once and reused (only their text changes), new ones a few a frame, and the search waits
-        -- for a short pause in typing.
-        local rows, rowEntry, items, limit, fillGen = {}, {}, {}, X.PAGE, 0
-        local function pick(e)
-            if not e then return end
-            sel = e
-            info.Text = e.name .. "  (" .. e.pack .. ", " .. e.n .. " emitters" .. (e.body and ", on the body" or "") .. (e.burst and ", bursts" or "") .. ")"
-            wearBtn.Text = X.isWorn(e.id) and "Take off" or "Wear"
-            shareBtn.Text = X.sharedOnMe(e.id) and "Unshare" or "Share (aura)"
-        end
-        local moreBtn = uiButton(list, "Show more", UDim2.new(1, 0, 0, 26), UDim2.new(), function()
-            limit = limit + X.PAGE
-            render(true)
-        end)
-        moreBtn.LayoutOrder, moreBtn.Visible = 1e6, false
-        local function fill()
-            fillGen = fillGen + 1
-            local my = fillGen
-            local n = math.min(#items, limit)
-            task.spawn(function()
-                local made = 0
-                for i = 1, n do
-                    if my ~= fillGen then return end
-                    local b = rows[i]
-                    if not b then
-                        if made >= X.ROWS_PER_FRAME then made = 0; task.wait() end
-                        if my ~= fillGen then return end
-                        local slot = i
-                        b = uiButton(list, "", UDim2.new(1, 0, 0, 26), UDim2.new(), function() pick(rowEntry[slot]) end)
-                        b.TextXAlignment = Enum.TextXAlignment.Left
-                        b.LayoutOrder = i
-                        rows[i] = b
-                        made = made + 1
-                    end
-                    rowEntry[i] = items[i]
-                    b.Text = X.rowText(items[i], X.isWorn(items[i].id), X.sharedOnMe(items[i].id))
-                    b.Visible = true
-                end
-                for i = n + 1, #rows do rows[i].Visible = false; rowEntry[i] = nil end
-                moreBtn.Visible = #items > n
-                moreBtn.Text = "Show more (" .. (#items - n) .. " left)"
-            end)
-        end
-        render = function(keepLimit)
-            local idx = X.index()
-            if not idx then info.Text = "Downloading the effect list..."; return end
-            items = X.filter(idx, search.Text, packI > 1 and packs[packI] or "", KIND[kindI])
-            if not keepLimit then limit = X.PAGE end
-            fill()
-            if not sel then info.Text = #items .. " effects. Pick one." end
-        end
-        local searchGen = 0
-        search:GetPropertyChangedSignal("Text"):Connect(function()
-            searchGen = searchGen + 1
-            local my = searchGen
-            task.delay(X.SEARCH_WAIT, function() if my == searchGen then render() end end)
-        end)
-        X.need(X.INDEX, function() render() end)
-        X.need(X.POSES, function(pl)
-            for _, p in ipairs(pl) do poseNames[#poseNames + 1] = p.name; poseIds[#poseIds + 1] = p.id end
-            pcall(function() poseDd.refresh() end)
-        end)
-        X.need(X.SKIES, function(sl)
-            skyNames = { "Game's own sky" }
-            for _, p in ipairs(sl) do skyNames[#skyNames + 1] = p.Name end
-            for i, n in ipairs(skyNames) do if n == X.cfg().sky then skyDd.set(i) end end
-        end)
-        render()
+        local W, HGT = 480, 620
+        local f = uiWindow(screenGui, "vfx", "Shaders", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        task.defer(function() if UIAPI.vfxShaders and f.Parent then UIAPI.vfxShaders(f) end end)
     end
 end)()
 
@@ -28257,7 +27970,7 @@ ALIASES.elite = "hub"
         { "players", "👥", "Player list", "players" }, { "rng", "🎲", "Aura RNG", "rng" }, { "library", "🔮", "Aura library", "library" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
-        { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "VFX & sky", "vfx" },
+        { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
         { "tools", "🛠", "Tools", "tools" }, { "finder", "🌐", "Servers", "finder" }, { "settings", "⚙", "Settings", "settings" },
     }
     -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
@@ -29045,57 +28758,51 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         return a
     end
 
-    ------------------------------------------------------------ the VFX window's tabs
-    function UIAPI.vfxTabs(f)
-        local content = {}
-        for _, c in ipairs(f:GetChildren()) do
-            if c:IsA("GuiObject") and c.Position.Y.Scale == 0 and c.Position.Y.Offset >= 38 then content[#content + 1] = c end
-        end
-        for _, c in ipairs(content) do
-            c.Position = c.Position + UDim2.fromOffset(0, 36)
-            if c.Name == "EclipseWindowScroll" then c.Size = c.Size - UDim2.fromOffset(0, 36) end -- short screens wrap the content
-        end
-        f.Size = f.Size + UDim2.fromOffset(0, 36)
-        local W = f.Size.X.Offset
-        local pages = {}
-        local function page()
-            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 80), Size = UDim2.new(1, -24, 1, -92), BackgroundTransparency = 1,
-                BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
-                AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false }, f)
-            make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, s)
-            make("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, s)
-            return s
-        end
-        pages.shaders = page()
-        local function show(which)
-            for _, c in ipairs(content) do c.Visible = which == "effects" end
-            for key, p in pairs(pages) do p.Visible = key == which end
-        end
-        A.showTab = show
-        local third = (W - 24 - 8) / 2
-        for i, t in ipairs({ { "effects", "Effects" }, { "shaders", "Shaders" } }) do
-            uiButton(f, t[2], UDim2.fromOffset(third, 30), UDim2.fromOffset(12 + (i - 1) * (third + 8), 44), function() show(t[1]) end)
-        end
-
-        -- auras
-        local function btn(parent, order, text, h, fn, danger)
-            local b = uiButton(parent, text, UDim2.new(1, 0, 0, h), UDim2.new(), fn, danger)
+    ------------------------------------------------------------ the Shaders window (was the VFX window's tabs)
+    function UIAPI.vfxShaders(f)
+        local page = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 44), Size = UDim2.new(1, -24, 1, -56), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
+        make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, page)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, page)
+        local function btn(order, text, h, fn, danger)
+            local b = uiButton(page, text, UDim2.new(1, 0, 0, h), UDim2.new(), fn, danger)
             b.LayoutOrder = order
             return b
         end
-        -- shaders
+        local function heading(order, text)
+            label(page, { Size = UDim2.new(1, 0, 0, 22), LayoutOrder = order, Text = text, Font = Enum.Font.GothamBold, TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left })
+        end
+        -- lighting looks
         local Fx = UIAPI.Fx
+        heading(1, "Lighting looks")
         if Fx and Fx.LOOKS then
-            btn(pages.shaders, 1, "Shaders off (game lighting)", 30, function() Fx.shaderSet(false) end, true)
-            btn(pages.shaders, 2, "Fine-tune with sliders...", 28, function() UIAPI.togglePanel("shaders") end)
+            btn(2, "Shaders off (game lighting)", 30, function() Fx.shaderSet(false) end, true)
+            btn(3, "Fine-tune with sliders...", 28, function() UIAPI.togglePanel("shaders") end)
             for i, look in ipairs(Fx.LOOKS) do
-                local b = btn(pages.shaders, 10 + i, look[1], 34, function() Fx.useLook(look[1]); note("Shaders", look[1], LIGHT) end)
+                local b = btn(10 + i, look[1], 34, function() Fx.useLook(look[1]); note("Shaders", look[1], LIGHT) end)
                 make("Frame", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(0, 8, 0.5, -11), BackgroundColor3 = look[2], BorderSizePixel = 0 }, b)
                 make("Frame", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -30, 0.5, -11), BackgroundColor3 = look[3], BorderSizePixel = 0 }, b)
             end
         end
-        show(A.wantTab or "effects")
-        A.wantTab = nil
+        -- the Luminos skies (were the old VFX window's Sky dropdown)
+        local X = UIAPI.Vfx
+        heading(500, "Skies (Luminos)")
+        if X and X.sky then
+            local status = label(page, { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 501, Text = "Loading the sky list...", TextSize = 11,
+                TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left })
+            local function pick(name)
+                X.sky(name, function(ok, msg) note("Sky", msg, ok and LIGHT or RED) end)
+            end
+            btn(502, "Game's own sky", 30, function() pick("off") end, true)
+            X.need(X.SKIES, function(list)
+                status.Text = #list .. " sky and lighting presets. Shaders and a sky can be on together."
+                for i, p in ipairs(list) do
+                    if type(p) == "table" and type(p.Name) == "string" then btn(510 + i, p.Name, 30, function() pick(p.Name) end) end
+                end
+            end)
+        end
     end
 
     table.insert(cleanups, A.off)
@@ -30636,7 +30343,7 @@ do
             { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
             { "Evade movement", "evade", "Momentum, jump-built speed and trimps that everyone sees." },
             { "Invincible fly & space", "ifly", "Fly like a superhero; past the edge of the atmosphere you reach space." },
-            { "VFX", "vfx", "507 effects from the VFX packs to play or wear, and sky presets." },
+            { "Shaders", "vfx", "Lighting looks and the Luminos sky presets." },
             { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
