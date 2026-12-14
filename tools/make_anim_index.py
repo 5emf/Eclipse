@@ -24,7 +24,7 @@ def main():
         if not SAFE.match(f) or ".." in f:
             print("skipped (rename it: letters, digits, spaces, - _ . ( ) only):", f)
             continue
-        out.append({"name": os.path.splitext(f)[0][:60], "file": f, "bytes": os.path.getsize(path)})
+        out.append({"name": os.path.splitext(f)[0].replace("_", " ")[:60], "file": f, "bytes": os.path.getsize(path)})
     with open(os.path.join(DIR, "index_v1.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(out, fh, indent=1, ensure_ascii=False)
         fh.write("\n")
