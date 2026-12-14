@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-209" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-210" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -28614,6 +28614,15 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         local a = A.find(name)
         if not a then return false, "No aura called " .. tostring(name) end
         A.off()
+        -- worn through the aura system (r_<name>, registered by the library block) so the peer-aura
+        -- signal carries it and every other Eclipse user sees it, like the Roll tab's auras
+        local rid = "r_" .. a[1]:lower():gsub("%s+", "_")
+        local L = UIAPI.Library
+        if L and L.wearSelf and Aura.defs[rid] then
+            L.wearSelf(rid)
+            A.name = a[1]
+            return true, a[1] .. " (1 in " .. commas(a[2]) .. ") - other Eclipse users see it too"
+        end
         local folder, step = A.spawn(a, function()
             local c = plr.Character
             return c and c:FindFirstChild("HumanoidRootPart")
@@ -28734,12 +28743,17 @@ function H.rarity(a)
         if UIAPI.Library.showTab then UIAPI.Library.showTab("rarity") end
         return
     end
-    if q:lower() == "off" then A.off(); note("Aura", "Off", LIGHT); return end
+    if q:lower() == "off" then
+        A.off()
+        if Cfg.myAura and tostring(Cfg.myAura):sub(1, 2) == "r_" and UIAPI.Library and UIAPI.Library.wearSelf then UIAPI.Library.wearSelf(nil) end
+        note("Aura", "Off", LIGHT)
+        return
+    end
     local ok, msg = A.wear(q)
     note("Aura", msg, ok and LIGHT or RED)
 end
 table.insert(cmds, "rarity")
-cmdDocs.rarity = "rarity [name|off] - Rarity auras (no name: opens the list in the VFX window). Only you see them"
+cmdDocs.rarity = "rarity [name|off] - Wear a rarity aura (no name: opens the list). Other Eclipse users see it too"
 function H.roll(a) UIAPI.Rarity.roll(tonumber(a[1]) or 1) end
 table.insert(cmds, "roll")
 cmdDocs.roll = "roll [luck] - Roll a random rarity aura"
@@ -28946,7 +28960,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     UIAPI.Library = L
     local FILE = "Eclipse/AURAS.rbxm"
     local PLACES = { FILE, "AURAS.rbxm", "Eclipse/AURAS.rbxmx", "AURAS.rbxmx" }
-    local URL = "https://raw.githubusercontent.com/SynapseXowner/Eclipse/main/AURAS.rbxm"
+    local URL = "https://raw.githubusercontent.com/5emf/Eclipse/main/AURAS.rbxm"
     -- template body part -> parts of a character to hang it on, best first (R6 and R15)
     local BODY = {
         Head = { "Head" }, Torso = { "UpperTorso", "Torso" }, UpperTorso = { "UpperTorso", "Torso" }, LowerTorso = { "LowerTorso", "Torso" },
@@ -29980,6 +29994,8 @@ end)()
         return false
     end
     local seenAt = {} -- userId -> os.clock() of the last poll that saw the signal (a respawn gap keeps the tag)
+    local LIBRARY_RETRY = 30
+    local libraryTry, unknownSince = -math.huge, nil
     local function receive()
         local relearn = false
         local now, users = os.clock(), {}
@@ -30015,10 +30031,29 @@ end)()
                 applied[p.UserId] = mine
             end
         end
-        if relearn then learn() end
+        if relearn then
+            -- someone wears an aura this copy does not know yet: usually a model aura from AURAS.rbxm
+            -- (registered only once the library file is loaded here) or a VFX effect (needs the pack index)
+            unknownSince = unknownSince or now
+            local L = UIAPI.Library
+            if L and L.load and #L.models == 0 and not L.loading and now - libraryTry > LIBRARY_RETRY then
+                libraryTry = now
+                task.spawn(function() pcall(L.load); learn() end)
+            end
+            learn()
+        else
+            unknownSince = nil
+        end
     end
 
-    UIAPI.peerAuras = { read = read, hash = hash, status = function() return status end, learn = learn, marked = marked, MARK = MARK }
+    UIAPI.peerAuras = { read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, receive = function() return receive() end,
+        status = function()
+            if unknownSince then
+                local L = UIAPI.Library
+                return status .. "; someone wears an aura this copy cannot show yet" .. (L and L.status and (" (aura library: " .. tostring(L.status) .. ")") or "")
+            end
+            return status
+        end }
     genv.EclipsePeerAuras = UIAPI.peerAuras
 
     table.insert(conns, Players.PlayerRemoving:Connect(function(p)
@@ -32352,15 +32387,27 @@ local function createUI()
 
     buildPanels(screenGui)
 
+    --// TYPEDSPACE-BEGIN
+    -- true only when the new text is the old text plus one space at the end
+    -- (deleting back to a trailing space, pasting or editing mid-text is not)
+    function UIAPI.typedSpace(prev, txt)
+        prev, txt = prev or "", txt or ""
+        return #txt == #prev + 1 and txt:sub(-1) == " " and txt:sub(1, -2) == prev
+    end
+    --// TYPEDSPACE-END
     local isUpdating = false
     local currentSuggestionCommand = ""
+    local lastText = ""
 
     cmdInput:GetPropertyChangedSignal("Text"):Connect(function()
         if isUpdating then return end
         local txt = cmdInput.Text
+        local prevText = lastText
+        lastText = txt
         if txt == "" then suggestionLabel.Text = ""; currentSuggestionCommand = ""; return end
 
-        local spaceHit = txt:sub(-1) == " "
+        -- auto-fill only on a space just typed at the end, never while deleting
+        local spaceHit = UIAPI.typedSpace(prevText, txt)
         local evalTxt = spaceHit and txt:sub(1, -2) or txt
         local args = evalTxt:split(" ")
 
@@ -32374,6 +32421,7 @@ local function createUI()
             cmdInput.Text = match .. " "
             cmdInput.CursorPosition = #cmdInput.Text + 1
             suggestionLabel.Text = match .. " "
+            lastText = cmdInput.Text
             isUpdating = false
             return
         end
@@ -32401,6 +32449,7 @@ local function createUI()
                         cmdInput.Text = currentSuggestionCommand .. " "
                         cmdInput.CursorPosition = #cmdInput.Text + 1
                         suggestionLabel.Text = cmdInput.Text
+                        lastText = cmdInput.Text
                         isUpdating = false
                     end
                 else
