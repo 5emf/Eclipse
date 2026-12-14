@@ -106,7 +106,7 @@
     18,
     22
    ],
-   "transparency": 0.35000000000000003,
+   "transparency": 0.65,
    "image": "",
    "imageTransparency": 0.15000000000000002,
    "round": true
@@ -164,7 +164,7 @@
   ],
   "rainbow": false,
   "glitch": false,
-  "size": 33,
+  "size": 27,
   "offset": 3,
   "font": "Fantasy",
   "backdrop": {
@@ -283,6 +283,39 @@
   "pfp": {
    "mode": "custom",
    "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/b3c5838d45ab114a.jpg",
+   "round": true
+  },
+  "members": []
+ },
+ {
+  "name": "Flow",
+  "text": "Livin' Lavish",
+  "sub": "Flowing With The Wind",
+  "color": [
+   128,
+   0,
+   0
+  ],
+  "rainbow": false,
+  "glitch": false,
+  "size": 22,
+  "offset": 3,
+  "font": "SciFi",
+  "backdrop": {
+   "on": true,
+   "color": [
+    18,
+    18,
+    22
+   ],
+   "transparency": 1,
+   "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/f05766a7be95ed35.gif",
+   "imageTransparency": 0.15,
+   "round": true
+  },
+  "pfp": {
+   "mode": "custom",
+   "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/f34ecd11d24c0b06.gif",
    "round": true
   },
   "members": []
