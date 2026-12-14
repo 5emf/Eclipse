@@ -45,7 +45,7 @@ class LayoutTest {
             val root = activity.window.decorView
             val show = MainActivity::class.java.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }
             val slabs: HashMap<String, android.widget.TextView> = field(activity, "slabs")
-            assertTrue("one slab per section", slabs.size == 10)
+            assertTrue("one slab per section", slabs.size == 11)
             for (name in listOf("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings")) {
                 show.invoke(activity, name)
                 root.measure(View.MeasureSpec.makeMeasureSpec(1233, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2673, View.MeasureSpec.EXACTLY))
