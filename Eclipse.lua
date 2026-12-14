@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.13-193" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-194" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -21417,33 +21417,60 @@ end)()
     end))
 
     ------------------------------------------------------------ the flying system's animations
-    -- R6 joint poses from the owner's Studio place (Flying System > Animations > AnimSaves): per
-    -- keyframe { time, { part = CFrame components } }. The directional ones hold a pose; Land plays once.
-    I.ANIMS = {
-        Floating = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, -0.0285, 0.982, -0.1804, -0.0561, 0.1856, 0.9766, 0.1086, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.9983, -0.0578, 0, 0.0578, 0.9983, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.9931, 0.1075, 0.047, -0.1125, 0.9862, 0.1211, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.33, 0.1937, 0, 0.9797, 0.2006, 0, -0.2006, 0.9797, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
-        Flying = { loop = true, { 0, { ["Head"] = { 0, 0, 0.4376, 1, 0, 0, 0, 0.1162, 0.9932, 0, -0.9932, 0.1162 }, ["Left Arm"] = { 0, 0.8436, -0.231, -0.9973, 0.0731, 0, -0.0716, -0.977, 0.2006, 0.0147, 0.2001, 0.9797 }, ["Left Leg"] = { 0.0881, -0.0025, 0, 0.9983, -0.0575, 0, 0.0575, 0.9983, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0.8436, -0.2877, -0.9973, -0.0731, 0, 0.0709, -0.9664, 0.247, -0.0181, 0.2464, 0.969 }, ["Right Leg"] = { 0.0391, 0.1887, 0, 0.9977, -0.0676, 0, 0.0676, 0.9977, 0, 0, 0, 1 } } } },
-        Forward = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, -0.0285, 0.8445, -0.5276, -0.0922, 0.5345, 0.8414, 0.0803, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.8073, -0.5901, 0, 0.5901, 0.8073, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.8817, 0.4634, 0.0883, -0.4706, 0.8772, 0.0953, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.3556, 0.0272, 0, 0.8855, 0.4646, 0, -0.4646, 0.8855, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
-        Backward = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, 0.0336, 0, -0.0336, 0.9994 }, ["Left Arm"] = { 0, 0, -0.0285, 0.8557, 0.5165, 0.0306, -0.5162, 0.8482, 0.1184, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.2453, 0.0202, 0, 0.9521, 0.3056, 0, -0.3056, 0.9521, 0, 0, 0, 1 }, ["Right Arm"] = { 0, 0, -0.0088, 0.8152, -0.5773, -0.0457, 0.5782, 0.8068, 0.1216, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.1154, 0.1388, 0, 0.8967, -0.4427, 0, 0.4427, 0.8967, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
-        Left = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { -0.3673, 0.0127, -0.1705, 0.9987, 0.0145, -0.0495, -0.033, 0.9175, -0.3964, 0.0397, 0.3975, 0.9167 }, ["Left Leg"] = { -0.1606, -0.1227, -0.0636, 0.9795, -0.2013, -0.0069, 0.1959, 0.9601, -0.1996, 0.0468, 0.1942, 0.9798 }, ["Right Arm"] = { 0, 0, 0.0681, 0.9975, 0.0564, 0.0426, -0.0604, 0.9933, 0.0989, -0.0367, -0.1012, 0.9942 }, ["Right Leg"] = { -0.2501, 0.156, 0.0557, 0.9983, 0.0581, -0.0047, -0.057, 0.9892, 0.1349, 0.0125, -0.1344, 0.9909 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
-        Right = { loop = true, { 0, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9902, -0.1394, 0, 0.1394, 0.9902 }, ["Left Arm"] = { 0, 0, 0.0681, 0.9975, -0.0564, -0.0427, 0.0602, 0.9937, 0.0945, 0.0371, -0.0968, 0.9946 }, ["Left Leg"] = { 0.2474, 0.0798, 0.0911, 0.9983, -0.0581, 0.0047, 0.057, 0.9892, 0.1349, -0.0125, -0.1344, 0.9909 }, ["Right Arm"] = { 0.3673, 0.0127, -0.1705, 0.9987, -0.0145, 0.0495, 0.033, 0.9175, -0.3964, -0.0397, 0.3975, 0.9167 }, ["Right Leg"] = { 0.1606, -0.1227, -0.0636, 0.9795, 0.2013, 0.0069, -0.1959, 0.9601, -0.1996, -0.0468, 0.1942, 0.9798 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9994, -0.0347, 0, 0.0347, 0.9994 } } } },
-        Land = { loop = false,
-            { 0, { ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.5495, 0.8318, 0.0786, -0.8347, 0.5426, 0.0936, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.9957, -0.1852, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.2603, -0.9589, -0.1127, 0.9649, 0.2544, 0.0646, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 1.1699, 0.4971, 0, 0.8407, -0.5416, 0, 0.5416, 0.8407, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.8238, -0.5668, 0, 0.5668, 0.8238 } } },
-            { 0.1333, { ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.5495, 0.8318, 0.0786, -0.8347, 0.5426, 0.0936, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.9957, -0.1852, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.2603, -0.9589, -0.1127, 0.9649, 0.2544, 0.0646, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 1.1699, 0.4971, 0, 0.8407, -0.5416, 0, 0.5416, 0.8407, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.8238, -0.5668, 0, 0.5668, 0.8238 } } },
-            { 0.3, { ["Head"] = { 0, 0, 0, 1, 0, 0, 0, 0.9976, 0.0697, 0, -0.0697, 0.9976 }, ["Left Arm"] = { -0.0208, -0.0173, -0.0285, 0.9938, 0.1093, -0.0223, -0.1058, 0.9871, 0.1202, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { -0.3278, -0.1439, 0, 0.9197, -0.3927, 0, 0.3927, 0.9197, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.9106, -0.4127, -0.0217, 0.4119, 0.9022, 0.1281, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { 0.3943, -0.0366, 0, 0.9211, -0.3894, 0, 0.3894, 0.9211, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.95, -0.3123, 0, 0.3123, 0.95 } } },
-            { 0.4, { ["Left Arm"] = { -0.0209, -0.0173, -0.0285, 0.9978, -0.0511, -0.0414, 0.0555, 0.9918, 0.115, 0.0352, -0.1171, 0.9925 }, ["Left Leg"] = { 0.0969, -0.1331, 0, 0.9997, -0.0239, 0, 0.0239, 0.9997, 0, 0, 0, 1 }, ["Right Arm"] = { 0.0208, -0.0173, -0.0088, 0.9959, 0.0792, 0.0435, -0.0839, 0.9889, 0.1224, -0.0333, -0.1255, 0.9915 }, ["Right Leg"] = { -0.0646, -0.0248, 0, 0.9999, -0.0147, 0, 0.0147, 0.9999, 0, 0, 0, 1 }, ["Torso"] = { 0, 0, 0, 1, 0, 0, 0, 0.9997, 0.0256, 0, -0.0256, 0.9997 } } } },
+    -- (owner: "Replace all the ifly animations with these, run animations off iflys own reanim engine that
+    -- enables and disables upon flight toggle. Landing should play the landing animation obviously. Make it
+    -- so it detects r6 and uses my reanims r6 conversion"): the owner's six R15 keyframe files live in
+    -- assets/ifly (downloaded once to Eclipse/ifly, size-checked) and play through the reanim engine: a
+    -- flight reanimates you if you were not (and ends that reanim after the landing), so others see the
+    -- flight poses wherever reanim works. On an R6 avatar the Retarget hook on the engine's
+    -- reanimPlayLocal converts each file (Cfg.reanimR6, the reanim window's switch). No hover file was
+    -- sent: hovering in place plays "Fly forward" (I.RE.files.Floating).
+    I.RE = {
+        dir = "Eclipse/ifly",
+        files = {
+            Forward = { "FlyForward_v1.lua", 218232, "Fly forward" },
+            Flying = { "FlyForwardBoost_v1.lua", 218664, "Fly forward boost" },
+            Backward = { "FlyBackward_v1.lua", 217978, "Fly backward" },
+            Left = { "FlyLeft_v1.lua", 218499, "Fly left" },
+            Right = { "FlyRight_v1.lua", 218135, "Fly right" },
+            Land = { "FlyLanding_v1.lua", 176271, "Landing" },
+        },
+        LAND_TIME = 2.43, -- the landing file's length (s): it plays once, then reanim ends
     }
-    -- keyframes as the engine / R.buildSequence take them; a one-pose animation gets a second frame
-    -- (the engine wants two)
-    function I.frames(name)
-        local d = I.ANIMS[name]
-        local frames = {}
-        for _, k in ipairs(d) do
-            local data = {}
-            for part, c in pairs(k[2]) do data[part] = CFrame.new(table.unpack(c)) end
-            frames[#frames + 1] = { Time = k[1], Data = data }
+    I.RE.files.Floating = I.RE.files.Forward
+    -- pure: the file on the device for a slot (nil for an unknown slot)
+    function I.rePath(name)
+        local f = I.RE.files[name]
+        return f and (I.RE.dir .. "/" .. f[1]) or nil
+    end
+    -- every file on the device (downloaded once, size-checked); yields; true when all are there
+    function I.reFetch()
+        if I.RE.ready then return true end
+        pcall(function()
+            if makefolder and isfolder and not isfolder("Eclipse") then makefolder("Eclipse") end
+            if makefolder and isfolder and not isfolder(I.RE.dir) then makefolder(I.RE.dir) end
+        end)
+        local seen = {}
+        for _, f in pairs(I.RE.files) do
+            if not seen[f[1]] then
+                seen[f[1]] = true
+                local path = I.RE.dir .. "/" .. f[1]
+                local have
+                pcall(function() if isfile and isfile(path) then have = readfile(path) end end)
+                if not (type(have) == "string" and #have == f[2]) then
+                    local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "assets/ifly/" .. f[1]) end)
+                    if not (ok and type(body) == "string" and #body == f[2]) then
+                        I.RE.status = "Could not download " .. f[1] .. " for the flight animations"
+                        return false
+                    end
+                    if not pcall(writefile, path, body) then I.RE.status = "Could not save " .. path; return false end
+                    local rs = _G._pup_reanimState
+                    if type(rs) == "table" and rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
+                end
+            end
         end
-        if #frames == 1 then frames[2] = { Time = 1, Data = frames[1].Data } end
-        return frames
+        I.RE.ready = true
+        return true
     end
     local function isR6(hum)
         local r15 = false
@@ -21478,162 +21505,75 @@ end)()
         end
         return out
     end
-    function I.buildR15(frames, name)
-        local ks = Instance.new("KeyframeSequence")
-        ks.Name = tostring(name)
-        for _, f in ipairs(frames) do
-            local kf = Instance.new("Keyframe")
-            kf.Time = f.Time
-            local poses = {}
-            local function pose(n)
-                if poses[n] then return poses[n] end
-                local p = Instance.new("Pose")
-                p.Name = n
-                if n == "HumanoidRootPart" then
-                    p.Weight = 0
-                    p.Parent = kf
-                else
-                    p.CFrame = f.Data[n] or CFrame.identity
-                    p.Parent = pose(I.R15_PARENT[n])
-                end
-                poses[n] = p
-                return p
-            end
-            for n in pairs(I.R15_PARENT) do pose(n) end
-            kf.Parent = ks
-        end
-        return ks
+    local function reanimNow()
+        local api = pupApi and pupApi()
+        local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
+        return ok and on == true
     end
-    function I.localTrack(name, hum)
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if not animator then return nil, "your Humanoid has no Animator" end
-        local A = I.anim
-        if A.animator ~= animator then A.animator, A.tracks, A.track = animator, {}, nil end
-        local r6 = isR6(hum)
-        local key = r6 and name or (name .. "#R15")
-        if A.tracks[key] then return A.tracks[key] end
-        if not I.ids[key] then
-            local R = UIAPI.Retarget
-            if not (R and R.buildSequence) then return nil, "the R6 sequence builder is missing" end
-            local ok, id = pcall(function()
-                local ks = r6 and R.buildSequence(I.frames(name), "EclipseIFly " .. name)
-                    or I.buildR15(I.toR15(I.frames(name)), "EclipseIFly " .. name .. " R15")
-                ks.Loop = I.ANIMS[name].loop ~= false
-                pcall(function() ks.Priority = Enum.AnimationPriority.Action4 end)
-                return game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
-            end)
-            if not ok or type(id) ~= "string" or id == "" then return nil, "Roblox would not register the animation (" .. tostring(id) .. ")" end
-            I.ids[key] = id
-        end
-        local an = Instance.new("Animation")
-        an.AnimationId = I.ids[key]
-        local ok, t = pcall(function() return animator:LoadAnimation(an) end)
-        pcall(function() an:Destroy() end)
-        if not ok or not t then return nil, "the Animator refused it (" .. tostring(t) .. ")" end
-        pcall(function() t.Priority = Enum.AnimationPriority.Action4; t.Looped = I.ANIMS[name].loop ~= false end)
-        A.tracks[key] = t
-        return t
+    I.anim = { cur = nil }
+    -- reanimates for the flight (only when you were not already); yields
+    function I.reUp()
+        local gen = I.flightGen
+        if not I.RE.ready and not I.reFetch() then I.animWhy = I.RE.status; return end
+        if gen ~= I.flightGen or not I.flying then return end
+        if reanimNow() then I.animWhy = "Flying on your reanim body."; return end
+        if not (Pup and Pup.setActive) then I.animWhy = "The reanim engine is not available."; return end
+        I.animWhy = "Starting reanim for the flight..."
+        I.ownReanim = true
+        pcall(Pup.setActive, true)
     end
-    -- Why not the Emotes window's way any more (owner: "check why ifly anims dont show using the
-    -- emote method"): emotes are uploaded catalog animations, which Roblox loads and replicates. ifly
-    -- has no uploaded animation, only poses in code; RegisterKeyframeSequence gives a TEMPORARY local
-    -- id meant for testing in Studio (where it was checked), which a live game may never load (or
-    -- loads as an empty track), and which other players can never resolve anyway. So the poses are
-    -- applied directly: every frame, right after Roblox's animation pass (PreSimulation / Stepped),
-    -- each joint's Motor6D.Transform is set from the keyframes (blended between frames, looping,
-    -- 0.2 s cross-fades). That works in live games; only you see it, except while reanimated, where
-    -- plr.Character is the reanim clone and the engine copies its parts onto your real body.
-    I.pose = { cur = nil, frames = nil, t = 0, loop = true, from = nil, fade = 0, motors = nil, char = nil, touched = {} }
-    -- pure: the pose table at time t (linear blend between keyframes; loops or holds the last)
-    function I.sample(frames, t, loop)
-        local n = #frames
-        if n == 0 then return {} end
-        local len = frames[n].Time
-        if loop and len > 0 then t = t % len else t = math.min(math.max(t, 0), len) end
-        local a, b = frames[1], frames[n]
-        for i = 1, n - 1 do
-            if t <= frames[i + 1].Time then a, b = frames[i], frames[i + 1]; break end
-        end
-        local span = b.Time - a.Time
-        local k = span > 0 and (t - a.Time) / span or 0
-        local out = {}
-        for part, ca in pairs(a.Data) do out[part] = ca:Lerp(b.Data[part] or ca, k) end
-        for part, cb in pairs(b.Data) do if not out[part] then out[part] = cb end end
-        return out
+    -- ends the reanim the flight started (never one you started yourself)
+    function I.reDown()
+        if not I.ownReanim then return end
+        I.ownReanim = false
+        if not (Pup and Pup.setActive) then return end
+        if reanimNow() then pcall(Pup.setActive, false); return end
+        -- landed before the reanim was up: switch it off once it is (unless you are flying again by then)
+        local gen = I.flightGen
+        task.spawn(function()
+            local t0 = os.clock()
+            while os.clock() - t0 < 12 and not reanimNow() do task.wait(0.25) end
+            if reanimNow() and not I.flying and gen == I.flightGen then pcall(Pup.setActive, false) end
+        end)
     end
-    -- the frames for this rig (R15 avatars get the converted poses), cached per name
-    I.rigFrames = {}
-    function I.framesFor(name, r6)
-        local key = r6 and name or (name .. "#R15")
-        if not I.rigFrames[key] then
-            local f = I.frames(name)
-            I.rigFrames[key] = r6 and f or I.toR15(f)
-        end
-        return I.rigFrames[key]
-    end
-    local function motorsOf(ch)
-        local m = {}
-        for _, d in ipairs(ch:GetDescendants()) do
-            if d:IsA("Motor6D") and d.Part1 then m[d.Part1.Name] = d end
-        end
-        return m
-    end
-    function I.poseStep(dt)
-        local P = I.pose
-        if not P.frames then return end
-        local _, _, ch = myRoot()
-        if not ch then return end
-        if P.char ~= ch or not P.motors then P.char, P.motors, P.touched = ch, motorsOf(ch), {} end
-        P.t = P.t + dt
-        local data = I.sample(P.frames, P.t, P.loop)
-        local k = 1
-        if P.from and P.fade > 0 then k = math.min(1, P.t / P.fade) end
-        for part, cf in pairs(data) do
-            local m = P.motors[part]
-            if m and m.Parent then
-                local v = cf
-                if k < 1 and P.from[part] then v = P.from[part]:Lerp(cf, k) end
-                pcall(function() m.Transform = v end)
-                P.touched[m] = true
-            end
-        end
-        P.last = data
-        -- a one-shot (Land) ends: let go of the joints
-        if not P.loop and P.t >= P.frames[#P.frames].Time + 0.15 then I.animStop() end
-    end
-    do
-        local ev = RunService.PreSimulation or RunService.Stepped
-        if ev then table.insert(conns, ev:Connect(function(_, dt) pcall(I.poseStep, tonumber(dt) or tonumber(_) or 1 / 60) end)) end
-    end
-    function I.animStop()
-        local A, P = I.anim, I.pose
-        for m in pairs(P.touched or {}) do pcall(function() m.Transform = CFrame.identity end) end
-        P.cur, P.frames, P.from, P.last, P.touched = nil, nil, nil, nil, {}
-        A.track, A.cur = nil, nil
-    end
-    function I.poseSet(name, hum, loop)
-        local P = I.pose
-        local frames = I.framesFor(name, isR6(hum))
-        P.from = P.last -- cross-fade from what was showing
-        P.cur, P.frames, P.t, P.loop, P.fade = name, frames, 0, loop, P.last and 0.2 or 0
-    end
+    -- plays a slot through the engine (looping; the landing is stopped after it has played once)
     function I.animSet(name)
         local A = I.anim
-        local _, hum, ch = myRoot()
-        if not hum then return end
-        if A.cur == name and I.pose.char == ch and I.pose.frames then return end
         if not I.cfg().anims then if A.cur then I.animStop() end; I.animWhy = "Animations are off."; return end
-        local ok, err = pcall(I.poseSet, name, hum, I.ANIMS[name].loop ~= false)
-        if not ok then A.cur = nil; I.animWhy = name .. ": " .. tostring(err); return end
+        if A.cur == name then return end
+        if not I.RE.ready then return end
+        if not reanimNow() then I.animWhy = I.ownReanim and "Starting reanim for the flight..." or "Waiting for reanim..."; return end
+        local rs = _G._pup_reanimState
+        local path, f = I.rePath(name), I.RE.files[name]
+        if not (path and type(rs) == "table" and type(rs.playAnim) == "function") then return end
+        local ok, err = pcall(rs.playAnim, f[3], path)
+        if not ok then I.animWhy = name .. ": " .. tostring(err); return end
         A.cur = name
-        I.animWhy = name .. (isR6(hum) and "" or " (converted to R15)")
-            .. (reanimOn() and ": posed on your reanim body (others see it where reanim works)." or ": posed directly (only you see it).")
-    end
-    function I.playOnce(name)
         local _, hum = myRoot()
-        if not hum or not I.cfg().anims then return end
-        pcall(I.poseSet, name, hum, false)
-        I.anim.cur = name
+        I.animWhy = f[3] .. (hum and isR6(hum) and " (converted for your R6 avatar)" or "") .. ": on your reanim body."
+    end
+    function I.animStop()
+        local A = I.anim
+        if A.cur then
+            local rs = _G._pup_reanimState
+            if type(rs) == "table" and type(rs.stopCurrent) == "function" then pcall(rs.stopCurrent) end
+        end
+        A.cur = nil
+    end
+    -- the landing, then the reanim the flight started ends
+    function I.landAndDown()
+        local gen = I.flightGen
+        local played = false
+        if I.cfg().anims and I.RE.ready and reanimNow() then
+            I.anim.cur = nil
+            I.animSet("Land")
+            played = I.anim.cur == "Land"
+        end
+        task.delay(played and I.RE.LAND_TIME or 0, function()
+            if I.flying or gen ~= I.flightGen then return end -- flying again: keep it all
+            if I.anim.cur == "Land" then I.animStop() end
+            I.reDown()
+        end)
     end
 
     ------------------------------------------------------------ effects (only you see them)
@@ -21927,6 +21867,20 @@ end)()
         if BH and BH.caught then note("Invincible fly", "Something is holding you: it will not start", RED); return false end
         I.removeMovers()
         I.flying, I.boosting, I.climb, I.char = true, false, false, ch
+        I.flightGen = (I.flightGen or 0) + 1
+        I.vel = Vector3.new(0, 15, 0) -- the original's lift-off
+        I.attach(root, hum)
+        I.anim.cur = nil
+        I.animSet("Floating")
+        task.spawn(I.reUp) -- the flight animations run on the reanim engine (switched on for the flight)
+        I.pad(true)
+        -- the space Sun's and the re-entry's pictures: downloaded now (once a session, off this thread) so
+        -- they are in before you reach space
+        if S.cfg().on then pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end) end
+        return true
+    end
+    -- the flight's movers on a body; also when reanim swaps your character for its clone mid-flight
+    function I.attach(root, hum)
         pcall(function() hum.PlatformStand = true end)
         local att = Instance.new("Attachment")
         att.Name = "EclipseIFlyAtt"
@@ -21935,7 +21889,7 @@ end)()
         lv.Attachment0 = att
         pcall(function() lv.RelativeTo = Enum.ActuatorRelativeTo.World end)
         lv.MaxForce = holdForce(root)
-        lv.VectorVelocity = Vector3.new(0, 15, 0) -- the original's lift-off
+        lv.VectorVelocity = I.vel or Vector3.zero
         lv.Parent = att
         local ao = Instance.new("AlignOrientation")
         ao.Name = "EclipseIFlyGyro"
@@ -21945,13 +21899,7 @@ end)()
         ao.CFrame = root.CFrame.Rotation
         ao.Parent = att
         att.Parent = root
-        I.att, I.lv, I.ao, I.vel = att, lv, ao, Vector3.new(0, 15, 0)
-        I.animSet("Floating")
-        I.pad(true)
-        -- the space Sun's and the re-entry's pictures: downloaded now (once a session, off this thread) so
-        -- they are in before you reach space
-        if S.cfg().on then pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end) end
-        return true
+        I.att, I.lv, I.ao = att, lv, ao
     end
     function I.stop(quiet, land)
         if not I.flying then return end
@@ -21970,8 +21918,12 @@ end)()
         end
         I.fov(false)
         pcall(I.wind, false)
-        I.animStop()
-        if land and I.cfg().anims then I.playOnce("Land") end
+        if land then
+            I.landAndDown() -- the landing plays once, then the reanim the flight started ends
+        else
+            I.animStop()
+            I.reDown()
+        end
         -- out in open space (or high above the ground) nothing holds you up any more: down you go
         if S.inSpace then S.crashArmed = S.well == nil elseif S.alt and S.alt > S.cfg().height * 0.3 then S.crashArmed = true end
         I.pad(I.mode)
@@ -21985,9 +21937,28 @@ end)()
             if c.sounds then pcall(function() game:GetService("SoundService"):PlayLocalSound(sound("boom", false, 0.8)) end) end
         end
     end
+    -- is this new character reanim's clone or your own body coming back (not a respawn)?
+    function I.swapOk(ch)
+        if Reanim.isClone(ch) then return true end
+        local real
+        pcall(function() local api = pupApi and pupApi(); real = api and api.get_real_character and api.get_real_character() end)
+        return real == ch or (I.char ~= nil and Reanim.isClone(I.char))
+    end
+    -- pure: Space (or the phone's jump button) held = straight up, added to the flight
+    function I.ascend(move, held, speed)
+        if not held then return move end
+        return Vector3.new(move.X, math.max(move.Y, 0) + speed, move.Z)
+    end
     function I.step(dt)
         if not I.flying then return end
         local root, hum, ch = myRoot()
+        if root and hum and ch ~= I.char and hum.Health > 0 and I.swapOk(ch) then
+            -- reanim swapped your character for its clone (or back): the flight moves over to it
+            I.removeMovers()
+            I.char = ch
+            I.attach(root, hum)
+            I.anim.cur = nil
+        end
         if not (root and hum) or ch ~= I.char or hum.Health <= 0 or not (I.lv and I.lv.Parent and I.ao and I.ao.Parent) then
             I.stop(true)
             return
@@ -22010,6 +21981,10 @@ end)()
             local a, b = I.mix(boost, fwd, side)
             move = look * (a * speed) + right * (b * speed)
         end
+        -- (owner: "spacebar makes you ascend rather than jump"): Space / the phone's jump button rises
+        local up = (not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space)) or hum.Jump == true
+        if hum.Jump then pcall(function() hum.Jump = false end) end
+        move = I.ascend(move, up, c.floatSpeed)
         if move.Magnitude > 0 then
             I.lv.MaxForce = moveForce(root)
             I.vel = I.ease(I.vel, move, dt)
@@ -22091,9 +22066,10 @@ end)()
             I.start()
         end
     end))
-    table.insert(conns, plr.CharacterAdded:Connect(function()
-        if I.flying then I.stop(true) end
-        I.anim = { tracks = {} }
+    table.insert(conns, plr.CharacterAdded:Connect(function(ch)
+        task.defer(function()
+            if I.flying and not I.swapOk(ch) then I.stop(true) end -- a respawn ends the flight; reanim's swap does not
+        end)
     end))
 
     ------------------------------------------------------------ phone buttons

@@ -158,6 +158,7 @@ local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
     make = function(cl) local o = new(cl); o.MouseButton1Click = signal(); return o end, corner = function() end, CoreGui = new("CoreGui"),
     math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
     os = os, table = table,
+    Reanim = { isClone = function() return false end },
 }, { __index = _G })
 env.table = setmetatable({ unpack = table.unpack or unpack }, { __index = table })
 math.randomseed(20261209) -- prominences pick random places / sizes: the same run every time
@@ -201,16 +202,26 @@ fa, fb = I.mix(true, 0, 0)
 check(fa == 1 and fb == 0, "boosting always goes along the camera")
 check(near(I.ease(0, 100, 0.1), 50) and I.ease(0, 100, 1) == 100, "velocity eases by dt * 5 (never overshoots)")
 
--- animations
-local names = { "Floating", "Flying", "Forward", "Backward", "Left", "Right", "Land" }
-local allOk = true
-for _, n in ipairs(names) do
-    local fr = I.frames(n)
-    if #fr < 2 or not fr[1].Data["Left Arm"] then allOk = false end
+-- animations (build 194): the owner's six R15 files in assets/ifly, played through the reanim engine
+do
+    local repo = arg[1]:match("^(.*)[/\\]") or "."
+    local allOk, why = true, ""
+    for _, slot in ipairs({ "Floating", "Flying", "Forward", "Backward", "Left", "Right", "Land" }) do
+        local f = I.RE.files[slot]
+        local h = f and io.open(repo .. "/assets/ifly/" .. f[1], "rb")
+        local body = h and h:read("a")
+        if h then h:close() end
+        local okL, data = pcall(function() return load(body or "", f and f[1] or "?", "t", { CFrame = { new = function(...) return { ... } end } })() end)
+        local kfs = okL and type(data) == "table" and select(2, next(data))
+        if not (body and #body == f[2] and type(kfs) == "table" and #kfs > 1 and kfs[1].Data.UpperTorso) then allOk = false; why = why .. " " .. slot end
+        if slot == "Land" and kfs and math.abs(kfs[#kfs].Time - I.RE.LAND_TIME) > 0.01 then allOk = false; why = why .. " land length" end
+    end
+    check(allOk, "every flight slot has its file in assets/ifly: right size, R15 keyframes" .. why)
+    check(I.RE.files.Floating == I.RE.files.Forward and I.rePath("Flying") == "Eclipse/ifly/FlyForwardBoost_v1.lua" and I.rePath("x") == nil,
+        "hovering plays Fly forward; files go to Eclipse/ifly")
+    local m = I.ascend(V3(5, -3, 0), true, 100)
+    check(m.Y == 100 and m.X == 5 and I.ascend(V3(1, 2, 3), false, 100).Y == 2, "Space adds a straight climb (and cancels a dive)")
 end
-check(allOk, "all seven flying animations build, each with at least two keyframes")
-check(#I.frames("Land") == 4 and I.ANIMS.Land.loop == false and I.ANIMS.Flying.loop == true, "Land has four keyframes and plays once; the rest loop")
-check(I.frames("Flying")[1].Data.Torso == nil and I.frames("Floating")[2].Time == 1, "Flying keeps the torso still; a one-pose animation gets a second frame")
 
 -- entering space (the old way first: the map hidden on your screen; the void is checked further down)
 Cfg.space = { height = 100, fade = 50, travel = "hide" }
@@ -273,10 +284,10 @@ check(lv and att:FindFirstChild("EclipseIFlyGyro") ~= nil and lv.VectorVelocity.
 keys["KeyCode.W"] = true
 hb:Fire(0.1)
 check(near(lv.VectorVelocity.Z, 15 + (-100 - 15) * 0.5) or lv.VectorVelocity.Z < 0, "W floats along the camera")
-check(I.anim.cur == "Forward", "Forward animation while W is held")
+check(I.slotFor(false, 1, 0) == "Forward", "Forward animation while W is held")
 keys["KeyCode.LeftShift"] = true
 hb:Fire(0.1)
-check(I.boosting and cam.FieldOfView == 110 and I.anim.cur == "Flying", "Shift boosts: FOV 110, Flying animation")
+check(I.boosting and cam.FieldOfView == 110, "Shift boosts: FOV 110")
 env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
 check(I.flying, "no landing at full speed (like the original)")
 keys["KeyCode.LeftShift"] = nil; keys["KeyCode.W"] = nil
@@ -769,27 +780,60 @@ root.AssemblyLinearVelocity = V3(0, 0, 0); hum.FloorMaterial = "Plastic"
 hb:Fire(0.05)
 check(not S.crashArmed and cam:FindFirstChild("EclipseIFlyCrash") ~= nil, "hitting the ground: a crash (dust ring, boom, camera shake)")
 
--- animations: the poses are written straight onto the joints every frame (a temporary
--- RegisterKeyframeSequence id does not load in live games, and nobody else could resolve it)
-local N = {}
-N.__index = N
-local function num(v) return setmetatable({ v = v }, N) end
-function N.Lerp(a, b, k) return num(a.v + (b.v - a.v) * k) end
-local frames = { { Time = 0, Data = { Torso = num(0) } }, { Time = 1, Data = { Torso = num(10) } }, { Time = 2, Data = { Torso = num(0) } } }
-check(I.sample(frames, 0.5, true).Torso.v == 5 and I.sample(frames, 1.5, true).Torso.v == 5, "sample: blends between keyframes")
-check(I.sample(frames, 2.5, true).Torso.v == 5, "sample: loops")
-check(I.sample(frames, 9, false).Torso.v == 0, "sample: a one-shot holds its last frame")
-PLAYED = nil
-H.ifly({ "on" })
-hb:Fire(0.05)
-stepped:Fire(0, 1 / 60)
-check(I.anim.cur == "Floating" and rootJoint.Transform ~= "rest" and shoulder.Transform ~= "rest", "the Floating pose is written onto your joints (RootJoint, shoulder)")
-check(PLAYED == nil and I.animWhy:find("posed directly", 1, true), "no temporary animation id is played; the window says it is posed directly")
-env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
-check(not I.flying and I.anim.cur == "Land", "landing with F plays Land once")
-for _ = 1, 40 do stepped:Fire(0, 1 / 60) end
-check(I.anim.cur == nil and I.pose.frames == nil and rootJoint.Transform == CFrame_identity, "Land ends and lets go of the joints")
-H.unifly()
+-- animations on the flight's own reanim (build 194; owner: "run animations off iflys own reanim engine that
+-- enables and disables upon flight toggle. Landing should play the landing animation")
+do
+    local FAKE = { re = false, plays = {}, stops = 0, sets = {} }
+    local apiOld, rsOld, delayOld = env.pupApi, _G._pup_reanimState, env.task.delay
+    env.pupApi = function() return { is_reanimated = function() return FAKE.re end } end
+    _G._pup_reanimState = { playAnim = function(n, path) FAKE.plays[#FAKE.plays + 1] = { n, path } end,
+        stopCurrent = function() FAKE.stops = FAKE.stops + 1 end }
+    env.Pup = { setActive = function(on) FAKE.sets[#FAKE.sets + 1] = on end }
+    local delayed
+    env.task.delay = function(t, fn) delayed = { t, fn } end
+    I.RE.ready = true
+    H.ifly({ "on" })
+    check(#FAKE.sets == 1 and FAKE.sets[1] == true and I.ownReanim, "taking off switches reanim on for the flight")
+    check(#FAKE.plays == 0 and I.animWhy:find("reanim", 1, true), "nothing plays until reanim is up")
+    FAKE.re = true
+    hb:Fire(0.05)
+    check(FAKE.plays[1] and FAKE.plays[1][1] == "Fly forward" and FAKE.plays[1][2] == "Eclipse/ifly/FlyForward_v1.lua", "reanim up: hovering plays Fly forward on it")
+    keys["KeyCode.D"] = true
+    hb:Fire(0.05)
+    check(FAKE.plays[#FAKE.plays][1] == "Fly right", "D plays Fly right")
+    keys["KeyCode.D"] = nil
+    keys["KeyCode.LeftShift"] = true
+    hb:Fire(0.05)
+    check(FAKE.plays[#FAKE.plays][1] == "Fly forward boost", "boost plays Fly forward boost")
+    keys["KeyCode.LeftShift"] = nil
+    local n = #FAKE.plays
+    hb:Fire(0.05); hb:Fire(0.05)
+    check(#FAKE.plays == n + 1, "a slot is played once, not every frame")
+    keys["KeyCode.Space"] = true
+    for _ = 1, 20 do hb:Fire(0.1) end
+    local lv2 = root:FindFirstChild("EclipseIFlyAtt"):FindFirstChild("EclipseIFlyVel")
+    check(lv2.VectorVelocity.Y > 50, "Space ascends")
+    keys["KeyCode.Space"] = nil
+    hum.Jump = true
+    hb:Fire(0.05)
+    check(hum.Jump == false, "the jump button climbs instead of jumping")
+    env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
+    check(not I.flying and FAKE.plays[#FAKE.plays][1] == "Landing" and FAKE.plays[#FAKE.plays][2] == "Eclipse/ifly/FlyLanding_v1.lua",
+        "landing with F plays the landing animation")
+    check(delayed and math.abs(delayed[1] - I.RE.LAND_TIME) < 1e-9 and #FAKE.sets == 1, "reanim stays on while it plays")
+    delayed[2]()
+    check(FAKE.stops >= 1 and FAKE.sets[#FAKE.sets] == false and not I.ownReanim, "after the landing: stopped, and the flight's reanim is switched off")
+    -- a reanim you started yourself is left on
+    FAKE.sets = {}
+    H.ifly({ "on" })
+    check(#FAKE.sets == 0 and not I.ownReanim, "already reanimated: the flight uses it and does not start another")
+    env.UserInputService.InputBegan:Fire({ KeyCode = { Name = "F" } }, false)
+    if delayed then delayed[2]() end
+    check(#FAKE.sets == 0, "...and leaves it on after landing")
+    H.unifly()
+    env.pupApi, _G._pup_reanimState, env.task.delay, env.Pup = apiOld, rsOld, delayOld, nil
+    I.RE.ready = nil
+end
 
 -- the void (owner: "instead of unrendering the game's map to transport you to space, make it smoothly transport
 -- you in and out of the void ... make the void not kill users")
