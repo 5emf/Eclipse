@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-213" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-214" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20179,7 +20179,10 @@ end)()
         if not (S.origin and S.shiftV) then return nil end
         return S.origin.Y + S.shiftV.Y - S.EXIT.floor
     end
+    -- (only once you have arrived out there: while S.enter is still waiting for the landing spot to stream in, your
+    -- root is still over the map, far "below" the scene, and that sent you straight back down now and then)
     function S.fellOut(root)
+        if S.entering or not S.voidAt then return false end
         local f = S.floorY()
         return f ~= nil and root ~= nil and root.Position.Y < f
     end
@@ -21015,6 +21018,7 @@ end)()
             moved = true
         end
         if moved then
+            S.entering = true -- S.tick leaves you alone until you are out there (see S.fellOut)
             -- dark cover first, then the jump under it; it clears once the planets are built (no render rebuild:
             -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
             S.coverUntil(S.COVER_SPACE, function() return (S.folder ~= nil and not S.paused()) or not S.inSpace end, 4, 0.8, true)
@@ -21030,6 +21034,7 @@ end)()
                 I.exitUntil = os.clock() + S.EXIT.time
                 if I.flying then I.vel = Vector3.new(0, S.EXIT.speed, 0) end
             end)
+            S.entering = false
             if not (okMove and S.voidAt) then -- could not move you: the old way after all
                 S.shiftV, S.voidAt, S.travelNow, moved = nil, nil, "hide", false
                 S.antiVoid(false)
@@ -21105,7 +21110,7 @@ end)()
     table.insert(cleanups, function() S.pauseNoteBack() end)
     function S.leave(quiet, now)
         if not S.inSpace then return end
-        S.inSpace = false
+        S.inSpace, S.entering = false, false
         local shifted = S.shiftV ~= nil
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
         if not S.cinematic and not now then
@@ -21162,6 +21167,7 @@ end)()
             return
         end
         if S.arriving then return end -- mid re-entry: the root is still out in space, its height means nothing yet
+        if S.entering then return end -- mid jump out: the root is still over the map until the landing spot streams in
         local alt = S.altitude()
         if not alt then return end
         S.alt = alt
