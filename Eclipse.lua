@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-211" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-212" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4612,22 +4612,17 @@ end
 -- Infinite baseplate: 2000x2000 tiles spawned around you at floor height
 ------------------------------------------------------------------------
 
--- default look: leafy grass in a bright lawn green (picked by eye to match the
--- grass in Mic Up; change it with the colour box in the panel)
-local GRASS_GREEN = Color3.fromRGB(83, 160, 61)
+-- default look: leafy grass in the owner's lawn green (the average colour of the grass
+-- picture they sent, build 212; was 83,160,61); change it with the colour box in the panel
+local GRASS_GREEN = Color3.fromRGB(89, 186, 96)
 local LEAFY = (function() local ok, m = pcall(function() return Enum.Material.LeafyGrass end); return ok and m or Enum.Material.Grass end)()
 Baseplate = {
     enabled = false, folder = nil, grid = {}, gen = 0, top = nil,
-    kind = "art", material = LEAFY, color = GRASS_GREEN, textureId = "", studs = 24, presetIndex = 1,
+    kind = "material", material = LEAFY, color = GRASS_GREEN, textureId = "", studs = 8, presetIndex = 1,
 }
 
--- the default look: the owner's grass picture as a seamless tile (tools/make_floor_grass.py), drawn
--- as a Texture once it is downloaded; until then (or with no getcustomasset) a flat green of the
--- picture's own average colour
-Baseplate.ART = { file = "assets/floor/grass_v1.png", color = Color3.fromRGB(89, 186, 96), studs = 24 }
 BASEPLATE_PRESETS = {
-    { name = "Grass (default)", art = Baseplate.ART },
-    { name = "Leafy grass", material = LEAFY, color = GRASS_GREEN },
+    { name = "Grass (default)", material = LEAFY, color = GRASS_GREEN },
     { name = "Dark glass" },
     { name = "Studs", texture = "rbxasset://textures/studs.png" },
     { name = "Inlet", texture = "rbxasset://textures/inlet.png" },
@@ -4646,43 +4641,11 @@ for _, m in ipairs({
     if ok and mat then table.insert(BASEPLATE_PRESETS, { name = m, material = mat }) end
 end
 
--- file -> content id, false while it cannot be had (tried again after 30 s), nil = not tried
-Baseplate.artTex, Baseplate.artTry = {}, {}
-function Baseplate.loadArt(art)
-    local file = art.file
-    if Baseplate.artTry[file] == "loading" then return end
-    Baseplate.artTry[file] = "loading"
-    task.spawn(function()
-        local ok, tex = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. file, "floor")
-        Baseplate.artTex[file] = (ok and tex) or false
-        Baseplate.artTry[file] = os.clock()
-        if Baseplate.artTex[file] then
-            if bpApplyAll then bpApplyAll() end
-        else
-            task.delay(30, function() if Baseplate.artTex[file] == false then Baseplate.artTex[file] = nil end end)
-        end
-    end)
-end
-
 local function bpApply(part)
     for _, ch in ipairs(part:GetChildren()) do
         if ch:IsA("Texture") or ch:IsA("Decal") then ch:Destroy() end
     end
-    if Baseplate.kind == "art" then
-        local art = Baseplate.art or Baseplate.ART
-        part.Material, part.Color, part.Transparency = Enum.Material.SmoothPlastic, art.color, 0
-        local tex = Baseplate.artTex[art.file]
-        if tex then
-            for _, face in ipairs({ Enum.NormalId.Top, Enum.NormalId.Bottom }) do
-                make("Texture", {
-                    Name = "EclipseFloorTexture", Texture = tex, Face = face,
-                    StudsPerTileU = Baseplate.studs, StudsPerTileV = Baseplate.studs,
-                }, part)
-            end
-        elseif tex == nil then
-            Baseplate.loadArt(art)
-        end
-    elseif Baseplate.kind == "material" then
+    if Baseplate.kind == "material" then
         part.Material, part.Color, part.Transparency = Baseplate.material, Baseplate.color or Color3.new(1, 1, 1), 0
     elseif Baseplate.kind == "texture" and Baseplate.textureId ~= "" then
         part.Material, part.Color, part.Transparency = Enum.Material.SmoothPlastic, Color3.new(1, 1, 1), 0
@@ -4780,9 +4743,7 @@ function Baseplate.usePreset(i)
     local p = BASEPLATE_PRESETS[i]
     if not p then return end
     Baseplate.presetIndex = i
-    if p.art then
-        Baseplate.kind, Baseplate.art, Baseplate.studs = "art", p.art, p.art.studs
-    elseif p.material then
+    if p.material then
         Baseplate.kind, Baseplate.material = "material", p.material
         Baseplate.color = p.color or Color3.new(1, 1, 1)
     elseif p.texture then
@@ -4811,13 +4772,14 @@ function Baseplate.load()
     for i, p in ipairs(BASEPLATE_PRESETS) do
         if p.name == saved.preset then
             Baseplate.presetIndex = i
-            if p.art then Baseplate.kind, Baseplate.art, Baseplate.studs = "art", p.art, p.art.studs
-            elseif p.material then Baseplate.kind, Baseplate.material = "material", p.material
+            if p.material then Baseplate.kind, Baseplate.material = "material", p.material
             elseif p.texture then Baseplate.kind, Baseplate.textureId = "texture", p.texture
             else Baseplate.kind = "default" end
         end
     end
     local c = saved.color
+    -- the old default green (never picked by hand: it was saved with every floor) moves to the new one
+    if type(c) == "table" and c[1] == 83 and c[2] == 160 and c[3] == 61 and (saved.preset == nil or saved.preset == "Grass (default)") then c = nil end
     if type(c) == "table" and tonumber(c[1]) and tonumber(c[2]) and tonumber(c[3]) then
         Baseplate.color = Color3.fromRGB(c[1], c[2], c[3])
     end
@@ -8759,7 +8721,7 @@ function buildFloorPanel(screenGui)
     end)
     local studs = uiSlider(f, "Texture tile size", UDim2.fromOffset(16, 124), IW, {
         min = 2, max = 64, step = 1, value = Baseplate.studs, format = function(v) return string.format("%d studs", v) end,
-        onChange = function(v) Baseplate.studs = v; if Baseplate.kind == "texture" or Baseplate.kind == "art" then bpApplyAll() end end,
+        onChange = function(v) Baseplate.studs = v; if Baseplate.kind == "texture" then bpApplyAll() end end,
     })
     local box = uiBox(f, UDim2.fromOffset(16, 180), UDim2.new(1, -112, 0, 28), "Texture id, rbxasset or image URL")
     uiButton(f, "Apply", UDim2.fromOffset(72, 28), UDim2.new(1, -88, 0, 180), function()
