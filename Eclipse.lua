@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-207" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-208" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2719,39 +2719,46 @@ do
         if type(text) ~= "string" then return nil end
         return text:match("Grit::Commit/(%x%x%x%x%x%x%x+)") or text:match("/commit/(%x%x%x%x%x%x%x%x%x%x+)")
     end
-    function TagSync.readFresh(path)
+    function TagSync.readFresh(path, trace)
+        local function log(t) if trace then trace[#trace + 1] = t end end
         local token = TagSync.readToken()
+        log("token: " .. (token and "saved" or "none") .. ", API " .. (os.time() >= TagSync.apiBlockedUntil and "allowed" or "used up until " .. os.date("%H:%M", TagSync.apiBlockedUntil)))
         if token or os.time() >= TagSync.apiBlockedUntil then
             local h = headers(token)
             h["Cache-Control"], h["Pragma"] = "no-cache", "no-cache"
-            local res = httpRequest({ Url = apiUrl(path) .. "?ref=" .. CFG.branch .. "&t=" .. tostring(os.clock()):gsub("%.", ""), Method = "GET", Headers = h })
+            local res, err = httpRequest({ Url = apiUrl(path) .. "?ref=" .. CFG.branch .. "&t=" .. tostring(os.time()), Method = "GET", Headers = h })
+            log("API " .. path .. ": " .. (res and ("HTTP " .. tostring(res.StatusCode) .. ", " .. #tostring(res.Body or "") .. " bytes") or ("no answer (" .. tostring(err) .. ")")))
             if res then
                 local code = tonumber(res.StatusCode) or 0
-                if token and code == 401 then TagSync.refuse(token); return TagSync.readFresh(path) end
+                if token and code == 401 then TagSync.refuse(token); return TagSync.readFresh(path, trace) end
                 if not token and (code == 403 or code == 429) then TagSync.blockApi(res) end
                 if code == 404 then return true, nil, "api" end
                 if code == 200 then
                     local ok, meta = pcall(function() return HttpService:JSONDecode(res.Body) end)
                     if ok and type(meta) == "table" and type(meta.content) == "string" then return true, b64decode(meta.content), "api" end
+                    log("API answer had no file content")
                 end
             end
         end
-        local function get(url)
-            local res = httpRequest({ Url = url, Method = "GET", Headers = { ["Cache-Control"] = "no-cache", ["Pragma"] = "no-cache" } })
+        local function get(url, what)
+            local res, err = httpRequest({ Url = url, Method = "GET", Headers = { ["Cache-Control"] = "no-cache", ["Pragma"] = "no-cache" } })
+            log(what .. ": " .. (res and ("HTTP " .. tostring(res.StatusCode) .. ", " .. #tostring(res.Body or "") .. " bytes") or ("request() failed (" .. tostring(err) .. ")")))
             if res and tonumber(res.StatusCode) == 200 then return res.Body end
             if res and tonumber(res.StatusCode) == 404 then return nil, 404 end
             local ok, body = pcall(function() return game:HttpGet(url, true) end)
+            log(what .. " via HttpGet: " .. (ok and (#tostring(body) .. " bytes") or ("failed (" .. tostring(body) .. ")")))
             if ok and type(body) == "string" then return body end
             return nil
         end
-        local feed = get("https://github.com/" .. CFG.owner .. "/" .. CFG.repo .. "/commits/" .. CFG.branch .. ".atom?t=" .. os.time())
+        local feed = get("https://github.com/" .. CFG.owner .. "/" .. CFG.repo .. "/commits/" .. CFG.branch .. ".atom?t=" .. os.time(), "commit feed")
         local sha = TagSync.headSha(feed)
+        log("newest commit: " .. tostring(sha))
         if sha then
-            local body, code = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. sha .. "/" .. path)
+            local body, code = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. sha .. "/" .. path, "file at that commit")
             if code == 404 then return true, nil, "commit " .. sha:sub(1, 7) end
             if type(body) == "string" then return true, body, "commit " .. sha:sub(1, 7) end
         end
-        local body = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. CFG.branch .. "/" .. path .. "?t=" .. os.time())
+        local body = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. CFG.branch .. "/" .. path .. "?t=" .. os.time(), "branch file")
         local first = type(body) == "string" and body:match("^%s*(.)")
         if first == "[" or first == "{" then return true, body, "raw (may be a few minutes old)" end
         return false, "could not reach GitHub"
@@ -30110,7 +30117,8 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         local posts = N.sorted(N.data)
         local seen = Cfg.newsSeen
         N.header.Text = (#posts == 0 and "No news yet." or (#posts .. " post" .. (#posts == 1 and "" or "s"))) .. "   |   " .. N.status
-        for k, p in ipairs(posts) do
+        local failed
+        for k, p in ipairs(posts) do local okC, errC = pcall(function()
             local col = rgb(p.color, PAL.ACCENT)
             local card = make("Frame", { LayoutOrder = k, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, N.list)
@@ -30153,6 +30161,10 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                 end)
                 b.LayoutOrder = 5
             end
+        end) if not okC then failed = failed or tostring(errC) end end
+        if failed then
+            N.header.Text = N.header.Text .. "   |   a post could not be drawn: " .. failed:sub(1, 100)
+            N.trace[#N.trace + 1] = "card error: " .. failed
         end
     end
     -- everything in the window counts as seen once it has been open
@@ -30193,20 +30205,31 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
     end
     -- fresh (Reload, `news reload`, start-up): TagSync.readFresh, which cannot return an old copy;
     -- the repo check's reads use readPath. The header says whether anything changed.
+    N.trace = {}
     function N.pull(fresh)
-        local ok, text, how
-        if fresh then ok, text, how = TagSync.readFresh(N.PATH) else ok, text = TagSync.readPath(N.PATH, N, false) end
+        local trace = {}
+        N.trace = trace
+        trace[1] = os.date("%Y-%m-%d %H:%M:%S") .. "  " .. (fresh and "fresh read" or "repo check read")
+        local okCall, ok, text, how = pcall(function()
+            if fresh then return TagSync.readFresh(N.PATH, trace) end
+            return TagSync.readPath(N.PATH, N, false)
+        end)
+        if not okCall then ok, text = false, "error: " .. tostring(ok) end
+        trace[#trace + 1] = "result: " .. tostring(ok) .. ", " .. (type(text) == "string" and (#text .. " characters" .. (text == "unchanged" and " (unchanged)" or "")) or tostring(text))
         if not ok then N.status = "read failed: " .. tostring(text); pcall(N.render); return false end
         if text == "unchanged" then return true end
         local clock = os.date("%H:%M:%S")
         if not text then N.data = N.sanitize(nil); N.text = nil; N.status = "no news.json yet"; pcall(N.render); return true end
         local okJ, t = pcall(function() return HttpService:JSONDecode(text) end)
-        if not okJ or type(t) ~= "table" then N.status = "news.json is not valid"; pcall(N.render); return false end
+        trace[#trace + 1] = "JSON: " .. (okJ and type(t) or ("failed: " .. tostring(t)))
+        if not okJ or type(t) ~= "table" then N.status = "news.json is not valid (" .. text:sub(1, 40):gsub("%s+", " ") .. ")"; pcall(N.render); return false end
         local changed = N.text ~= text
         N.text = text
         N.data = N.sanitize(t)
         N.status = (changed and "updated " or "no changes, checked ") .. clock .. (how and (" (" .. how .. ")") or "")
-        pcall(N.render)
+        trace[#trace + 1] = "posts after cleaning: " .. #N.data.posts .. " (file had " .. (type(t.posts) == "table" and #t.posts or 0) .. ")"
+        local okR, errR = pcall(N.render)
+        if not okR then N.status = "could not draw the posts: " .. tostring(errR):sub(1, 120); trace[#trace + 1] = "render error: " .. tostring(errR); pcall(N.render) end
         pcall(N.announce)
         return true
     end
@@ -30219,6 +30242,20 @@ end)()
 -- news [reload] - the News window; reload reads news.json again now
 function H.news(a)
     local N = UIAPI.News
+    if (a and a[1] or ""):lower() == "debug" and N then
+        task.spawn(function()
+            N.pull(true)
+            local lines = { "Eclipse " .. SCRIPT_BUILD .. " news check" }
+            for _, l in ipairs(N.trace) do lines[#lines + 1] = l end
+            lines[#lines + 1] = "status: " .. tostring(N.status)
+            lines[#lines + 1] = "window: " .. (N.window and ("built, " .. (N.list and #N.list:GetChildren() or 0) .. " objects in the list") or "not built yet")
+            local text = table.concat(lines, "\n")
+            pcall(function() if writefile then writefile("Eclipse/news_log.txt", text) end end)
+            pcall(function() local clip = setclipboard or toclipboard; if clip then clip(text) end end)
+            note("News", "Check written to Eclipse/news_log.txt (and copied): " .. tostring(N.status), LIGHT)
+        end)
+        return
+    end
     if (a and a[1] or ""):lower() == "reload" and N then
         task.spawn(function()
             local ok = N.pull(true)
@@ -30229,7 +30266,7 @@ function H.news(a)
     UIAPI.togglePanel("news")
 end
 table.insert(cmds, "news")
-cmdDocs.news = "news [reload] - Eclipse news: updates and announcements from the owners (reload reads it again now)"
+cmdDocs.news = "news [reload|debug] - Eclipse news: updates and announcements from the owners (reload reads it again now; debug writes every step of the read to Eclipse/news_log.txt)"
 
 ------------------------------------------------------------------------
 -- STAFF RANKS (`UIAPI.Staff`; owner: "manage the tag system and ownership/admin/helper statuses on the
