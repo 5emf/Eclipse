@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-215" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-216" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -14926,8 +14926,12 @@ end
     A.CARD = Color3.fromRGB(250, 250, 250)        -- white cards
     A.CARD_LOW = Color3.fromRGB(216, 216, 216)    -- the card's lower strip
     A.INK = Color3.fromRGB(70, 70, 70)            -- dark text / icons on white
-    A.ART = { icons = "assets/sao/icons_v1.png", hpFrame = "assets/sao/hp_frame_v1.png", hpFill = "assets/sao/hp_fill_v1.png" }
-    A.ICONS = { "character", "look", "alts", "games", "server", "owner", "commands", "config", "close" }
+    A.ART = { icons = "assets/sao/icons_v2.png", hpFrame = "assets/sao/hp_frame_v1.png", hpFill = "assets/sao/hp_fill_v1.png" }
+    A.ICONS = { "character", "look", "alts", "games", "server", "owner", "commands", "config", "close", "hub", "community" }
+    -- each menu category's icon BY NAME (it used to go by position, so adding Hub first and Community, and dropping
+    -- Owner for non-owners, slid every icon onto the wrong category)
+    A.CATEGORY_ICONS = { Hub = "hub", Character = "character", ["Look & tags"] = "look", Alts = "alts", Games = "games",
+        Server = "server", Community = "community", Owner = "owner", Commands = "commands", Config = "config" }
     A.DOTS = 12
 
     ------------------------------------------------------------ pure helpers (tested)
@@ -14935,8 +14939,15 @@ end
         for i, n in ipairs(A.ICONS) do if n == name then return (i - 1) * 64 end end
         return 6 * 64 -- the list icon
     end
-    -- the icon for a menu category (by its position in Menu.CATEGORIES)
-    function A.categoryIcon(i) return A.ICONS[i] or "commands" end
+    -- the icon for a menu category: by its name (i = its position in Menu.CATEGORIES, or the name itself)
+    function A.categoryIcon(i)
+        local name = i
+        if type(i) == "number" then
+            local cats = UIAPI.Menu and UIAPI.Menu.CATEGORIES
+            name = cats and cats[i] and cats[i][1]
+        end
+        return A.CATEGORY_ICONS[name] or "commands"
+    end
     -- HP colour like the game's bar: green, yellow under half, red under a fifth
     function A.hpRGB(frac)
         if frac > 0.5 then return 110, 200, 80 end
@@ -31649,19 +31660,19 @@ do
             { "Anim bundles", "animbundle", "Walk, run and jump like Robot, Ninja, Zombie and more." },
             { "Evade movement", "evade", "Momentum, jump-built speed and trimps that everyone sees." },
             { "Invincible fly & space", "ifly", "Fly like a superhero; past the edge of the atmosphere you reach space." },
-            { "Shaders", "vfx", "Lighting looks and the Luminos sky presets." },
             { "Rewind", "rewind", "Hold a key to go back in time." },
             { "Movement", "moveui", "Fly modes, speed, noclip, airwalk, swim." },
             { "Superfly", "superfly", "Fly where the camera faces." },
             { "Tools", "tools", "Orbit, tail and wings made of your tools." },
         } },
-        { "Look & tags", "See players, edit nametags, place a floor.", {
+        { "Look & tags", "See players, edit nametags, lighting and skies, place a floor.", {
             { "ESP", "esp", "Names, health and distance through walls." },
             { "Tag editor", "tagui", "Nametag text, colours, backdrop and picture." },
             { "Tags", "taglist", "Every tag and who wears it." },
             { "Inspect", "inspect", "A player's account age, UserId, team, rig and distance." },
             { "Logs", "logs", "Chat messages and the animations players play." },
-            { "Shaders", "shaders", "Warm lighting, bloom, blur and more, with sliders." },
+            { "Shaders & skies", "vfx", "Lighting looks and the Luminos sky presets." },
+            { "Shader sliders", "shaders", "Warm lighting, bloom, blur and more, with sliders." },
             { "Floor", "infbaseplate", "An endless floor under you." },
         } },
         { "Alts", "Your alt accounts from Puppy Companion.", {
@@ -31974,9 +31985,9 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun", "vfx", "sky" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
-            "clickdelete", "undelete", "shaders", "unshaders" },
+            "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
         Reanim = { "reanim", "anim", "limbs" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "auras" },
@@ -32795,8 +32806,8 @@ local function createUI()
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
-        { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
-        { "Invincible fly & space", "ifly" }, { "VFX", "vfx" }, { "Auras", "library" }, { "News", "news" }, { "Credits", "credits" },
+        { "Shader sliders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
+        { "Invincible fly & space", "ifly" }, { "Shaders & skies", "vfx" }, { "Auras", "library" }, { "News", "news" }, { "Credits", "credits" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3

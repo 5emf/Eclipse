@@ -2,12 +2,13 @@
 from fan packs: plain geometric shapes drawn here with Pillow at 4x and downsampled).
 
 Eclipse (assets/sao/, white so Roblox tints them with ImageColor3):
-  icons_v1.png    - 9 menu icons in 64 px cells, in this order: character, look, alts, games,
-                    server, owner, commands, config, close
+  icons_v2.png    - 11 menu icons in 64 px cells, in this order: character, look, alts, games,
+                    server, owner, commands, config, close, hub, community (v1 = the first 9;
+                    Eclipse picks a category's icon by its name, A.CATEGORY_ICONS)
   hp_frame_v1.png - the slanted HP bar's frame (dark body, light outline, a notch for the level box)
   hp_fill_v1.png  - the slanted fill (white; tinted green / yellow / red; clipped to the HP fraction)
 Puppy Companion (companion/puppy_companion/sao/, Tk cannot tint, so two colours):
-  icons_grey.png, icons_white.png - the same icons in 32 px cells
+  icons_grey.png, icons_white.png - the first 9 icons in 32 px cells (COMPANION_ICONS)
 Run: python3 tools/make_sao_art.py   (bump the _v names in Eclipse when the art changes)
 """
 import math
@@ -20,7 +21,8 @@ OUT = os.path.join(ROOT, "assets", "sao")
 COMP = os.path.join(ROOT, "companion", "puppy_companion", "sao")
 S = 4          # supersampling
 CELL = 64
-ICONS = ("character", "look", "alts", "games", "server", "owner", "commands", "config", "close")
+ICONS = ("character", "look", "alts", "games", "server", "owner", "commands", "config", "close", "hub", "community")
+COMPANION_ICONS = ICONS[:9]
 
 
 def person(d, cx, cy, r, w):
@@ -71,15 +73,28 @@ def icon(name, size):
             d.line([x0, y0, x1, y1], fill=255, width=int(w * 1.6))
         d.ellipse([c - r * 0.7, c - r * 0.7, c + r * 0.7, c + r * 0.7], outline=255, width=w)
         d.ellipse([c - r * 0.25, c - r * 0.25, c + r * 0.25, c + r * 0.25], outline=255, width=w)
+    elif name == "hub":  # four tiles
+        g = r * 0.12
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                x0, y0 = c + (g if sx > 0 else -r), c + (g if sy > 0 else -r)
+                d.rounded_rectangle([x0, y0, x0 + r - g, y0 + r - g], radius=r * 0.18, outline=255, width=w)
+    elif name == "community":  # a five-point star (auras, news, credits)
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            rr = r * (1.0 if i % 2 == 0 else 0.45)
+            pts.append((c + math.cos(a) * rr, c + math.sin(a) * rr * 1.0 + r * 0.06))
+        d.line(pts + [pts[0]], fill=255, width=w, joint="curve")
     elif name == "close":
         d.line([c - r * 0.7, c - r * 0.7, c + r * 0.7, c + r * 0.7], fill=255, width=w)
         d.line([c - r * 0.7, c + r * 0.7, c + r * 0.7, c - r * 0.7], fill=255, width=w)
     return img.resize((size, size), Image.LANCZOS)
 
 
-def sheet(size, colour):
-    out = Image.new("RGBA", (size * len(ICONS), size), (0, 0, 0, 0))
-    for i, name in enumerate(ICONS):
+def sheet(size, colour, names=ICONS):
+    out = Image.new("RGBA", (size * len(names), size), (0, 0, 0, 0))
+    for i, name in enumerate(names):
         mask = icon(name, size)
         layer = Image.new("RGBA", (size, size), colour + (255,))
         layer.putalpha(mask)
@@ -113,12 +128,12 @@ def hp_art(w=400, h=28, slant=14):
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(COMP, exist_ok=True)
-    sheet(CELL, (255, 255, 255)).save(os.path.join(OUT, "icons_v1.png"), optimize=True)
+    sheet(CELL, (255, 255, 255)).save(os.path.join(OUT, "icons_v2.png"), optimize=True)
     frame, fill = hp_art()
     frame.save(os.path.join(OUT, "hp_frame_v1.png"), optimize=True)
     fill.save(os.path.join(OUT, "hp_fill_v1.png"), optimize=True)
-    sheet(32, (120, 124, 134)).save(os.path.join(COMP, "icons_grey.png"), optimize=True)
-    sheet(32, (255, 255, 255)).save(os.path.join(COMP, "icons_white.png"), optimize=True)
+    sheet(32, (120, 124, 134), COMPANION_ICONS).save(os.path.join(COMP, "icons_grey.png"), optimize=True)
+    sheet(32, (255, 255, 255), COMPANION_ICONS).save(os.path.join(COMP, "icons_white.png"), optimize=True)
     print("wrote", OUT, "and", COMP)
 
 

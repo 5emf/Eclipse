@@ -133,6 +133,30 @@ check(title.Text == "Settings" and win:FindFirstChild("EclipseSAOLine") == nil, 
 btn.MouseEnter:fire()
 check(btn.BackgroundColor3 == "grey", "off: no orange hover")
 
+-- icons follow the category NAME, not its place (owner: "icons and sections in the menu got swapped around")
+check(A.categoryIcon(1) == "character" and A.categoryIcon(2) == "config", "the test menu's two categories get their own icons")
+check(A.categoryIcon("Hub") == "hub" and A.categoryIcon("Community") == "community" and A.categoryIcon("Owner") == "owner"
+    and A.categoryIcon("Look & tags") == "look", "named categories")
+check(A.iconOffset("hub") == 9 * 64 and A.iconOffset("community") == 10 * 64 and A.ART.icons:find("icons_v2", 1, true), "the v2 sheet has hub and community")
+do -- every category in the real menu has its own icon, and no two share one
+    local real = src:match("M%.CATEGORIES = (%b{})")
+    local seen, n = {}, 0
+    for name in real:gmatch('\n        { "([^"]+)", "') do
+        n = n + 1
+        local icon = A.CATEGORY_ICONS[name]
+        check(icon ~= nil and A.iconOffset(icon) ~= nil, "icon for menu category " .. name)
+        check(not seen[icon], "no other category uses the " .. tostring(icon) .. " icon")
+        seen[icon or "?"] = true
+    end
+    check(n >= 10, "read the real categories (" .. n .. ")")
+    local labels = {}
+    for label, key in real:gmatch('{ "([^"]+)", "([%w]+)", "') do
+        check(not labels[label], "menu entry name used once: " .. label)
+        labels[label] = key
+    end
+    check(labels["Shaders & skies"] == "vfx" and labels["Shader sliders"] == "shaders", "the two shaders windows are told apart")
+end
+
 -- the icon menu
 A.apply(true)
 check(A.toggleMenu() == true, "menu opens")
