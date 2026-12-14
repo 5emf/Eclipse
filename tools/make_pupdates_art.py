@@ -28,7 +28,7 @@ DESK = os.path.join(ROOT, "pupdates", "pupdates_app", "art_data.py")
 RES = os.path.join(ROOT, "pupdates", "android", "app", "src", "main", "res")
 ICO = os.path.join(ROOT, "pupdates", "Pupdates.ico")
 S = 4
-ICONS = ("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings", "picture", "send", "close")
+ICONS = ("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings", "picture", "send", "close")
 STATES = ("normal", "hover", "chosen")
 ORANGE = (245, 155, 40)
 GREY_GLYPH = (112, 116, 126)
@@ -93,6 +93,15 @@ def glyph(name, size):
                (c - r * 0.75, c + r * 0.25), (c - r * 0.85, top + r * 0.3)]
         d.line(pts + [pts[0], pts[1]], fill=255, width=w, joint="curve")
         d.line([(c - r * 0.38, c + r * 0.02), (c - r * 0.08, c + r * 0.32), (c + r * 0.42, c - r * 0.28)], fill=255, width=w, joint="curve")
+    elif name == "news":  # a newspaper: the page, a headline bar, a picture block and text lines
+        thin = max(1, int(w * 0.7))
+        d.rounded_rectangle([c - r * 0.9, c - r * 0.8, c + r * 0.72, c + r * 0.85], radius=r * 0.12, outline=255, width=w)
+        d.line([(c + r * 0.72, c - r * 0.45), (c + r * 0.98, c - r * 0.45), (c + r * 0.98, c + r * 0.7)], fill=255, width=w, joint="curve")
+        d.rectangle([c - r * 0.6, c - r * 0.52, c + r * 0.42, c - r * 0.3], fill=255)
+        d.rectangle([c - r * 0.6, c - r * 0.12, c - r * 0.12, c + r * 0.4], fill=255)
+        for y in (-0.06, 0.16, 0.38):
+            d.line([(c + r * 0.04, c + r * y), (c + r * 0.42, c + r * y)], fill=255, width=thin)
+        d.line([(c - r * 0.6, c + r * 0.6), (c + r * 0.42, c + r * 0.6)], fill=255, width=thin)
     elif name == "send":  # a paper plane
         pts = [(c - r, c - r * 0.1), (c + r, c - r * 0.75), (c + r * 0.2, c + r * 0.85), (c - r * 0.1, c + r * 0.2)]
         d.line(pts + [pts[0]], fill=255, width=w, joint="curve")

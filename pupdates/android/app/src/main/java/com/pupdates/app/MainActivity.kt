@@ -51,13 +51,14 @@ class MainActivity : Activity() {
     private val pool = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "tags", "games", "pet", "whitelist", "moderation", "settings"))
-    private val titles = mapOf("compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
+    private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings"))
+    private val titles = mapOf("compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "news" to "News", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
     private val descriptions = mapOf(
         "compose" to "Write any message, add a picture, and post it to your Discord channel.",
         "updates" to "Fill in an Eclipse or Puppy Companion update from GitHub.",
         "whitelist" to "Choose who may post through your relay (owner only: needs the admin key).",
         "tags" to "Edit Eclipse's shared tags: text, colour, picture and who wears them.",
+        "news" to "Write the posts Eclipse's News window shows: title, text, picture, link, pinned.",
         "games" to "Eclipse's mini games, and Game Boy, Game Boy Advance and Doom with its emulators.",
         "pet" to "Your pet cat: feed it, play with it, put it to bed. It lives on while the app is closed.",
         "bot" to "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
@@ -168,6 +169,22 @@ class MainActivity : Activity() {
     private var tagSha: String? = null
     private var tagIndex = -1
     private val tagNames = HashMap<String, String>()
+
+    // news (news.json on main, the same GitHub token as the tags)
+    private lateinit var newsBox: LinearLayout
+    private lateinit var newsEditor: LinearLayout
+    private lateinit var nTitle: EditText
+    private lateinit var nBody: EditText
+    private lateinit var nDate: EditText
+    private lateinit var nTag: EditText
+    private lateinit var nColor: EditText
+    private lateinit var nImage: EditText
+    private lateinit var nLinkLabel: EditText
+    private lateinit var nLinkUrl: EditText
+    private lateinit var nPinned: CheckBox
+    private var newsData = News.sanitize(null)
+    private var newsSha: String? = null
+    private var newsIndex = -1
 
     // games
     private lateinit var gamesBox: LinearLayout
@@ -353,6 +370,7 @@ class MainActivity : Activity() {
             "moderation_normal" -> R.drawable.ic_moderation_normal; "moderation_hover" -> R.drawable.ic_moderation_hover; "moderation_chosen" -> R.drawable.ic_moderation_chosen
             "status_normal" -> R.drawable.ic_status_normal; "status_hover" -> R.drawable.ic_status_hover; "status_chosen" -> R.drawable.ic_status_chosen
             "bot_normal" -> R.drawable.ic_bot_normal; "bot_hover" -> R.drawable.ic_bot_hover; "bot_chosen" -> R.drawable.ic_bot_chosen
+            "news_normal" -> R.drawable.ic_news_normal; "news_hover" -> R.drawable.ic_news_hover; "news_chosen" -> R.drawable.ic_news_chosen
             "tags_normal" -> R.drawable.ic_tags_normal; "tags_hover" -> R.drawable.ic_tags_hover; "tags_chosen" -> R.drawable.ic_tags_chosen
             "games_normal" -> R.drawable.ic_games_normal; "games_hover" -> R.drawable.ic_games_hover; "games_chosen" -> R.drawable.ic_games_chosen
             "pet_normal" -> R.drawable.ic_pet_normal; "pet_hover" -> R.drawable.ic_pet_hover; "pet_chosen" -> R.drawable.ic_pet_chosen
@@ -547,6 +565,7 @@ class MainActivity : Activity() {
         pages["status"] = buildStatus()
         pages["moderation"] = buildModeration()
         pages["tags"] = buildTags()
+        pages["news"] = buildNews()
         pages["games"] = buildGames()
         pages["pet"] = buildPet()
         pages["settings"] = buildSettings()
@@ -2183,6 +2202,136 @@ class MainActivity : Activity() {
                     .setPositiveButton("Move") { _, _ -> add() }.setNegativeButton("Cancel", null).show()
                 else -> add()
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ news
+    private fun buildNews(): View {
+        nTitle = field("Title")
+        nBody = field("What's new", lines = 5)
+        nDate = field("YYYY-MM-DD")
+        nTag = field("Update")
+        nColor = field("#FF7A2F").apply { inputType = InputType.TYPE_CLASS_TEXT }
+        nImage = field("Picture: id, rbxassetid or image URL (optional)")
+        nLinkLabel = field("Open link")
+        nLinkUrl = field("https://... (optional)")
+        nPinned = check("Pinned (shown first)", false)
+        newsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        newsEditor = page(
+            row(label("Title", size = 13f), grow(nTitle, 6)),
+            nBody,
+            row(label("Date", size = 13f), grow(nDate, 6), gap(label("Tag", size = 13f), 10), grow(nTag, 6)),
+            row(label("Colour", size = 13f), grow(nColor, 6), gap(nPinned)),
+            nImage,
+            row(label("Link", size = 13f), grow(nLinkLabel, 6, 0.6f), grow(nLinkUrl, 6)),
+            row(button("Up") { moveNews(-1) }, gap(button("Down") { moveNews(1) }, 4), spacer(), button("Delete") { deleteNews() }),
+            row(spacer(), button("Save to GitHub", accent = true) { saveNews() }, top = 12)
+        ).apply { setPadding(0, 0, 0, 0); visibility = View.GONE }
+        fillNews()
+        return page(
+            label("Posts show in Eclipse's News window (pinned first, then newest). Saving uses the GitHub token saved under Tags.", dim = true, size = 13f),
+            row(label("Posts", bold = true), spacer(), button("Load") { loadNews() }, gap(button("New post") { newNews() }, 4), top = 10),
+            newsBox,
+            newsEditor)
+    }
+
+    private fun fillNews() {
+        newsBox.removeAllViews()
+        val posts = News.posts(newsData)
+        if (posts.isEmpty()) newsBox.addView(label("Press Load.", dim = true))
+        for ((i, p) in posts.withIndex()) {
+            val head = (if (p.optBoolean("pinned")) "[pinned] " else "") + p.optString("date").ifEmpty { "no date" } + "  "
+            newsBox.addView(label(head + p.optString("title").ifEmpty { p.optString("body").take(40) }).apply {
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                if (i == newsIndex) { setBackgroundColor(ORANGE); setTextColor(Color.WHITE) }
+                setOnClickListener { if (storeNews()) showNews(i) }
+            })
+        }
+    }
+
+    private fun showNews(i: Int) {
+        newsIndex = i
+        fillNews()
+        val p = News.posts(newsData).getOrNull(i)
+        newsEditor.visibility = if (p == null) View.GONE else View.VISIBLE
+        if (p == null) return
+        nTitle.setText(p.optString("title")); nBody.setText(p.optString("body")); nDate.setText(p.optString("date"))
+        nTag.setText(p.optString("tag")); nColor.setText(p.optString("color")); nImage.setText(p.optString("image"))
+        nPinned.isChecked = p.optBoolean("pinned")
+        val link = p.optJSONObject("link")
+        nLinkLabel.setText(link?.optString("label") ?: ""); nLinkUrl.setText(link?.optString("url") ?: "")
+    }
+
+    /** writes the fields into the chosen post, cleaned like Eclipse does */
+    private fun storeNews(): Boolean {
+        if (newsIndex < 0) return true
+        val posts = newsData.getJSONArray("posts")
+        val old = posts.getJSONObject(newsIndex)
+        val p = org.json.JSONObject().put("id", old.optString("id")).put("title", nTitle.text.toString()).put("body", nBody.text.toString())
+            .put("date", nDate.text.toString()).put("tag", nTag.text.toString()).put("color", nColor.text.toString())
+            .put("pinned", nPinned.isChecked).put("image", nImage.text.toString())
+        if (nLinkUrl.text.toString().isNotBlank()) {
+            if (News.cleanUrl(nLinkUrl.text.toString()) == null) { say("The link must start with https:// (or http://).", BAD); return false }
+            p.put("link", org.json.JSONObject().put("label", nLinkLabel.text.toString()).put("url", nLinkUrl.text.toString()))
+        }
+        val copy = org.json.JSONArray(posts.toString())
+        copy.put(newsIndex, p)
+        val cleaned = News.sanitize(org.json.JSONObject().put("posts", copy))
+        if (cleaned.getJSONArray("posts").length() != copy.length()) { say("A post needs a title or some text.", BAD); return false }
+        newsData = cleaned
+        return true
+    }
+
+    private fun newNews() {
+        if (!storeNews()) return
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val list = News.posts(newsData)
+        list.add(0, News.newPost(newsData, today))
+        newsData = News.sanitize(org.json.JSONObject().put("posts", org.json.JSONArray(list)))
+        showNews(0)
+    }
+
+    private fun deleteNews() {
+        if (newsIndex < 0) return
+        newsData.getJSONArray("posts").remove(newsIndex)
+        newsIndex = -1
+        showNews(-1)
+    }
+
+    private fun moveNews(step: Int) {
+        if (newsIndex < 0 || !storeNews()) return
+        val list = News.posts(newsData)
+        val j = newsIndex + step
+        if (j !in list.indices) return
+        java.util.Collections.swap(list, newsIndex, j)
+        newsData.put("posts", org.json.JSONArray(list))
+        showNews(j)
+    }
+
+    private fun loadNews() {
+        say("Loading the news...")
+        val token = store.secret("tags_token").ifEmpty { null }
+        val warn = mutableListOf<String>()
+        bg({ News.load(http, token, warn) }) { res, err ->
+            if (res == null) { say(err ?: "", BAD); return@bg }
+            newsData = res.first
+            newsSha = res.second
+            showNews(-1)
+            val n = newsData.getJSONArray("posts").length()
+            if (warn.isNotEmpty()) say("$n posts loaded. ${warn[0]}", BAD) else say("$n posts loaded.", GOOD)
+        }
+    }
+
+    private fun saveNews() {
+        if (!storeNews()) return
+        val token = store.secret("tags_token")
+        if (token.isEmpty()) { say("Save your GitHub token under Tags first (it needs Contents: read and write).", BAD); return }
+        val snapshot = org.json.JSONObject(newsData.toString())
+        say("Saving the news to GitHub...")
+        bg({ News.save(http, snapshot, newsSha, token) }) { sha, err ->
+            if (err != null) { say(err, BAD); return@bg }
+            newsSha = sha
+            say("Saved: Eclipse shows it within a minute or two (news reload to read it now).", GOOD)
         }
     }
 

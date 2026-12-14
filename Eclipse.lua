@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-200" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-201" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -447,7 +447,9 @@ local Cfg = {
     menuSounds = true,    -- Kingdom Hearts style: move / select / denied sounds from Eclipse/sounds
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
-    barKey = "",        -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
+    barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
+    barKeyVer = 0,
+    newsSeen = "",      -- ids of the news posts already seen ("id1,id2"; UIAPI.News)      -- 1 = the one-time switch of an unset command bar key to Left Alt has run (build 201)
     barHidden = false,  -- command bar hidden (the rest of the UI stays)
     eclipseTime = 0,      -- seconds of active Eclipse use, all sessions (KH menu ECLIPSETIME)
     selfHud = false,    -- Settings > Look: your avatar, HP ring, HP / FPS bars and a COMMAND list
@@ -595,6 +597,13 @@ do
 end
 
 cfgLoad()
+-- the command bar key's default became Left Alt (owner: "Set default keybind for the toggle command bar to
+-- left alt"; build 201): a saved "no key" from before becomes Left Alt once; a key someone picked stays
+if (tonumber(Cfg.barKeyVer) or 0) < 1 then
+    if Cfg.barKey == "" then Cfg.barKey = "LeftAlt" end
+    Cfg.barKeyVer = 1
+    cfgSave()
+end
 
 
 ------------------------------------------------------------------------
@@ -3350,6 +3359,7 @@ do
         -- the credits window's list (written by the credits website); the module registers later
         { path = "credits.json", pull = function() local C = UIAPI.Credits; if C then return C.pull() end end, ready = function() return true end },
         { path = "staff.json", pull = function() local St = UIAPI.Staff; if St then return St.pull() end end, ready = function() return true end },
+        { path = "news.json", pull = function() local Nw = UIAPI.News; if Nw then return Nw.pull() end end, ready = function() return true end },
     }
 
     function RepoSync.tick()
@@ -14588,6 +14598,7 @@ local function buildPanels(screenGui)
     B.hub = function() UIAPI.buildHubPanel(screenGui) end
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
+    B.news = function() UIAPI.buildNewsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
     B.inspect = function() UIAPI.buildInspectPanel(screenGui) end
@@ -27621,7 +27632,7 @@ ALIASES.elite = "hub"
     local ACCENT = Color3.fromRGB(120, 200, 255)
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "📋", "Menu", "menu" },
-        { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "credits", "❤", "Credits", "credits" },
+        { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
         { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
@@ -27629,9 +27640,9 @@ ALIASES.elite = "hub"
     }
     -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
     -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
-    D.ICON_ART = "assets/dock/icons_v1.png"
+    D.ICON_ART = "assets/dock/icons_v2.png"
     D.ICON_CELL, D.ICON_COLS = 128, 4
-    D.ICON_ORDER = { "hub", "players", "rng", "library", "credits", "reanim", "limbs", "ifly",
+    D.ICON_ORDER = { "hub", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
         "move", "esp", "emotes", "vfx", "tools", "finder", "settings" }
     -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
     function D.iconRect(id)
@@ -29758,6 +29769,218 @@ table.insert(cmds, "credits")
 cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from credits.json; reload reads it again now)"
 
 ------------------------------------------------------------------------
+-- NEWS (`UIAPI.News`; owner: "Add a News section where the old aura library button was and make it
+-- manageable from my app and Eclipse Control website"): news.json on main (written by Pupdates and the
+-- Eclipse control website, re-read by RepoSync) = { version, posts = { { id, title, body, date, tag,
+-- color, pinned, image, link = { label, url } } } }. The window lists them pinned first, then newest;
+-- posts you have not seen yet are marked NEW and announced once in a note. Pure part between the NEWS
+-- markers, mirrored by the website (credits/web/news.ts) and the apps (pupdates news.py / News.kt).
+------------------------------------------------------------------------
+;(function()
+    local N = { status = "no news yet", etag = nil }
+    UIAPI.News = N
+    N.PATH = "news.json"
+    --// NEWS-BEGIN
+    N.MAX_POSTS, N.ACCENT = 30, "#FF7A2F"
+    local function cut(v, max, multi)
+        if type(v) == "number" then v = (v == math.floor(v) and math.abs(v) < 2 ^ 53) and string.format("%d", v) or tostring(v) end
+        if type(v) ~= "string" then return "" end
+        v = v:gsub(multi and "[%z\1-\9\11-\31\127]" or "[%z\1-\31\127]", multi and "" or " ")
+        v = v:match("^%s*(.-)%s*$")
+        if #v > max then v = v:sub(1, max):gsub("[\192-\255][\128-\191]*$", "") end
+        return v
+    end
+    function N.cleanUrl(v)
+        local u = cut(v, 200)
+        if u:find("^https?://[%w%-]+%.[%w%-%.]+") and not u:find("[%s\"'<>]") then return u end
+        return nil
+    end
+    -- YYYY-MM-DD with a real month / day, else ""
+    function N.cleanDate(v)
+        local y, m, d = cut(v, 10):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+        if not y then return "" end
+        m, d = tonumber(m), tonumber(d)
+        if m < 1 or m > 12 or d < 1 or d > 31 then return "" end
+        return string.format("%s-%02d-%02d", y, m, d)
+    end
+    function N.sanitize(t)
+        local out = { version = 1, posts = {} }
+        if type(t) ~= "table" or type(t.posts) ~= "table" then return out end
+        local seen = {}
+        for i, p in ipairs(t.posts) do
+            if #out.posts >= N.MAX_POSTS then break end
+            if type(p) == "table" then
+                local title = cut(p.title, 60)
+                local body = cut(p.body, 1500, true)
+                if title ~= "" or body ~= "" then
+                    local date = N.cleanDate(p.date)
+                    local id = cut(p.id, 24):gsub("[^%w_%-]", "")
+                    if id == "" then id = (date ~= "" and date:gsub("%-", "") or "post") .. "-" .. i end
+                    if seen[id] then id = id .. "-" .. i end
+                    seen[id] = true
+                    local h = type(p.color) == "string" and p.color:match("^%s*#?(%x%x%x%x%x%x)%s*$")
+                    local post = { id = id, title = title, body = body, date = date, tag = cut(p.tag, 16),
+                        color = h and ("#" .. h:upper()) or N.ACCENT, pinned = p.pinned == true, image = cut(p.image, 300) }
+                    if type(p.link) == "table" then
+                        local url, label = N.cleanUrl(p.link.url), cut(p.link.label, 20)
+                        if url then post.link = { label = label ~= "" and label or "Open link", url = url } end
+                    end
+                    out.posts[#out.posts + 1] = post
+                end
+            end
+        end
+        return out
+    end
+    -- the order shown: pinned first, then newest date, then the order in the file
+    function N.sorted(d)
+        local list = {}
+        for i, p in ipairs(d.posts) do list[#list + 1] = { i = i, p = p } end
+        table.sort(list, function(a, b)
+            if a.p.pinned ~= b.p.pinned then return a.p.pinned end
+            if a.p.date ~= b.p.date then return a.p.date > b.p.date end
+            return a.i < b.i
+        end)
+        local out = {}
+        for k, e in ipairs(list) do out[k] = e.p end
+        return out
+    end
+    -- seen ids are kept as one string: "id1,id2,..."
+    function N.isSeen(seen, id) return ("," .. (seen or "") .. ","):find("," .. id .. ",", 1, true) ~= nil end
+    function N.unseen(d, seen)
+        local out = {}
+        for _, p in ipairs(N.sorted(d)) do if not N.isSeen(seen, p.id) then out[#out + 1] = p end end
+        return out
+    end
+    function N.seenAll(d)
+        local ids = {}
+        for _, p in ipairs(d.posts) do ids[#ids + 1] = p.id end
+        return table.concat(ids, ",")
+    end
+    --// NEWS-END
+    N.data = N.sanitize(nil)
+
+    local function rgb(h, def)
+        local r, g, b = parseColorToken(h)
+        return r and Color3.fromRGB(r, g, b) or def
+    end
+    -- the window
+    function N.render()
+        local f = N.window
+        if not (f and N.list) then return end
+        for _, c in ipairs(N.list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+        local posts = N.sorted(N.data)
+        local seen = Cfg.newsSeen
+        N.header.Text = #posts == 0 and "No news yet." or (#posts .. " post" .. (#posts == 1 and "" or "s") .. "   |   " .. N.status)
+        for k, p in ipairs(posts) do
+            local col = rgb(p.color, PAL.ACCENT)
+            local card = make("Frame", { LayoutOrder = k, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, N.list)
+            corner(card, 12)
+            make("UIStroke", { Color = col, Thickness = 1.2, Transparency = 0.3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
+            make("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 12) }, card)
+            make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+            local bar = make("Frame", { Name = "EclipseSwatch", Size = UDim2.new(0, 4, 1, -12), Position = UDim2.fromOffset(-10, 6),
+                BackgroundColor3 = col, BorderSizePixel = 0 }, card)
+            corner(bar, 2)
+            local tagLine = {}
+            if p.pinned then tagLine[#tagLine + 1] = "PINNED" end
+            if p.tag ~= "" then tagLine[#tagLine + 1] = p.tag:upper() end
+            if not N.isSeen(seen, p.id) then tagLine[#tagLine + 1] = "NEW" end
+            if p.date ~= "" then tagLine[#tagLine + 1] = p.date end
+            if #tagLine > 0 then
+                label(card, { LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 14), Text = table.concat(tagLine, "   "), TextSize = 11, TextColor3 = col, Font = Enum.Font.GothamBold })
+            end
+            if p.title ~= "" then
+                label(card, { LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.title, TextSize = 16,
+                    Font = Enum.Font.GothamBlack, TextWrapped = true })
+            end
+            if p.image ~= "" then
+                local pic = make("ImageLabel", { LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 160), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0,
+                    ScaleType = Enum.ScaleType.Fit, Image = "" }, card)
+                corner(pic, 8)
+                task.spawn(function()
+                    local img = resolveImageSource(p.image, "news")
+                    if img and pic.Parent then pic.Image = img elseif pic.Parent then pic:Destroy() end
+                end)
+            end
+            if p.body ~= "" then
+                label(card, { LayoutOrder = 4, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.body, TextSize = 13,
+                    TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+            end
+            if p.link then
+                local b = uiButton(card, p.link.label, UDim2.fromOffset(160, 26), UDim2.new(), function()
+                    local L = UIAPI.Library
+                    if L and L.openLink then L.openLink(p.link.url) else note("News", "Open this link: " .. p.link.url, LIGHT) end
+                end)
+                b.LayoutOrder = 5
+            end
+        end
+    end
+    -- everything in the window counts as seen once it has been open
+    function N.markSeen()
+        local all = N.seenAll(N.data)
+        if Cfg.newsSeen ~= all then Cfg.newsSeen = all; cfgSave() end
+    end
+    function UIAPI.buildNewsPanel(screenGui)
+        local W, HGT = 460, 520
+        local f = uiWindow(screenGui, "news", "News", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        N.window = f
+        N.header = label(f, { Position = UDim2.fromOffset(16, 40), Size = UDim2.new(1, -120, 0, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
+        uiButton(f, "Reload", UDim2.fromOffset(84, 24), UDim2.new(1, -100, 0, 38), function() task.spawn(function() N.pull(true) end) end)
+        N.list = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 66), Size = UDim2.new(1, -24, 1, -78), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, f)
+        make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, N.list)
+        make("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2) }, N.list)
+        N.render()
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if f.Visible then N.render(); task.delay(1, function() if f.Visible then N.markSeen() end end) end
+        end)
+    end
+    -- new posts: one note (the newest, and how many more)
+    function N.announce()
+        local fresh = N.unseen(N.data, Cfg.newsSeen)
+        if #fresh == 0 or N.window and N.window.Visible then return end
+        local key = fresh[1].id .. ":" .. #fresh
+        if N.told == key then return end
+        N.told = key
+        note("News", (fresh[1].title ~= "" and fresh[1].title or "New post") .. (#fresh > 1 and ("  (+" .. (#fresh - 1) .. " more)") or "") .. "  -  open: news", LIGHT)
+    end
+    function N.pull(fresh)
+        local ok, text = TagSync.readPath(N.PATH, N, fresh)
+        if not ok then N.status = "read failed: " .. tostring(text); return false end
+        if text == "unchanged" then return true end
+        if not text then N.data = N.sanitize(nil); N.status = "no news.json yet"; pcall(N.render); return true end
+        local okJ, t = pcall(function() return HttpService:JSONDecode(text) end)
+        if not okJ or type(t) ~= "table" then N.status = "news.json is not valid"; return false end
+        N.data = N.sanitize(t)
+        N.status = "updated " .. os.date("%H:%M")
+        pcall(N.render)
+        pcall(N.announce)
+        return true
+    end
+    task.spawn(function()
+        task.wait(6)
+        if genv.EclipseActive == true then pcall(N.pull, true) end
+    end)
+end)()
+
+-- news [reload] - the News window; reload reads news.json again now
+function H.news(a)
+    local N = UIAPI.News
+    if (a and a[1] or ""):lower() == "reload" and N then
+        task.spawn(function()
+            local ok = N.pull(true)
+            note("News", ok and (#N.data.posts .. " posts") or ("Could not read news.json: " .. tostring(N.status)), ok and LIGHT or RED)
+        end)
+        return
+    end
+    UIAPI.togglePanel("news")
+end
+table.insert(cmds, "news")
+cmdDocs.news = "news [reload] - Eclipse news: updates and announcements from the owners (reload reads it again now)"
+
+------------------------------------------------------------------------
 -- STAFF RANKS (`UIAPI.Staff`; owner: "manage the tag system and ownership/admin/helper statuses on the
 -- leaderboard with ease", and an "Eclipsed Admin" rank to get staff perms later): staff.json on main
 -- (written by the Eclipse website, re-read by RepoSync) says who shows which rank in the player list:
@@ -30581,8 +30804,9 @@ do
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
         } },
-        { "Community", "Auras and credits.", {
+        { "Community", "Auras, news and credits.", {
             { "Auras", "library", "Roll for auras, see your collection, wear or give them." },
+            { "News", "news", "Updates and announcements from the owners." },
             { "Credits", "credits", "Who made Eclipse, with links." },
         } },
         { "Owner", "Owner tools (owners only).", {
@@ -30923,7 +31147,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", evade = "evade",
-        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", rng = true,
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", news = "news", rng = true,
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -31694,7 +31918,7 @@ local function createUI()
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
         { "Shaders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
-        { "Invincible fly & space", "ifly" }, { "VFX", "vfx" },
+        { "Invincible fly & space", "ifly" }, { "VFX", "vfx" }, { "Auras", "library" }, { "News", "news" }, { "Credits", "credits" },
     }
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3

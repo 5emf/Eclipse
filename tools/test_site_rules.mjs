@@ -1,4 +1,5 @@
-// The website's staff and tag rules must clean data exactly like the script / Pupdates do:
+// The website's staff, news and tag rules must clean data exactly like the script / Pupdates do:
+//  - credits/web/news.ts against the script's News block (tools/test_news.lua --dump)
 //  - credits/web/staff.ts against the script's Staff block (tools/test_staff.lua --dump)
 //  - credits/web/tags.ts against Pupdates' tags.py (the reference port of Eclipse's TagSync.sanitize),
 //    on credits/tag_fixtures.json and on a real tags.json when one is given as the second argument.
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const S = await import(join(root, "credits/web/staff.ts"));
 const T = await import(join(root, "credits/web/tags.ts"));
+const Nw = await import(join(root, "credits/web/news.ts"));
 let fails = 0, checks = 0;
 function same(a, b, path) {
   checks++;
@@ -38,6 +40,15 @@ for (const [n, list] of sets.entries()) {
     join(root, "pupdates")], { input: JSON.stringify(list), encoding: "utf8" }));
   same(py, T.sanitizeTags(list), `tag set ${n + 1}`);
 }
+// news
+const luaNews = JSON.parse(execFileSync("lua5.4", [join(root, "tools/test_news.lua"), process.argv[2] || join(root, "Eclipse.lua"), "--dump"], { encoding: "utf8" }));
+JSON.parse(readFileSync(join(root, "credits/news_fixtures.json"), "utf8")).forEach((fx, n) => {
+  const d = Nw.sanitizeNews(fx);
+  const order = Nw.sorted(d).map((p) => p.id);
+  const seen = ",launch,nothing,";
+  const unseen = Nw.sorted(d).filter((p) => !seen.includes("," + p.id + ",")).map((p) => p.id);
+  same(luaNews[n], { data: d, order, unseen, all: d.posts.map((p) => p.id).join(",") }, `news fixture ${n + 1}`);
+});
 // one tag per wearer
 const two = T.sanitizeTags([{ name: "A", members: ["1"] }, { name: "B", members: [] }, { name: "D", isDefault: true, members: ["1"] }]);
 const moved = T.giveTag(two, "B", "1");

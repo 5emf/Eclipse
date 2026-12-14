@@ -128,7 +128,7 @@ local n = #spawned
 D.loadIcons()
 check(#spawned == n and #downloaded == 1, "loaded once")
 local it = items.vfx
-check(it.icon.Visible == true and it.icon.Image == "rbxasset://dock/icons_v1.png" and it.button.TextTransparency == 1,
+check(it.icon.Visible == true and it.icon.Image == "rbxasset://dock/" .. D.ICON_ART:match("[^/]+$") and it.button.TextTransparency == 1,
     "the sheet in: the icon shows and the symbol is hidden")
 local rx, ry = D.iconRect("vfx")
 check(it.icon.ImageRectOffset.X == rx and it.icon.ImageRectOffset.Y == ry and it.icon.ImageRectSize.X == D.ICON_CELL, "the icon shows its own cell")

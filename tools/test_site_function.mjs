@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "eclipse-fn-"));
 mkdirSync(join(dir, "functions/_shared"), { recursive: true });
 mkdirSync(join(dir, "functions/eclipse-github"), { recursive: true });
-for (const f of ["credits", "tags", "staff"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
+for (const f of ["credits", "tags", "staff", "news"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
 copyFileSync(join(root, "credits/web/supabase/functions/eclipse-github/index.ts"), join(dir, "functions/eclipse-github/index.ts"));
 const { handle } = await import(join(dir, "functions/eclipse-github/index.ts"));
 
@@ -89,6 +89,10 @@ check(st === 200 && repo.files["tags/img/0123456789abcdef.png"].equals(png), "up
 check(st === 400, "upload: the bytes must match the extension");
 [st, r] = await call({ action: "upload", path: "Eclipse.lua", base64: png.toString("base64") });
 check(st === 400, "upload: only into tags/img");
+[st, r] = await call({ action: "save", message: "News: build 201", files: [{ name: "news.json", sha: null, content: { posts: [
+  { title: "Build 201", body: "News is here", date: "2026-12-14", link: { url: "javascript:1" } }, { title: "" }] } }] });
+const news = repo.files["news.json"] && JSON.parse(repo.files["news.json"]);
+check(st === 200 && news.posts.length === 1 && news.posts[0].id === "20261214-1" && !news.posts[0].link, "news.json is saved, cleaned like the script does");
 [st, r] = await call({ action: "robloxUser", username: "@InternetPuppyboy" });
 check(st === 200 && r.id === "11506817656", "username -> user id");
 [st, r] = await call({ action: "robloxUser", username: "nobody_here" });

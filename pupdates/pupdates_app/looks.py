@@ -19,7 +19,7 @@ DEFAULT_STYLE = STYLES[0]
 GROUPS = (
     ("Post", ("compose", "updates")),
     ("Discord", ("bot", "status", "moderation", "whitelist")),
-    ("Eclipse", ("tags",)),
+    ("Eclipse", ("tags", "news")),
     ("Play", ("games", "pet")),
     ("App", ("settings",)),
 )

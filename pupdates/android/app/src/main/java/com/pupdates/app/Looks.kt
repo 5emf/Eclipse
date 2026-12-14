@@ -14,7 +14,7 @@ object Looks {
     val GROUPS = listOf(
         "Post" to listOf("compose", "updates"),
         "Discord" to listOf("bot", "status", "moderation", "whitelist"),
-        "Eclipse" to listOf("tags"),
+        "Eclipse" to listOf("tags", "news"),
         "Play" to listOf("games", "pet"),
         "App" to listOf("settings"))
 

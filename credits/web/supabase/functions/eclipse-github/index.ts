@@ -1,6 +1,6 @@
 // Supabase Edge Function "eclipse-github": the only place that holds the GitHub token. The Eclipse control
 // website calls it to read and save credits.json, tags.json and staff.json on 5emf/Eclipse (branch main),
-// to upload tag pictures, and to turn a Roblox username into a user id.
+// news.json, to upload tag pictures, and to turn a Roblox username into a user id.
 //
 // Secrets (Supabase > Edge Functions > Secrets; never in the website code):
 //   GITHUB_TOKEN   fine-grained token, repository 5emf/Eclipse only, permission Contents: Read and write
@@ -12,6 +12,7 @@
 import { sanitize as cleanCredits } from "../_shared/credits.ts";
 import { sanitizeTags } from "../_shared/tags.ts";
 import { sanitizeStaff } from "../_shared/staff.ts";
+import { sanitizeNews } from "../_shared/news.ts";
 
 const OWNER = "5emf", REPO = "Eclipse", BRANCH = "main";
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
@@ -19,6 +20,7 @@ const FILES: Record<string, (v: unknown) => unknown> = {
   "credits.json": (v) => cleanCredits(v),
   "tags.json": (v) => sanitizeTags(v),
   "staff.json": (v) => sanitizeStaff(v),
+  "news.json": (v) => sanitizeNews(v),
 };
 const PICTURE = /^tags\/img\/[a-f0-9]{16}\.(png|jpg|gif)$/;
 const MAX_PICTURE = 2 * 1024 * 1024;
@@ -100,7 +102,7 @@ export async function handle(req: Request, env: Env, f: Fetch = fetch): Promise<
     const changes: { path: string; text?: string; base64?: string }[] = [];
     const expect: Record<string, string | null> = {};
     if (body.action === "save") {
-      if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > 3) return json({ error: "files: 1 to 3 entries" }, 400);
+      if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > 4) return json({ error: "files: 1 to 4 entries" }, 400);
       for (const fl of body.files) {
         if (!fl || !(fl.name in FILES)) return json({ error: `Unknown file ${fl?.name}` }, 400);
         let clean: unknown;

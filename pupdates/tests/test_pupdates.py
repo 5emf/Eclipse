@@ -967,6 +967,49 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(self.app._store_tag())
         self.assertIn("hex", self.app.status.cget("text"))
 
+    def test_news_section(self):
+        from pupdates_app import news
+        start = {"posts": [{"id": "launch", "title": "Launch", "body": "Hi", "date": "2026-12-01"}]}
+        store = {"text": json.dumps(start), "sha": "n1", "writes": []}
+
+        def opener(req, timeout):
+            assert req.full_url.startswith(news.API), req.full_url
+            if req.get_method() == "GET":
+                return Resp(json.dumps({"sha": store["sha"], "content": base64.b64encode(store["text"].encode()).decode()}).encode())
+            if req.headers.get("Authorization") != "Bearer ghp_good":
+                raise http_error(req, 401, {"message": "Bad credentials"})
+            body = json.loads(req.data.decode())
+            if body.get("sha") != store["sha"]:
+                raise http_error(req, 409, {"message": "conflict"})
+            store["text"] = base64.b64decode(body["content"]).decode()
+            store["sha"] = "n2"
+            store["writes"].append(json.loads(store["text"]))
+            return Resp(json.dumps({"content": {"sha": "n2"}}).encode())
+        self.app.opener = opener
+        self.app.show("news")
+        self.assertEqual(self.app.section, "news")
+        self.assertTrue(self.app.load_news())
+        self.assertTrue(self.pump(lambda: self.app.news_box.size() == 1))
+        self.app.new_news()
+        self.assertEqual(self.app.news_box.size(), 2)
+        self.app.nv["title"].set("Build 201")
+        self.app.news_body.insert("1.0", "News is here")
+        self.app.nv_pinned.set(True)
+        self.assertFalse(self.app.save_news(), "no token yet")
+        self.settings.set_secret("tags_token", "ghp_good")
+        self.assertTrue(self.app.save_news())
+        self.assertTrue(self.pump(lambda: store["writes"]))
+        posts = store["writes"][0]["posts"]
+        self.assertEqual([p["title"] for p in posts], ["Build 201", "Launch"])
+        self.assertTrue(posts[0]["pinned"])
+        self.assertEqual(posts[0]["body"], "News is here")
+        self.app.news_box.selection_clear(0, "end")
+        self.app.news_box.selection_set(0)
+        self.app.pick_news()
+        self.app.nv["title"].set("")
+        self.app.news_body.delete("1.0", "end")
+        self.assertFalse(self.app._store_news(), "an empty post is refused")
+
     def test_webhook_picture_settings(self):
         self.app.avatar_var.set("ftp://nope")
         self.assertFalse(self.app.save_avatar_url())
@@ -1161,7 +1204,7 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(self.settings.get("topmost"))  # (X11 reports -topmost 0 for a withdrawn test window)
 
     def test_sections_and_icons(self):
-        for name in ("bot", "updates", "tags", "whitelist", "settings", "compose"):
+        for name in ("bot", "updates", "tags", "news", "whitelist", "settings", "compose"):
             self.app.show(name)
             self.assertEqual(self.app.section, name)
             self.assertEqual(str(self.app.icons[name].cget("image")), str(self.app.img[name + "_chosen"]))

@@ -1,4 +1,5 @@
-"""Draws the dock's icons (UIAPI.Dock) into one sheet: assets/dock/icons_v1.png.
+"""Draws the dock's icons (UIAPI.Dock) into one sheet: assets/dock/icons_v2.png (v2, build 201: the die of the old
+Aura RNG button gave its cell to News; v1 stays for older builds).
 
 Original line icons, white on transparent so the script tints them with the theme's text colour
 (ImageColor3). Drawn at 4x and shrunk. 4 x 4 cells of 128 px, in the order of NAMES (the script's
@@ -18,7 +19,7 @@ W = int(9 * SS)  # line width at 4x (about 9 px in the final 128 px cell)
 WHITE = (255, 255, 255, 255)
 CLEAR = (0, 0, 0, 0)
 
-NAMES = ["hub", "players", "rng", "library", "credits", "reanim", "limbs", "ifly",
+NAMES = ["hub", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
          "move", "esp", "emotes", "vfx", "tools", "finder", "settings"]
 
 
@@ -96,6 +97,16 @@ def library(img, d):  # a crystal orb on a stand
     circle(d, 76, 40, 4, fill=True)
     d.polygon([P(36, 112), P(92, 112), P(82, 86), P(46, 86)], outline=WHITE, width=W)
     line(d, [(30, 114), (98, 114)])
+
+
+def news(img, d):  # a folded newspaper: headline bar, a picture block and text lines
+    rrect(d, 14, 22, 106, 108, 10)
+    line(d, [(106, 44), (116, 44), (116, 100)])
+    rrect(d, 26, 34, 94, 46, 3, fill=True)
+    rrect(d, 26, 56, 56, 84, 3, fill=True)
+    for y in (58, 70, 82):
+        line(d, [(66, y), (94, y)], w=int(6 * SS))
+    line(d, [(26, 96), (94, 96)], w=int(6 * SS))
 
 
 def credits(img, d):  # heart
@@ -223,7 +234,7 @@ def settings(img, d):  # a gear
     cut_circle(img, 64, 64, 16)
 
 
-DRAW = {"hub": hub, "players": players, "rng": rng, "library": library, "credits": credits, "reanim": reanim,
+DRAW = {"hub": hub, "players": players, "rng": rng, "library": library, "news": news, "credits": credits, "reanim": reanim,
         "limbs": limbs, "ifly": ifly, "move": move, "esp": esp, "emotes": emotes, "vfx": vfx, "tools": tools,
         "finder": finder, "settings": settings}
 
@@ -236,7 +247,7 @@ def main():
         DRAW[name](img, ImageDraw.Draw(img))
         small = img.resize((CELL, CELL), Image.LANCZOS)
         sheet.alpha_composite(small, ((i % COLS) * CELL, (i // COLS) * CELL))
-    out = os.path.join(os.path.dirname(__file__), "..", "assets", "dock", "icons_v1.png")
+    out = os.path.join(os.path.dirname(__file__), "..", "assets", "dock", "icons_v2.png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     sheet.save(out, optimize=True)
     print("wrote", os.path.normpath(out), sheet.size)

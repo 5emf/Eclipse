@@ -20,20 +20,21 @@ import webbrowser
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
-from . import art_data, bot, core, gateway, gifsheet, kh_data, khart, looks, richpresence, tagpreview, tags, update
+from . import art_data, bot, core, gateway, gifsheet, kh_data, khart, looks, news, richpresence, tagpreview, tags, update
 
 KEY = "#0d0e13"                       # see-through colour (only used for the backdrop)
 CARD, FIELD, LINE, STRIP = "#fbfbfb", "#ffffff", "#c8ccd4", "#e6e7ea"
 INK, DIM, ORANGE, GOOD, BAD = "#464646", "#8a8d96", "#f59b28", "#3f9b56", "#d0453a"
 BG = "#1b1c22"
 # colour names above are rewritten by PupdatesApp from looks.palette(style) before anything is built
-SECTIONS = tuple(looks.ordered(("compose", "bot", "status", "updates", "tags", "whitelist", "moderation", "settings")))
-TITLES = {"compose": "Compose", "bot": "Bot", "status": "Status", "updates": "Updates", "tags": "Tags", "whitelist": "Whitelist", "moderation": "Moderation", "settings": "Settings"}
+SECTIONS = tuple(looks.ordered(("compose", "bot", "status", "updates", "tags", "news", "whitelist", "moderation", "settings")))
+TITLES = {"compose": "Compose", "bot": "Bot", "status": "Status", "updates": "Updates", "tags": "Tags", "news": "News", "whitelist": "Whitelist", "moderation": "Moderation", "settings": "Settings"}
 DESCRIPTIONS = {
     "compose": "Write any message, add a picture, and post it to your Discord channel.",
     "updates": "Fill in an Eclipse or Puppy Companion update from GitHub.",
     "whitelist": "Choose who may post through your relay (owner only: needs the admin key).",
     "tags": "Edit Eclipse's shared tags (tags.json): text, colour, picture and who wears them.",
+    "news": "Write the posts in Eclipse's News window (news.json): title, text, date, tag, colour, pin, picture and a link.",
     "bot": "Your Discord bot: sign in, pick where it posts, edit or delete its posts, change its name and picture.",
     "moderation": "Your bot's slash-command moderation: install the commands, browse every case, clear warnings.",
     "status": "The bot's status (\"Listening to ...\") and rich presence on your own Discord profile.",
@@ -167,6 +168,7 @@ class PupdatesApp:
         self._build_compose()
         self._build_updates()
         self._build_tags()
+        self._build_news()
         self._build_bot()
         self._build_status()
         self._build_whitelist()
@@ -2350,6 +2352,166 @@ class PupdatesApp:
         self._fill_tags_box()
         self._show_members()
         self.say("Removed (not saved yet).")
+        return True
+
+    # ------------------------------------------------------------------ news (news.json)
+    NEWS_FIELDS = ("title", "date", "tag", "color", "image", "link_label", "link_url")
+
+    def _build_news(self):
+        p = self._page("news")
+        self.news_data, self.news_sha, self.news_index = news.sanitize(None), None, None
+        r = self._row(p)
+        ttk.Button(r, text="Load", command=self.load_news).pack(side="left")
+        self.save_news_btn = ttk.Button(r, text="Save to GitHub", command=self.save_news)
+        self.save_news_btn.pack(side="left", padx=(6, 0))
+        ttk.Label(r, style="Dim.TLabel", text="  uses the GitHub token saved under Tags").pack(side="left")
+        r = self._row(p, pady=(6, 3))
+        lf = tk.Frame(r, bg=FIELD, highlightthickness=1, highlightbackground=LINE)
+        lf.pack(side="left", fill="both", expand=True)
+        self.news_box = tk.Listbox(lf, height=5, bg=FIELD, fg=INK, relief="flat", highlightthickness=0, bd=0, exportselection=False,
+                                   selectbackground=ORANGE, selectforeground="#ffffff", font=(self.family, 10), activestyle="none")
+        self.news_box.pack(fill="both", expand=True, padx=4, pady=4)
+        self.news_box.bind("<<ListboxSelect>>", lambda e: self.pick_news())
+        side = ttk.Frame(r)
+        side.pack(side="left", fill="y", padx=(6, 0))
+        ttk.Button(side, text="New", command=self.new_news).pack(fill="x")
+        ttk.Button(side, text="Delete", command=self.delete_news).pack(fill="x", pady=4)
+        ttk.Button(side, text="Up", command=lambda: self.move_news(-1)).pack(fill="x")
+        ttk.Button(side, text="Down", command=lambda: self.move_news(1)).pack(fill="x", pady=(4, 0))
+        g = ttk.Frame(p)
+        g.pack(fill="x", pady=(4, 0))
+        g.columnconfigure(1, weight=1)
+        self.nv = {k: tk.StringVar() for k in self.NEWS_FIELDS}
+        self.nv_pinned = tk.BooleanVar()
+        rows = [("Title", "title"), ("Date", "date"), ("Tag", "tag"), ("Colour", "color"), ("Picture", "image"),
+                ("Link label", "link_label"), ("Link", "link_url")]
+        for i, (label, key) in enumerate(rows):
+            ttk.Label(g, text=label, width=10).grid(row=i, column=0, sticky="w", pady=1)
+            ttk.Entry(g, textvariable=self.nv[key]).grid(row=i, column=1, sticky="ew", pady=1)
+        ttk.Checkbutton(g, text="Pinned (always on top)", variable=self.nv_pinned).grid(row=len(rows), column=1, sticky="w", pady=(2, 0))
+        ttk.Label(p, text="Text").pack(anchor="w", pady=(6, 0))
+        self.news_body = tk.Text(p, height=6, wrap="word", bg=FIELD, fg=INK, insertbackground=INK, relief="flat", font=(self.family, 10),
+                                 padx=8, pady=6, highlightthickness=1, highlightbackground=LINE, highlightcolor=ORANGE, selectbackground=ORANGE)
+        self.news_body.pack(fill="x")
+        ttk.Label(p, style="Dim.TLabel", wraplength=460, text="Eclipse shows pinned posts first, then the newest date. "
+                  "A post keeps its id, so players who saw it are not told about it again after an edit.").pack(anchor="w", pady=(4, 0))
+        self._fill_news_box()
+
+    def _news_label(self, post):
+        return ("[pin] " if post["pinned"] else "") + (post["date"] or "no date") + "   " + (post["title"] or post["body"][:30])
+
+    def _fill_news_box(self):
+        self.news_box.delete(0, "end")
+        for post in self.news_data["posts"]:
+            self.news_box.insert("end", self._news_label(post))
+        if self.news_index is not None and self.news_index < len(self.news_data["posts"]):
+            self.news_box.selection_set(self.news_index)
+
+    def _show_news(self, i):
+        self.news_index = i
+        post = self.news_data["posts"][i] if i is not None else None
+        for k in self.NEWS_FIELDS:
+            if k == "link_label":
+                v = post.get("link", {}).get("label", "") if post else ""
+            elif k == "link_url":
+                v = post.get("link", {}).get("url", "") if post else ""
+            else:
+                v = post.get(k, "") if post else ""
+            self.nv[k].set(v)
+        self.nv_pinned.set(bool(post and post["pinned"]))
+        self.news_body.delete("1.0", "end")
+        if post:
+            self.news_body.insert("1.0", post["body"])
+
+    def _store_news(self):
+        """Writes the fields into the selected post (cleaned like Eclipse does)."""
+        if self.news_index is None:
+            return True
+        old = self.news_data["posts"][self.news_index]
+        post = {"id": old["id"], "title": self.nv["title"].get(), "body": self.news_body.get("1.0", "end").rstrip("\n"),
+                "date": self.nv["date"].get(), "tag": self.nv["tag"].get(), "color": self.nv["color"].get(),
+                "pinned": self.nv_pinned.get(), "image": self.nv["image"].get()}
+        if self.nv["link_url"].get().strip():
+            post["link"] = {"label": self.nv["link_label"].get(), "url": self.nv["link_url"].get()}
+        posts = list(self.news_data["posts"])
+        posts[self.news_index] = post
+        cleaned = news.sanitize({"posts": posts})
+        if len(cleaned["posts"]) != len(posts):
+            self.say("A post needs a title or some text.", "Bad")
+            return False
+        self.news_data = cleaned
+        self._fill_news_box()
+        return True
+
+    def pick_news(self):
+        sel = self.news_box.curselection()
+        if not sel or not self._store_news():
+            return
+        self._show_news(sel[0])
+
+    def new_news(self):
+        if not self._store_news():
+            return
+        self.news_data["posts"].insert(0, news.new_post(self.news_data))
+        self.news_index = 0
+        self._fill_news_box()
+        self._show_news(0)
+
+    def delete_news(self):
+        if self.news_index is None:
+            return
+        del self.news_data["posts"][self.news_index]
+        self.news_index = None
+        self._fill_news_box()
+        self._show_news(None)
+
+    def move_news(self, step):
+        i = self.news_index
+        if i is None or not self._store_news():
+            return
+        j = i + step
+        posts = self.news_data["posts"]
+        if 0 <= j < len(posts):
+            posts[i], posts[j] = posts[j], posts[i]
+            self.news_index = j
+            self._fill_news_box()
+
+    def load_news(self):
+        self.say("Loading the news...")
+        token = self.settings.secret("tags_token") or None
+        warn = []
+
+        def done(res, err):
+            if err:
+                self.say(err, "Bad")
+                return
+            self.news_data, self.news_sha = res
+            self.news_index = None
+            self._fill_news_box()
+            self._show_news(None)
+            self.say("%d posts loaded.%s" % (len(self.news_data["posts"]), (" " + warn[0]) if warn else ""), "Bad" if warn else "Good")
+        self.run_bg(lambda: news.load(token, self.opener, warn), done)
+        return True
+
+    def save_news(self):
+        if not self._store_news():
+            return False
+        token = self.settings.secret("tags_token")
+        if not token:
+            self.say("Save your GitHub token under Tags first (it needs Contents: read and write).", "Bad")
+            return False
+        self.save_news_btn.state(["disabled"])
+        self.say("Saving the news to GitHub...")
+        snapshot = news.sanitize(self.news_data)
+
+        def done(sha, err):
+            self.save_news_btn.state(["!disabled"])
+            if err:
+                self.say(err, "Bad")
+                return
+            self.news_sha = sha
+            self.say("Saved: Eclipse shows it within a minute or two (news reload to read it now).", "Good")
+        self.run_bg(lambda: news.save(snapshot, self.news_sha, token, opener=self.opener), done)
         return True
 
     def save_tags(self):
