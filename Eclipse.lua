@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-203" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-204" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -98,9 +98,9 @@ local SETTINGS = {
     -- "https://eclipse-presence.<you>.workers.dev". Empty = only you see your own default tag.
     Presence = { url = "", beatSeconds = 20 },
     -- Nametags: drawn up to renderDistance studs from the camera; the full tag
-    -- (text, backdrop) only while it is within fullDistance of both your camera
-    -- and your character, otherwise just the profile picture.
-    TagView = { renderDistance = 300, fullDistance = 18 },
+    -- (text, backdrop) while it is within fullDistance of your camera, past that
+    -- just the profile picture.
+    TagView = { renderDistance = 300, fullDistance = 100 },
     -- Shared auras: who wears which aura (auras.json, same repository and
     -- branch as tags) and where aura textures are downloaded from.
     Auras = {
@@ -2272,20 +2272,15 @@ function Tags.stepView()
         local show = all and Hide.map[uid] == nil
         if g.Enabled ~= show then g.Enabled = show end
     end
-    -- far from your camera or your character: picture only (2 studs of slack so it does not flicker at the edge)
+    -- far from your camera (owner: "compress into the pfp version only when your camera is 100 studs
+    -- away from the tag"): picture only (2 studs of slack so it does not flicker at the edge)
     local cam = workspace.CurrentCamera
     local camPos = cam and cam.CFrame.Position
-    local myChar = plr.Character
-    local myRoot = myChar and (myChar:FindFirstChild("HumanoidRootPart") or myChar:FindFirstChild("Head"))
-    local myPos = myRoot and myRoot.Position
     local near = SETTINGS.TagView.fullDistance
     for uid, v in pairs(Tags.view) do
         if v.head.Parent then
             local pos = v.head.Position
-            local far = 0
-            if camPos then far = math.max(far, (pos - camPos).Magnitude) end
-            -- your own tag only goes by the camera (zooming far out)
-            if myPos and uid ~= plr.UserId then far = math.max(far, (pos - myPos).Magnitude) end
+            local far = camPos and (pos - camPos).Magnitude or 0
             local limit = v.compact and (near - 2) or (near + 2)
             Tags.setCompact(v, far > limit)
         end

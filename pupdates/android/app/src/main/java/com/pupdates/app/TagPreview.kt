@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  * The tag drawn the way Eclipse's Tags.build draws it (TagLook has the numbers): backdrop at
  * its see-through level with its image cropped to fill, the picture (loaded by TagImages) round or
  * with 6 px corners, the text in the tag's font with Roblox's black outline, the line under it,
- * the moving rainbow, and beside it what the tag looks like past 30 studs (the picture only).
+ * the moving rainbow, and beside it what the tag looks like past 100 studs (from your camera) (the picture only).
  */
 class TagPreview(ctx: Context) : View(ctx) {
     private var tag: JSONObject? = null
