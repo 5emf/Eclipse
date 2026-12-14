@@ -27,9 +27,17 @@
   },
   {
    "id": "helper",
-   "label": "HELPER",
+   "label": "CONTRIBUTOR",
    "color": "#00A2FF",
    "order": 4,
+   "tag": "",
+   "perms": []
+  },
+  {
+   "id": "rank5",
+   "label": "LUNAR HELPER",
+   "color": "#4D4D4D",
+   "order": 5,
    "tag": "",
    "perms": []
   }
