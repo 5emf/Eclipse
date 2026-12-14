@@ -17,7 +17,7 @@ def main():
     out = []
     for f in sorted(os.listdir(DIR), key=str.lower):
         path = os.path.join(DIR, f)
-        if f.startswith("index_") or not os.path.isfile(path):
+        if f.startswith("index_") or f == "import_log.txt" or not os.path.isfile(path):
             continue
         if not f.lower().endswith((".lua", ".json", ".txt")):
             continue

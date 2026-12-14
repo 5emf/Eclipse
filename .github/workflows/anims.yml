@@ -1,0 +1,40 @@
+name: Import animations
+
+on:
+  push:
+    paths:
+      - "anims/incoming/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: anims-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test the importer
+        run: python -m unittest tools/test_import_anims.py
+      - name: Convert and list the dropped animations
+        run: python tools/import_anims.py
+      - name: Commit the result
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A anims
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "Import animations from anims/incoming"
+          for i in 1 2 3 4; do
+            git push && exit 0
+            git pull --rebase && continue
+            sleep $((i * 5))
+          done
+          exit 1
