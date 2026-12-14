@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-204" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-205" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -100,7 +100,7 @@ local SETTINGS = {
     -- Nametags: drawn up to renderDistance studs from the camera; the full tag
     -- (text, backdrop) while it is within fullDistance of your camera, past that
     -- just the profile picture.
-    TagView = { renderDistance = 300, fullDistance = 100 },
+    TagView = { renderDistance = 300, fullDistance = 50 },
     -- Shared auras: who wears which aura (auras.json, same repository and
     -- branch as tags) and where aura textures are downloaded from.
     Auras = {
@@ -2134,31 +2134,88 @@ function Tags.refreshAll()
 end
 
 -- Full tag or picture only. With no picture, a far tag is not drawn at all.
+-- Near / far switch, eased (owner: "Make the tag shrink smoothly instead of snapping"): v.k runs
+-- from 0 (full tag) to 1 (picture only) over Tags.MORPH_TIME; Tags.stepMorph blends the billboard's
+-- size, the picture's place and the backdrop / card / text transparency between the two looks.
+Tags.MORPH_TIME = 0.3
+Tags.morphing = {}
 function Tags.setCompact(v, on)
+    if v.k == nil then
+        -- the first check after the tag is built sets its look at once: a tag that first shows up
+        -- already far away starts as the picture, no shrinking in view
+        v.k, v.compact = on and 1 or 0, on
+        if on then pcall(Tags.applyMorph, v, 1) end
+        return
+    end
     if v.compact == on then return end
     v.compact = on
-    if on then
-        if v.picture then
-            v.g.Size = UDim2.fromOffset(v.pic + 8, v.pic + 8)
-            v.picture.Position = UDim2.fromOffset(4, 4)
-            v.card.Visible = true
-        else
-            v.card.Visible = false
+    Tags.morphing[v] = true
+end
+-- pure: smoothstep ease of the blend
+function Tags.morphEase(k)
+    k = math.max(0, math.min(1, k))
+    return k * k * (3 - 2 * k)
+end
+-- the base look of everything that fades, read once while the tag is still full
+function Tags.morphBase(v)
+    if v.base then return v.base end
+    local b = { texts = {}, strokes = {} }
+    for _, d in ipairs(v.area:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            b.texts[#b.texts + 1] = { d, d.TextTransparency, d.TextStrokeTransparency }
+        elseif d:IsA("UIStroke") then
+            b.strokes[#b.strokes + 1] = { d, d.Transparency }
         end
-        v.area.Visible = false
-        v.card.BackgroundTransparency = 1
-        if v.backdrop then v.backdrop.Visible = false end
-    else
-        v.g.Size = v.fullSize
-        if v.picture then v.picture.Position = v.picPos end
-        v.card.Visible = true
-        v.area.Visible = true
-        v.card.BackgroundTransparency = v.cardTr
-        if v.backdrop then v.backdrop.Visible = true end
+    end
+    for _, d in ipairs(v.card:GetChildren()) do
+        if d:IsA("UIStroke") then b.strokes[#b.strokes + 1] = { d, d.Transparency } end
+    end
+    if v.backdrop then b.backdropT = v.backdrop.ImageTransparency end
+    v.base = b
+    return b
+end
+function Tags.lerpT(base, e) return base + (1 - base) * e end
+function Tags.applyMorph(v, e)
+    local b, lerpT = Tags.morphBase(v), Tags.lerpT
+    local fs = v.fullSize
+    local cw = v.picture and (v.pic + 8) or fs.X.Offset * 0.5
+    local ch = v.picture and (v.pic + 8) or fs.Y.Offset * 0.5
+    v.g.Size = UDim2.fromOffset(fs.X.Offset + (cw - fs.X.Offset) * e, fs.Y.Offset + (ch - fs.Y.Offset) * e)
+    if v.picture and v.picPos then
+        v.picture.Position = UDim2.fromOffset(v.picPos.X.Offset + (4 - v.picPos.X.Offset) * e, v.picPos.Y.Offset + (4 - v.picPos.Y.Offset) * e)
+    end
+    v.card.BackgroundTransparency = lerpT(v.cardTr, e)
+    if v.backdrop then v.backdrop.ImageTransparency = lerpT(b.backdropT, e); v.backdrop.Visible = e < 0.999 end
+    local te = math.min(1, e * 1.6) -- the text is gone before the box has finished shrinking
+    for _, t in ipairs(b.texts) do
+        t[1].TextTransparency = lerpT(t[2], te)
+        t[1].TextStrokeTransparency = lerpT(t[3], te)
+    end
+    for _, st in ipairs(b.strokes) do st[1].Transparency = lerpT(st[2], e) end
+    v.area.Visible = te < 0.999
+    v.card.Visible = v.picture ~= nil or e < 0.999
+end
+function Tags.stepMorph(dt)
+    if next(Tags.morphing) == nil then return end
+    local step = dt / Tags.MORPH_TIME
+    for v in pairs(Tags.morphing) do
+        if not v.g.Parent then
+            Tags.morphing[v] = nil
+        else
+            local target = v.compact and 1 or 0
+            v.k = v.k < target and math.min(target, v.k + step) or math.max(target, v.k - step)
+            pcall(Tags.applyMorph, v, Tags.morphEase(v.k))
+            if v.k == target then
+                Tags.morphing[v] = nil
+                if target == 0 then v.base = nil end -- read the look again next time (the glitch may have changed it)
+            end
+        end
     end
 end
 
 function Tags.step(t)
+    Tags.stepMorph(math.max(0, math.min(0.1, t - (Tags.lastStep or t))))
+    Tags.lastStep = t
     -- visibility and the near / far switch only need ~10 checks a second (they ran every frame)
     if not Tags.viewAt or t - Tags.viewAt >= 0.1 or t < Tags.viewAt then
         Tags.viewAt = t
@@ -2178,7 +2235,7 @@ function Tags.stepGlitch(t)
         local g = Tags.gui[uid]
         if not g or not g.Parent or not e.main.Parent then
             Tags.glitchy[uid] = nil
-        elseif g.Enabled and e.area.Visible then
+        elseif g.Enabled and e.area.Visible and ((Tags.view[uid] or {}).k or 0) <= 0 then
             local amount, j, flicker, spike = Tags.glitchTick(math.random)
             e.main.Text = Tags.glitchText(e.text, amount, math.random)
             e.main.TextTransparency = flicker and 0.6 or 0
@@ -2273,7 +2330,7 @@ function Tags.stepView()
         if g.Enabled ~= show then g.Enabled = show end
     end
     -- far from your camera (owner: "compress into the pfp version only when your camera is 100 studs
-    -- away from the tag"): picture only (2 studs of slack so it does not flicker at the edge)
+    -- away from the tag", then "change it to 50 studs"): picture only (2 studs of slack so it does not flicker at the edge)
     local cam = workspace.CurrentCamera
     local camPos = cam and cam.CFrame.Position
     local near = SETTINGS.TagView.fullDistance

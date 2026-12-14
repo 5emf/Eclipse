@@ -6,7 +6,7 @@ actually loaded.
   at least 12; backdrop corner min(14, height / 2); picture round or 6 px corners), the same
   colours (the line under it mixed 40 % toward white, black text outlines at 70 % / 60 %), and
   rainbow as one hue for the whole text going round every 4 s (HSV(t / 4, 0.9, 1)).
-- The far view: past 100 studs (from your camera) Eclipse shows only the picture (no backdrop or text).
+- The far view: past 50 studs (from your camera) Eclipse shows only the picture (no backdrop or text).
 - Pictures load like Eclipse's resolveImageSource: image links are downloaded (GitHub page
   links become raw links), Roblox ids / links / rbxassetid / rbxthumb go through Roblox's
   thumbnail service, "avatar" is the first wearer's head shot. A custom picture that does not load
@@ -378,7 +378,7 @@ def draw_tag(d, lay, picture_img, backdrop_img, t, scale):
 
 
 def draw_far(d, lay, picture_img, scale):
-    """Past 100 studs (from your camera): only the picture, 4 px in from its box."""
+    """Past 50 studs (from your camera): only the picture, 4 px in from its box."""
     if not lay["far"]:
         return None
     side = max(1, int(round(lay["pic"] * scale)))
