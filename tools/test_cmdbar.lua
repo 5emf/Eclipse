@@ -24,5 +24,8 @@ assert(select(2, src:gsub("lastText = cmdInput.Text", "")) >= 2, "fills do not u
 assert(src:find("if L and L.load and #L.models == 0 and not L.loading and now - libraryTry > LIBRARY_RETRY then", 1, true), "no library load on unknown auras")
 -- the rarity command wears through the aura system (so it is sent to other users)
 assert(src:find('if L and L.wearSelf and Aura.defs[rid] then', 1, true), "rarity command is local only")
+-- the MENU button on the command bar is always there (build 217: it was hidden in the standard style / on alts)
+assert(src:find("    menuBtn.Visible = true", 1, true), "MENU button not shown at start")
+assert(not src:find("menuBtn.Visible = false", 1, true), "something still hides the MENU button")
 print(fails == 0 and "ALL OK" or (fails .. " failed"))
 os.exit(fails == 0 and 0 or 1)

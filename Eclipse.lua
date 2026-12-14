@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-216" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-217" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31966,7 +31966,7 @@ do
         if p then p.Visible = not p.Visible; UIAPI.sync() end
     end
 
-    -- the style changed: the MENU button follows it, and the menu closes without it
+    -- the style changed: the MENU button stays (it opens the Hub in the standard style), the KH menu closes without KH
     function M.styleChanged()
         if UIAPI.menuBtn then UIAPI.menuBtn.Visible = true end
         if Cfg.uiStyle ~= "Kingdom Hearts" then
@@ -32146,7 +32146,9 @@ local function createUI()
     }, frame)
     menuBtn.MouseButton1Click:Connect(function() if H.menu then H.menu() end end)
     UIAPI.menuBtn = menuBtn
-    menuBtn.Visible = Cfg.uiStyle == "Kingdom Hearts" or Cfg.uiStyle == "Sword Art Online"
+    -- always there, in every style (owner: "On the basic ui, add permanence to the menu button on the command bar"):
+    -- the standard style / an alt's plain look opens the Hub, KH its menu screen, SAO its icon menu (H.menu decides)
+    menuBtn.Visible = true
 
     local inputContainer = make("Frame", {
         Size = UDim2.new(1, -30, 0, 35),
@@ -35414,7 +35416,6 @@ do
             -- main keeps its style.
             if UIAPI.isAltClient() then
                 UIAPI.plainUI = true
-                if UIAPI.menuBtn then UIAPI.menuBtn.Visible = false end
                 note("UI style", "Alt account: plain look here to save memory (" .. style .. " stays on your main)", LIGHT)
                 return
             end
