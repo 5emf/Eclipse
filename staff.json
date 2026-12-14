@@ -1,0 +1,59 @@
+{
+ "version": 1,
+ "ranks": [
+  {
+   "id": "owner",
+   "label": "OWNER",
+   "color": "#FFCD5A",
+   "order": 1,
+   "tag": "",
+   "perms": []
+  },
+  {
+   "id": "coowner",
+   "label": "CO-OWNER",
+   "color": "#FF2D6E",
+   "order": 2,
+   "tag": "",
+   "perms": []
+  },
+  {
+   "id": "admin",
+   "label": "ECLIPSED ADMIN",
+   "color": "#FF7A2F",
+   "order": 3,
+   "tag": "Eclipsed Admin",
+   "perms": []
+  },
+  {
+   "id": "helper",
+   "label": "HELPER",
+   "color": "#00A2FF",
+   "order": 4,
+   "tag": "",
+   "perms": []
+  }
+ ],
+ "members": [
+  {
+   "userId": "11506817656",
+   "name": "InternetPuppyboy",
+   "rank": "owner"
+  },
+  {
+   "userId": "8108749019",
+   "name": "ByePkSharp",
+   "rank": "helper"
+  },
+  {
+   "userId": "19137174",
+   "name": "",
+   "rank": "helper"
+  },
+  {
+   "userId": "",
+   "name": "warsha5052",
+   "rank": "helper"
+  }
+ ]
+}
