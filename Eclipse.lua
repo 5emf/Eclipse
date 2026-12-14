@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-199" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-200" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -14587,7 +14587,6 @@ local function buildPanels(screenGui)
     B.limbs = function() UIAPI.buildLimbsPanel(screenGui) end
     B.hub = function() UIAPI.buildHubPanel(screenGui) end
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
-    B.rng = function() UIAPI.buildRngPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
@@ -27622,7 +27621,7 @@ ALIASES.elite = "hub"
     local ACCENT = Color3.fromRGB(120, 200, 255)
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "📋", "Menu", "menu" },
-        { "players", "👥", "Player list", "players" }, { "rng", "🎲", "Aura RNG", "rng" }, { "library", "🔮", "Aura library", "library" }, { "credits", "❤", "Credits", "credits" },
+        { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
         { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
@@ -28467,7 +28466,7 @@ function H.rarity(a)
     local A = UIAPI.Rarity
     local q = table.concat(a, " ")
     if q == "" then
-        H.library()
+        UIAPI.openAuras("Library")
         if UIAPI.Library.showTab then UIAPI.Library.showTab("rarity") end
         return
     end
@@ -29033,15 +29032,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
 
     ------------------------------------------------------------ window
     local GOLD = Color3.fromRGB(255, 205, 90)
-    function UIAPI.buildLibraryPanel(screenGui)
-        local W, HGT = 640, 540
+    -- the Library page of the Auras window (UIAPI.buildLibraryPanel below makes the window)
+    function L.buildPage(f, W)
         local owner = canEditTags()
-        local f = uiWindow(screenGui, "library", "Aura library", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         local tab, selected, shown = "models", nil, 90
-        f:SetAttribute("EclipseScrollBody", true) -- the grid takes the spare height itself on short screens
-        local search = uiBox(f, UDim2.fromOffset(12, 80), UDim2.fromOffset(W - 24, 28), "Search auras")
+        local search = uiBox(f, UDim2.fromOffset(12, 44), UDim2.fromOffset(W - 24, 28), "Search auras")
         local foot = owner and 96 or 52
-        local grid = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 116), Size = UDim2.new(1, -24, 1, -116 - foot), BackgroundTransparency = 1,
+        local grid = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 80), Size = UDim2.new(1, -24, 1, -80 - foot), BackgroundTransparency = 1,
             BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
         make("UIGridLayout", { CellSize = UDim2.fromOffset(146, 62), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
         make("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, grid)
@@ -29103,7 +29100,6 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         end
         L.refresh = function() if f.Parent then fill() end end
 
-        uiButton(f, "Roll for auras (RNG)", UDim2.fromOffset(W - 24, 30), UDim2.fromOffset(12, 44), function() H.rng() end)
         search:GetPropertyChangedSignal("Text"):Connect(function() shown = 90; fill() end)
         L.showTab = function(which) tab, shown = which, 90; fill() end
 
@@ -29129,6 +29125,42 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             if f.Visible and #L.models == 0 and not L.loading then task.spawn(function() L.load(); fill() end) end
         end)
         fill()
+    end
+
+    -- One "Auras" window (owner: "Merge Aura RNG and Aura Library into one ui"): tabs Roll (the RNG) and
+    -- Library. Each page is a frame under the tab buttons; a page shows only while the window is open, so
+    -- the RNG's auto roll stops when the window closes, as before. `library` / `rng` / `roll` / `rarity`
+    -- open it on their tab (UIAPI.openAuras).
+    L.PAGES = { "Roll", "Library" }
+    function UIAPI.buildLibraryPanel(screenGui)
+        local W, HGT, TOP = 640, 580, 34
+        local win = uiWindow(screenGui, "library", "Auras", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        win:SetAttribute("EclipseScrollBody", true) -- the grids take the spare height themselves on short screens
+        local pages, btns = {}, {}
+        L.tab = L.tab or "Roll"
+        local function show()
+            for name, pg in pairs(pages) do pg.Visible = win.Visible and name == L.tab end
+            for name, b in pairs(btns) do b.BackgroundTransparency = name == L.tab and 0 or 0.65 end
+        end
+        L.showPage = function(name) if pages[name] then L.tab = name end; show() end
+        local bw = math.floor((W - 24 - 8) / #L.PAGES)
+        for i, name in ipairs(L.PAGES) do
+            btns[name] = uiButton(win, name, UDim2.fromOffset(bw, 26), UDim2.fromOffset(12 + (i - 1) * (bw + 8), 42), function() L.showPage(name) end)
+            pages[name] = make("Frame", { Name = "AuraPage" .. name, Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP),
+                BackgroundTransparency = 1, Visible = false }, win)
+        end
+        L.buildPage(pages.Library, W)
+        if UIAPI.RNG and UIAPI.RNG.buildPage then UIAPI.RNG.buildPage(pages.Roll, W, HGT - TOP) end
+        win:GetPropertyChangedSignal("Visible"):Connect(show)
+        show()
+    end
+    -- opens (or, on the tab already shown, closes) the Auras window on a page
+    function UIAPI.openAuras(name)
+        local win = UIAPI.panels.library
+        if win and win.Visible and L.tab == name then UIAPI.togglePanel("library"); return end
+        L.tab = name
+        if win and win.Visible then L.showPage(name) else UIAPI.togglePanel("library") end
+        if L.showPage then L.showPage(name) end
     end
 
     ------------------------------------------------------------ credits
@@ -29707,9 +29739,9 @@ end)()
     end)
 end)()
 
-function H.library() UIAPI.togglePanel("library") end
+function H.library() UIAPI.openAuras("Library") end
 table.insert(cmds, "library")
-cmdDocs.library = "library - The aura library: your model auras and the rarity auras"
+cmdDocs.library = "library - The Auras window on its Library tab: your model auras and the rarity auras, to wear or give"
 -- credits [reload] - the window; reload reads credits.json again now
 function H.credits(a)
     local C = UIAPI.Credits
@@ -30359,9 +30391,8 @@ end)()
         end)
     end
 
-    function UIAPI.buildRngPanel(screenGui)
-        local W, HGT = 640, 470
-        local f = uiWindow(screenGui, "rng", "Aura RNG", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+    -- the Roll page of the Auras window (UIAPI.buildLibraryPanel makes the window)
+    function G.buildPage(f, W, HGT)
         local STEP, CARD = 134, 126
         local window = make("Frame", { Position = UDim2.fromOffset(12, 46), Size = UDim2.fromOffset(W - 24, 104), BackgroundColor3 = PAL.CARD,
             BorderSizePixel = 0, ClipsDescendants = true }, f)
@@ -30372,7 +30403,7 @@ end)()
         local result = label(f, { Position = UDim2.fromOffset(12, 154), Size = UDim2.fromOffset(W - 24, 24), Font = Enum.Font.GothamBlack, TextSize = 16,
             TextXAlignment = Enum.TextXAlignment.Center, Text = "Press ROLL" })
         local stats = label(f, { Position = UDim2.fromOffset(12, 252), Size = UDim2.fromOffset(W - 24, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
-        local owned = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 274), Size = UDim2.fromOffset(W - 24, HGT - 286), BackgroundTransparency = 1,
+        local owned = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 274), Size = UDim2.new(1, -24, 1, -286), -- grows / shrinks with the window BackgroundTransparency = 1,
             BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
         make("UIGridLayout", { CellSize = UDim2.fromOffset(146, 46), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, owned)
 
@@ -30480,15 +30511,16 @@ end)()
     end
 
     function G.open()
-        local p = UIAPI.panels.rng
-        if p then p.Visible = true; UIAPI.sync() end
+        local win = UIAPI.panels.library
+        if UIAPI.Library then UIAPI.Library.tab = "Roll" end
+        if win then win.Visible = true; if UIAPI.Library.showPage then UIAPI.Library.showPage("Roll") end; UIAPI.sync() end
     end
     table.insert(cleanups, function() G.auto = false end)
 end)()
 
-function H.rng() UIAPI.togglePanel("rng") end
+function H.rng() UIAPI.openAuras("Roll") end
 table.insert(cmds, "rng")
-cmdDocs.rng = "rng - Roll for your auras, see your collection and wear one"
+cmdDocs.rng = "rng - The Auras window on its Roll tab: roll for your auras, see your collection and wear one"
 function H.rarity() UIAPI.RNG.open() end
 cmdDocs.rarity = "rarity - Opens the aura RNG"
 function H.roll() UIAPI.RNG.open(); if UIAPI.RNG.roll then task.spawn(UIAPI.RNG.roll, false) end end
@@ -30550,8 +30582,7 @@ do
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
         } },
         { "Community", "Auras and credits.", {
-            { "Aura RNG", "rng", "Roll for your auras and build a collection." },
-            { "Aura library", "library", "Every aura of yours, to wear or give." },
+            { "Auras", "library", "Roll for auras, see your collection, wear or give them." },
             { "Credits", "credits", "Who made Eclipse, with links." },
         } },
         { "Owner", "Owner tools (owners only).", {
@@ -30892,7 +30923,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", evade = "evade",
-        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", rng = "rng",
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", rng = true,
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
