@@ -1,0 +1,645 @@
+<title>Eclipse control preview</title>
+<meta name="claude:search" content="A preview of the Eclipse control website: edit the in-game credits window, nametags and staff ranks, and see each change drawn as it will look in Roblox. Dark black-hole themed editor with live previews of the credits window, a nametag and the player list. Also called an admin panel or a credits editor.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Montserrat:wght@500;700;900&family=Fredoka:wght@600&family=Bangers&family=Inconsolata:wght@600&family=Press+Start+2P&family=Orbitron:wght@600&family=Balthazar&family=Source+Sans+3:wght@700&family=Cinzel:wght@700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an owner's control panel
+   IDEA the in-game window itself, drawn exactly, beside the form that builds it
+   PICTURE the live Roblox credits window / nametag / player list at true pixel size
+   COLOUR near-black ground, black-hole orange accent, pale blue for "on"
+   TYPE Inter for the panel; the game's fonts inside previews
+   LAYOUT editor left, sticky preview right; on phones preview first */
+:root{color-scheme:dark;--bg:#0b0a0d;--panel:#141318;--line:#2a2830;--ink:#f1eef4;--dim:#9c97a6;--acc:#ff7a2f;--on:#9fd3ff}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:20px 40px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));max-width:1320px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:18px}
+h1{font:800 clamp(26px,3.4vw,38px)/1.05 Inter,sans-serif;letter-spacing:-.02em;margin:0}
+h1 span{color:var(--acc)}
+.sub{color:var(--dim);font-size:14px;margin:6px 0 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{background:var(--panel);color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:9px 16px;font:600 14px Inter;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--acc);color:#1a0b02;border-color:var(--acc)}
+.grid{display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:22px;align-items:start}
+.ed{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.ed h2{font:700 15px Inter;margin:14px 0 8px}.ed h2:first-child{margin-top:0}
+.row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px;font-size:13px;color:var(--dim)}
+input,select,textarea{width:100%;background:#0e0d11;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:14px Inter}
+input[type=color]{padding:2px;height:34px}input[type=checkbox]{width:auto}
+input[type=range]{accent-color:var(--acc);padding:0}
+textarea{resize:vertical;min-height:52px}
+.btn{background:#1d1b22;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 11px;font:600 13px Inter;cursor:pointer}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);color:#1a0b02;border-color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.item{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:#100f14}
+.item summary{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;list-style:none;font-size:14px}
+.item summary::-webkit-details-marker{display:none}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.kind{color:var(--dim);font-size:12px;margin-left:auto}
+.item .body{padding:4px 10px 10px}
+.mini{display:flex;gap:4px}.mini .btn{padding:4px 8px}
+.hid{opacity:.45}
+.pv{position:sticky;top:12px;display:grid;gap:12px}
+.stage{border-radius:14px;border:1px solid var(--line);padding:20px;display:grid;place-items:center;min-height:420px;overflow:auto;background:radial-gradient(120% 90% at 70% 20%,#3a4a63 0,#1d2533 45%,#0e1118 100%)}
+.note{color:var(--dim);font-size:13px}
+.win{position:relative;background:rgba(23,23,23,.95);border:1px solid #373737;border-radius:12px;color:#f4f4f4;font-family:Montserrat,sans-serif;overflow:hidden;flex:none}
+.win .tt{position:absolute;left:16px;top:0;height:40px;line-height:40px;font:700 14px Montserrat}
+.win .x{position:absolute;right:14px;top:10px;color:#a0a0a0;font:700 14px Montserrat}
+.body{position:absolute;overflow:auto;scrollbar-width:thin}
+.card{position:absolute;border-radius:14px;background:#1e1e1e;transition:transform .12s,box-shadow .12s}
+.av{position:absolute;display:grid;place-items:center;font:800 18px Montserrat;color:#111;overflow:hidden}
+.t1,.t2{position:absolute;white-space:pre-wrap;overflow:hidden;line-height:1.15}
+.t2{color:#a0a0a0;font-weight:500}
+.pb{position:absolute;border-radius:8px;background:rgba(30,30,30,.8);font:700 12px Montserrat;display:grid;place-items:center;color:#f4f4f4;border:1px solid #333}
+pre{background:#0e0d11;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:220px;overflow:auto;font:12px/1.45 Inconsolata,monospace;color:#d9d4e0;white-space:pre-wrap;overflow-wrap:anywhere}
+.tag{display:flex;align-items:center;gap:10px;padding:8px 14px}
+.tag .pic{border-radius:50%;background:center/cover}
+.tag .lines{display:grid}
+.tagtext{position:relative;-webkit-text-stroke:.7px rgba(0,0,0,.8);paint-order:stroke fill}
+.ghost{position:absolute;inset:0;opacity:.7;-webkit-text-stroke:0;mix-blend-mode:screen}
+.plist{width:280px;background:rgba(23,23,23,.92);border-radius:16px;border:1.5px solid #55515c;padding:8px 6px 10px}
+.plist h3{font:900 14px Montserrat;margin:4px 8px 8px}
+.prow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:#1e1e1e;margin-bottom:4px;font:600 13px Montserrat}
+.pill{margin-left:auto;font:800 10px Montserrat;padding:3px 7px;border-radius:999px;color:#111}
+.perms{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:13px;color:var(--dim)}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}.pv{position:static;order:-1}.stage{min-height:300px}}
+@media(prefers-reduced-motion:reduce){.card{transition:none}}
+</style>
+<div class="band">
+<header>
+  <div><h1>Eclipse <span>control</span></h1>
+  <p class="sub">Preview of the website. Every change redraws the in-game look on the right; on the real site, Save commits the file to GitHub.</p></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-credits" aria-selected="true">Credits</button>
+    <button role="tab" id="tab-tags" aria-selected="false">Tags</button>
+    <button role="tab" id="tab-staff" aria-selected="false">Staff ranks</button>
+  </nav>
+</header>
+<section id="p-credits" class="grid">
+  <div class="ed" id="ce"></div>
+  <div class="pv"><div class="stage" id="cstage"></div>
+    <div class="btns"><button class="btn" id="replay">Replay entrance</button><span class="note" id="csize"></span></div>
+    <details class="item"><summary>credits.json that Save would commit</summary><div class="body"><pre id="cjson"></pre></div></details></div>
+</section>
+<section id="p-tags" class="grid" hidden>
+  <div class="ed" id="te"></div>
+  <div class="pv"><div class="stage" id="tstage"></div>
+    <p class="note">Glitch, rainbow and the picture move in game; the preview plays them too. Fonts here are look-alikes of Roblox's.</p>
+    <details class="item"><summary>tag entry that Save would write into tags.json</summary><div class="body"><pre id="tjson"></pre></div></details></div>
+</section>
+<section id="p-staff" class="grid" hidden>
+  <div class="ed" id="se"></div>
+  <div class="pv"><div class="stage" id="sstage"></div>
+    <p class="note">Ranks only change what the player list shows. Perms are stored for later staff powers; nothing uses them yet.</p>
+    <details class="item"><summary>staff.json that Save would commit</summary><div class="body"><pre id="sjson"></pre></div></details></div>
+</section>
+</div>
+<script>
+{
+const C=(()=>{
+// Eclipse credits: the shared rules between the credits website and the in-game window.
+// This file mirrors the pure part of Eclipse.lua between `--// CREDITS-BEGIN` and `--// CREDITS-END`
+// (limits, layout, card parts, animation timing). tools/test_credits.mjs runs both on the same data and
+// fails when they disagree, so change them together. No imports: drop it into any TypeScript project.
+
+                                                 
+                                                               
+                                                            
+                                             
+                                                          
+
+                                                    
+                         
+                                                                                                            
+                                                                
+ 
+                                                                                        
+                                                                          
+                                                             
+                                                          
+
+                          
+                                                                                            
+                                                                                          
+                                                                                         
+ 
+
+const FONTS = ["GothamBlack", "GothamBold", "Gotham", "Code", "Arcade", "SourceSansBold", "FredokaOne", "Bangers", "SciFi", "Fantasy", "Antique"];
+const LAYOUTS           = ["list", "compact", "grid"];
+const INTROS          = ["none", "fade", "slide", "pop", "rise"];
+const RINGS              = ["spin", "pulse", "solid", "none"];
+const HOVERS          = ["none", "lift", "glow"];
+const AVATARS                = ["circle", "rounded", "square"];
+const MAX_ENTRIES = 40, MAX_LINKS = 3;
+const PAD = 12, TOP = 48, GAP = 8, MIN_H = 160, MAX_H = 620;
+const INTRO_TIME = 0.35;
+
+const DEFAULT      = {
+  version: 1, title: "Credits", width: 420, layout: "list", columns: 2, accent: "#FFCD5A",
+  intro: "slide", stagger: 0.06, ring: { style: "spin", speed: 120, width: 3 }, hover: "lift",
+  avatar: "circle", titleFont: "GothamBlack",
+  footer: "Profile buttons open the in-game profile card and copy the link.",
+  entries: [
+    { kind: "person", userId: "11506817656", name: "INTERNETPUPPY", role: "Owner", handle: "@InternetPuppyboy", color: "#FFCD5A" },
+    { kind: "person", userId: "8108749019", name: "SHARP", role: "Co-owner", handle: "@ByePkSharp", color: "#FF2D6E",
+      links: [{ label: "TikTok", url: "http://tiktok.com/qtsharp" }] },
+    { kind: "person", userId: "19137174", name: "LuaBlox", role: "Helper", note: "helped with the script", color: "#00A2FF" },
+  ],
+};
+
+// ---------------------------------------------------------------- cleaning (same rules as the script)
+const enc = new TextEncoder(), dec = new TextDecoder();
+function oneOf   (v         , list              , def   )    { return (list             ).includes(v) ? (v     ) : def; }
+// trimmed, control characters dropped (newlines kept when multi), at most max UTF-8 bytes without half a letter
+function str(v         , max        , multi = false)         {
+  if (typeof v === "number") v = luaNumber(v);
+  if (typeof v !== "string") return "";
+  let s = multi ? v.replace(/[\x00-\x09\x0B-\x1F\x7F]/g, "") : v.replace(/[\x00-\x1F\x7F]/g, " ");
+  s = s.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "");
+  let b = enc.encode(s);
+  if (b.length > max) {
+    b = b.slice(0, max);
+    let end = b.length; // drop a trailing lead byte and its partial continuation bytes
+    let i = end - 1;
+    while (i >= 0 && (b[i] & 0xC0) === 0x80) i--;
+    if (i >= 0 && b[i] >= 0xC0) end = i;
+    s = dec.decode(b.slice(0, end));
+  }
+  return s;
+}
+function luaNumber(n        )         { return Number.isInteger(n) && Math.abs(n) < 2 ** 53 ? n.toFixed(0) : String(n); }
+function num(v         , lo        , hi        , def        , whole = false)         {
+  let n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return def;
+  if (whole) n = Math.floor(n + 0.5);
+  return Math.max(lo, Math.min(hi, n));
+}
+function hex(v         , def        )         {
+  const m = typeof v === "string" ? v.match(/^\s*#?([0-9a-fA-F]{6})\s*$/) : null;
+  return m ? "#" + m[1].toUpperCase() : def;
+}
+function cleanUrl(v         )                {
+  const u = str(v, 200);
+  return /^https?:\/\/[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/.test(u) && !/[\s"'<>]/.test(u) ? u : null;
+}
+function cleanEntry(e     , accent        )               {
+  if (!e || typeof e !== "object") return null;
+  const kind = oneOf(e.kind, ["person", "header", "text", "divider"]         , null       );
+  if (!kind) return null;
+  const hidden = e.hidden === true;
+  if (kind === "person") {
+    const id = str(e.userId, 20);
+    const userId = /^\d+$/.test(id) ? id : "";
+    const p         = { kind, hidden, userId, name: str(e.name, 40), role: str(e.role, 30), handle: str(e.handle, 40),
+      note: str(e.note, 120), color: hex(e.color, accent), image: str(e.image, 300), profile: e.profile !== false && userId !== "", links: [] };
+    if (Array.isArray(e.links)) {
+      for (const l of e.links) {
+        if (p.links.length >= MAX_LINKS) break;
+        const url = l && typeof l === "object" ? cleanUrl(l.url) : null;
+        const label = l && typeof l === "object" ? str(l.label, 16) : "";
+        if (url && label !== "") p.links.push({ label, url });
+      }
+    }
+    if (p.name === "" && p.userId === "") return null;
+    return p;
+  }
+  if (kind === "header") {
+    const text = str(e.text, 40);
+    return text === "" ? null : { kind, hidden, text, color: hex(e.color, accent) };
+  }
+  if (kind === "text") {
+    const text = str(e.text, 300, true);
+    return text === "" ? null : { kind, hidden, text };
+  }
+  return { kind: "divider", hidden };
+}
+function sanitize(t     )          {
+  const D = DEFAULT;
+  if (!t || typeof t !== "object" || Array.isArray(t)) t = D;
+  let title = str(t.title, 30);
+  if (title === "") title = D.title;
+  const accent = hex(t.accent, D.accent);
+  const r = t.ring && typeof t.ring === "object" ? t.ring : D.ring;
+  const d          = {
+    version: 1, title, width: num(t.width, 320, 720, D.width, true), layout: oneOf(t.layout, LAYOUTS, D.layout),
+    columns: num(t.columns, 2, 3, D.columns, true), accent, intro: oneOf(t.intro, INTROS, D.intro),
+    stagger: num(t.stagger, 0, 0.3, D.stagger),
+    ring: { style: oneOf(r.style, RINGS, D.ring.style), speed: num(r.speed, -720, 720, D.ring.speed), width: num(r.width, 1, 6, D.ring.width) },
+    hover: oneOf(t.hover, HOVERS, D.hover), avatar: oneOf(t.avatar, AVATARS, D.avatar), titleFont: oneOf(t.titleFont, FONTS, D.titleFont),
+    footer: t.footer === undefined || t.footer === null ? D.footer : str(t.footer, 300, true), entries: [],
+  };
+  const src = Array.isArray(t.entries) ? t.entries : D.entries;
+  for (const e of src) {
+    if (d.entries.length >= MAX_ENTRIES) break;
+    const c = cleanEntry(e, accent);
+    if (c) d.entries.push(c);
+  }
+  return d;
+}
+
+// ---------------------------------------------------------------- layout (same numbers as the window)
+                                                    
+function buttonsOf(e        )        {
+  const out        = [];
+  if (e.profile) out.push({ label: "Profile" });
+  for (const l of e.links) out.push({ label: l.label, url: l.url });
+  return out;
+}
+function subText(e        )         {
+  const first           = [];
+  if (e.role !== "") first.push(e.role);
+  if (e.handle !== "") first.push(e.handle); else if (e.note !== "") first.push(e.note);
+  let s = first.join("  -  ");
+  if (e.handle !== "" && e.note !== "") s += "\n" + e.note;
+  return s;
+}
+// the same estimate the script uses (Lua's #s counts bytes, so this does too)
+function textHeight(text        , w        , size        )         {
+  const per = Math.max(1, Math.floor(w / (size * 0.55)));
+  let lines = 0;
+  for (const para of text.split("\n")) lines += Math.max(1, Math.ceil(enc.encode(para).length / per));
+  return lines * (size + 3);
+}
+function cardHeight(layout        , n        )         {
+  if (layout === "compact") return 56;
+  if (layout === "grid") return n === 0 ? 128 : 126 + Math.ceil(n / 2) * 30;
+  return Math.max(82, 14 + n * 34);
+}
+                                                                              
+                                                                                                                                                                   
+function layout(d         )               {
+  const inner = d.width - 2 * PAD;
+  const cols = d.layout === "grid" ? d.columns : 1;
+  const cellW = Math.floor((inner - (cols - 1) * GAP) / cols);
+  const items        = [];
+  let y = 0, col = 0, rowH = 0, rowStart = 0;
+  const flush = () => {
+    if (col === 0) return;
+    for (let j = rowStart; j < items.length; j++) items[j].h = rowH;
+    y += rowH + GAP; col = 0; rowH = 0;
+  };
+  d.entries.forEach((e, idx) => {
+    if (e.hidden) return;
+    const i = idx + 1; // 1-based like the script
+    if (e.kind === "person") {
+      if (col === 0) rowStart = items.length;
+      const h = cardHeight(d.layout, buttonsOf(e).length);
+      items.push({ i, x: col * (cellW + GAP), y, w: cellW, h });
+      rowH = Math.max(rowH, h); col++;
+      if (col >= cols) flush();
+    } else {
+      flush();
+      const h = e.kind === "header" ? 26 : e.kind === "divider" ? 10 : textHeight(e.text, inner, 12) + 4;
+      items.push({ i, x: 0, y, w: inner, h });
+      y += h + GAP;
+    }
+  });
+  flush();
+  let footer;
+  if (d.footer !== "") { footer = { x: 0, y, w: inner, h: textHeight(d.footer, inner, 12) + 4 }; y += footer.h + GAP; }
+  const body = Math.max(0, y - GAP);
+  const height = Math.min(MAX_H, Math.max(MIN_H, TOP + body + PAD));
+  return { width: d.width, height, inner, body, items, footer };
+}
+                                                                                                            
+                                                                                                                                                             
+function cardParts(layout        , w        , h        , n        )            {
+  const buttons                       = [];
+  if (layout === "compact") {
+    const bw = n * 70;
+    for (let j = 1; j <= n; j++) buttons.push({ x: w - 8 - (n - j + 1) * 70 + 6, y: 16, w: 64, h: 24 });
+    return { avatar: { x: 10, y: 8, s: 40 }, buttons,
+      title: { x: 60, y: 8, w: Math.max(40, w - 68 - bw), h: 20, size: 14, align: "left" },
+      sub: { x: 60, y: 28, w: Math.max(40, w - 68 - bw), h: 20, size: 11, align: "left" } };
+  }
+  if (layout === "grid") {
+    for (let j = 1; j <= n; j++) {
+      const row = Math.floor((j - 1) / 2), c = (j - 1) % 2;
+      const alone = j === n && c === 0;
+      const bw = alone ? w - 16 : Math.floor((w - 24) / 2);
+      buttons.push({ x: 8 + c * (bw + 8), y: 122 + row * 30, w: bw, h: 26 });
+    }
+    return { avatar: { x: Math.floor(w / 2) - 28, y: 12, s: 56 }, buttons,
+      title: { x: 8, y: 74, w: w - 16, h: 20, size: 15, align: "center" },
+      sub: { x: 8, y: 96, w: w - 16, h: 26, size: 11, align: "center" } };
+  }
+  for (let j = 1; j <= n; j++) buttons.push({ x: w - 102, y: 10 + (j - 1) * 34, w: 92, h: 28 });
+  const tw = w - 86 - (n > 0 ? 110 : 12);
+  return { avatar: { x: 12, y: 11, s: 60 }, buttons,
+    title: { x: 86, y: 14, w: tw, h: 22, size: 16, align: "left" },
+    sub: { x: 86, y: 38, w: tw, h: h - 46, size: 12, align: "left" } };
+}
+function avatarRadius(style             , s        )         {
+  if (style === "square") return 0;
+  if (style === "rounded") return Math.floor(s / 5);
+  return Math.floor(s / 2);
+}
+// entrance at k (0..1 of INTRO_TIME): [offset x, offset y, scale, see-through 0..1]
+function introAt(style       , k        )                                   {
+  k = Math.max(0, Math.min(1, k));
+  const e = 1 - (1 - k) * (1 - k);
+  if (style === "fade") return [0, 0, 1, 1 - e];
+  if (style === "slide") return [-40 * (1 - e), 0, 1, 1 - e];
+  if (style === "rise") return [0, 24 * (1 - e), 1, 1 - e];
+  if (style === "pop") {
+    const c1 = 1.70158, b = 1 + (c1 + 1) * (k - 1) ** 3 + c1 * (k - 1) ** 2;
+    return [0, 0, 0.7 + 0.3 * b, 1 - e];
+  }
+  return [0, 0, 1, 0];
+}
+// the avatar ring at time t (s): [gradient turn in degrees, stroke width]
+function ringAt(ring                 , t        )                   {
+  if (ring.style === "none") return [0, 0];
+  if (ring.style === "spin") return [(((t * ring.speed) % 360) + 360) % 360, ring.width];
+  if (ring.style === "pulse") return [0, ring.width * (1 + 0.45 * Math.sin(t * 2 * Math.PI * Math.abs(ring.speed) / 120))];
+  return [0, ring.width];
+}
+
+return {FONTS,LAYOUTS,INTROS,RINGS,HOVERS,AVATARS,MAX_ENTRIES,PAD,INTRO_TIME,DEFAULT,enc,oneOf,str,luaNumber,num,hex,cleanUrl,cleanEntry,sanitize,buttonsOf,subText,textHeight,cardHeight,layout,cardParts,avatarRadius,introAt,ringAt,MAX_LINKS,MAX_H,TOP,GAP,MIN_H};
+})();
+const S=(()=>{
+// Eclipse staff ranks (staff.json on main): the player list shows each member's rank. Mirrors the script's
+// UIAPI.Staff (between `--// STAFF-BEGIN` and `--// STAFF-END`); tools/test_site_rules.mjs compares them.
+// `perms` is stored for later staff powers; the script does not act on it yet.
+const PERMS = ["kick", "ban", "bring", "tags", "auras", "credits", "staff"]         ;
+const MAX_RANKS = 12, MAX_MEMBERS = 200;
+                                                                                                               
+                                                                      
+                                                                       
+
+const DEFAULT      = {
+  version: 1,
+  ranks: [
+    { id: "owner", label: "OWNER", color: "#FFCD5A", order: 1, tag: "", perms: [] },
+    { id: "coowner", label: "CO-OWNER", color: "#FF2D6E", order: 2, tag: "", perms: [] },
+    { id: "admin", label: "ECLIPSED ADMIN", color: "#FF7A2F", order: 3, tag: "Eclipsed Admin", perms: [] },
+    { id: "helper", label: "HELPER", color: "#00A2FF", order: 4, tag: "", perms: [] },
+  ],
+  members: [
+    { userId: "11506817656", name: "InternetPuppyboy", rank: "owner" },
+    { userId: "8108749019", name: "ByePkSharp", rank: "coowner" },
+    { userId: "19137174", name: "", rank: "helper" },
+    { userId: "", name: "warsha5052", rank: "helper" },
+  ],
+};
+const enc = new TextEncoder(), dec = new TextDecoder();
+function cut(v         , max        )         {
+  if (typeof v === "number") v = Number.isInteger(v) && Math.abs(v) < 2 ** 53 ? v.toFixed(0) : String(v);
+  if (typeof v !== "string") return "";
+  let s = v.replace(/[\x00-\x1F\x7F]/g, " ").replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "");
+  let b = enc.encode(s);
+  if (b.length > max) {
+    b = b.slice(0, max);
+    let i = b.length - 1, end = b.length;
+    while (i >= 0 && (b[i] & 0xC0) === 0x80) i--;
+    if (i >= 0 && b[i] >= 0xC0) end = i;
+    s = dec.decode(b.slice(0, end));
+  }
+  return s;
+}
+function sanitizeStaff(t     )        {
+  if (!t || typeof t !== "object" || Array.isArray(t)) t = DEFAULT;
+  const out        = { version: 1, ranks: [], members: [] };
+  const known = new Set        ();
+  for (const r of Array.isArray(t.ranks) ? t.ranks : DEFAULT.ranks) {
+    if (out.ranks.length >= MAX_RANKS) break;
+    if (!r || typeof r !== "object") continue;
+    const id = cut(r.id, 20).toLowerCase().replace(/[^A-Za-z0-9_-]/g, "");
+    const label = cut(r.label, 24);
+    if (id === "" || label === "" || known.has(id)) continue;
+    const m = typeof r.color === "string" ? r.color.match(/^\s*#?([0-9a-fA-F]{6})\s*$/) : null;
+    const perms           = [];
+    if (Array.isArray(r.perms)) for (const p of r.perms) if ((PERMS                     ).includes(p) && !perms.includes(p)) perms.push(p);
+    let order = typeof r.order === "number" ? r.order : typeof r.order === "string" && r.order.trim() !== "" ? Number(r.order) : NaN;
+    order = Number.isFinite(order) ? Math.max(1, Math.min(99, Math.floor(order + 0.5))) : out.ranks.length + 1;
+    out.ranks.push({ id, label, color: m ? "#" + m[1].toUpperCase() : "#FFFFFF", order, tag: cut(r.tag, 30), perms });
+    known.add(id);
+  }
+  const seen = new Set        ();
+  for (const m of Array.isArray(t.members) ? t.members : DEFAULT.members) {
+    if (out.members.length >= MAX_MEMBERS) break;
+    if (!m || typeof m !== "object") continue;
+    let uid = cut(m.userId, 20);
+    if (!/^\d+$/.test(uid)) uid = "";
+    const name = cut(m.name, 20);
+    const rank = cut(m.rank, 20).toLowerCase();
+    const key = uid !== "" ? uid : "@" + name.toLowerCase();
+    if (known.has(rank) && (uid !== "" || name !== "") && !seen.has(key)) {
+      seen.add(key);
+      out.members.push({ userId: uid, name, rank });
+    }
+  }
+  return out;
+}
+function rankFor(d       , userId                 , name         )                   {
+  const uid = String(userId ?? "");
+  const lname = (name || "").toLowerCase();
+  let rank = d.members.find((m) => m.userId !== "" && m.userId === uid)?.rank;
+  if (!rank && lname !== "") rank = d.members.find((m) => m.userId === "" && m.name.toLowerCase() === lname)?.rank;
+  return rank ? d.ranks.find((r) => r.id === rank) : undefined;
+}
+
+return {PERMS,MAX_RANKS,DEFAULT,enc,cut,sanitizeStaff,rankFor,MAX_MEMBERS};
+})();
+
+const ECLIPSE="data:image/jpeg;base64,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";
+const FONT={GothamBlack:"900 {s}px Montserrat",GothamBold:"700 {s}px Montserrat",Gotham:"500 {s}px Montserrat",GothamSemibold:"600 {s}px Montserrat",Code:"600 {s}px Inconsolata",Arcade:"400 {s}px 'Press Start 2P'",SourceSansBold:"700 {s}px 'Source Sans 3'",FredokaOne:"600 {s}px Fredoka",Bangers:"400 {s}px Bangers",SciFi:"600 {s}px Orbitron",Fantasy:"400 {s}px Balthazar",Antique:"700 {s}px Cinzel"};
+const font=(n,s)=>(FONT[n]||FONT.GothamBold).replace("{s}",s);
+const el=(t,p={},kids=[])=>{const e=document.createElement(t);for(const k in p){if(k==="style")Object.assign(e.style,p[k]);else if(k in e)e[k]=p[k];else e.setAttribute(k,p[k])}for(const c of[].concat(kids))if(c!=null)e.append(c);return e};
+const field=(label,input)=>el("label",{className:"row"},[label,input]);
+const sel=(v,list,on)=>{const s=el("select");list.forEach(x=>s.append(el("option",{value:x,textContent:x})));s.value=v;s.onchange=()=>on(s.value);return s};
+const txt=(v,on,ph="")=>{const i=el("input",{value:v,placeholder:ph});i.oninput=()=>on(i.value);return i};
+const numIn=(v,lo,hi,step,on)=>{const i=el("input",{type:"range",min:lo,max:hi,step,value:v});i.oninput=()=>on(+i.value);return i};
+const col=(v,on)=>{const i=el("input",{type:"color",value:v});i.oninput=()=>on(i.value.toUpperCase());return i};
+const chk=(v,on,label)=>{const i=el("input",{type:"checkbox",checked:v});i.onchange=()=>on(i.checked);return el("label",{style:{display:"flex",gap:"6px",alignItems:"center"}},[i,label])};
+const initials=n=>(n||"?").replace(/[^A-Za-z0-9]/g,"").slice(0,2).toUpperCase()||"?";
+
+/* ---------------- credits ---------------- */
+let cd=JSON.parse(JSON.stringify(C.sanitize(null)));
+cd.entries.splice(2,0,{kind:"divider"});
+cd.entries.splice(3,0,{kind:"header",text:"Helpers",color:"#00A2FF"});
+cd=C.sanitize(cd);
+let introT0=performance.now(),cards=[];
+function cSet(fn){fn(cd);cd=C.sanitize(cd);drawCredits();editorCredits(false)}
+function editorCredits(full=true){
+  const ce=document.getElementById("ce");
+  const open=[...ce.querySelectorAll("details[open]")].map(d=>d.dataset.i);
+  if(!full&&document.activeElement&&ce.contains(document.activeElement))return;
+  ce.replaceChildren(...[
+    el("h2",{textContent:"Window"}),
+    field("Title",txt(cd.title,v=>cSet(d=>d.title=v))),
+    field("Layout",sel(cd.layout,C.LAYOUTS,v=>cSet(d=>d.layout=v))),
+    cd.layout==="grid"?field("Columns",sel(String(cd.columns),["2","3"],v=>cSet(d=>d.columns=+v))):null,
+    field("Width "+cd.width,numIn(cd.width,320,720,10,v=>cSet(d=>d.width=v))),
+    field("Accent",col(cd.accent,v=>cSet(d=>d.accent=v))),
+    field("Name font",sel(cd.titleFont,C.FONTS,v=>cSet(d=>d.titleFont=v))),
+    field("Footer",(()=>{const t=el("textarea",{value:cd.footer});t.oninput=()=>cSet(d=>d.footer=t.value);return t})()),
+    el("h2",{textContent:"Movement"}),
+    field("Entrance",sel(cd.intro,C.INTROS,v=>cSet(d=>{d.intro=v;introT0=performance.now()}))),
+    field("Stagger "+cd.stagger.toFixed(2)+" s",numIn(cd.stagger,0,.3,.01,v=>cSet(d=>d.stagger=v))),
+    field("Ring",sel(cd.ring.style,C.RINGS,v=>cSet(d=>d.ring.style=v))),
+    field("Ring speed "+cd.ring.speed,numIn(cd.ring.speed,-720,720,10,v=>cSet(d=>d.ring.speed=v))),
+    field("Ring width "+cd.ring.width,numIn(cd.ring.width,1,6,.5,v=>cSet(d=>d.ring.width=v))),
+    field("Hover",sel(cd.hover,C.HOVERS,v=>cSet(d=>d.hover=v))),
+    field("Avatar shape",sel(cd.avatar,C.AVATARS,v=>cSet(d=>d.avatar=v))),
+    el("h2",{textContent:"Entries ("+cd.entries.length+" of "+C.MAX_ENTRIES+")"}),
+    el("div",{className:"btns"},[["Person",{kind:"person",name:"New person",role:"Helper",userId:"1"}],["Header",{kind:"header",text:"Section"}],["Text",{kind:"text",text:"A thank-you line."}],["Divider",{kind:"divider"}]].map(([n,e])=>el("button",{className:"btn",textContent:"+ "+n,onclick:()=>cSet(d=>d.entries.push(e))}))),
+    ...cd.entries.map((e,i)=>entryEditor(e,i,open.includes(String(i))))].filter(Boolean));
+}
+function entryEditor(e,i,isOpen){
+  const up=d=>cSet(x=>Object.assign(x.entries[i],d));
+  const move=k=>cSet(x=>{const j=i+k;if(j<0||j>=x.entries.length)return;[x.entries[i],x.entries[j]]=[x.entries[j],x.entries[i]]});
+  const name=e.kind==="person"?(e.name||e.userId):e.kind==="divider"?"Divider":e.text.split("\n")[0];
+  const sum=el("summary",{className:e.hidden?"hid":""},[el("span",{className:"dot",style:{background:e.color||"#444"}}),el("span",{textContent:name}),el("span",{className:"kind",textContent:e.kind}),
+    el("span",{className:"mini"},[el("button",{className:"btn",textContent:"↑",title:"Move up",onclick:ev=>{ev.preventDefault();move(-1)}}),el("button",{className:"btn",textContent:"↓",title:"Move down",onclick:ev=>{ev.preventDefault();move(1)}})])]);
+  const body=el("div",{className:"body"});
+  if(e.kind==="person"){
+    body.append(field("Name",txt(e.name,v=>up({name:v}))),field("Roblox id",txt(e.userId,v=>up({userId:v}),"digits")),field("Role",txt(e.role,v=>up({role:v}))),
+      field("Handle",txt(e.handle,v=>up({handle:v}),"@name")),field("Note",txt(e.note,v=>up({note:v}))),field("Colour",col(e.color,v=>up({color:v}))),
+      field("Picture",txt(e.image,v=>up({image:v}),"image id or link (else avatar)")),chk(e.profile,v=>up({profile:v}),"Profile button"),
+      el("h2",{textContent:"Link buttons ("+e.links.length+"/"+C.MAX_LINKS+")"}),
+      ...e.links.map((l,j)=>el("div",{className:"row"},[txt(l.label,v=>cSet(x=>x.entries[i].links[j].label=v)),txt(l.url,v=>cSet(x=>x.entries[i].links[j].url=v),"https://")])),
+      e.links.length<C.MAX_LINKS?el("button",{className:"btn",textContent:"+ Link",onclick:()=>cSet(x=>x.entries[i].links.push({label:"Link",url:"https://example.com"}))}):null);
+  }else if(e.kind==="header"){body.append(field("Text",txt(e.text,v=>up({text:v}))),field("Colour",col(e.color,v=>up({color:v}))))}
+  else if(e.kind==="text"){const t=el("textarea",{value:e.text});t.oninput=()=>up({text:t.value});body.append(t)}
+  body.append(el("div",{className:"btns"},[el("button",{className:"btn",textContent:e.hidden?"Show":"Hide",onclick:()=>up({hidden:!e.hidden})}),el("button",{className:"btn",textContent:"Delete",onclick:()=>cSet(x=>x.entries.splice(i,1))})]));
+  const d=el("details",{className:"item",open:isOpen},[sum,body]);d.dataset.i=i;return d;
+}
+function drawCredits(){
+  const d=cd,L=C.layout(d),st=document.getElementById("cstage");
+  const win=el("div",{className:"win",style:{width:L.width+"px",height:L.height+"px"}},[el("div",{className:"tt",textContent:d.title}),el("div",{className:"x",textContent:"X"})]);
+  const body=el("div",{className:"body",style:{left:C.PAD+"px",top:C.TOP+"px",width:L.inner+"px",height:(L.height-C.TOP-C.PAD)+"px"}});
+  const inner=el("div",{style:{position:"relative",height:L.body+"px"}});body.append(inner);win.append(body);
+  cards=[];
+  for(const it of L.items){
+    const e=d.entries[it.i-1];
+    const slot=el("div",{style:{position:"absolute",left:it.x+"px",top:it.y+"px",width:it.w+"px",height:it.h+"px"}});
+    const card=el("div",{style:{position:"absolute",inset:"0"}});slot.append(card);inner.append(slot);
+    const c={card,ring:null};cards.push(c);
+    if(e.kind==="person"){
+      card.className="card";card.style.boxShadow="inset 0 0 0 1.5px "+e.color;c.color=e.color;c.isPerson=true;
+      const b=C.buttonsOf(e),P=C.cardParts(d.layout,it.w,it.h,b.length),r=C.avatarRadius(d.avatar,P.avatar.s);
+      const av=el("div",{className:"av",textContent:initials(e.name),style:{left:P.avatar.x+"px",top:P.avatar.y+"px",width:P.avatar.s+"px",height:P.avatar.s+"px",borderRadius:r+"px",background:e.color}});
+      if(d.ring.style!=="none"){const ring=el("div",{style:{position:"absolute"}});card.append(ring);c.ring=ring;c.A=P.avatar;c.r=r}
+      card.append(av);
+      const al=P.title.align;
+      card.append(el("div",{className:"t1",textContent:e.name,style:{left:P.title.x+"px",top:P.title.y+"px",width:P.title.w+"px",height:P.title.h+"px",font:font(d.titleFont,P.title.size),textAlign:al,whiteSpace:"nowrap",textOverflow:"ellipsis"}}));
+      card.append(el("div",{className:"t2",textContent:C.subText(e),style:{left:P.sub.x+"px",top:P.sub.y+"px",width:P.sub.w+"px",height:P.sub.h+"px",fontSize:P.sub.size+"px",textAlign:P.sub.align,whiteSpace:d.layout==="compact"?"nowrap":"pre-wrap",textOverflow:"ellipsis"}}));
+      b.forEach((x,j)=>{const q=P.buttons[j];card.append(el("div",{className:"pb",textContent:x.label,title:x.url||"Roblox profile",style:{left:q.x+"px",top:q.y+"px",width:q.w+"px",height:q.h+"px",fontSize:d.layout==="compact"?"11px":"12px"}}))});
+      card.onmouseenter=()=>{c.hover=true};card.onmouseleave=()=>{c.hover=false};
+    }else if(e.kind==="header"){
+      card.append(el("div",{textContent:e.text,style:{position:"absolute",left:"4px",top:"0",right:"4px",height:"22px",font:font(d.titleFont,14),color:e.color,lineHeight:"22px"}}),el("div",{style:{position:"absolute",left:"4px",right:"4px",top:"23px",height:"1px",background:e.color,opacity:.6}}));
+    }else if(e.kind==="divider"){card.append(el("div",{style:{position:"absolute",left:0,right:0,top:"4px",height:"2px",background:"#2c2c2c"}}))}
+    else card.append(el("div",{textContent:e.text,style:{position:"absolute",inset:0,color:"#a0a0a0",font:"500 12px Montserrat",whiteSpace:"pre-wrap",lineHeight:"15px"}}));
+  }
+  if(L.footer)inner.append(el("div",{textContent:d.footer,style:{position:"absolute",left:"4px",top:L.footer.y+"px",width:(L.footer.w-8)+"px",color:"#a0a0a0",font:"500 12px Montserrat",whiteSpace:"pre-wrap",lineHeight:"15px"}}));
+  st.replaceChildren(win);
+  win.style.zoom=Math.min(1,(st.clientWidth-40)/L.width)||1;
+  document.getElementById("csize").textContent=L.width+" × "+L.height+" px in game"+(L.body>L.height-C.TOP-C.PAD?" (scrolls)":"");
+  document.getElementById("cjson").textContent=JSON.stringify(d,null,1);
+}
+function tick(){
+  const now=performance.now()/1000,t0=introT0/1000,[rot,w]=C.ringAt(cd.ring,now);
+  cards.forEach((c,j)=>{
+    const [x,y,s,a]=cd.intro==="none"?[0,0,1,0]:C.introAt(cd.intro,(now-t0-j*cd.stagger)/C.INTRO_TIME);
+    const lift=c.hover&&cd.hover==="lift"?-3:0;
+    c.card.style.transform=`translate(${x}px,${y+lift}px) scale(${s})`;c.card.style.opacity=1-a;
+    if(c.isPerson){const on=c.hover&&cd.hover!=="none";c.card.style.boxShadow=`inset 0 0 0 ${on?(cd.hover==="glow"?3:2.5):1.5}px ${c.color}`+(on&&cd.hover==="glow"?`,0 0 18px ${c.color}55`:"")}
+    if(c.ring){const A=c.A;Object.assign(c.ring.style,{left:(A.x-w)+"px",top:(A.y-w)+"px",width:(A.s+2*w)+"px",height:(A.s+2*w)+"px",borderRadius:(c.r+w)+"px",
+      background:cd.ring.style==="solid"?c.color:`conic-gradient(from ${rot}deg,${c.color},#fff,${c.color})`})}
+  });
+  tagTick(now);requestAnimationFrame(tick);
+}
+document.getElementById("replay").onclick=()=>{introT0=performance.now()};
+
+/* ---------------- tags ---------------- */
+let tg={name:"Eclipsed Admin",text:"Eclipsed Admin",sub:"Event Horizon",color:"#FF7A2F",rainbow:false,glitch:true,size:20,font:"SciFi",backdrop:false,bdColor:"#121216",pfp:"custom",members:["11506817656"]};
+const TAGS=["Owner Tag","MY GOAT","Eclipsed Admin"];
+let glitchParts=null;
+function editorTags(){
+  const te=document.getElementById("te"),up=f=>{f(tg);drawTag();jsonTag()};
+  te.replaceChildren(el("h2",{textContent:"Tag list"}),field("Editing",sel(tg.name,TAGS,()=>{})),
+    el("p",{className:"note",textContent:"On the site this list comes from tags.json. Eclipsed Admin is a ready preset: one click adds it."}),
+    el("h2",{textContent:"Look"}),field("Text",txt(tg.text,v=>up(t=>t.text=v))),field("Sub line",txt(tg.sub,v=>up(t=>t.sub=v))),
+    field("Colour",col(tg.color,v=>up(t=>t.color=v))),field("Font",sel(tg.font,["GothamBold","Gotham","Code","Arcade","SourceSansBold","FredokaOne","Bangers","SciFi","Fantasy"],v=>up(t=>t.font=v))),
+    field("Size "+tg.size,numIn(tg.size,8,48,1,v=>up(t=>t.size=v))),
+    el("div",{className:"perms"},[chk(tg.glitch,v=>up(t=>t.glitch=v),"Glitch text"),chk(tg.rainbow,v=>up(t=>t.rainbow=v),"Rainbow"),chk(tg.backdrop,v=>up(t=>t.backdrop=v),"Backdrop (banner)")]),
+    field("Picture",sel(tg.pfp,["custom","avatar","none"],v=>up(t=>t.pfp=v))),
+    el("h2",{textContent:"Wearers ("+tg.members.length+")"}),
+    ...tg.members.map((m,j)=>el("div",{className:"row"},[el("span",{textContent:m}),el("button",{className:"btn",textContent:"Remove",onclick:()=>{tg.members.splice(j,1);editorTags();jsonTag()}})])),
+    (()=>{const i=txt("",()=>{},"Roblox username or id");return el("div",{className:"btns"},[i,el("button",{className:"btn pri",textContent:"Give tag",onclick:()=>{const v=i.value.trim();if(/^\d+$/.test(v)&&!tg.members.includes(v)){tg.members.push(v);editorTags();jsonTag()}}})])})(),
+    el("p",{className:"note",textContent:"One tag per player: giving this tag takes the player off any other tag. Usernames are turned into ids by the site."}));
+}
+function drawTag(){
+  const st=document.getElementById("tstage"),s=tg.size,pic=Math.round(Math.max(s*1.35+(tg.sub?Math.max(12,s-8)*1.35:0),s*1.5));
+  const box=el("div",{className:"tag",style:tg.backdrop?{background:tg.bdColor+"a6",borderRadius:"14px"}:{}});
+  if(tg.pfp!=="none")box.append(el("div",{className:"pic",style:{width:pic+"px",height:pic+"px",backgroundImage:tg.pfp==="custom"?`url(${ECLIPSE})`:"none",background:tg.pfp==="avatar"?"#3a3a44":undefined}}));
+  const main=el("div",{className:"tagtext",textContent:tg.text,style:{font:font(tg.font,s),color:tg.color}});
+  const g1=el("div",{className:"ghost",textContent:tg.text,style:{color:"#FF2B2B"}}),g2=el("div",{className:"ghost",textContent:tg.text,style:{color:"#2E7EFF"}});
+  if(tg.glitch)main.append(g1,g2);
+  const sub=tg.sub?el("div",{className:"tagtext",textContent:tg.sub,style:{font:font(tg.font,Math.max(12,s-8)),color:"color-mix(in srgb,"+tg.color+" 60%,#fff)"}}):null;
+  box.append(el("div",{className:"lines"},[main,sub]));
+  glitchParts={main,g1,g2,src:tg.text};
+  st.replaceChildren(box);
+  box.style.zoom=Math.max(1,Math.min(2,(st.clientWidth-60)/Math.max(1,box.scrollWidth)));
+}
+const GLY="#$%&*+=?@<>/\\|~^";
+function tagTick(now){
+  if(!glitchParts)return;
+  const {main,g1,g2,src}=glitchParts;
+  if(tg.rainbow)main.style.color=`hsl(${(now/4%1)*360} 90% 55%)`;
+  if(!tg.glitch)return;
+  if(Math.floor(now*20)===glitchParts.k)return;glitchParts.k=Math.floor(now*20);
+  const spike=Math.random()<.08,amt=spike?.3:.03,mess=t=>[...t].map(c=>c!==" "&&Math.random()<amt?GLY[Math.floor(Math.random()*GLY.length)]:c).join("");
+  const j=spike?8:2,r=()=>(Math.random()*2-1)*j;
+  main.firstChild.nodeValue=mess(src);g1.textContent=spike?mess(src):src;g2.textContent=spike?mess(src):src;
+  g1.style.transform=`translate(${r()}px,${r()/2}px)`;g2.style.transform=`translate(${r()}px,${r()/2}px)`;
+  main.style.opacity=Math.random()<.05?.4:1;
+}
+function jsonTag(){
+  const hex=h=>[1,3,5].map(k=>parseInt(h.slice(k,k+2),16));
+  document.getElementById("tjson").textContent=JSON.stringify({name:tg.name,text:tg.text,sub:tg.sub,color:hex(tg.color),rainbow:tg.rainbow,glitch:tg.glitch,size:tg.size,offset:3,font:tg.font,
+    backdrop:{on:tg.backdrop,color:hex(tg.bdColor),transparency:.35,image:"",imageTransparency:0,round:true},
+    pfp:{mode:tg.pfp,image:tg.pfp==="custom"?"https://raw.githubusercontent.com/5emf/Eclipse/ccr-3b4dfcff-nyfy0w/assets/tags/eclipsed_admin_v1.png":"",round:true},members:tg.members},null,1);
+}
+
+/* ---------------- staff ---------------- */
+let sd=S.sanitizeStaff(null);
+sd.members.push({userId:"12121449685",name:"EclipseFan",rank:"admin"});
+const PEOPLE=[["InternetPuppyboy","11506817656"],["ByePkSharp","8108749019"],["LuaBlox","19137174"],["warsha5052","2"],["EclipseFan","12121449685"],["Guest_4821","9"],["you","10"]];
+function sSet(f){f(sd);sd=S.sanitizeStaff(sd);drawStaff();editorStaff()}
+function editorStaff(){
+  const se=document.getElementById("se");
+  if(document.activeElement&&se.contains(document.activeElement)&&document.activeElement.tagName==="INPUT"&&document.activeElement.type==="text"){drawStaff();return}
+  se.replaceChildren(el("h2",{textContent:"Ranks (shown in order)"}),
+    ...sd.ranks.map((r,i)=>{const up=d=>sSet(x=>Object.assign(x.ranks[i],d));
+      return el("details",{className:"item"},[el("summary",{},[el("span",{className:"dot",style:{background:r.color}}),el("span",{textContent:r.label}),el("span",{className:"kind",textContent:"order "+r.order})]),
+        el("div",{className:"body"},[field("Label",txt(r.label,v=>up({label:v}))),field("Colour",col(r.color,v=>up({color:v}))),field("Order",numIn(r.order,1,20,1,v=>up({order:v}))),
+          field("Gives tag",txt(r.tag,v=>up({tag:v}),"tag name (optional)")),el("h2",{textContent:"Perms (for later)"}),
+          el("div",{className:"perms"},S.PERMS.map(p=>chk(r.perms.includes(p),v=>sSet(x=>{const ps=x.ranks[i].perms;x.ranks[i].perms=v?ps.concat(p):ps.filter(q=>q!==p)}),p))),
+          el("div",{className:"btns"},[el("button",{className:"btn",textContent:"Delete rank",onclick:()=>sSet(x=>x.ranks.splice(i,1))})])])])}),
+    el("div",{className:"btns"},[el("button",{className:"btn",textContent:"+ Rank",onclick:()=>sSet(x=>x.ranks.push({id:"rank"+(x.ranks.length+1),label:"NEW RANK",color:"#9FD3FF",order:x.ranks.length+1,tag:"",perms:[]}))})]),
+    el("h2",{textContent:"Members ("+sd.members.length+")"}),
+    ...sd.members.map((m,i)=>el("div",{className:"row"},[el("span",{textContent:m.name||m.userId}),el("div",{className:"mini"},[sel(m.rank,sd.ranks.map(r=>r.id),v=>sSet(x=>x.members[i].rank=v)),el("button",{className:"btn",textContent:"✕",title:"Remove",onclick:()=>sSet(x=>x.members.splice(i,1))})])])),
+    (()=>{const i=txt("",()=>{},"Roblox username");const r=sel(sd.ranks[0]?.id||"",sd.ranks.map(x=>x.id),()=>{});return el("div",{className:"btns"},[i,r,el("button",{className:"btn pri",textContent:"Add",onclick:()=>{if(i.value.trim())sSet(x=>x.members.push({userId:"",name:i.value.trim(),rank:r.value}))}})])})(),
+    el("p",{className:"note",textContent:"A rank with a tag also gives that tag when you add someone (the site updates tags.json in the same save)."}));
+}
+function drawStaff(){
+  const rows=PEOPLE.map(([n,id])=>({n,id,r:S.rankFor(sd,id,n)})).sort((a,b)=>(a.r?a.r.order:100)-(b.r?b.r.order:100)||a.n.localeCompare(b.n));
+  document.getElementById("sstage").replaceChildren(el("div",{className:"plist"},[el("h3",{textContent:"PLAYERS"}),
+    ...rows.map(x=>el("div",{className:"prow"},[el("span",{className:"dot",style:{background:x.r?x.r.color:"#555",width:"22px",height:"22px"}}),el("span",{textContent:x.n}),x.r?el("span",{className:"pill",textContent:x.r.label,style:{background:x.r.color}}):null]))]));
+  document.getElementById("sjson").textContent=JSON.stringify(sd,null,1);
+}
+
+/* ---------------- tabs ---------------- */
+const tabs=["credits","tags","staff"];
+function show(t){tabs.forEach(k=>{document.getElementById("p-"+k).hidden=k!==t;document.getElementById("tab-"+k).setAttribute("aria-selected",k===t)});if(t==="credits")introT0=performance.now()}
+tabs.forEach(k=>document.getElementById("tab-"+k).onclick=()=>show(k));
+editorCredits();drawCredits();editorTags();drawTag();jsonTag();editorStaff();drawStaff();
+const h=location.hash.slice(1);if(tabs.includes(h))show(h);
+addEventListener("resize",()=>{drawCredits();drawTag()});
+requestAnimationFrame(tick);
+}
+</script>

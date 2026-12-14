@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-196" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-197" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3347,6 +3347,9 @@ do
         { path = SETTINGS.TagSync.path, pull = function() return TagSync.pull() end, ready = function() return TagSync.canPull() end },
         { path = SETTINGS.Auras.path, pull = function() return AuraSync.pull() end, ready = function() return not AuraSync.queued end },
         { path = "moderation.json", pull = function() return Moderation.pull() end, ready = function() return true end },
+        -- the credits window's list (written by the credits website); the module registers later
+        { path = "credits.json", pull = function() local C = UIAPI.Credits; if C then return C.pull() end end, ready = function() return true end },
+        { path = "staff.json", pull = function() local St = UIAPI.Staff; if St then return St.pull() end end, ready = function() return true end },
     }
 
     function RepoSync.tick()
@@ -29575,6 +29578,12 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
 
     ------------------------------------------------------------ credits
+    -- (owner: "make a website, with lovable.dev, to manage how the credits section is built in the script
+    -- and it'll push changes through the github"): the window is built from credits.json (on main next to
+    -- tags.json; written by the credits website, read like the other shared files and re-read by RepoSync),
+    -- else the built-in list (C.DEFAULT). The pure part between the CREDITS markers (limits, layout, card
+    -- parts, animation timing) is mirrored by the website (credits/web/credits.ts) so its preview matches
+    -- this window; tools/test_credits.lua + tools/test_credits.mjs check that both give the same numbers.
     function L.openLink(url, userId)
         local copy = setclipboard or toclipboard
         local copied = copy ~= nil and pcall(copy, url)
@@ -29584,41 +29593,407 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         pcall(function() game:GetService("GuiService"):OpenBrowserWindow(url) end) -- most clients refuse this
         note("Credits", (copied and "Link copied: " or "Open this link: ") .. url, LIGHT)
     end
-    function UIAPI.buildCreditsPanel(screenGui)
-        local W, HGT = 420, 420
-        local f = uiWindow(screenGui, "credits", "Credits", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
-        local rings = {}
-        local function card(y, colour, id, title, sub)
-            local c = make("Frame", { Position = UDim2.fromOffset(12, y), Size = UDim2.fromOffset(W - 24, 82), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, f)
-            corner(c, 14)
-            make("UIStroke", { Color = colour, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, c)
-            local pic = make("ImageLabel", { Position = UDim2.fromOffset(12, 11), Size = UDim2.fromOffset(60, 60), BackgroundColor3 = colour,
-                BorderSizePixel = 0, Image = "rbxthumb://type=AvatarHeadShot&id=" .. id .. "&w=150&h=150" }, c)
-            corner(pic, 30)
-            local ring = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 3 }, pic)
-            rings[#rings + 1] = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, colour),
-                ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, colour) }) }, ring)
-            label(c, { Position = UDim2.fromOffset(86, 14), Size = UDim2.new(1, -200, 0, 22), Text = title, Font = Enum.Font.GothamBlack, TextSize = 16 })
-            label(c, { Position = UDim2.fromOffset(86, 38), Size = UDim2.new(1, -200, 0, 30), Text = sub, TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true })
-            uiButton(c, "Profile", UDim2.fromOffset(92, 28), UDim2.new(1, -102, 0, 10), function()
-                L.openLink("https://www.roblox.com/users/" .. id .. "/profile", id)
-            end)
-            return c
-        end
-        card(48, GOLD, 11506817656, "INTERNETPUPPY", "Owner  -  @InternetPuppyboy")
-        local sharp = card(138, Color3.fromRGB(255, 45, 110), 8108749019, "SHARP", "Co-owner  -  @ByePkSharp")
-        uiButton(sharp, "TikTok", UDim2.fromOffset(92, 28), UDim2.new(1, -102, 0, 44), function()
-            L.openLink("http://tiktok.com/qtsharp")
-        end)
-        card(228, Color3.fromRGB(0, 162, 255), 19137174, "LuaBlox", "Helper  -  helped with the script")
-        label(f, { Position = UDim2.fromOffset(16, 320), Size = UDim2.new(1, -32, 0, 60), TextWrapped = true, TextSize = 12, TextColor3 = PAL.DIM,
-            Text = "Profile buttons open the in-game profile card and copy the link." })
-        local turn = RunService.RenderStepped:Connect(function()
-            if not f.Visible then return end
-            for _, g in ipairs(rings) do g.Rotation = (os.clock() * 120) % 360 end
-        end)
-        table.insert(cleanups, function() turn:Disconnect() end)
+    local C = { status = "built-in list", etag = nil }
+    UIAPI.Credits = C
+    C.PATH = "credits.json"
+    --// CREDITS-BEGIN
+    C.FONTS = { "GothamBlack", "GothamBold", "Gotham", "Code", "Arcade", "SourceSansBold", "FredokaOne", "Bangers", "SciFi", "Fantasy", "Antique" }
+    C.LAYOUTS = { "list", "compact", "grid" }
+    C.INTROS = { "none", "fade", "slide", "pop", "rise" }
+    C.RINGS = { "spin", "pulse", "solid", "none" }
+    C.HOVERS = { "none", "lift", "glow" }
+    C.AVATARS = { "circle", "rounded", "square" }
+    C.MAX_ENTRIES, C.MAX_LINKS = 40, 3
+    C.PAD, C.TOP, C.GAP, C.MIN_H, C.MAX_H = 12, 48, 8, 160, 620
+    C.INTRO_TIME = 0.35
+    C.DEFAULT = {
+        version = 1, title = "Credits", width = 420, layout = "list", columns = 2, accent = "#FFCD5A",
+        intro = "slide", stagger = 0.06, ring = { style = "spin", speed = 120, width = 3 }, hover = "lift",
+        avatar = "circle", titleFont = "GothamBlack",
+        footer = "Profile buttons open the in-game profile card and copy the link.",
+        entries = {
+            { kind = "person", userId = "11506817656", name = "INTERNETPUPPY", role = "Owner", handle = "@InternetPuppyboy", color = "#FFCD5A" },
+            { kind = "person", userId = "8108749019", name = "SHARP", role = "Co-owner", handle = "@ByePkSharp", color = "#FF2D6E",
+                links = { { label = "TikTok", url = "http://tiktok.com/qtsharp" } } },
+            { kind = "person", userId = "19137174", name = "LuaBlox", role = "Helper", note = "helped with the script", color = "#00A2FF" },
+        },
+    }
+    local function oneOf(v, list, def)
+        for _, x in ipairs(list) do if v == x then return v end end
+        return def
     end
+    -- text cut to max bytes without leaving half a UTF-8 letter; control characters dropped (newlines kept when multi)
+    local function str(v, max, multi)
+        if type(v) == "number" then v = (v == math.floor(v) and math.abs(v) < 2 ^ 53) and string.format("%d", v) or tostring(v) end
+        if type(v) ~= "string" then return "" end
+        v = v:gsub(multi and "[%z\1-\9\11-\31\127]" or "[%z\1-\31\127]", multi and "" or " ")
+        v = v:match("^%s*(.-)%s*$")
+        if #v > max then v = v:sub(1, max):gsub("[\192-\255][\128-\191]*$", "") end
+        return v
+    end
+    local function num(v, lo, hi, def, whole)
+        v = tonumber(v)
+        if not v or v ~= v or v == math.huge or v == -math.huge then return def end
+        if whole then v = math.floor(v + 0.5) end
+        return math.max(lo, math.min(hi, v))
+    end
+    local function hex(v, def)
+        local h = type(v) == "string" and v:match("^%s*#?(%x%x%x%x%x%x)%s*$")
+        return h and ("#" .. h:upper()) or def
+    end
+    function C.cleanUrl(v)
+        local u = str(v, 200)
+        if u:find("^https?://[%w%-]+%.[%w%-%.]+") and not u:find("[%s\"'<>]") then return u end
+        return nil
+    end
+    function C.cleanEntry(e, accent)
+        if type(e) ~= "table" then return nil end
+        local kind = oneOf(e.kind, { "person", "header", "text", "divider" }, nil)
+        if not kind then return nil end
+        local out = { kind = kind, hidden = e.hidden == true }
+        if kind == "person" then
+            local id = str(e.userId, 20)
+            out.userId = id:match("^%d+$") and id or ""
+            out.name = str(e.name, 40)
+            out.role = str(e.role, 30)
+            out.handle = str(e.handle, 40)
+            out.note = str(e.note, 120)
+            out.color = hex(e.color, accent)
+            out.image = str(e.image, 300)
+            out.profile = e.profile ~= false and out.userId ~= ""
+            out.links = {}
+            if type(e.links) == "table" then
+                for _, l in ipairs(e.links) do
+                    if #out.links >= C.MAX_LINKS then break end
+                    local url = type(l) == "table" and C.cleanUrl(l.url)
+                    local lbl = type(l) == "table" and str(l.label, 16) or ""
+                    if url and lbl ~= "" then out.links[#out.links + 1] = { label = lbl, url = url } end
+                end
+            end
+            if out.name == "" and out.userId == "" then return nil end
+        elseif kind == "header" then
+            out.text = str(e.text, 40)
+            out.color = hex(e.color, accent)
+            if out.text == "" then return nil end
+        elseif kind == "text" then
+            out.text = str(e.text, 300, true)
+            if out.text == "" then return nil end
+        end
+        return out
+    end
+    -- anything (nil, a broken file) -> a complete, safe credits table
+    function C.sanitize(t)
+        local D = C.DEFAULT
+        if type(t) ~= "table" then t = D end
+        local d = {}
+        d.version = 1
+        d.title = str(t.title, 30)
+        if d.title == "" then d.title = D.title end
+        d.width = num(t.width, 320, 720, D.width, true)
+        d.layout = oneOf(t.layout, C.LAYOUTS, D.layout)
+        d.columns = num(t.columns, 2, 3, D.columns, true)
+        d.accent = hex(t.accent, D.accent)
+        d.intro = oneOf(t.intro, C.INTROS, D.intro)
+        d.stagger = num(t.stagger, 0, 0.3, D.stagger)
+        local r = type(t.ring) == "table" and t.ring or D.ring
+        d.ring = { style = oneOf(r.style, C.RINGS, D.ring.style), speed = num(r.speed, -720, 720, D.ring.speed), width = num(r.width, 1, 6, D.ring.width) }
+        d.hover = oneOf(t.hover, C.HOVERS, D.hover)
+        d.avatar = oneOf(t.avatar, C.AVATARS, D.avatar)
+        d.titleFont = oneOf(t.titleFont, C.FONTS, D.titleFont)
+        d.footer = t.footer == nil and D.footer or str(t.footer, 300, true)
+        d.entries = {}
+        local src = type(t.entries) == "table" and t.entries or D.entries
+        for _, e in ipairs(src) do
+            if #d.entries >= C.MAX_ENTRIES then break end
+            local c = C.cleanEntry(e, d.accent)
+            if c then d.entries[#d.entries + 1] = c end
+        end
+        return d
+    end
+    -- the buttons a person card shows: the profile first, then the links
+    function C.buttonsOf(e)
+        local out = {}
+        if e.profile then out[1] = { label = "Profile" } end
+        for _, l in ipairs(e.links or {}) do out[#out + 1] = { label = l.label, url = l.url } end
+        return out
+    end
+    -- the sub line under a name: role - handle (or role - note), and the note on its own line when there is a handle
+    function C.subText(e)
+        local first = {}
+        if e.role ~= "" then first[#first + 1] = e.role end
+        if e.handle ~= "" then first[#first + 1] = e.handle elseif e.note ~= "" then first[#first + 1] = e.note end
+        local s = table.concat(first, "  -  ")
+        if e.handle ~= "" and e.note ~= "" then s = s .. "\n" .. e.note end
+        return s
+    end
+    -- estimated height of wrapped text (the website uses the same estimate, so both cut the same)
+    function C.textHeight(text, w, size)
+        local per = math.max(1, math.floor(w / (size * 0.55)))
+        local lines = 0
+        for para in (text .. "\n"):gmatch("(.-)\n") do lines = lines + math.max(1, math.ceil(#para / per)) end
+        return lines * (size + 3)
+    end
+    function C.cardHeight(layout, n)
+        if layout == "compact" then return 56 end
+        if layout == "grid" then return n == 0 and 128 or 126 + math.ceil(n / 2) * 30 end
+        return math.max(82, 14 + n * 34)
+    end
+    -- where everything sits in the scrolling body (x, y from its top left); hidden entries take no room
+    function C.layout(d)
+        local inner = d.width - 2 * C.PAD
+        local cols = d.layout == "grid" and d.columns or 1
+        local cellW = math.floor((inner - (cols - 1) * C.GAP) / cols)
+        local items, y, col, rowH, rowStart = {}, 0, 0, 0, 1
+        local function flush()
+            if col == 0 then return end
+            for j = rowStart, #items do items[j].h = rowH end -- a grid row: every card as tall as the tallest
+            y = y + rowH + C.GAP
+            col, rowH = 0, 0
+        end
+        for i, e in ipairs(d.entries) do
+            if not e.hidden then
+                if e.kind == "person" then
+                    if col == 0 then rowStart = #items + 1 end
+                    local h = C.cardHeight(d.layout, #C.buttonsOf(e))
+                    items[#items + 1] = { i = i, x = col * (cellW + C.GAP), y = y, w = cellW, h = h }
+                    rowH = math.max(rowH, h)
+                    col = col + 1
+                    if col >= cols then flush() end
+                else
+                    flush()
+                    local h = e.kind == "header" and 26 or e.kind == "divider" and 10 or C.textHeight(e.text, inner, 12) + 4
+                    items[#items + 1] = { i = i, x = 0, y = y, w = inner, h = h }
+                    y = y + h + C.GAP
+                end
+            end
+        end
+        flush()
+        local footer
+        if d.footer ~= "" then
+            footer = { x = 0, y = y, w = inner, h = C.textHeight(d.footer, inner, 12) + 4 }
+            y = y + footer.h + C.GAP
+        end
+        local body = math.max(0, y - C.GAP)
+        local height = math.min(C.MAX_H, math.max(C.MIN_H, C.TOP + body + C.PAD))
+        return { width = d.width, height = height, inner = inner, body = body, items = items, footer = footer }
+    end
+    -- inside a person card of size w x h: avatar, name, sub line and buttons
+    function C.cardParts(layout, w, h, n)
+        local p = { buttons = {} }
+        if layout == "compact" then
+            p.avatar = { x = 10, y = 8, s = 40 }
+            local bw = n * 70
+            p.title = { x = 60, y = 8, w = math.max(40, w - 68 - bw), h = 20, size = 14, align = "left" }
+            p.sub = { x = 60, y = 28, w = math.max(40, w - 68 - bw), h = 20, size = 11, align = "left" }
+            for j = 1, n do p.buttons[j] = { x = w - 8 - (n - j + 1) * 70 + 6, y = 16, w = 64, h = 24 } end
+        elseif layout == "grid" then
+            p.avatar = { x = math.floor(w / 2) - 28, y = 12, s = 56 }
+            p.title = { x = 8, y = 74, w = w - 16, h = 20, size = 15, align = "center" }
+            p.sub = { x = 8, y = 96, w = w - 16, h = 26, size = 11, align = "center" }
+            for j = 1, n do
+                local row, c = math.floor((j - 1) / 2), (j - 1) % 2
+                local alone = (j == n and c == 0)
+                local bw = alone and (w - 16) or math.floor((w - 24) / 2)
+                p.buttons[j] = { x = 8 + c * (bw + 8), y = 122 + row * 30, w = bw, h = 26 }
+            end
+        else
+            p.avatar = { x = 12, y = 11, s = 60 }
+            p.title = { x = 86, y = 14, w = w - 86 - (n > 0 and 110 or 12), h = 22, size = 16, align = "left" }
+            p.sub = { x = 86, y = 38, w = w - 86 - (n > 0 and 110 or 12), h = h - 46, size = 12, align = "left" }
+            for j = 1, n do p.buttons[j] = { x = w - 102, y = 10 + (j - 1) * 34, w = 92, h = 28 } end
+        end
+        return p
+    end
+    function C.avatarRadius(style, s)
+        if style == "square" then return 0 end
+        if style == "rounded" then return math.floor(s / 5) end
+        return math.floor(s / 2)
+    end
+    -- a card's entrance at k (0..1 of C.INTRO_TIME): offset x / y (px), scale, and how see-through (0 = solid)
+    function C.introAt(style, k)
+        k = math.max(0, math.min(1, k))
+        local e = 1 - (1 - k) * (1 - k)
+        if style == "fade" then return 0, 0, 1, 1 - e end
+        if style == "slide" then return -40 * (1 - e), 0, 1, 1 - e end
+        if style == "rise" then return 0, 24 * (1 - e), 1, 1 - e end
+        if style == "pop" then
+            local c1 = 1.70158
+            local b = 1 + (c1 + 1) * (k - 1) ^ 3 + c1 * (k - 1) ^ 2
+            return 0, 0, 0.7 + 0.3 * b, 1 - e
+        end
+        return 0, 0, 1, 0
+    end
+    -- the avatar ring at time t (s): gradient turn (degrees) and stroke width
+    function C.ringAt(ring, t)
+        if ring.style == "none" then return 0, 0 end
+        if ring.style == "spin" then return (t * ring.speed) % 360, ring.width end
+        if ring.style == "pulse" then return 0, ring.width * (1 + 0.45 * math.sin(t * 2 * math.pi * math.abs(ring.speed) / 120)) end
+        return 0, ring.width
+    end
+    --// CREDITS-END
+
+    local function rgb(h, def)
+        local r, g, b = parseColorToken(h)
+        return r and Color3.fromRGB(r, g, b) or def
+    end
+    function C.get() return C.data or C.sanitize(nil) end
+    -- builds the window's contents from the data (again after every change)
+    function C.render()
+        local f = C.window
+        if not f then return end
+        local d = C.get()
+        local lay = C.layout(d)
+        if C.body then C.body:Destroy() end
+        C.cards = {}
+        f.Size = UDim2.fromOffset(lay.width, lay.height)
+        for _, t in ipairs(f:GetDescendants()) do
+            if t:IsA("TextLabel") and t:GetAttribute("EclipseTitle") then t.Text = d.title end
+        end
+        local body = make("ScrollingFrame", { Name = "CreditsBody", Position = UDim2.fromOffset(C.PAD, C.TOP),
+            Size = UDim2.new(1, -2 * C.PAD, 1, -C.TOP - C.PAD), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 4, CanvasSize = UDim2.fromOffset(0, lay.body), ScrollingDirection = Enum.ScrollingDirection.Y }, f)
+        C.body = body
+        local font = Enum.Font[d.titleFont] or Enum.Font.GothamBlack
+        for _, it in ipairs(lay.items) do
+            local e = d.entries[it.i]
+            local slot = make("Frame", { Name = "Slot", Position = UDim2.fromOffset(it.x, it.y), Size = UDim2.fromOffset(it.w, it.h), BackgroundTransparency = 1 }, body)
+            local card = make("Frame", { Name = "Card", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0 }, slot)
+            local scale = make("UIScale", { Scale = 1 }, card)
+            local fades = {} -- { object, property, value when shown }
+            local function fade(o, prop) fades[#fades + 1] = { o, prop, o[prop] } end
+            local entry = { slot = slot, card = card, scale = scale, fades = fades, lift = 0, liftTo = 0 }
+            if e.kind == "person" then
+                local col = rgb(e.color, PAL.ACCENT)
+                card.BackgroundColor3, card.BackgroundTransparency = PAL.CARD, 0
+                corner(card, 14)
+                local st = make("UIStroke", { Color = col, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
+                fade(card, "BackgroundTransparency"); fade(st, "Transparency")
+                entry.stroke, entry.base = st, PAL.CARD
+                local buttons = C.buttonsOf(e)
+                local P = C.cardParts(d.layout, it.w, it.h, #buttons)
+                local pic = make("ImageLabel", { Position = UDim2.fromOffset(P.avatar.x, P.avatar.y), Size = UDim2.fromOffset(P.avatar.s, P.avatar.s),
+                    BackgroundColor3 = col, BorderSizePixel = 0,
+                    Image = e.userId ~= "" and ("rbxthumb://type=AvatarHeadShot&id=" .. e.userId .. "&w=150&h=150") or "" }, card)
+                corner(pic, C.avatarRadius(d.avatar, P.avatar.s))
+                fade(pic, "BackgroundTransparency"); fade(pic, "ImageTransparency")
+                if e.image ~= "" then
+                    task.spawn(function()
+                        local img = resolveImageSource(e.image, "credits")
+                        if img and pic.Parent then pic.Image = img end
+                    end)
+                end
+                if d.ring.style ~= "none" then
+                    local ring = make("UIStroke", { Color = d.ring.style == "solid" and col or Color3.new(1, 1, 1), Thickness = d.ring.width }, pic)
+                    fade(ring, "Transparency")
+                    entry.ring = ring
+                    if d.ring.style ~= "solid" then
+                        entry.grad = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, col),
+                            ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, col) }) }, ring)
+                    end
+                end
+                local align = function(a) return a == "center" and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left end
+                local t1 = label(card, { Position = UDim2.fromOffset(P.title.x, P.title.y), Size = UDim2.fromOffset(P.title.w, P.title.h), Text = e.name,
+                    Font = font, TextSize = P.title.size, TextXAlignment = align(P.title.align), TextTruncate = Enum.TextTruncate.AtEnd })
+                local t2 = label(card, { Position = UDim2.fromOffset(P.sub.x, P.sub.y), Size = UDim2.fromOffset(P.sub.w, P.sub.h), Text = C.subText(e),
+                    TextSize = P.sub.size, TextColor3 = PAL.DIM, TextWrapped = d.layout ~= "compact", TextXAlignment = align(P.sub.align),
+                    TextYAlignment = Enum.TextYAlignment.Top, TextTruncate = d.layout == "compact" and Enum.TextTruncate.AtEnd or nil })
+                fade(t1, "TextTransparency"); fade(t2, "TextTransparency")
+                for j, b in ipairs(buttons) do
+                    local q = P.buttons[j]
+                    local btn = uiButton(card, b.label, UDim2.fromOffset(q.w, q.h), UDim2.fromOffset(q.x, q.y), function()
+                        if b.url then L.openLink(b.url) else L.openLink("https://www.roblox.com/users/" .. e.userId .. "/profile", tonumber(e.userId)) end
+                    end)
+                    if d.layout == "compact" then btn.TextSize = 11 end
+                    fade(btn, "BackgroundTransparency"); fade(btn, "TextTransparency")
+                end
+                card.MouseEnter:Connect(function() entry.hover = true end)
+                card.MouseLeave:Connect(function() entry.hover = false end)
+            elseif e.kind == "header" then
+                local col = rgb(e.color, rgb(d.accent, PAL.ACCENT))
+                local t = label(card, { Position = UDim2.fromOffset(4, 0), Size = UDim2.new(1, -8, 0, 22), Text = e.text, Font = font, TextSize = 14, TextColor3 = col })
+                local line = make("Frame", { Position = UDim2.fromOffset(4, 23), Size = UDim2.new(1, -8, 0, 1), BackgroundColor3 = col, BackgroundTransparency = 0.4, BorderSizePixel = 0 }, card)
+                fade(t, "TextTransparency"); fade(line, "BackgroundTransparency")
+            elseif e.kind == "divider" then
+                local line = make("Frame", { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = PAL.DIV, BorderSizePixel = 0 }, card)
+                fade(line, "BackgroundTransparency")
+            else
+                local t = label(card, { Size = UDim2.fromScale(1, 1), Text = e.text, TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+                fade(t, "TextTransparency")
+            end
+            C.cards[#C.cards + 1] = entry
+        end
+        if lay.footer then
+            label(body, { Position = UDim2.fromOffset(lay.footer.x + 4, lay.footer.y), Size = UDim2.fromOffset(lay.footer.w - 8, lay.footer.h),
+                Text = d.footer, TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+        end
+        if f.Visible then C.introStart = os.clock() else C.introStart = nil end
+    end
+    -- one frame: entrance, hover and rings
+    function C.step()
+        local f = C.window
+        if not (f and f.Visible and C.cards) then return end
+        local d = C.get()
+        local now = os.clock()
+        local rot, width = C.ringAt(d.ring, now)
+        local intro = C.introStart and d.intro ~= "none"
+        for j, c in ipairs(C.cards) do
+            local x, y, s, a = 0, 0, 1, 0
+            if intro then
+                x, y, s, a = C.introAt(d.intro, (now - C.introStart - (j - 1) * d.stagger) / C.INTRO_TIME)
+            end
+            if a ~= c.alpha then
+                c.alpha = a
+                for _, q in ipairs(c.fades) do pcall(function() q[1][q[2]] = q[3] + (1 - q[3]) * a end) end
+            end
+            c.liftTo = (c.hover and d.hover == "lift") and -3 or 0
+            c.lift = c.lift + (c.liftTo - c.lift) * math.min(1, 18 * (1 / 60))
+            c.card.Position = UDim2.fromOffset(x, y + c.lift)
+            c.scale.Scale = s
+            if c.stroke then
+                local on = c.hover and d.hover ~= "none"
+                c.stroke.Thickness = on and (d.hover == "glow" and 3 or 2.5) or 1.5
+                if d.hover == "glow" then c.card.BackgroundColor3 = on and c.base:Lerp(Color3.new(1, 1, 1), 0.08) or c.base end
+            end
+            if c.ring then
+                c.ring.Thickness = width
+                if c.grad then c.grad.Rotation = rot end
+            end
+        end
+        if intro and now - C.introStart > C.INTRO_TIME + #C.cards * d.stagger then C.introStart = nil end
+    end
+    function C.apply(text)
+        local ok, t = pcall(function() return HttpService:JSONDecode(text) end)
+        if not ok or type(t) ~= "table" then return false end
+        C.data = C.sanitize(t)
+        C.status = "credits.json (" .. #C.data.entries .. " entries)"
+        if C.window then pcall(C.render) end
+        return true
+    end
+    function C.pull(fresh)
+        local ok, text = TagSync.readPath(C.PATH, C, fresh)
+        if not ok then C.status = "read failed: " .. tostring(text); return false end
+        if text == "unchanged" then return true end
+        if not text then
+            if C.data then C.data = nil; if C.window then pcall(C.render) end end
+            C.status = "built-in list (no credits.json yet)"
+            return true
+        end
+        if not C.apply(text) then C.status = "credits.json is not valid"; return false end
+        return true
+    end
+    function UIAPI.buildCreditsPanel(screenGui)
+        local lay = C.layout(C.get())
+        local f = uiWindow(screenGui, "credits", C.get().title, UDim2.fromOffset(lay.width, lay.height), UDim2.new(0.5, -lay.width / 2, 0.5, -lay.height / 2))
+        C.window = f
+        C.render()
+        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then C.introStart = os.clock() end end)
+        local conn = RunService.RenderStepped:Connect(function() pcall(C.step) end)
+        table.insert(cleanups, function() conn:Disconnect() end)
+    end
+    task.spawn(function()
+        task.wait(3)
+        if genv.EclipseActive == true then pcall(C.pull, true) end
+    end)
 
     -- owner entries are only listed for owners (the commands themselves refuse everyone else)
     if not canEditTags() then
@@ -29781,9 +30156,155 @@ end)()
 function H.library() UIAPI.togglePanel("library") end
 table.insert(cmds, "library")
 cmdDocs.library = "library - The aura library: your model auras and the rarity auras"
-function H.credits() UIAPI.togglePanel("credits") end
+-- credits [reload] - the window; reload reads credits.json again now
+function H.credits(a)
+    local C = UIAPI.Credits
+    if (a and a[1] or ""):lower() == "reload" and C then
+        task.spawn(function()
+            local ok = C.pull(true)
+            note("Credits", ok and C.status or ("Could not read credits.json: " .. tostring(C.status)), ok and LIGHT or RED)
+        end)
+        return
+    end
+    UIAPI.togglePanel("credits")
+end
 table.insert(cmds, "credits")
-cmdDocs.credits = "credits - Who made Eclipse, with links"
+cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from credits.json; reload reads it again now)"
+
+------------------------------------------------------------------------
+-- STAFF RANKS (`UIAPI.Staff`; owner: "manage the tag system and ownership/admin/helper statuses on the
+-- leaderboard with ease", and an "Eclipsed Admin" rank to get staff perms later): staff.json on main
+-- (written by the Eclipse website, re-read by RepoSync) says who shows which rank in the player list:
+-- ranks { id, label, color, order, tag, perms } and members { userId or name, rank }. Without the file
+-- the built-in list below is used (the ranks the player list always showed). Ranks are only shown for
+-- now: `perms` is kept and readable through Staff.can, but no command checks it yet, so a rank gives no
+-- powers until a command is wired to it. Pure part between the STAFF markers, mirrored by the website.
+------------------------------------------------------------------------
+;(function()
+    local Staff = { status = "built-in ranks", etag = nil }
+    UIAPI.Staff = Staff
+    Staff.PATH = "staff.json"
+    --// STAFF-BEGIN
+    Staff.PERMS = { "kick", "ban", "bring", "tags", "auras", "credits", "staff" }
+    Staff.MAX_RANKS, Staff.MAX_MEMBERS = 12, 200
+    Staff.DEFAULT = {
+        version = 1,
+        ranks = {
+            { id = "owner", label = "OWNER", color = "#FFCD5A", order = 1, tag = "", perms = {} },
+            { id = "coowner", label = "CO-OWNER", color = "#FF2D6E", order = 2, tag = "", perms = {} },
+            { id = "admin", label = "ECLIPSED ADMIN", color = "#FF7A2F", order = 3, tag = "Eclipsed Admin", perms = {} },
+            { id = "helper", label = "HELPER", color = "#00A2FF", order = 4, tag = "", perms = {} },
+        },
+        members = {
+            { userId = "11506817656", name = "InternetPuppyboy", rank = "owner" },
+            { userId = "8108749019", name = "ByePkSharp", rank = "coowner" },
+            { userId = "19137174", name = "", rank = "helper" },
+            { userId = "", name = "warsha5052", rank = "helper" },
+        },
+    }
+    local function cut(v, max)
+        if type(v) == "number" then v = (v == math.floor(v) and math.abs(v) < 2 ^ 53) and string.format("%d", v) or tostring(v) end
+        if type(v) ~= "string" then return "" end
+        v = v:gsub("[%z\1-\31\127]", " "):match("^%s*(.-)%s*$")
+        if #v > max then v = v:sub(1, max):gsub("[\192-\255][\128-\191]*$", "") end
+        return v
+    end
+    function Staff.sanitize(t)
+        local D = Staff.DEFAULT
+        if type(t) ~= "table" then t = D end
+        local out = { version = 1, ranks = {}, members = {} }
+        local known, seenId = {}, {}
+        for _, r in ipairs(type(t.ranks) == "table" and t.ranks or D.ranks) do
+            if #out.ranks >= Staff.MAX_RANKS then break end
+            if type(r) == "table" then
+                local id = cut(r.id, 20):lower():gsub("[^%w_%-]", "")
+                local label = cut(r.label, 24)
+                if id ~= "" and label ~= "" and not seenId[id] then
+                    seenId[id] = true
+                    local h = type(r.color) == "string" and r.color:match("^%s*#?(%x%x%x%x%x%x)%s*$")
+                    local perms, seenP = {}, {}
+                    if type(r.perms) == "table" then
+                        for _, p in ipairs(r.perms) do
+                            for _, k in ipairs(Staff.PERMS) do
+                                if p == k and not seenP[k] then seenP[k] = true; perms[#perms + 1] = k end
+                            end
+                        end
+                    end
+                    local order = tonumber(r.order)
+                    order = (order and order == order) and math.max(1, math.min(99, math.floor(order + 0.5))) or (#out.ranks + 1)
+                    out.ranks[#out.ranks + 1] = { id = id, label = label, color = h and ("#" .. h:upper()) or "#FFFFFF",
+                        order = order, tag = cut(r.tag, 30), perms = perms }
+                    known[id] = true
+                end
+            end
+        end
+        local seenM = {}
+        for _, m in ipairs(type(t.members) == "table" and t.members or D.members) do
+            if #out.members >= Staff.MAX_MEMBERS then break end
+            if type(m) == "table" then
+                local uid = cut(m.userId, 20)
+                if not uid:match("^%d+$") then uid = "" end
+                local name = cut(m.name, 20)
+                local rank = cut(m.rank, 20):lower()
+                local key = uid ~= "" and uid or ("@" .. name:lower())
+                if known[rank] and (uid ~= "" or name ~= "") and not seenM[key] then
+                    seenM[key] = true
+                    out.members[#out.members + 1] = { userId = uid, name = name, rank = rank }
+                end
+            end
+        end
+        return out
+    end
+    -- the rank of a player (user id first, else the username), or nil
+    function Staff.rankFor(d, userId, name)
+        local uid = tostring(userId or "")
+        local lname = type(name) == "string" and name:lower() or ""
+        local rank
+        for _, m in ipairs(d.members) do
+            if m.userId ~= "" and m.userId == uid then rank = m.rank; break end
+        end
+        if not rank and lname ~= "" then
+            for _, m in ipairs(d.members) do
+                if m.userId == "" and m.name:lower() == lname then rank = m.rank; break end
+            end
+        end
+        if not rank then return nil end
+        for _, r in ipairs(d.ranks) do if r.id == rank then return r end end
+        return nil
+    end
+    --// STAFF-END
+    function Staff.get() return Staff.data or Staff.sanitize(nil) end
+    function Staff.of(p) return p and Staff.rankFor(Staff.get(), p.UserId, p.Name) or nil end
+    -- reserved for staff powers: true when the player's rank lists this perm (nothing checks it yet)
+    function Staff.can(p, perm)
+        local r = Staff.of(p)
+        if not r then return false end
+        for _, k in ipairs(r.perms) do if k == perm then return true end end
+        return false
+    end
+    Staff.listeners = {}
+    function Staff.changed() for _, fn in ipairs(Staff.listeners) do pcall(fn) end end
+    function Staff.pull(fresh)
+        local ok, text = TagSync.readPath(Staff.PATH, Staff, fresh)
+        if not ok then Staff.status = "read failed: " .. tostring(text); return false end
+        if text == "unchanged" then return true end
+        if not text then
+            if Staff.data then Staff.data = nil; Staff.changed() end
+            Staff.status = "built-in ranks (no staff.json yet)"
+            return true
+        end
+        local okJ, t = pcall(function() return HttpService:JSONDecode(text) end)
+        if not okJ or type(t) ~= "table" then Staff.status = "staff.json is not valid"; return false end
+        Staff.data = Staff.sanitize(t)
+        Staff.status = "staff.json (" .. #Staff.data.ranks .. " ranks, " .. #Staff.data.members .. " members)"
+        Staff.changed()
+        return true
+    end
+    task.spawn(function()
+        task.wait(2)
+        if genv.EclipseActive == true then pcall(Staff.pull, true) end
+    end)
+end)()
 
 ------------------------------------------------------------------------
 -- PLAYER LIST: replaces Roblox's list with one that shows Eclipse tags, owners, script users
@@ -29793,14 +30314,15 @@ cmdDocs.credits = "credits - Who made Eclipse, with links"
     local PL = { open = nil, rows = {} }
     UIAPI.PlayerList = PL
     local StarterGui = game:GetService("StarterGui")
-    local GOLD, HELPER = Color3.fromRGB(255, 205, 90), Color3.fromRGB(0, 162, 255)
-    local HELPER_ID = 19137174
-    -- shown order: owner, co-owner, helper, then the other admin accounts
+    -- the rank shown beside a name: staff.json (UIAPI.Staff, managed on the website), then the other
+    -- tag-editor accounts as ADMIN; ordered by the rank's order
     local function roleOf(p)
-        if p.UserId == 11506817656 then return "OWNER", 1, GOLD end
-        if p.UserId == 8108749019 then return "CO-OWNER", 2, Color3.fromRGB(255, 45, 110) end
-        if p.UserId == HELPER_ID or p.Name:lower() == "warsha5052" then return "HELPER", 3, HELPER end
-        if Moderation.isOwnerId(p.UserId) then return "ADMIN", 4, Color3.fromRGB(180, 140, 255) end
+        local r = UIAPI.Staff and UIAPI.Staff.of(p)
+        if r then
+            local cr, cg, cb = parseColorToken(r.color)
+            return r.label, r.order, cr and Color3.fromRGB(cr, cg, cb) or PAL.ACCENT
+        end
+        if Moderation.isOwnerId(p.UserId) then return "ADMIN", 90, Color3.fromRGB(180, 140, 255) end
         return nil
     end
 
@@ -29838,8 +30360,8 @@ cmdDocs.credits = "credits - Who made Eclipse, with links"
     local function rank(p)
         local _, order = roleOf(p)
         if order then return order end
-        if Presence and Presence.isActive(p.UserId) then return 5 end
-        return p == plr and 6 or 7
+        if Presence and Presence.isActive(p.UserId) then return 100 end -- after every rank (orders 1-99)
+        return p == plr and 101 or 102
     end
     local function colorOfTag(def)
         local c = def and def.color
@@ -29930,6 +30452,7 @@ cmdDocs.credits = "credits - Who made Eclipse, with links"
         return { frame = row, key = data.key, spin = spin, under = under, rainbow = data.def and data.def.rainbow and data.tag ~= "" }
     end
 
+    if UIAPI.Staff then table.insert(UIAPI.Staff.listeners, function() PL.refresh(true) end) end
     function PL.refresh(force)
         if not gui.Enabled then return end
         local players = Players:GetPlayers()

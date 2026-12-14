@@ -1,0 +1,14 @@
+{
+  "name": "Eclipsed Admin",
+  "text": "Eclipsed Admin",
+  "sub": "Event Horizon",
+  "color": [255, 122, 47],
+  "rainbow": false,
+  "glitch": true,
+  "size": 20,
+  "offset": 3,
+  "font": "SciFi",
+  "backdrop": { "on": false, "color": [0, 0, 0], "transparency": 0.35, "image": "", "imageTransparency": 0, "round": true },
+  "pfp": { "mode": "custom", "image": "https://raw.githubusercontent.com/5emf/Eclipse/ccr-3b4dfcff-nyfy0w/assets/tags/eclipsed_admin_v1.png", "round": true },
+  "members": []
+}
