@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-198" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-199" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -7185,7 +7185,7 @@ setmetatable(UIAPI.panels, { __index = function(t, key)
     local ok, err = pcall(build)
     if not ok then warn("[Eclipse] panel " .. tostring(key) .. ": " .. tostring(err)) end
     local built = rawget(t, key)
-    if built then pcall(UIAPI.fitWindow, built, 40) end
+    if built then pcall(UIAPI.fitWindow, built, 40); pcall(UIAPI.Scrolls.watch, built) end
     Perf.since("Panel '" .. tostring(key) .. "' built on first open", start)
     return rawget(t, key)
 end })
@@ -7352,6 +7352,12 @@ function UIAPI.fitWindow(f, topY)
     -- windows placed by their top edge move down to stay centred where they were
     if f.AnchorPoint.Y == 0 then f.Position = f.Position + UDim2.fromOffset(0, math.floor((designH - maxH) / 2)) end
     if f:GetAttribute("EclipseScrollBody") then return end
+    -- one scroll per window (owner: "remove the scroll in a scrolls and make it one scroll ui for each of
+    -- them"): when everything still fits once the window is shorter (its lists are sized with the window
+    -- and nothing placed by fixed pixels falls off the bottom), the window just shrinks and its own lists
+    -- stay the only scroll; only otherwise is everything wrapped in a window scroll (and the lists inside
+    -- it then stop scrolling, see UIAPI.Scrolls)
+    if not UIAPI.Scrolls.cutOff(f) then return end
     local chrome = windowChrome[f] or {}
     local scroll = make("ScrollingFrame", {
         Name = "EclipseWindowScroll", Position = UDim2.fromOffset(0, topY), Size = UDim2.new(1, 0, 1, -(topY + 6)),
@@ -7370,6 +7376,124 @@ function UIAPI.markChrome(f)
     local set = {}
     for _, ch in ipairs(f:GetChildren()) do set[ch] = true end
     windowChrome[f] = set
+end
+
+-- No scroll inside a scroll (`UIAPI.Scrolls`): a list that sits inside a scrolling area (a scrollBody
+-- window, a reanim page, a window that fitWindow wrapped) stops scrolling and grows to its whole
+-- content; whatever was below it moves down and the outer area grows, so each window has one scroll.
+-- Sideways scrollers (tab bars) and anything marked EclipseKeepScroll stay as they are.
+local Sc = {}
+UIAPI.Scrolls = Sc
+-- after shrinking a window: does a part placed by fixed pixels now stick out of its bottom, or a list
+-- sized with the window collapse? (descendants of scrolling areas do not count: they scroll)
+function Sc.cutOff(f)
+    -- worked out from the Size / Position numbers at the window's new height (on-screen sizes may not be
+    -- updated yet in this frame); children placed by a UIListLayout / UIGridLayout are not checked one by one
+    local function walk(o, top, H)
+        local laidOut = o:FindFirstChildWhichIsA("UIGridStyleLayout") ~= nil
+        for _, d in ipairs(o:GetChildren()) do
+            if d:IsA("GuiObject") then
+                local sz, ps = d.Size.Y, d.Position.Y
+                local h = sz.Scale * H + sz.Offset
+                if d.AutomaticSize == Enum.AutomaticSize.Y or d.AutomaticSize == Enum.AutomaticSize.XY then h = math.max(h, d.AbsoluteSize.Y) end
+                local y = top + ps.Scale * H + ps.Offset - d.AnchorPoint.Y * h
+                if not laidOut and h > 0 and y + h > f.Size.Y.Offset + 2 then return true end
+                if d:IsA("ScrollingFrame") then
+                    if d.ScrollingDirection ~= Enum.ScrollingDirection.X and sz.Scale > 0 and h < 60 then return true end
+                elseif not laidOut and walk(d, y, h) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    return walk(f, 0, f.Size.Y.Offset)
+end
+function Sc.keep(sf)
+    if sf.ScrollingDirection == Enum.ScrollingDirection.X then return true end
+    if sf:GetAttribute("EclipseKeepScroll") then return true end
+    return sf:FindFirstAncestor("EclipseDropdown") ~= nil
+end
+-- the scrolling area a list sits in (nil = it is the only one)
+function Sc.outerOf(sf)
+    local p = sf.Parent
+    while p do
+        if p:IsA("ScrollingFrame") and p.ScrollingEnabled and not p:GetAttribute("EclipseFlat") then return p end
+        if p:IsA("LayerCollector") then return nil end
+        p = p.Parent
+    end
+    return nil
+end
+-- node grows by diff px: later siblings move down, its containers grow, up to the outer area's canvas
+function Sc.grow(node, outer, diff)
+    local oldBottom = node.AbsolutePosition.Y + node.AbsoluteSize.Y
+    node.Size = node.Size + UDim2.fromOffset(0, diff)
+    while node and node.Parent do
+        local parent = node.Parent
+        for _, sib in ipairs(parent:GetChildren()) do
+            if sib ~= node and sib:IsA("GuiObject") and sib.AbsolutePosition.Y >= oldBottom - 1 then
+                -- a sibling placed by the parent's height already moves that share when the parent grows
+                local share = (parent ~= outer and parent:IsA("GuiObject")) and sib.Position.Y.Scale or 0
+                sib.Position = sib.Position + UDim2.fromOffset(0, math.floor(diff * (1 - share) + 0.5))
+            end
+        end
+        if parent == outer or not parent:IsA("GuiObject") then break end
+        oldBottom = parent.AbsolutePosition.Y + parent.AbsoluteSize.Y
+        parent.Size = parent.Size + UDim2.fromOffset(0, diff)
+        node = parent
+    end
+    local auto = outer.AutomaticCanvasSize
+    if auto ~= Enum.AutomaticSize.Y and auto ~= Enum.AutomaticSize.XY then
+        outer.CanvasSize = outer.CanvasSize + UDim2.fromOffset(0, diff)
+    end
+end
+function Sc.flatten(sf, outer)
+    if sf:GetAttribute("EclipseFlat") then return end
+    local h0 = sf.AbsoluteSize.Y
+    sf.ScrollingEnabled = false
+    sf.ScrollBarThickness = 0
+    sf.CanvasPosition = Vector2.new(0, 0)
+    sf.Size = UDim2.new(sf.Size.X.Scale, sf.Size.X.Offset, 0, h0)
+    sf:SetAttribute("EclipseFlat", true)
+    local cur, queued = h0, false
+    local function update()
+        queued = false
+        if not (sf.Parent and outer.Parent) then return end
+        local want = math.max(h0, math.floor(sf.AbsoluteCanvasSize.Y + 0.5))
+        if math.abs(want - cur) < 1 then return end
+        Sc.grow(sf, outer, want - cur)
+        cur = want
+    end
+    sf:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(function()
+        if not queued then queued = true; task.defer(update) end
+    end)
+    update()
+end
+function Sc.check(sf)
+    if not (sf:IsA("ScrollingFrame") and sf.Parent) or Sc.keep(sf) then return end
+    local outer = Sc.outerOf(sf)
+    if outer then Sc.flatten(sf, outer) end
+end
+-- every list in a window now and every list it makes later (lists rebuilt on refresh)
+function Sc.watch(f)
+    if not f or f:GetAttribute("EclipseScrollWatch") then return end
+    f:SetAttribute("EclipseScrollWatch", true)
+    local all = f:GetDescendants()
+    table.sort(all, function(a, b) -- outer areas first, so an inner list finds its outer still scrolling
+        local da, db = 0, 0
+        local p = a.Parent; while p and p ~= f do da = da + 1; p = p.Parent end
+        p = b.Parent; while p and p ~= f do db = db + 1; p = p.Parent end
+        return da < db
+    end)
+    for _, d in ipairs(all) do if d:IsA("ScrollingFrame") then pcall(Sc.check, d) end end
+    f.DescendantAdded:Connect(function(d)
+        if d:IsA("ScrollingFrame") then task.defer(function() pcall(Sc.check, d) end) end
+    end)
+end
+-- where to look for "scrolled to the end" (endless lists): the list itself, or the area it grew into
+function Sc.scroller(sf)
+    if sf:GetAttribute("EclipseFlat") then return Sc.outerOf(sf) or sf end
+    return sf
 end
 end
 
@@ -16560,10 +16684,27 @@ end)()
         end
         -- endless scrolling: fn is called when the list is scrolled near its end
         function g.onBottom(fn)
-            grid:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-                local room = grid.AbsoluteCanvasSize.Y - grid.AbsoluteWindowSize.Y
-                if room > 0 and grid.CanvasPosition.Y >= room - 60 then fn() end
-            end)
+            -- the grid's own scroll, or the window's once the grid grew into it (UIAPI.Scrolls): near the end
+            -- of the grid itself counts
+            local hooked = {}
+            local function check()
+                local sc = UIAPI.Scrolls.scroller(grid)
+                if sc == grid then
+                    local room = grid.AbsoluteCanvasSize.Y - grid.AbsoluteWindowSize.Y
+                    if room > 0 and grid.CanvasPosition.Y >= room - 60 then fn() end
+                else
+                    local seen = sc.AbsolutePosition.Y + sc.AbsoluteWindowSize.Y
+                    local gridEnd = grid.AbsolutePosition.Y + grid.AbsoluteSize.Y
+                    if gridEnd - seen <= 60 then fn() end
+                end
+            end
+            local function hook(o)
+                if hooked[o] then return end
+                hooked[o] = true
+                o:GetPropertyChangedSignal("CanvasPosition"):Connect(check)
+            end
+            hook(grid)
+            grid:GetAttributeChangedSignal("EclipseFlat"):Connect(function() hook(UIAPI.Scrolls.scroller(grid)) end)
         end
         return g
     end
@@ -31547,6 +31688,7 @@ local function createUI()
     killBtn.MouseButton1Click:Connect(function() shutdown(false) end)
     settingsFrame:SetAttribute("EclipseScrollBody", true) -- its tab pages scroll by themselves
     UIAPI.fitWindow(settingsFrame, 38)
+    pcall(UIAPI.Scrolls.watch, settingsFrame)
 
     -- Output window used by auras / tags / anim / binds lists
     local outFrame = windowFrame(UDim2.new(0, 400, 0, 300), "OUTPUT")
