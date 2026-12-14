@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-202" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-203" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1809,11 +1809,12 @@ function Tags.reindex()
     end
 end
 
--- The default tag: worn by anyone running the script right now who has no
--- custom tag (see Presence). Editable like any tag; it is stored in tagDefs
+-- The default tag ("User Tag"): worn by anyone running the script right now who has
+-- no custom tag (see Presence: the presence server when one is set, and the peer
+-- signal every copy plays on its own character). Editable like any tag; it is stored in tagDefs
 -- with isDefault = true (members are ignored) and synced with the rest.
 local BUILTIN_DEFAULT = {
-    isDefault = true, name = "Default", text = "Eclipse", sub = "", color = { 255, 170, 220 }, size = 18, offset = 3,
+    isDefault = true, name = "User Tag", text = "User Tag", sub = "", color = { 255, 170, 220 }, size = 18, offset = 3,
     font = "GothamBold", rainbow = false, glitch = false,
     backdrop = { on = true, color = { 18, 18, 22 }, transparency = 0.35, image = "", imageTransparency = 0.15, round = true },
     pfp = { mode = "avatar", image = "", round = true },
@@ -2824,10 +2825,25 @@ Presence = { online = {}, running = true, status = "off" }
 do
     local CFG = SETTINGS.Presence
 
+    Presence.peers = {} -- userId -> true: other copies seen through the peer signal (peer auras block)
     function Presence.isActive(uid)
         uid = tonumber(uid)
         if uid == plr.UserId then return Presence.running end
-        return Presence.online[uid] == true
+        return Presence.online[uid] == true or Presence.peers[uid] == true
+    end
+    -- the peer signal's view of who runs Eclipse here; refreshes the tags that change
+    function Presence.setPeers(set)
+        local old = Presence.peers
+        Presence.peers = set
+        local changed = false
+        for id in pairs(old) do
+            if not set[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
+        end
+        for id in pairs(set) do
+            if not old[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
+        end
+        if changed and UIAPI.syncFns.taglist then pcall(UIAPI.syncFns.taglist) end
+        return changed
     end
 
     local function endpoint()
@@ -6533,12 +6549,140 @@ do
         end
         return false
     end
+    -- Buttons never wrap onto a second line (owner: "make sure buttons like this don't make a 2nd line,
+    -- just expand the button/ui slightly to fit the text"). A button in a row of buttons (a tab bar)
+    -- gets a fair share of the row by text length; a lone button grows by up to BUTTON_GROW if nothing
+    -- is in the way; otherwise its text shrinks, still on one line. Sizes are in unscaled pixels.
+    UIFont.BUTTON_PAD = 12
+    UIFont.BUTTON_GROW = 0.6
+    local function scaleOf(inst)
+        local k, o = 1, inst.Parent
+        while o and not o:IsA("LayerCollector") do
+            local sc = o:FindFirstChildOfClass("UIScale")
+            if sc then k = k * sc.Scale end
+            o = o.Parent
+        end
+        return k > 0 and k or 1
+    end
+    local function padOf(b)
+        local pd = b:FindFirstChildOfClass("UIPadding")
+        return pd and (pd.PaddingLeft.Offset + pd.PaddingRight.Offset) or 0
+    end
+    -- the width a button's text needs on one line (TextBounds while not wrapped)
+    function UIFont.needWidth(b)
+        if b.Text == "" then return nil end
+        if b.TextWrapped then b.TextWrapped = false end
+        return math.ceil(b.TextBounds.X) + UIFont.BUTTON_PAD + padOf(b)
+    end
+    local function hasLayout(parent)
+        return parent:FindFirstChildOfClass("UIListLayout") or parent:FindFirstChildOfClass("UIGridLayout")
+            or parent:FindFirstChildOfClass("UITableLayout")
+    end
+    -- pure: new widths for a row. items = { { w = current, need = wanted or nil } } left to right with
+    -- `gaps` total space between them; returns the widths, or nil when the needs cannot fit the span
+    function UIFont.shareRow(items, gaps, span)
+        local sumNeed, sumFixed, free = 0, 0, 0
+        for _, it in ipairs(items) do
+            if it.need then sumNeed = sumNeed + math.max(it.need, 1); free = free + 1 else sumFixed = sumFixed + it.w end
+        end
+        local room = span - gaps - sumFixed
+        if free == 0 or sumNeed > room + 0.5 then return nil end
+        local extra, out = room - sumNeed, {}
+        for i, it in ipairs(items) do
+            out[i] = it.need and (math.max(it.need, 1) + extra * math.max(it.need, 1) / sumNeed) or it.w
+        end
+        return out
+    end
+    local function rowOf(b, k)
+        local parent = b.Parent
+        if not parent or not parent:IsA("GuiBase2d") or hasLayout(parent) then return nil end
+        local y, h = b.AbsolutePosition.Y, b.AbsoluteSize.Y
+        local row = {}
+        for _, o in ipairs(parent:GetChildren()) do
+            if o:IsA("GuiButton") and o.Visible and math.abs(o.AbsolutePosition.Y - y) <= 1 and math.abs(o.AbsoluteSize.Y - h) <= 1 then
+                row[#row + 1] = o
+            end
+        end
+        if #row < 2 then return nil end
+        table.sort(row, function(p, q) return p.AbsolutePosition.X < q.AbsolutePosition.X end)
+        return row
+    end
+    function UIFont.fitRow(b)
+        local k = scaleOf(b)
+        local row = rowOf(b, k)
+        if not row then return false end
+        local items, used = {}, 0
+        for i, o in ipairs(row) do
+            local w = o.AbsoluteSize.X / k
+            local need = o:IsA("TextButton") and UIFont.needWidth(o) or nil
+            items[i] = { w = w, need = need }
+            used = used + w
+        end
+        local left = row[1].AbsolutePosition.X / k
+        local last = row[#row]
+        local span = (last.AbsolutePosition.X + last.AbsoluteSize.X) / k - left
+        local widths = UIFont.shareRow(items, span - used, span)
+        if not widths then return false end
+        local x = left
+        for i, o in ipairs(row) do
+            local oldLeft, oldW = o.AbsolutePosition.X / k, o.AbsoluteSize.X / k
+            local dw = widths[i] - oldW
+            local newLeft = x
+            local dx = (newLeft - oldLeft) + o.AnchorPoint.X * dw
+            o.Size = UDim2.new(o.Size.X.Scale, o.Size.X.Offset + dw, o.Size.Y.Scale, o.Size.Y.Offset)
+            o.Position = UDim2.new(o.Position.X.Scale, o.Position.X.Offset + dx, o.Position.Y.Scale, o.Position.Y.Offset)
+            o:SetAttribute("EclipseFitRow", true)
+            local gapAfter = row[i + 1] and (row[i + 1].AbsolutePosition.X / k - (oldLeft + oldW)) or 0
+            x = x + widths[i] + gapAfter
+        end
+        return true
+    end
+    function UIFont.growButton(b)
+        local need = UIFont.needWidth(b)
+        if not need then return false end
+        local k = scaleOf(b)
+        local w = b.AbsoluteSize.X / k
+        local g = need - w
+        if g <= 0 then return true end
+        if b.Size.X.Scale >= 1 or g > math.max(w * UIFont.BUTTON_GROW, 24) then return false end
+        local parent = b.Parent
+        if parent:FindFirstChildOfClass("UIGridLayout") or parent:FindFirstChildOfClass("UITableLayout") then return false end
+        if not parent:FindFirstChildOfClass("UIListLayout") then
+            -- the wider button must not reach a sibling or past its parent
+            local left = b.AbsolutePosition.X / k - g * b.AnchorPoint.X
+            local right = left + need
+            local top, bottom = b.AbsolutePosition.Y / k, (b.AbsolutePosition.Y + b.AbsoluteSize.Y) / k
+            local pl = parent.AbsolutePosition.X / k
+            if left < pl - 0.5 or right > pl + parent.AbsoluteSize.X / k + 0.5 then return false end
+            for _, o in ipairs(parent:GetChildren()) do
+                if o ~= b and o:IsA("GuiObject") and o.Visible then
+                    local ol, ot = o.AbsolutePosition.X / k, o.AbsolutePosition.Y / k
+                    local orr, ob = ol + o.AbsoluteSize.X / k, ot + o.AbsoluteSize.Y / k
+                    -- something already under / over the button (its own background art) does not count
+                    local before = ol < (b.AbsolutePosition.X + b.AbsoluteSize.X) / k and orr > b.AbsolutePosition.X / k
+                        and ot < bottom and ob > top
+                    if not before and ol < right and orr > left and ot < bottom and ob > top then return false end
+                end
+            end
+        end
+        b.Size = UDim2.new(b.Size.X.Scale, b.Size.X.Offset + g, b.Size.Y.Scale, b.Size.Y.Offset)
+        return true
+    end
+    function UIFont.fitButton(b)
+        if UIFont.fitRow(b) then return true end
+        return UIFont.growButton(b)
+    end
+
     function UIFont.fitCheck(inst)
         if not inst.Parent or inst.TextFits or inst.Text == "" then return end
         if inst:GetAttribute(UIFont.NO_FIT) or UIFont.stacked(inst) then return end
+        if inst:IsA("TextButton") and not inst.TextScaled then
+            if UIFont.fitButton(inst) then return end
+            inst.TextWrapped = false -- no room to grow: shrink on one line (below)
+        end
         local h = inst.AbsoluteSize.Y
         if h <= 0 then return end
-        if not inst.TextWrapped and not inst.TextScaled and h >= inst.TextSize * 2 then
+        if not inst:IsA("TextButton") and not inst.TextWrapped and not inst.TextScaled and h >= inst.TextSize * 2 then
             inst.TextWrapped = true -- room for two lines: wrap (TextFits fires again if still too long)
             return
         end
@@ -9121,8 +9265,8 @@ local function buildReanimPanel(screenGui)
         local page = pages.Library
         local source = 1
         local SOURCES = { { "customItems", "Your animations" }, { "favsItems", "Favorites" } }
-        local search = uiBox(page, UDim2.fromOffset(16, 0), UDim2.fromOffset(IW - 188, 28), "Search")
-        uiButton(page, "Reload files", UDim2.fromOffset(64, 28), UDim2.fromOffset(16 + IW - 180, 0), function()
+        local search = uiBox(page, UDim2.fromOffset(16, 0), UDim2.fromOffset(IW - 212, 28), "Search")
+        uiButton(page, "Reload files", UDim2.fromOffset(88, 28), UDim2.fromOffset(16 + IW - 204, 0), function()
             task.spawn(function()
                 local total, added = Pup.reloadCustom(true)
                 note("Reanim", tostring(total or 0) .. " animations in Eclipse/custom" .. ((added or 0) > 0 and (" (" .. added .. " from subfolders)") or ""), LIGHT)
@@ -29628,6 +29772,10 @@ end)()
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
 ;(function()
     local BASE, SPAN, LIMIT = 1000000, 1000003, 8 -- speeds BASE .. BASE+SPAN are ours (exact in a float32)
+    -- one more track, always on, says "this player runs Eclipse" (the User Tag for everyone with the
+    -- script, no presence server needed); its speed is outside the aura range
+    local MARK = 999983
+    local markSent -- { track, animator }
     local sent = {}    -- aura name -> { track, animator, speed }
     local applied = {} -- userId -> name -> polls since last seen (only auras this block put on them)
     local byHash = {}
@@ -29672,6 +29820,24 @@ end)()
         if current ~= real and (not real or not real.Parent) then real = current end
         local animator, hum = animatorOf(real)
         if not animator then status = "no animator on your character"; return end
+        if markSent and (markSent.animator ~= animator or not markSent.track.IsPlaying or math.abs(markSent.track.Speed - MARK) > 0.5) then
+            pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end)
+            markSent = nil
+        end
+        if not markSent then
+            local id = carrier(real, animator)
+            if id then
+                pcall(function()
+                    local anim = Instance.new("Animation")
+                    anim.AnimationId = id
+                    local track = animator:LoadAnimation(anim)
+                    track.Priority = Enum.AnimationPriority.Core
+                    track.Looped = true
+                    track:Play(0, 0.001, MARK)
+                    markSent = { track = track, animator = animator }
+                end)
+            end
+        end
         local worn, names = {}, {}
         for name in pairs(Aura.state[plr.UserId] or {}) do names[#names + 1] = name end
         table.sort(names)
@@ -29715,8 +29881,24 @@ end)()
         return out, unknown
     end
 
+    local function marked(char)
+        local animator = animatorOf(char)
+        if not animator then return false end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if math.abs(track.Speed - MARK) < 0.5 then return true end
+        end
+        return false
+    end
+    local seenAt = {} -- userId -> os.clock() of the last poll that saw the signal (a respawn gap keeps the tag)
     local function receive()
         local relearn = false
+        local now, users = os.clock(), {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr and p.Character and marked(p.Character) then seenAt[p.UserId] = now end
+            if p ~= plr and seenAt[p.UserId] and now - seenAt[p.UserId] < 8 then users[p.UserId] = true end
+        end
+        for id in pairs(seenAt) do if not users[id] then seenAt[id] = nil end end
+        if Presence and Presence.setPeers then pcall(Presence.setPeers, users) end
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr and p.Character then
                 local found, unknown = read(p.Character)
@@ -29746,7 +29928,7 @@ end)()
         if relearn then learn() end
     end
 
-    UIAPI.peerAuras = { read = read, hash = hash, status = function() return status end, learn = learn }
+    UIAPI.peerAuras = { read = read, hash = hash, status = function() return status end, learn = learn, marked = marked, MARK = MARK }
     genv.EclipsePeerAuras = UIAPI.peerAuras
 
     table.insert(conns, Players.PlayerRemoving:Connect(function(p)
@@ -29756,6 +29938,7 @@ end)()
     end))
     table.insert(cleanups, function()
         for name in pairs(sent) do stop(name) end
+        if markSent then pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end); markSent = nil end
         genv.EclipsePeerAuras = nil
     end)
     task.spawn(function()
@@ -30245,6 +30428,14 @@ end)()
         end
     end
 
+    PL.BADGE_PAD = 9
+    -- width of a rank pill: its text in GothamBlack 10 plus padding on both sides
+    function PL.badgeWidth(text)
+        local ok, size = pcall(function() return TextService:GetTextSize(text, 10, Enum.Font.GothamBlack, Vector2.new(1000, 18)) end)
+        local w = ok and size and size.X or (#text * 7.2)
+        return math.max(40, math.ceil(w) + 2 * PL.BADGE_PAD)
+    end
+
     local function build(p, data)
         local open = PL.open == p.UserId
         local row = make("TextButton", { Size = UDim2.new(1, -6, 0, open and 118 or 46), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.15,
@@ -30261,16 +30452,30 @@ end)()
             spin = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, ringColor),
                 ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, ringColor) }) }, ring)
         end
-        label(row, { Position = UDim2.fromOffset(50, 5), Size = UDim2.new(1, -128, 0, 18), Text = p.DisplayName, Font = Enum.Font.GothamBold,
-            TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd })
+        -- the rank pill fits its text (CONTRIBUTOR, LUNAR HELPER ...) and the name stops before it
+        local badgeW = 0
+        if data.role then badgeW = PL.badgeWidth(data.role) end
+        local nameLbl = label(row, { Position = UDim2.fromOffset(50, 5), Size = UDim2.new(1, -(58 + (badgeW > 0 and badgeW + 8 or 0)), 0, 18),
+            Text = p.DisplayName, Font = Enum.Font.GothamBold, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd })
         local under = label(row, { Position = UDim2.fromOffset(50, 23), Size = UDim2.new(1, -58, 0, 16), TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd,
             Text = (data.tag ~= "" and data.tag or data.sub) .. (data.aura and ("   *  " .. data.aura) or ""),
             TextColor3 = data.tag ~= "" and colorOfTag(data.def) or PAL.DIM })
         if data.role then
-            local badge = make("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 7), Size = UDim2.fromOffset(66, 16),
+            local badge = make("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 6), Size = UDim2.fromOffset(badgeW, 18),
                 BackgroundColor3 = ringColor, BorderSizePixel = 0, Text = data.role, Font = Enum.Font.GothamBlack, TextSize = 10,
-                TextColor3 = Color3.fromRGB(20, 16, 8) }, row)
-            corner(badge, 8)
+                TextColor3 = Color3.fromRGB(20, 16, 8), TextWrapped = false }, row)
+            badge:SetAttribute("EclipseNoFit", true)
+            corner(badge, 9)
+            -- a font / text size setting can make the text wider than measured: follow it
+            pcall(function()
+                badge:GetPropertyChangedSignal("TextBounds"):Connect(function()
+                    local w = math.ceil(badge.TextBounds.X) + 2 * PL.BADGE_PAD
+                    if w > badge.Size.X.Offset then
+                        badge.Size = UDim2.fromOffset(w, 18)
+                        nameLbl.Size = UDim2.new(1, -(58 + w + 8), 0, 18)
+                    end
+                end)
+            end)
         end
         row.MouseButton1Click:Connect(function()
             PL.open = PL.open ~= p.UserId and p.UserId or nil

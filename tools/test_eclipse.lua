@@ -166,7 +166,7 @@ do
         if inGames and line:find("return MiniGames", 1, true) then inGames = false end
     end
     check(#left == 0, "the old name is gone from the script (" .. #left .. " left: " .. table.concat(left, " | "):sub(1, 1500) .. ")")
-    check(src:find('text = "Eclipse", sub = ""', 1, true) ~= nil, "the built-in default tag reads Eclipse")
+    check(src:find('name = "User Tag", text = "User Tag", sub = ""', 1, true) ~= nil, "the built-in default tag reads User Tag")
     check(src:find('"Eclipse ready - "', 1, true) ~= nil, "the ready note says Eclipse")
 end
 
