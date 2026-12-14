@@ -245,5 +245,45 @@ do
     check(okW, "and writes work with it")
 end
 
+-- Fresh reads (the News window's Reload): never an old copy
+do
+    local ts = assert(src:find("local TagSync = {", 1, true))
+    local te = assert(src:find("\nTags.onChange = TagSync.changed", ts, true))
+    local calls, newsV2 = {}, '{"posts":[{"id":"b","title":"New"}]}'
+    local SHA = "abcdef1234567890abcdef1234567890abcdef12"
+    local tenv = setmetatable({
+        SETTINGS = { TagSync = { owner = "o", repo = "r", branch = "main", path = "tags.json", tokenFile = "tok", pushDelay = 0, pollSeconds = 30 } },
+        isfile = function() return false end, readfile = function() return nil end,
+        note = function() end, RED = "red", GREY = "grey", LIGHT = "light",
+        request = function(o)
+            calls[#calls + 1] = o.Url
+            if o.Url:find("^https://github%.com/o/r/commits/main%.atom") then
+                return { StatusCode = 200, Body = '<feed><entry><id>tag:github.com,2008:Grit::Commit/' .. SHA .. '</id></entry>'
+                    .. '<entry><id>tag:github.com,2008:Grit::Commit/1111111111111111111111111111111111111111</id></entry></feed>', Headers = {} }
+            end
+            if o.Url == "https://raw.githubusercontent.com/o/r/" .. SHA .. "/news.json" then return { StatusCode = 200, Body = newsV2, Headers = {} } end
+            if o.Url:find("api.github.com", 1, true) then return { StatusCode = 200, Body = "META", Headers = {} } end
+            return { StatusCode = 200, Body = '{"posts":[]}', Headers = {} } -- the branch's raw file: a stale cached copy
+        end,
+        HttpService = { JSONDecode = function(_, b) if b == "META" then return { content = "eyJwb3N0cyI6W119" } end error("json") end, JSONEncode = function() return "{}" end },
+        Tags = { normalize = function(d) return d end, refreshAll = function() end, defFor = function() end }, Cfg = { tagDefs = {} },
+        canEditTags = function() return true end, genv = { EclipseActive = true }, Perf = { since = function() end },
+        game = { HttpGet = function() return "" end }, task = { spawn = function() end, delay = function() end },
+        math = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math }),
+    }, { __index = _G })
+    local TagSync = assert(load(src:sub(ts, te) .. "\nreturn TagSync", "tagsync", "t", tenv))()
+    check(TagSync.headSha('<id>tag:github.com,2008:Grit::Commit/' .. SHA .. '</id>') == SHA, "the newest commit is read from the commit feed")
+    -- the API's free reads are used up: the file is read at the newest commit, not from the stale branch copy
+    TagSync.apiBlockedUntil = os.time() + 600
+    local ok, text, how = TagSync.readFresh("news.json")
+    check(ok and text == newsV2 and how == "commit abcdef1", "API used up: news.json is read at the branch's newest commit (" .. tostring(how) .. ")")
+    check(calls[1]:find("commits/main.atom", 1, true) and not calls[1]:find("api.github.com", 1, true), "no API read while it is used up")
+    -- the API may be used: one no-cache API read
+    calls = {}
+    TagSync.apiBlockedUntil = 0
+    ok, text, how = TagSync.readFresh("news.json")
+    check(ok and text == '{"posts":[]}' and how == "api" and #calls == 1 and calls[1]:find("api.github.com", 1, true), "with API reads left, one fresh API read")
+end
+
 print(fails == 0 and "all tag animation checks passed" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

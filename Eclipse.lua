@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-206" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-207" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2706,6 +2706,55 @@ do
         local first = type(body) == "string" and body:match("^%s*(.)")
         if not ok or (first ~= "[" and first ~= "{") then return true, nil, nil end
         return true, body, nil
+    end
+
+    -- A read that cannot be stale (owner: "make it so news picks up updates just off of pressing the
+    -- reload button"). Plain reads can be minutes old: without a token GitHub allows 60 API reads an hour,
+    -- the repo check spends them, and then everything falls back to raw.githubusercontent.com, whose cache
+    -- is about 5 minutes behind. So: the API with no-cache headers when it may be used; otherwise the newest
+    -- commit of the branch from GitHub's commit feed (github.com, not the API, no read limit) and the file
+    -- at that exact commit (a commit's raw file never changes, so no cache can hold an older one).
+    -- Returns ok, text | nil (no such file), how ("api" / "commit <sha7>" / "raw").
+    function TagSync.headSha(text)
+        if type(text) ~= "string" then return nil end
+        return text:match("Grit::Commit/(%x%x%x%x%x%x%x+)") or text:match("/commit/(%x%x%x%x%x%x%x%x%x%x+)")
+    end
+    function TagSync.readFresh(path)
+        local token = TagSync.readToken()
+        if token or os.time() >= TagSync.apiBlockedUntil then
+            local h = headers(token)
+            h["Cache-Control"], h["Pragma"] = "no-cache", "no-cache"
+            local res = httpRequest({ Url = apiUrl(path) .. "?ref=" .. CFG.branch .. "&t=" .. tostring(os.clock()):gsub("%.", ""), Method = "GET", Headers = h })
+            if res then
+                local code = tonumber(res.StatusCode) or 0
+                if token and code == 401 then TagSync.refuse(token); return TagSync.readFresh(path) end
+                if not token and (code == 403 or code == 429) then TagSync.blockApi(res) end
+                if code == 404 then return true, nil, "api" end
+                if code == 200 then
+                    local ok, meta = pcall(function() return HttpService:JSONDecode(res.Body) end)
+                    if ok and type(meta) == "table" and type(meta.content) == "string" then return true, b64decode(meta.content), "api" end
+                end
+            end
+        end
+        local function get(url)
+            local res = httpRequest({ Url = url, Method = "GET", Headers = { ["Cache-Control"] = "no-cache", ["Pragma"] = "no-cache" } })
+            if res and tonumber(res.StatusCode) == 200 then return res.Body end
+            if res and tonumber(res.StatusCode) == 404 then return nil, 404 end
+            local ok, body = pcall(function() return game:HttpGet(url, true) end)
+            if ok and type(body) == "string" then return body end
+            return nil
+        end
+        local feed = get("https://github.com/" .. CFG.owner .. "/" .. CFG.repo .. "/commits/" .. CFG.branch .. ".atom?t=" .. os.time())
+        local sha = TagSync.headSha(feed)
+        if sha then
+            local body, code = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. sha .. "/" .. path)
+            if code == 404 then return true, nil, "commit " .. sha:sub(1, 7) end
+            if type(body) == "string" then return true, body, "commit " .. sha:sub(1, 7) end
+        end
+        local body = get("https://raw.githubusercontent.com/" .. CFG.owner .. "/" .. CFG.repo .. "/" .. CFG.branch .. "/" .. path .. "?t=" .. os.time())
+        local first = type(body) == "string" and body:match("^%s*(.)")
+        if first == "[" or first == "{" then return true, body, "raw (may be a few minutes old)" end
+        return false, "could not reach GitHub"
     end
 
     function TagSync.blockApi(res)
@@ -30060,7 +30109,7 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         for _, c in ipairs(N.list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
         local posts = N.sorted(N.data)
         local seen = Cfg.newsSeen
-        N.header.Text = #posts == 0 and "No news yet." or (#posts .. " post" .. (#posts == 1 and "" or "s") .. "   |   " .. N.status)
+        N.header.Text = (#posts == 0 and "No news yet." or (#posts .. " post" .. (#posts == 1 and "" or "s"))) .. "   |   " .. N.status
         for k, p in ipairs(posts) do
             local col = rgb(p.color, PAL.ACCENT)
             local card = make("Frame", { LayoutOrder = k, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -30116,7 +30165,13 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         local f = uiWindow(screenGui, "news", "News", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         N.window = f
         N.header = label(f, { Position = UDim2.fromOffset(16, 40), Size = UDim2.new(1, -120, 0, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
-        uiButton(f, "Reload", UDim2.fromOffset(84, 24), UDim2.new(1, -100, 0, 38), function() task.spawn(function() N.pull(true) end) end)
+        uiButton(f, "Reload", UDim2.fromOffset(84, 24), UDim2.new(1, -100, 0, 38), function()
+            if N.reloading then return end
+            N.reloading = true
+            N.status = "checking GitHub..."
+            pcall(N.render)
+            task.spawn(function() pcall(N.pull, true); N.reloading = false end)
+        end)
         N.list = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 66), Size = UDim2.new(1, -24, 1, -78), BackgroundTransparency = 1,
             BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, f)
@@ -30136,15 +30191,21 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         N.told = key
         note("News", (fresh[1].title ~= "" and fresh[1].title or "New post") .. (#fresh > 1 and ("  (+" .. (#fresh - 1) .. " more)") or "") .. "  -  open: news", LIGHT)
     end
+    -- fresh (Reload, `news reload`, start-up): TagSync.readFresh, which cannot return an old copy;
+    -- the repo check's reads use readPath. The header says whether anything changed.
     function N.pull(fresh)
-        local ok, text = TagSync.readPath(N.PATH, N, fresh)
-        if not ok then N.status = "read failed: " .. tostring(text); return false end
+        local ok, text, how
+        if fresh then ok, text, how = TagSync.readFresh(N.PATH) else ok, text = TagSync.readPath(N.PATH, N, false) end
+        if not ok then N.status = "read failed: " .. tostring(text); pcall(N.render); return false end
         if text == "unchanged" then return true end
-        if not text then N.data = N.sanitize(nil); N.status = "no news.json yet"; pcall(N.render); return true end
+        local clock = os.date("%H:%M:%S")
+        if not text then N.data = N.sanitize(nil); N.text = nil; N.status = "no news.json yet"; pcall(N.render); return true end
         local okJ, t = pcall(function() return HttpService:JSONDecode(text) end)
-        if not okJ or type(t) ~= "table" then N.status = "news.json is not valid"; return false end
+        if not okJ or type(t) ~= "table" then N.status = "news.json is not valid"; pcall(N.render); return false end
+        local changed = N.text ~= text
+        N.text = text
         N.data = N.sanitize(t)
-        N.status = "updated " .. os.date("%H:%M")
+        N.status = (changed and "updated " or "no changes, checked ") .. clock .. (how and (" (" .. how .. ")") or "")
         pcall(N.render)
         pcall(N.announce)
         return true
@@ -30161,7 +30222,7 @@ function H.news(a)
     if (a and a[1] or ""):lower() == "reload" and N then
         task.spawn(function()
             local ok = N.pull(true)
-            note("News", ok and (#N.data.posts .. " posts") or ("Could not read news.json: " .. tostring(N.status)), ok and LIGHT or RED)
+            note("News", ok and (#N.data.posts .. " posts - " .. tostring(N.status)) or ("Could not read news.json: " .. tostring(N.status)), ok and LIGHT or RED)
         end)
         return
     end
