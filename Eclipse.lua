@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-201" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-202" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6516,8 +6516,26 @@ do
     -- is tall enough, and otherwise shrinks to fit (never grows past its own size). Boxes
     -- you type in, text cut with "...", self-sizing text and game boards are left alone.
     UIFont.FIT_TAG = "EclipseFitBase"
+    UIFont.NO_FIT = "EclipseNoFit" -- attribute: never wrap / shrink this text
+    -- Text drawn on top of other text in the same box (the command bar's grey
+    -- suggestion under what you type, glitch / ghost copies): wrapping or shrinking one
+    -- layer alone slides it off the others, so a stack is left as it is.
+    local function sameRect(a, b)
+        return a.Position == b.Position and a.Size == b.Size and a.AnchorPoint == b.AnchorPoint
+    end
+    function UIFont.stacked(inst)
+        local parent = inst.Parent
+        if not parent then return false end
+        for _, o in ipairs(parent:GetChildren()) do
+            if o ~= inst and (o:IsA("TextLabel") or o:IsA("TextBox") or o:IsA("TextButton")) and sameRect(o, inst) then
+                return true
+            end
+        end
+        return false
+    end
     function UIFont.fitCheck(inst)
         if not inst.Parent or inst.TextFits or inst.Text == "" then return end
+        if inst:GetAttribute(UIFont.NO_FIT) or UIFont.stacked(inst) then return end
         local h = inst.AbsoluteSize.Y
         if h <= 0 then return end
         if not inst.TextWrapped and not inst.TextScaled and h >= inst.TextSize * 2 then
@@ -6539,6 +6557,7 @@ do
     local function fitHook(inst)
         if fitHooked[inst] or not (inst:IsA("TextLabel") or inst:IsA("TextButton")) then return end
         if inst.TextTruncate ~= Enum.TextTruncate.None or inst.AutomaticSize ~= Enum.AutomaticSize.None then return end
+        if inst:GetAttribute(UIFont.NO_FIT) then return end
         if inst:FindFirstAncestor("EclipseGameBoard") then return end
         fitHooked[inst] = true
         inst:GetPropertyChangedSignal("TextFits"):Connect(function()
@@ -31279,9 +31298,11 @@ local function createUI()
         Font = Enum.Font.Code,
         TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd, -- one line under what you type, never wrapped
         Text = "",
         ZIndex = 1,
     }, inputContainer)
+    suggestionLabel:SetAttribute("EclipseNoFit", true)
 
     local cmdInput = make("TextBox", {
         Size = UDim2.new(1, -20, 1, 0),
