@@ -1,0 +1,60 @@
+{
+ "version": 1,
+ "title": "Credits",
+ "width": 420,
+ "layout": "list",
+ "columns": 2,
+ "accent": "#FFCD5A",
+ "intro": "slide",
+ "stagger": 0.06,
+ "ring": {
+  "style": "spin",
+  "speed": 120,
+  "width": 3
+ },
+ "hover": "lift",
+ "avatar": "circle",
+ "titleFont": "GothamBlack",
+ "footer": "Profile buttons open the in-game profile card and copy the link.",
+ "entries": [
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "11506817656",
+   "name": "INTERNETPUPPY",
+   "role": "Owner",
+   "handle": "@InternetPuppyboy",
+   "note": "",
+   "color": "#FFCD5A",
+   "image": "",
+   "profile": true,
+   "links": []
+  },
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "19137174",
+   "name": "LuaBlox",
+   "role": "Helper",
+   "handle": "@Lua1ce",
+   "note": "helped with the script",
+   "color": "#00A2FF",
+   "image": "",
+   "profile": true,
+   "links": []
+  },
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "8108749019",
+   "name": "SHARPIE",
+   "role": "Helper/Animator",
+   "handle": "@ByePkSharp",
+   "note": "",
+   "color": "#FF2D6E",
+   "image": "",
+   "profile": true,
+   "links": []
+  }
+ ]
+}
