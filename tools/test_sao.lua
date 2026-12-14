@@ -25,6 +25,8 @@ local function new(class, props)
     local o = { ClassName = class, Name = class, children = {}, attrs = {}, BackgroundTransparency = 0, Visible = true, Enabled = true }
     for k, v in pairs(props or {}) do o[k] = v end
     o.MouseEnter, o.MouseLeave, o.MouseButton1Click, o.DescendantAdded = sig(), sig(), sig(), sig()
+    if class == "ScrollingFrame" and o.CanvasPosition == nil then o.CanvasPosition = { X = 0, Y = 0 } end
+    o.changed = {}
     return setmetatable(o, { __index = Inst, __newindex = function(t, k, v)
         if k == "Parent" then
             rawset(t, "Parent", v)
@@ -33,6 +35,7 @@ local function new(class, props)
     end })
 end
 function Inst:IsA(c) return self.ClassName == c end
+function Inst:GetPropertyChangedSignal(k) self.changed[k] = self.changed[k] or sig(); return self.changed[k] end
 function Inst:GetAttribute(k) return self.attrs[k] end
 function Inst:SetAttribute(k, v) self.attrs[k] = v end
 function Inst:FindFirstChild(n) for _, c in ipairs(self.children) do if c.Name == n then return c end end end
@@ -152,6 +155,18 @@ for _, d in ipairs(m.dots) do if d.BackgroundColor3 == A.ORANGE then lit = lit +
 check(lit == 6 and m.stats.Text:find("HP 50/100", 1, true) and m.stats.Text:find("Lv 3", 1, true), "ring dots and stats follow HP and ECLIPSETIME")
 A.toggleMenu()
 check(m.gui.Enabled == false, "menu again closes it")
+
+-- the scroll (owner: "Add a scroll to SAO menu, it cuts off at the bottom")
+check(m.column.ClassName == "ScrollingFrame" and m.icons[1].btn.Parent == m.column, "category icons sit in a scrolling column")
+check(m.list.ClassName == "ScrollingFrame" and m.rows[1].Parent == m.list, "window plates sit in a scrolling list")
+local ch, lh = A.scrollHeights(720, 300, 0, 10 * 66 + 20)
+check(ch == 720 - A.SCREEN_PAD - 300 + A.COL_PAD and lh == 720 - A.SCREEN_PAD - 300, "column / list end at the screen's bottom edge")
+ch = A.scrollHeights(2000, 0, 0, 200)
+check(ch == 200, "a column that fits is not stretched")
+ch, lh = A.scrollHeights(400, 390, 0, 700)
+check(ch == 120 and lh == 120, "never squeezed under 120")
+check(A.listTop(A.COL_PAD + 9 * 66, 11) == 9 * 66 + 33 - 11 * 28 and A.listTop(A.COL_PAD, 11) == 0, "plates centred on the chosen icon, never above the top")
+check(A.fitHeight(720) == 720 - 2 * A.SCREEN_PAD, "the menu takes at most the screen")
 
 -- the HUD
 local hud = A.hudOn()

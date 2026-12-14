@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-214" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-215" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -15098,6 +15098,20 @@ end
     function A.closeMenu()
         if A.menu and A.menu.gui then A.menu.gui.Enabled = false end
     end
+    -- pure: the scrolling column / list (owner: "Add a scroll to SAO menu, it cuts off at the bottom")
+    A.COL_W, A.COL_PAD, A.SCREEN_PAD = 92, 10, 12
+    -- the most of the screen (in unscaled pixels) the menu may take before it scrolls
+    function A.fitHeight(vhU) return math.max(200, vhU - 2 * A.SCREEN_PAD) end
+    -- heights for the icon column and the window list: from their top down to the screen's bottom edge
+    -- (vhU = screen height, yU = the menu's top, both unscaled), never taller than their contents / under 120
+    function A.scrollHeights(vhU, yU, top, colContent)
+        local room = vhU - A.SCREEN_PAD - (yU + top)
+        local colRoom = room + A.COL_PAD
+        return math.floor(math.max(120, math.min(colContent, colRoom))), math.floor(math.max(120, room))
+    end
+    -- where a category's first window plate goes in the list: centred on its icon (iconY = the icon's top as
+    -- it sits now in the column), never above the list's top
+    function A.listTop(iconY, n) return math.max(0, iconY - A.COL_PAD + 33 - n * 28) end
     function A.buildMenu()
         pcall(A.loadArt)
         local Mn = UIAPI.Menu
@@ -15160,13 +15174,21 @@ end
         end
 
         -- the right-hand list: that category's windows
-        local list = make("Frame", { Name = "List", Position = UDim2.fromOffset(cx + 60, top), Size = UDim2.fromOffset(230, 400),
-            BackgroundTransparency = 1 }, root)
+        -- (scrolls when the category has more windows than fit under it on the screen; m.place sizes it)
+        local list = make("ScrollingFrame", { Name = "List", Position = UDim2.fromOffset(cx + 60, top), Size = UDim2.fromOffset(244, 400),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = A.ORANGE,
+            ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(), ElasticBehavior = Enum.ElasticBehavior.Never }, root)
+        pcall(function() list:SetAttribute("EclipseKeepScroll", true) end)
+        m.list = list
         local function fillList(i)
             for _, r in ipairs(m.rows) do r:Destroy() end
             m.rows = {}
             local cat = cats[i]
-            local y = math.max(0, (i - 1) * STEP + 33 - #cat[3] * 28)  -- centred on the chosen icon
+            -- centred on the chosen icon as it sits now in its (maybe scrolled) column
+            local iconY = A.COL_PAD + (i - 1) * STEP - ((m.column and m.column.CanvasPosition.Y) or 0)
+            local y = A.listTop(iconY, #cat[3])
+            list.CanvasSize = UDim2.fromOffset(0, y + #cat[3] * 56 + 8)
+            list.CanvasPosition = Vector2.new(0, 0)
             for k, it in ipairs(cat[3]) do
                 local row = make("TextButton", { Name = "Row" .. k, Size = UDim2.fromOffset(220, 52), Position = UDim2.fromOffset(10, y + (k - 1) * 56),
                     BackgroundColor3 = A.PLATE, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, list)
@@ -15213,9 +15235,17 @@ end
             fillList(i)
             m.describe(A.categoryIcon(i), cats[i][1], cats[i][2])
         end
+        -- the icon column scrolls when the screen is too short for every category (m.place sizes it)
+        local column = make("ScrollingFrame", { Name = "Column", Position = UDim2.fromOffset(cx - A.COL_W / 2, top - A.COL_PAD),
+            Size = UDim2.fromOffset(A.COL_W, colH + 2 * A.COL_PAD), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4,
+            ScrollBarImageColor3 = A.ORANGE, ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+            CanvasSize = UDim2.fromOffset(0, colH + 2 * A.COL_PAD) }, root)
+        pcall(function() column:SetAttribute("EclipseKeepScroll", true) end)
+        m.column = column
+        local colX = A.COL_W / 2 - 28
         local function iconButton(k, iconName, y, onClick, hoverTitle, hoverText)
-            local b = make("ImageButton", { Name = "Icon" .. k, Size = UDim2.fromOffset(56, 56), Position = UDim2.fromOffset(cx - 28, y),
-                BackgroundColor3 = Color3.fromRGB(150, 150, 150), BorderSizePixel = 0, AutoButtonColor = false, Image = "" }, root)
+            local b = make("ImageButton", { Name = "Icon" .. k, Size = UDim2.fromOffset(56, 56), Position = UDim2.fromOffset(colX, y),
+                BackgroundColor3 = Color3.fromRGB(150, 150, 150), BorderSizePixel = 0, AutoButtonColor = false, Image = "" }, column)
             make("UICorner", { Name = TAG .. "Round", CornerRadius = UDim.new(1, 0) }, b)
             local ringStroke = make("UIStroke", { Color = Color3.fromRGB(200, 200, 200), Thickness = 3, Transparency = 0.1 }, b)
             local halo = make("Frame", { Size = UDim2.fromOffset(70, 70), Position = UDim2.fromOffset(-7, -7), BackgroundTransparency = 1, Visible = false }, b)
@@ -15227,7 +15257,7 @@ end
             return { btn = b, icon = ic, ring = ringStroke, halo = halo, y = y }
         end
         for i, cat in ipairs(cats) do
-            m.icons[i] = iconButton(i, A.categoryIcon(i), top + (i - 1) * STEP + 5, function() m.choose(i) end, cat[1], cat[2])
+            m.icons[i] = iconButton(i, A.categoryIcon(i), A.COL_PAD + (i - 1) * STEP + 5, function() m.choose(i) end, cat[1], cat[2])
         end
 
         function m.refresh()
@@ -15242,7 +15272,7 @@ end
         -- the icons drop in one after another
         function m.dropIn()
             for i, e in ipairs(m.icons) do
-                local target = UDim2.fromOffset(cx - 28, e.y)
+                local target = UDim2.fromOffset(colX, e.y)
                 e.btn.Position = target + UDim2.fromOffset(0, -46)
                 e.btn.BackgroundTransparency = 1
                 e.icon.ImageTransparency = 1
@@ -15266,8 +15296,12 @@ end
                 if visible then hx, hy = p.X, p.Y end
             end
             local k = (m.scale and m.scale.Scale) or 1
-            local x, y = A.anchorFor(hx, hy, vw, vh, 900 * k, rootH * k, cx * k, top * k)
+            local fitH = math.min(rootH, A.fitHeight(vh / k)) -- a menu taller than the screen scrolls instead
+            local x, y = A.anchorFor(hx, hy, vw, vh, 900 * k, fitH * k, cx * k, top * k)
             root.Position = UDim2.fromOffset(x, y)
+            local colH2, listH = A.scrollHeights(vh / k, y / k, top, colH + 2 * A.COL_PAD)
+            column.Size = UDim2.fromOffset(A.COL_W, colH2)
+            list.Size = UDim2.fromOffset(244, listH)
         end
         m.follow = RunService.RenderStepped:Connect(function()
             if gui.Enabled then pcall(m.place) end
@@ -15278,6 +15312,9 @@ end
                 task.wait(1)
                 if gui.Enabled then pcall(m.refresh) end
             end
+        end)
+        column:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+            if m.current and m.list and m.list.CanvasPosition.Y == 0 then pcall(fillList, m.current) end
         end)
         m.choose(1)
         return m
