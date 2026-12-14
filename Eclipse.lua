@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-208" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-209" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -449,6 +449,7 @@ local Cfg = {
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
     barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
     barKeyVer = 0,
+    lowEnd = "auto", -- low-end PC mode: "auto" (on when the game runs under 45 FPS), "on" or "off"
     newsSeen = "",      -- ids of the news posts already seen ("id1,id2"; UIAPI.News)      -- 1 = the one-time switch of an unset command bar key to Left Alt has run (build 201)
     barHidden = false,  -- command bar hidden (the rest of the UI stays)
     eclipseTime = 0,      -- seconds of active Eclipse use, all sessions (KH menu ECLIPSETIME)
@@ -602,6 +603,20 @@ if (tonumber(Cfg.barKeyVer) or 0) < 1 then
     if Cfg.barKey == "" then Cfg.barKey = "LeftAlt" end
     Cfg.barKeyVer = 1
     cfgSave()
+end
+
+-- Low-end PC mode (owner: "optimize everything with the specifications of a 2014 surface book in mind. I
+-- currently am lagging with even hearing vc"). Everything Eclipse runs all the time asks UIAPI.lowEnd():
+-- the sky sun is hidden, nametag effects and auras update less often, the player list's spinning rings and
+-- the dock's shine stop, peer auras and the repo check poll less. "auto" turns it on when the game averages
+-- under UIAPI.LOW_FPS frames a second over a 20 s sample (checked again every 2 minutes).
+UIAPI.LOW_FPS = 45
+UIAPI.lowAuto = false
+function UIAPI.lowEnd()
+    local m = Cfg.lowEnd
+    if m == "on" then return true end
+    if m == "off" then return false end
+    return UIAPI.lowAuto == true
 end
 
 
@@ -2216,19 +2231,25 @@ function Tags.step(t)
     Tags.stepMorph(math.max(0, math.min(0.1, t - (Tags.lastStep or t))))
     Tags.lastStep = t
     -- visibility and the near / far switch only need ~10 checks a second (they ran every frame)
-    if not Tags.viewAt or t - Tags.viewAt >= 0.1 or t < Tags.viewAt then
+    -- low-end mode: view checks 4 a second, rainbow 15, glitch half speed
+    local low = UIAPI and UIAPI.lowEnd and UIAPI.lowEnd()
+    Tags.low = low
+    if not Tags.viewAt or t - Tags.viewAt >= (low and 0.25 or 0.1) or t < Tags.viewAt then
         Tags.viewAt = t
         Tags.stepView()
         Tags.declutter()
     end
-    Tags.stepRainbow(t)
+    if not low or not Tags.rainbowAt or t - Tags.rainbowAt >= 1 / 15 or t < Tags.rainbowAt then
+        Tags.rainbowAt = t
+        Tags.stepRainbow(t)
+    end
     Tags.stepAnim(t)
     Tags.stepGlitch(t)
 end
 -- glitch tags, 12 times a second; hidden tags and far (picture only) tags are skipped
 function Tags.stepGlitch(t)
     if next(Tags.glitchy) == nil then return end
-    if Tags.glitchAt and t - Tags.glitchAt < 1 / Tags.GLITCH.hz and t >= Tags.glitchAt then return end
+    if Tags.glitchAt and t - Tags.glitchAt < 1 / (Tags.low and Tags.GLITCH.hz / 2 or Tags.GLITCH.hz) and t >= Tags.glitchAt then return end
     Tags.glitchAt = t
     for uid, e in pairs(Tags.glitchy) do
         local g = Tags.gui[uid]
@@ -3519,7 +3540,7 @@ do
             for _, f in ipairs(FILES) do RepoSync.shas[f.path] = shas[f.path] or false end
         end
         while genv.EclipseActive == true do
-            task.wait(SETTINGS.TagSync.pollSeconds)
+            task.wait(SETTINGS.TagSync.pollSeconds * (UIAPI.lowEnd() and 2 or 1))
             if genv.EclipseActive ~= true then break end
             local okT, err = pcall(RepoSync.tick)
             if not okT then RepoSync.status = "error: " .. tostring(err) end
@@ -10400,6 +10421,14 @@ local function buildPerformancePanel(screenGui)
     end
 
     sectionTitle(body, add, "FPS")
+    do
+        local MODES, NAMES = { "auto", "on", "off" }, { "Low-end PC mode: auto (under 45 FPS)", "Low-end PC mode: on", "Low-end PC mode: off" }
+        local idx = 1
+        for i, m in ipairs(MODES) do if Cfg.lowEnd == m then idx = i end end
+        uiDropdown(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), NAMES, idx, function(i)
+            H.lowend({ MODES[i] })
+        end)
+    end
     switch("Unlock FPS", function() return Pup.pupL ~= nil and Pup.pupL.unlockFpsEnabled == true end,
         function(on) fpsSwitch("_pup_applyUnlockFps", on) end)
     switch("Low FPS when tabbed out (24)", function() return Pup.pupL ~= nil and Pup.pupL.bgFpsCapEnabled == true end,
@@ -23570,7 +23599,8 @@ end)()
         pcall(RS.spin, dt)
         local c = RS.cfg()
         local inSpace = UIAPI.Space and UIAPI.Space.inSpace
-        if not c.on or inSpace then
+        -- low-end mode: no sky sun (a particle model moved every frame); the game's own sun comes back
+        if not c.on or inSpace or UIAPI.lowEnd() then
             if RS.sky then RS.skyOff() end
             return
         end
@@ -28054,7 +28084,9 @@ ALIASES.elite = "hub"
             TextSize = 14, Font = Enum.Font.GothamBlack, ZIndex = 22 }, head)
         local shine = make("UIGradient", { Offset = Vector2.new(-1, 0), Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(140, 145, 160)),
             ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 145, 160)) }) }, title)
-        TweenService:Create(shine, TweenInfo.new(2.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1.2), { Offset = Vector2.new(1, 0) }):Play()
+        if not UIAPI.lowEnd() then -- low-end mode: no endless shine on the badge's title
+            TweenService:Create(shine, TweenInfo.new(2.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1.2), { Offset = Vector2.new(1, 0) }):Play()
+        end
         local function chip(x, w)
             local c = make("Frame", { Position = UDim2.fromOffset(x, 36), Size = UDim2.fromOffset(w, 26), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, ZIndex = 21 }, S)
             surface(c, 9, true)
@@ -28143,7 +28175,7 @@ ALIASES.elite = "hub"
             frames = frames + (1)
             local now = os.clock()
             acc = acc + (dt)
-            if acc < 0.1 then return end
+            if acc < (UIAPI.lowEnd() and 0.25 or 0.1) then return end
             acc = 0
             autoHide(now)
             local at, vp = UserInputService:GetMouseLocation(), viewport()
@@ -28221,6 +28253,20 @@ function H.dock(a)
 end
 table.insert(cmds, "dock")
 cmdDocs.dock = "dock [on|off|bottom|top|left|right|free|autohide|reset] - The icon dock: click opens, hold and drag to reorder"
+
+-- lowend [auto|on|off] - the low-end PC mode (UIAPI.lowEnd)
+function H.lowend(a)
+    local w = (a and a[1] or ""):lower()
+    if w ~= "on" and w ~= "off" and w ~= "auto" then w = UIAPI.lowEnd() and "off" or "on" end
+    Cfg.lowEnd = w
+    cfgSave()
+    local fps = UIAPI.lowSample and UIAPI.lowSample.fps
+    note("Performance", "Low-end PC mode: " .. w .. (w == "auto" and (" (now " .. (UIAPI.lowEnd() and "on" or "off") .. (fps and (", last measured " .. math.floor(fps + 0.5) .. " FPS") or "") .. ")") or "")
+        .. " - sky sun, nametag effects, auras, player list rings and polling " .. (UIAPI.lowEnd() and "slowed down" or "at full speed"), LIGHT)
+end
+table.insert(cmds, "lowend")
+cmdDocs.lowend = "lowend [auto|on|off] - Low-end PC mode: Eclipse does less every frame (no sky sun, slower nametag effects / auras, still player list rings, slower polling); auto = on when the game runs under 45 FPS"
+ALIASES.lowspec = "lowend"; ALIASES.potato = "lowend"
 
 function H.statusbar()
     Cfg.statusOn = Cfg.statusOn == false
@@ -29990,7 +30036,7 @@ end)()
         while genv.EclipseActive == true do
             pcall(send)
             pcall(receive)
-            task.wait(1)
+            task.wait(UIAPI.lowEnd() and 3 or 1) -- low-end mode: every 3 s
         end
         for name in pairs(sent) do stop(name) end
     end)
@@ -30120,15 +30166,23 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         local failed
         for k, p in ipairs(posts) do local okC, errC = pcall(function()
             local col = rgb(p.color, PAL.ACCENT)
-            local card = make("Frame", { LayoutOrder = k, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            -- the card grows with its content; the colour bar is OUTSIDE the content's list layout and
+            -- sized from the content's height (a bar sized by the card's own height inside an
+            -- auto-sized card made the two grow each other and pushed everything off the card)
+            local outer = make("Frame", { LayoutOrder = k, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
                 BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, N.list)
-            corner(card, 12)
-            make("UIStroke", { Color = col, Thickness = 1.2, Transparency = 0.3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
+            corner(outer, 12)
+            make("UIStroke", { Color = col, Thickness = 1.2, Transparency = 0.3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, outer)
+            local card = make("Frame", { Name = "Content", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, BorderSizePixel = 0 }, outer)
             make("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 12) }, card)
             make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
-            local bar = make("Frame", { Name = "EclipseSwatch", Size = UDim2.new(0, 4, 1, -12), Position = UDim2.fromOffset(-10, 6),
-                BackgroundColor3 = col, BorderSizePixel = 0 }, card)
+            local bar = make("Frame", { Name = "EclipseSwatch", Size = UDim2.fromOffset(4, 0), Position = UDim2.fromOffset(4, 16),
+                BackgroundColor3 = col, BorderSizePixel = 0 }, outer)
             corner(bar, 2)
+            local function fitBar() bar.Size = UDim2.fromOffset(4, math.max(0, card.AbsoluteSize.Y - 32)) end
+            card:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBar)
+            task.defer(fitBar)
             local tagLine = {}
             if p.pinned then tagLine[#tagLine + 1] = "PINNED" end
             if p.tag ~= "" then tagLine[#tagLine + 1] = p.tag:upper() end
@@ -30243,17 +30297,20 @@ end)()
 function H.news(a)
     local N = UIAPI.News
     if (a and a[1] or ""):lower() == "debug" and N then
-        task.spawn(function()
+        note("News", "Checking news.json...", LIGHT)
+        task.spawn(function() local okD, errD = pcall(function()
             N.pull(true)
             local lines = { "Eclipse " .. SCRIPT_BUILD .. " news check" }
             for _, l in ipairs(N.trace) do lines[#lines + 1] = l end
             lines[#lines + 1] = "status: " .. tostring(N.status)
             lines[#lines + 1] = "window: " .. (N.window and ("built, " .. (N.list and #N.list:GetChildren() or 0) .. " objects in the list") or "not built yet")
             local text = table.concat(lines, "\n")
-            pcall(function() if writefile then writefile("Eclipse/news_log.txt", text) end end)
-            pcall(function() local clip = setclipboard or toclipboard; if clip then clip(text) end end)
-            note("News", "Check written to Eclipse/news_log.txt (and copied): " .. tostring(N.status), LIGHT)
-        end)
+            local wrote = pcall(function() writefile("Eclipse/news_log.txt", text) end)
+            local copied = pcall(function() (setclipboard or toclipboard)(text) end)
+            for i = 2, math.min(#lines, 12) do print("[Eclipse news] " .. lines[i]) end
+            note("News", tostring(N.status) .. "  -  " .. (wrote and "full check in your executor's workspace folder: Eclipse/news_log.txt" or "could not write the log file")
+                .. (copied and " (also copied)" or "") .. "; the steps are in the developer console (F9)", LIGHT)
+        end) if not okD then note("News", "news debug failed: " .. tostring(errD):sub(1, 150), RED) end end)
         return
     end
     if (a and a[1] or ""):lower() == "reload" and N then
@@ -30606,6 +30663,7 @@ end)()
     local anim = RunService.RenderStepped:Connect(function()
         local now = os.clock()
         if not gui.Enabled or now - last < 1 / 30 then return end
+        if UIAPI.lowEnd() then last = now + 0.5; return end -- low-end mode: the rings stand still
         last = now
         rimG.Rotation = (now * 40) % 360
         for _, r in pairs(PL.rows) do
@@ -34927,10 +34985,33 @@ end)
 
 -- Rainbow tags and animated auras run every frame, whether or not the tools
 -- system is on (they used to share the tools loop and froze while it was off).
+-- Low-end mode: auras step 30 times a second instead of every frame; the FPS sample for "auto"
+UIAPI.lowSample = { frames = 0, since = os.clock() + 10, auraAcc = 0 }
+function UIAPI.lowSampleStep(now)
+    local L = UIAPI.lowSample
+    if now < L.since then return end
+    L.frames = L.frames + 1
+    local span = now - L.since
+    if span < 20 then return end
+    local fps = L.frames / span
+    L.fps, L.frames, L.since = fps, 0, now + 100 -- next sample in 2 minutes
+    if Cfg.lowEnd == "auto" and not UIAPI.lowAuto and fps < UIAPI.LOW_FPS then
+        UIAPI.lowAuto = true
+        pcall(UIAPI.lowChanged)
+        note("Performance", string.format("Low-end mode is on: the game runs at %d FPS here. Eclipse now does less every frame (lowend off to turn it off).", math.floor(fps + 0.5)), LIGHT)
+    end
+end
 table.insert(conns, RunService.RenderStepped:Connect(function(dt)
     if not genv.EclipseActive then return end
     local t = os.clock()
-    Aura.step(t, dt)
+    pcall(UIAPI.lowSampleStep, t)
+    if UIAPI.lowEnd() then
+        local L = UIAPI.lowSample
+        L.auraAcc = L.auraAcc + dt
+        if L.auraAcc >= 1 / 30 then Aura.step(t, L.auraAcc); L.auraAcc = 0 end
+    else
+        Aura.step(t, dt)
+    end
     Tags.step(t)
 end))
 
