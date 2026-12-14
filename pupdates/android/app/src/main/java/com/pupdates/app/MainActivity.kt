@@ -185,6 +185,8 @@ class MainActivity : Activity() {
     private var newsData = News.sanitize(null)
     private var newsSha: String? = null
     private var newsIndex = -1
+    private lateinit var newsPreview: NewsPreview
+    private val newsPreviewSoon = Runnable { updateNewsPreview() }
 
     // games
     private lateinit var gamesBox: LinearLayout
@@ -2217,6 +2219,14 @@ class MainActivity : Activity() {
         nLinkUrl = field("https://... (optional)")
         nPinned = check("Pinned (shown first)", false)
         newsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = plate(FIELD, LINE); setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        newsPreview = NewsPreview(this).apply { images = tagImages ?: TagImages().also { tagImages = it } }
+        val newsWatcher = object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) { newsBox.removeCallbacks(newsPreviewSoon); newsBox.postDelayed(newsPreviewSoon, 250) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        }
+        for (e in listOf(nTitle, nBody, nDate, nTag, nColor, nImage, nLinkLabel, nLinkUrl)) e.addTextChangedListener(newsWatcher)
+        nPinned.setOnCheckedChangeListener { _, _ -> updateNewsPreview() }
         newsEditor = page(
             row(label("Title", size = 13f), grow(nTitle, 6)),
             nBody,
@@ -2228,14 +2238,40 @@ class MainActivity : Activity() {
             row(spacer(), button("Save to GitHub", accent = true) { saveNews() }, top = 12)
         ).apply { setPadding(0, 0, 0, 0); visibility = View.GONE }
         fillNews()
+        updateNewsPreview()
         return page(
             label("Posts show in Eclipse's News window (pinned first, then newest). Saving uses the GitHub token saved under Tags.", dim = true, size = 13f),
             row(label("Posts", bold = true), spacer(), button("Load") { loadNews() }, gap(button("New post") { newNews() }, 4), top = 10),
             newsBox,
-            newsEditor)
+            newsEditor,
+            label("How it looks in game", bold = true).apply { setPadding(0, dp(12), 0, 0) },
+            label("Eclipse's News window with the Eclipse theme, every post in the game's order (the post you are editing as typed). " +
+                "In game the list scrolls inside the window; a player who has not opened it yet sees NEW on every post.", dim = true, size = 12f),
+            newsPreview)
+    }
+
+    /** the posts with the editor's fields as typed (cleaned like Eclipse does), without touching newsData */
+    private fun newsDraft(): org.json.JSONObject {
+        val posts = org.json.JSONArray(newsData.getJSONArray("posts").toString())
+        if (newsIndex in 0 until posts.length()) {
+            val old = posts.getJSONObject(newsIndex)
+            val p = org.json.JSONObject().put("id", old.optString("id")).put("title", nTitle.text.toString()).put("body", nBody.text.toString())
+                .put("date", nDate.text.toString()).put("tag", nTag.text.toString()).put("color", nColor.text.toString())
+                .put("pinned", nPinned.isChecked).put("image", nImage.text.toString())
+            if (nLinkUrl.text.toString().isNotBlank()) p.put("link", org.json.JSONObject().put("label", nLinkLabel.text.toString()).put("url", nLinkUrl.text.toString()))
+            posts.put(newsIndex, p)
+        }
+        return News.sanitize(org.json.JSONObject().put("posts", posts))
+    }
+
+    private fun updateNewsPreview() {
+        if (!::newsPreview.isInitialized) return
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+        newsPreview.show(newsDraft(), emptySet(), "updated $time")
     }
 
     private fun fillNews() {
+        updateNewsPreview()
         newsBox.removeAllViews()
         val posts = News.posts(newsData)
         if (posts.isEmpty()) newsBox.addView(label("Press Load.", dim = true))

@@ -61,6 +61,25 @@ class LayoutTest {
         }
     }
 
+    @Test fun newsPreviewShowsThePostAsTyped() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val data = News.sanitize(org.json.JSONObject().put("posts", org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", "a").put("title", "Old").put("date", "2026-01-01"))))
+        MainActivity::class.java.getDeclaredField("newsData").apply { isAccessible = true }.set(activity, data)
+        MainActivity::class.java.getDeclaredMethod("showNews", Int::class.java).apply { isAccessible = true }.invoke(activity, 0)
+        field<android.widget.EditText>(activity, "nTitle").setText("Build 206 is out")
+        field<android.widget.EditText>(activity, "nBody").setText("Ping reader fixed.\nNews preview in the app.")
+        MainActivity::class.java.getDeclaredMethod("updateNewsPreview").apply { isAccessible = true }.invoke(activity)
+        val draft = MainActivity::class.java.getDeclaredMethod("newsDraft").apply { isAccessible = true }.invoke(activity) as org.json.JSONObject
+        assertTrue("the preview uses the text as typed", News.posts(draft)[0].getString("title") == "Build 206 is out")
+        val preview: NewsPreview = field(activity, "newsPreview")
+        preview.measure(View.MeasureSpec.makeMeasureSpec(920, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        assertTrue("the preview has the window's height (${preview.measuredHeight})", preview.measuredHeight >= (920 / NewsLook.W * NewsLook.MIN_H).toInt())
+        val bmp = android.graphics.Bitmap.createBitmap(920, preview.measuredHeight, android.graphics.Bitmap.Config.ARGB_8888)
+        preview.layout(0, 0, 920, preview.measuredHeight)
+        preview.draw(android.graphics.Canvas(bmp))
+    }
+
     @Test fun tagEditorKeepsEverySetting() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val list: MutableList<org.json.JSONObject> = mutableListOf(Tags.newTag("Owner"))

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-205" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.14-206" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -456,7 +456,6 @@ local Cfg = {
     khPrev = {},        -- theme / font / cursor to go back to when the Kingdom Hearts style is turned off
                         -- (a table, not nil: cfgLoad only keeps fields whose default has a type)
     games = {},        -- mini game best scores: game id -> number
-    fpsCounter = { on = false }, -- Performance > FPS counter: on, x, y (pixels)
     gbVolume = 1,      -- Game Boy sound level (0 = off)
     doomVolume = 1,    -- Doom sound level (0 = off)
     gbaVolume = 1,     -- Game Boy Advance sound level (0 = off)
@@ -10328,92 +10327,8 @@ table.insert(cleanups, function()
     end
 end)
 
--- FPS counter (Performance > FPS counter): a small box that keeps measuring
--- your frame rate. Drag it anywhere; the spot and on/off are saved.
-do
-    local Fps = {}
-    UIAPI.fps = Fps
-
-    local function cfg()
-        if type(Cfg.fpsCounter) ~= "table" then Cfg.fpsCounter = { on = false } end
-        return Cfg.fpsCounter
-    end
-
-    function Fps.hide()
-        if Fps.conn then Fps.conn:Disconnect(); Fps.conn = nil end
-        for _, c in ipairs(Fps.inputConns or {}) do c:Disconnect() end
-        Fps.inputConns = nil
-        if Fps.gui then Fps.gui:Destroy(); Fps.gui = nil end
-    end
-
-    function Fps.show()
-        if Fps.gui then return end
-        local c = cfg()
-        local g = Instance.new("ScreenGui")
-        g.Name = "EclipseFPS"
-        g.ResetOnSpawn = false
-        g.IgnoreGuiInset = true
-        g.DisplayOrder = 999990
-        parentGui(g)
-        if not g.Parent then return end
-        Fps.gui = g
-        local box = make("TextButton", {
-            Size = UDim2.fromOffset(118, 26), Position = UDim2.fromOffset(tonumber(c.x) or 12, tonumber(c.y) or 60),
-            BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.15, BorderSizePixel = 0, AutoButtonColor = false,
-            Text = "-- FPS", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = PAL.TEXT,
-        }, g)
-        corner(box, 8)
-        stroke(box, PAL.STROKE, 1, 0)
-        pcall(Theme.attach, g)
-
-        -- drag to place; kept inside the screen and saved when you let go
-        local dragging, startPos, startMouse = false, nil, nil
-        box.InputBegan:Connect(function(input)
-            if isPointer(input) then dragging, startPos, startMouse = true, box.Position, input.Position end
-        end)
-        Fps.inputConns = {
-            UserInputService.InputChanged:Connect(function(input)
-                if not dragging then return end
-                if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-                local d = input.Position - startMouse
-                local vp = g.AbsoluteSize
-                local x = math.clamp(startPos.X.Offset + d.X, 0, math.max(0, vp.X - box.AbsoluteSize.X))
-                local y = math.clamp(startPos.Y.Offset + d.Y, 0, math.max(0, vp.Y - box.AbsoluteSize.Y))
-                box.Position = UDim2.fromOffset(x, y)
-            end),
-            UserInputService.InputEnded:Connect(function(input)
-                if dragging and isPointer(input) then
-                    dragging = false
-                    c.x, c.y = box.Position.X.Offset, box.Position.Y.Offset
-                    cfgSave()
-                end
-            end),
-        }
-
-        -- frames counted over half a second
-        local frames, t0 = 0, os.clock()
-        Fps.conn = RunService.RenderStepped:Connect(function()
-            frames = frames + 1
-            local now = os.clock()
-            local span = now - t0
-            if span >= 0.5 then
-                local fps = frames / span
-                box.Text = string.format("%d FPS  %d ms", math.floor(fps + 0.5), math.floor(1000 / math.max(fps, 1) + 0.5))
-                box.TextColor3 = fps >= 55 and Color3.fromRGB(120, 230, 140) or (fps >= 30 and Color3.fromRGB(255, 210, 110) or Color3.fromRGB(255, 110, 110))
-                frames, t0 = 0, now
-            end
-        end)
-    end
-
-    function Fps.set(on)
-        cfg().on = on and true or false
-        cfgSave()
-        if on then Fps.show() else Fps.hide() end
-    end
-    function Fps.isOn() return cfg().on == true end
-
-    table.insert(cleanups, Fps.hide)
-end
+-- (The draggable "FPS counter" box was removed in build 206, owner: "remove old draggable ping reader".
+-- Its "ms" was frame time, not ping. The dock's status badge shows FPS and Roblox's network ping.)
 
 local function buildPerformancePanel(screenGui)
     local W, HGT = 340, 560
@@ -10433,7 +10348,6 @@ local function buildPerformancePanel(screenGui)
         function(on) fpsSwitch("_pup_applyUnlockFps", on) end)
     switch("Low FPS when tabbed out (24)", function() return Pup.pupL ~= nil and Pup.pupL.bgFpsCapEnabled == true end,
         function(on) fpsSwitch("_pup_applyBgFpsCap", on) end)
-    switch("FPS counter (drag it where you want it)", function() return UIAPI.fps.isOn() end, function(on) UIAPI.fps.set(on) end)
     local y = add(38)
     uiButton(body, "Timing report", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.perf() end)
 
@@ -27601,7 +27515,10 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         return function() c:Disconnect() end
     end)
     reg("leave", { "exit" }, "Server", "", "Leave the game", function() game:Shutdown() end)
-    reg("notifyping", { "ping" }, "Server", "", "Your ping", function() say(math.floor(plr:GetNetworkPing() * 2000) .. " ms") end)
+    reg("notifyping", { "ping" }, "Server", "", "Your ping", function()
+        local ms = UIAPI.Dock and UIAPI.Dock.networkPing and UIAPI.Dock.networkPing()
+        say(ms and (math.floor(ms + 0.5) .. " ms") or "Ping not available")
+    end)
     reg("volume", { "vol" }, "Server", "<0-10>", "Game volume", function(a) UserSettings():GetService("UserGameSettings").MasterVolume = math.clamp(num(a[1], 5), 0, 10) / 10 end)
     reg("setfpscap", { "fpscap", "maxfps" }, "Server", "[n]", "Frame cap (0 = none)", function(a) need(setfpscap, "Executor has no setfpscap")(num(a[1], 0)) end)
     reg("notify", {}, "Server", "<text>", "Show a notification", function(a) say(join(a)) end)
@@ -27845,6 +27762,23 @@ ALIASES.elite = "hub"
     UIAPI.Dock = D
     local GuiService = game:GetService("GuiService")
     local ACCENT = Color3.fromRGB(120, 200, 255)
+    -- Roblox's network ping in ms: the "Data Ping" the Stats service shows in the performance stats
+    -- (round trip to the server), else Player:GetNetworkPing() (one way, in seconds) doubled
+    local Stats = game:GetService("Stats")
+    function D.networkPing()
+        local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+        if ok and type(v) == "number" and v == v and v >= 0 and v < 1e5 then return v end
+        local ok2, s = pcall(function() return plr:GetNetworkPing() end)
+        if ok2 and type(s) == "number" and s == s and s >= 0 then return s * 2000 end
+        return nil
+    end
+    -- pure: green under 100 ms, amber under 200, red above, grey when unknown
+    function D.pingColor(ms)
+        if not ms then return Color3.fromRGB(160, 160, 170) end
+        if ms < 100 then return Color3.fromRGB(120, 230, 140) end
+        if ms < 200 then return Color3.fromRGB(255, 210, 110) end
+        return Color3.fromRGB(255, 110, 110)
+    end
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "📋", "Menu", "menu" },
         { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
@@ -28179,7 +28113,9 @@ ALIASES.elite = "hub"
                 fps.Text = math.floor(frames / (now - since) + 0.5) .. " FPS"
                 frames, since = 0, now
                 clock.Text = os.date("%H:%M:%S")
-                ping.Text = math.floor(plr:GetNetworkPing() * 2000) .. " ms"
+                local ms = D.networkPing()
+                ping.Text = ms and (math.floor(ms + 0.5) .. " ms") or "-- ms"
+                ping.TextColor3 = D.pingColor(ms)
                 who.Text = #Players:GetPlayers() .. "/" .. Players.MaxPlayers
                 server.Text = "Place " .. game.PlaceId
                 fit.Scale = math.clamp(vp.X / 1500, 0.6, 1)
@@ -28236,7 +28172,7 @@ function H.statusbar()
     if UIAPI.Dock.status then UIAPI.Dock.status.Visible = Cfg.statusOn end
 end
 table.insert(cmds, "statusbar")
-cmdDocs.statusbar = "statusbar - Show or hide the Eclipse badge with clock, ping and FPS"
+cmdDocs.statusbar = "statusbar - Show or hide the Eclipse badge with clock, network ping (Roblox's Data Ping) and FPS"
 
 function H.profile()
     Cfg.profileOn = Cfg.profileOn == false
@@ -34777,7 +34713,6 @@ if not Cfg.skipIntro then showBrandIntro() end
 do
     local uiStart = os.clock()
     createUI()
-    if UIAPI.fps and UIAPI.fps.isOn() then pcall(UIAPI.fps.show) end
     if Cfg.cursor and Cfg.cursor ~= "Default" then
         task.spawn(function() pcall(UIAPI.Cursor.set, Cfg.cursor, true) end)
     end
