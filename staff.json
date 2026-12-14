@@ -4,7 +4,7 @@
   {
    "id": "owner",
    "label": "OWNER",
-   "color": "#FFCD5A",
+   "color": "#A85D00",
    "order": 1,
    "tag": "",
    "perms": []
@@ -28,7 +28,7 @@
   {
    "id": "helper",
    "label": "CONTRIBUTOR",
-   "color": "#00A2FF",
+   "color": "#4D3409",
    "order": 4,
    "tag": "",
    "perms": []
