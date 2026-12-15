@@ -1,5 +1,5 @@
 """Draws the dock's icons (UIAPI.Dock) into one sheet: assets/dock/icons_v3.png (v3, build 220: the 16th cell is the
-command list; v2 (build 201: the die of the old Aura RNG button gave its cell to News) and v1 stay for older builds).
+command list (build 223: the Menu / Hub button uses it; the eclipse cell, named "eclipse", is unused); v2 (build 201: the die of the old Aura RNG button gave its cell to News) and v1 stay for older builds).
 
 Original line icons, white on transparent so the script tints them with the theme's text colour
 (ImageColor3). Drawn at 4x and shrunk. 4 x 4 cells of 128 px, in the order of NAMES (the script's
@@ -19,8 +19,8 @@ W = int(9 * SS)  # line width at 4x (about 9 px in the final 128 px cell)
 WHITE = (255, 255, 255, 255)
 CLEAR = (0, 0, 0, 0)
 
-NAMES = ["hub", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
-         "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "commands"]
+NAMES = ["eclipse", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
+         "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "hub"]
 
 
 def P(x, y):
@@ -246,9 +246,9 @@ def settings(img, d):  # a gear
     cut_circle(img, 64, 64, 16)
 
 
-DRAW = {"hub": hub, "players": players, "rng": rng, "library": library, "news": news, "credits": credits, "reanim": reanim,
+DRAW = {"eclipse": hub, "players": players, "rng": rng, "library": library, "news": news, "credits": credits, "reanim": reanim,
         "limbs": limbs, "ifly": ifly, "move": move, "esp": esp, "emotes": emotes, "vfx": vfx, "tools": tools,
-        "finder": finder, "settings": settings, "commands": commands}
+        "finder": finder, "settings": settings, "hub": commands}
 
 
 def main():

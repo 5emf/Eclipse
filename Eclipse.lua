@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-222" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-223" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6223,19 +6223,23 @@ end
 
 -- the command list itself, in either style (the menu's "Command list" entry uses this)
 function UIAPI.showDirectory()
-    local p = UIAPI.panels.commands
-    if p then p.Visible = true; UIAPI.sync() end
+    if UIAPI.Hub and UIAPI.Hub.open then UIAPI.Hub.open("Commands") end
 end
 
 function H.help()
     -- in the Kingdom Hearts and Sword Art Online styles, help is their menu
     if not UIAPI.plainUI and (Cfg.uiStyle == "Kingdom Hearts" or Cfg.uiStyle == "Sword Art Online") and H.menu then H.menu(); return end
-    UIAPI.togglePanel("commands")
+    H.commands()
 end
--- the command list window by its own name (also from the dock), in every style
-function H.commands() UIAPI.togglePanel("commands") end
+-- the Hub's Commands page (build 223: the separate command list window is gone), in every style; again closes it
+function H.commands()
+    local Hub = UIAPI.Hub
+    local f = rawget(UIAPI.panels, "hub")
+    if f and f.Visible and Hub and Hub.curTab == "Commands" then f.Visible = false; UIAPI.sync(); return end
+    UIAPI.showDirectory()
+end
 table.insert(cmds, "commands")
-cmdDocs.commands = "commands - The command list: every command with what it does, by category; search, favourites, Open / Run / Use (also: cmdlist, cmds)"
+cmdDocs.commands = "commands - The Hub's command list: every command with what it does, by category; search, favourites, Open / Run / Use (also: cmdlist, cmds)"
 ALIASES.cmdlist = "commands"
 ALIASES.cmds = "commands"
 ALIASES.directory = "commands"
@@ -14915,7 +14919,6 @@ local function buildPanels(screenGui)
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
     B.news = function() UIAPI.buildNewsPanel(screenGui) end
-    B.commands = function() UIAPI.buildCommandsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
     B.inspect = function() UIAPI.buildInspectPanel(screenGui) end
@@ -28375,10 +28378,19 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
 
     ------------------------------------------------------------ the window
     local GROUPS = { "All", "Movement", "Character", "Look", "Animation", "Teleport", "Players", "Camera", "World", "Tools", "Interface", "Chat", "Server", "Binds" }
+    -- The Hub (owner, build 223: "Overhaul menu/hub, delete command list, give menu button command list icon and make
+    -- it work like the new command list where you can favorite and run things there"): pages on the left (Home,
+    -- Favourites, Commands, Players, Waypoints, Binds, Grip); Commands = every command as a card (UIAPI.CmdList: name,
+    -- aliases, usage, description, off command) by category with a search, 40 a page, a star for Favourites and
+    -- Open / Run / Use; Use (or clicking a card) picks the command for the Player / Values boxes and Run at the bottom.
     function UIAPI.buildHubPanel(screenGui)
-        local W, HGT = 620, 460
+        local W, HGT = 720, 500
         local f = uiWindow(screenGui, "hub", "Eclipse menu", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         local neu = UIAPI.Neu.on()
+        local CL = UIAPI.CmdList
+        local SIDE, X0 = 120, 142
+        local CW = W - X0 - 14
+        local BODY_H = HGT - 82 - 100
         local function field(pos, size, hint)
             local b = make("TextBox", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Text = "",
                 PlaceholderText = hint, TextColor3 = PAL.TEXT, PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12,
@@ -28387,22 +28399,33 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             if neu then UIAPI.Neu.edge(b, true) else stroke(b) end
             return b
         end
-        local function scroller(pos, size)
-            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, f)
+        local function scroller(parent, pos, size)
+            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, parent)
             corner(w, 14)
             if neu then UIAPI.Neu.edge(w, true, 2) else stroke(w) end
             local s = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
                 BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
                 AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, w)
-            make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, s)
-            return s
+            make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, s)
+            return s, w
         end
-        local tab, group, picked, limit = "Home", "All", nil, 40
-        local search = field(UDim2.fromOffset(130, 46), UDim2.fromOffset(W - 144, 28), "Search")
-        local side = scroller(UDim2.fromOffset(14, 82), UDim2.fromOffset(108, HGT - 176))
-        local list = scroller(UDim2.fromOffset(130, 82), UDim2.fromOffset(W - 144, HGT - 176))
-        local target = field(UDim2.fromOffset(14, HGT - 86), UDim2.fromOffset(150, 30), "Player")
-        local argBox = field(UDim2.fromOffset(172, HGT - 86), UDim2.fromOffset(W - 290, 30), "Values / command")
+        local tab, picked, pickedUsage = "Home", nil, ""
+        local cmdCat, page, entries, builtFor = "All", 1, nil, -1
+        local search = field(UDim2.fromOffset(X0, 46), UDim2.fromOffset(CW - 110, 28), "Search")
+        local side = scroller(f, UDim2.fromOffset(14, 46), UDim2.fromOffset(SIDE, HGT - 46 - 100))
+        local list, listWell = scroller(f, UDim2.fromOffset(X0, 82), UDim2.fromOffset(CW, BODY_H))
+        -- the command pages: category chips, the cards, the pager
+        local cmdWrap = make("Frame", { Name = "Commands", Position = UDim2.fromOffset(X0, 82), Size = UDim2.fromOffset(CW, BODY_H),
+            BackgroundTransparency = 1, Visible = false }, f)
+        local chips = make("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM, ScrollingDirection = Enum.ScrollingDirection.X,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X }, cmdWrap)
+        make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, chips)
+        local cards = scroller(cmdWrap, UDim2.fromOffset(0, 34), UDim2.new(1, 0, 1, -66))
+        local pager = make("Frame", { Position = UDim2.new(0, 0, 1, -26), Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1 }, cmdWrap)
+        local prev, nxt
+        local target = field(UDim2.fromOffset(14, HGT - 88), UDim2.fromOffset(150, 30), "Player")
+        local argBox = field(UDim2.fromOffset(172, HGT - 88), UDim2.fromOffset(W - 300, 30), "Values / command")
         local info = label(f, { Position = UDim2.fromOffset(14, HGT - 50), Size = UDim2.fromOffset(W - 28, 40), TextSize = 11,
             TextWrapped = true, TextColor3 = PAL.DIM, Text = "Pick a command, fill in what it needs, press Run." })
 
@@ -28425,8 +28448,97 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                 uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), function() Hub.run(b[2] .. " " .. p.Name) end)
             end
         end
+        -- the line Run sends for a command: the player box when its usage names a player, then the values box
+        local function lineFor(name, usage)
+            local parts_ = { name }
+            if tostring(usage):lower():find("player", 1, true) and target.Text ~= "" then parts_[#parts_ + 1] = target.Text end
+            if argBox.Text ~= "" then parts_[#parts_ + 1] = argBox.Text end
+            return table.concat(parts_, " ")
+        end
+        local function pick(e)
+            picked, pickedUsage = e.name, e.usage
+            info.Text = firstPrefix() .. e.name .. (e.usage ~= "" and (" " .. e.usage) or "") .. "  -  " .. e.desc
+        end
+        local cardList, renderCommands
+        if CL then
+            cardList = CL.cardList(cards, {
+                act = function(e, how)
+                    if how == "Open" then
+                        f.Visible = false
+                        UIAPI.openForCommand(e.name)
+                    elseif how == "Run" then
+                        Hub.run(lineFor(e.name, e.usage))
+                    else -- Use: picked for the boxes below
+                        pick(e)
+                        cardList.picked = e.name
+                        cardList.paint()
+                        local box = tostring(e.usage):lower():find("player", 1, true) and target or argBox
+                        pcall(function() box:CaptureFocus() end)
+                    end
+                end,
+                pick = pick,
+                starred = function() renderCommands(true) end,
+            })
+        end
+        local chipBtns = {}
+        local function paintChips()
+            for name, b in pairs(chipBtns) do
+                local on = name == cmdCat
+                b.BackgroundColor3 = on and PAL.ELEVATED or (neu and PAL.PANEL or PAL.CARD)
+                b.TextColor3 = on and PAL.TEXT or PAL.DIM
+            end
+        end
+        local function buildChips(favs)
+            for _, b in pairs(chipBtns) do b:Destroy() end
+            chipBtns = {}
+            for i, t in ipairs(CL.tabs(entries, UIAPI.CMD_CATEGORIES, favs)) do
+                local name = t[1]
+                if name ~= "Favourites" then
+                    local b = uiButton(chips, name .. "  " .. t[2], UDim2.fromOffset(0, 26), UDim2.new(), function()
+                        cmdCat, page = name, 1
+                        search.Text = ""
+                        renderCommands()
+                    end)
+                    b.AutomaticSize, b.LayoutOrder, b.TextSize = Enum.AutomaticSize.X, i, 11
+                    make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, b)
+                    chipBtns[name] = b
+                end
+            end
+            paintChips()
+        end
+        local pageLbl
+        renderCommands = function(keepPage)
+            if not (CL and cardList) then return end
+            local favs = CL.favSet(Cfg.cmdFavs)
+            if builtFor ~= #cmds or not entries then
+                builtFor = #cmds
+                entries = CL.all()
+                buildChips(favs)
+            end
+            local cat = tab == "Favourites" and "Favourites" or cmdCat
+            local searching = search.Text:match("%S") ~= nil
+            local shown = CL.filter(entries, cat, search.Text, favs)
+            local first, last, pages
+            page, pages, first, last = CL.slice(#shown, page)
+            cardList.fill(shown, first, last, favs, cat == "All" or cat == "Favourites" or searching)
+            chips.Visible = tab == "Commands"
+            pageLbl.Text = #shown == 0 and (cat == "Favourites" and "No favourites yet: press the star on a command" or "Nothing matches")
+                or ("Page " .. page .. " / " .. pages .. "   (" .. #shown .. ")")
+            prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
+            paintChips()
+            if not keepPage then cards.CanvasPosition = Vector2.new(0, 0) end
+        end
+        prev = uiButton(pager, "<  Prev", UDim2.fromOffset(80, 26), UDim2.fromOffset(0, 0), function() page = page - 1; renderCommands() end)
+        nxt = uiButton(pager, "Next  >", UDim2.fromOffset(80, 26), UDim2.new(1, -80, 0, 0), function() page = page + 1; renderCommands() end)
+        prev.TextSize, nxt.TextSize = 11, 11
+        pageLbl = label(pager, { Position = UDim2.fromOffset(84, 0), Size = UDim2.new(1, -168, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
+            TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
+
         local openPlayer
         local function fill()
+            local cmdPage = tab == "Commands" or tab == "Favourites"
+            cmdWrap.Visible, listWell.Visible = cmdPage, not cmdPage
+            if cmdPage then renderCommands(); return end
             clear(list)
             local q = search.Text:lower()
             local n = 0
@@ -28451,19 +28563,6 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                         end
                     end
                 end
-            elseif tab == "Commands" then
-                for _, c in ipairs(Hub.list) do
-                    if (group == "All" or c.group == group) and (q == "" or c.name:find(q, 1, true) or c.desc:lower():find(q, 1, true)) then
-                        n = n + (1)
-                        if n <= limit then row(n, c.name, c.desc, function()
-                            picked = c.name
-                            info.Text = c.name .. (c.usage ~= "" and (" " .. c.usage) or "") .. " - " .. c.desc
-                            if c.usage == "" then Hub.run(c.name) end
-                        end) end
-                    end
-                end
-                if n == 0 then row(1, "Nothing found", "", function() end) end
-                if n > limit then row(n + 1, "Show more", (n - limit) .. " left", function() limit = limit + (60); fill() end) end
             elseif tab == "Players" then
                 for _, p in ipairs(Players:GetPlayers()) do
                     if p ~= plr and (q == "" or p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
@@ -28497,7 +28596,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                 for i, name in ipairs({ "X", "Y", "Z", "Turn X", "Turn Y", "Turn Z" }) do
                     local holder = make("Frame", { Size = UDim2.new(1, -8, 0, 44), LayoutOrder = i, BackgroundTransparency = 1 }, list)
                     local limit = i <= 3 and 5 or 180
-                    uiSlider(holder, name, UDim2.fromOffset(4, 2), W - 180, { min = -limit, max = limit, step = i <= 3 and 0.1 or 5, value = 0,
+                    uiSlider(holder, name, UDim2.fromOffset(4, 2), CW - 40, { min = -limit, max = limit, step = i <= 3 and 0.1 or 5, value = 0,
                         format = function(v) return string.format(i <= 3 and "%.1f" or "%.0f", v) end,
                         onChange = function(v) grip[i] = v end })
                 end
@@ -28506,30 +28605,57 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         end
         Hub.refresh = function() if f.Parent then fill() end end
 
-        for i, g in ipairs({}) do -- the group list is replaced by the pages below
-            uiButton(side, g, UDim2.new(1, -8, 0, 24), UDim2.new(), function() group = g; tab = "Commands"; fill() end).LayoutOrder = i
+        local tabs = { "Home", "Favourites", "Commands", "Players", "Waypoints", "Binds", "Grip" }
+        local tabBtns = {}
+        local function paintTabs()
+            for name, b in pairs(tabBtns) do
+                b.BackgroundColor3 = name == tab and PAL.ELEVATED or (neu and PAL.PANEL or PAL.CARD)
+                b.TextColor3 = name == tab and PAL.TEXT or PAL.DIM
+            end
         end
-        local tabs = { "Home", "Commands", "Waypoints", "Binds", "Grip" }
+        function Hub.setTab(t)
+            if not tabBtns[t] then return end
+            if t ~= tab then page = 1 end
+            tab = t
+            Hub.curTab = t
+            paintTabs()
+            fill()
+        end
         for i, t in ipairs(tabs) do
-            uiButton(side, t, UDim2.new(1, -8, 0, 34), UDim2.new(), function()
-                tab = t; if t == "Commands" then group = "All" end; fill()
-            end).LayoutOrder = i
+            tabBtns[t] = uiButton(side, t, UDim2.new(1, -8, 0, 34), UDim2.new(), function()
+                if t == "Commands" then cmdCat = "All" end
+                search.Text = ""
+                Hub.setTab(t)
+            end)
+            tabBtns[t].LayoutOrder = i
         end
-        uiButton(f, "Run", UDim2.fromOffset(100, 30), UDim2.fromOffset(W - 114, HGT - 86), function()
-            if picked then
-                local parts_ = { picked }
-                local usage = ""
-                for _, c in ipairs(Hub.list) do if c.name == picked then usage = c.usage end end
-                if usage:find("player", 1, true) and target.Text ~= "" then parts_[#parts_ + 1] = target.Text end
-                if argBox.Text ~= "" then parts_[#parts_ + 1] = argBox.Text end
-                Hub.run(table.concat(parts_, " "))
+        uiButton(f, "Run", UDim2.fromOffset(100, 30), UDim2.fromOffset(W - 114, HGT - 88), function()
+            if picked then Hub.run(lineFor(picked, pickedUsage))
             elseif argBox.Text ~= "" then Hub.run(argBox.Text) end
         end)
-        uiButton(f, "Stop all", UDim2.fromOffset(100, 28), UDim2.fromOffset(14, 46), function() Hub.run("breakloops") end, true)
-        search:GetPropertyChangedSignal("Text"):Connect(fill)
+        uiButton(f, "Stop all", UDim2.fromOffset(100, 28), UDim2.fromOffset(W - 114, 46), function() Hub.run("breakloops") end, true)
+        local waitId = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            if tab ~= "Commands" and tab ~= "Favourites" then fill(); return end
+            waitId = waitId + 1
+            local mine = waitId
+            task.delay(0.2, function() if mine == waitId then page = 1; renderCommands() end end)
+        end)
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if f.Visible and (tab == "Commands" or tab == "Favourites") then pcall(renderCommands, true) end
+        end)
         table.insert(conns, Players.PlayerAdded:Connect(function() if f.Visible and tab == "Players" then fill() end end))
         table.insert(conns, Players.PlayerRemoving:Connect(function() if f.Visible and tab == "Players" then task.defer(fill) end end))
+        paintTabs()
         fill()
+    end
+    -- opens the Hub on a page (help / commands / the menus' "Command list")
+    function Hub.open(t)
+        local f = UIAPI.panels.hub
+        if not f then return end
+        if Hub.setTab then Hub.setTab(t or "Home") end
+        f.Visible = true
+        if UIAPI.sync then UIAPI.sync() end
     end
 
     table.insert(cleanups, function() for k in pairs(Hub.loops) do off(k) end end)
@@ -28570,7 +28696,7 @@ ALIASES.elite = "hub"
         return Color3.fromRGB(255, 110, 110)
     end
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
-        { "hub", "📋", "Menu", "menu" }, { "commands", "⌘", "Command list", "commands" },
+        { "hub", "⌘", "Menu", "menu" },
         { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
@@ -28581,8 +28707,9 @@ ALIASES.elite = "hub"
     -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
     D.ICON_ART = "assets/dock/icons_v3.png"
     D.ICON_CELL, D.ICON_COLS = 128, 4
-    D.ICON_ORDER = { "hub", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
-        "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "commands" }
+    -- (build 223: the Menu / Hub button wears the command-list console icon, the 16th cell; the eclipse is unused)
+    D.ICON_ORDER = { "eclipse", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
+        "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "hub" }
     -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
     function D.iconRect(id)
         for i, name in ipairs(D.ICON_ORDER) do
@@ -31317,6 +31444,68 @@ end)()
     end
     -- Roblox's own prompts (the player confirms in Roblox's dialog): friend / unfriend / block; report opens
     -- Roblox's report flow. The SetCore names are from memory of Roblox's CoreScripts and unverified here.
+    -- Report (owner: "Report doesn't open the report menu"): SetMenuIsOpen(true, "ReportPlayer") raised no error but
+    -- opened nothing, and the note still said it had. Now: Roblox's menu is opened (SetMenuIsOpen, else an Esc key
+    -- press through VirtualInputManager), success is only claimed once GuiService.MenuIsOpen reads true, then its
+    -- Report page is looked for (a visible tab in CoreGui named like a report tab or reading exactly "Report", never a
+    -- submit / send button, pressed with the
+    -- executor's firesignal / getconnections when it has them); the player's username is copied for the form.
+    function PL.menuOpen()
+        local ok, v = pcall(function() return game:GetService("GuiService").MenuIsOpen end)
+        return ok and v == true
+    end
+    function PL.reportTab()
+        local okCG, cg = pcall(function() return game:GetService("CoreGui") end)
+        if not okCG or not cg then return false end
+        local okD, all = pcall(function() return cg:GetDescendants() end)
+        if not okD then return false end
+        for _, d in ipairs(all) do
+            local okB, hit = pcall(function()
+                if not (d:IsA("GuiButton") and d.Visible) then return false end
+                local name = d.Name:lower()
+                local text = d:IsA("TextButton") and d.Text:lower() or ""
+                -- only the page's tab (never a submit / send button: nothing is ever reported for you)
+                if name:find("submit", 1, true) or name:find("send", 1, true) then return false end
+                local isTab = (name:find("report", 1, true) and name:find("tab", 1, true)) or text == "report"
+                return isTab and d.AbsoluteSize.X > 0
+            end)
+            if okB and hit then
+                local fired = false
+                for _, sig in ipairs({ "Activated", "MouseButton1Click" }) do
+                    if not fired and firesignal then fired = pcall(firesignal, d[sig]) end
+                    if not fired and getconnections then
+                        pcall(function() for _, c in ipairs(getconnections(d[sig])) do c:Fire(); fired = true end end)
+                    end
+                end
+                if fired then return true end
+            end
+        end
+        return false
+    end
+    function PL.report(p)
+        pcall(function() (setclipboard or toclipboard)(p.Name) end)
+        if not PL.menuOpen() then
+            pcall(function() game:GetService("GuiService"):SetMenuIsOpen(true, "ReportPlayer") end)
+            task.wait(0.25)
+        end
+        if not PL.menuOpen() then
+            pcall(function()
+                local VIM = game:GetService("VirtualInputManager")
+                VIM:SendKeyEvent(true, Enum.KeyCode.Escape, false, game)
+                task.wait(0.05)
+                VIM:SendKeyEvent(false, Enum.KeyCode.Escape, false, game)
+            end)
+            task.wait(0.4)
+        end
+        if not PL.menuOpen() then
+            note("Report", "Roblox would not open its menu from here: press Esc, then Report, and pick @" .. p.Name .. " (copied)", RED)
+            return
+        end
+        task.wait(0.3)
+        local tab = PL.reportTab()
+        note("Report", (tab and "Roblox's Report page is open" or "Roblox's menu is open: go to Report")
+            .. " and pick " .. p.DisplayName .. " (@" .. p.Name .. ", copied)", LIGHT)
+    end
     function PL.prompt(kind, p)
         local SG = game:GetService("StarterGui")
         local ok = false
@@ -31327,9 +31516,8 @@ end)()
         elseif kind == "block" then
             ok = pcall(SG.SetCore, SG, "PromptBlockPlayer", p)
         elseif kind == "report" then
-            ok = pcall(function() game:GetService("GuiService"):SetMenuIsOpen(true, "ReportPlayer") end)
-                or pcall(SG.SetCore, SG, "ReportAbuseMenu", p)
-            if ok then note("Report", "Roblox's menu is open: pick " .. p.DisplayName .. " under Report", LIGHT) end
+            task.spawn(PL.report, p)
+            return true
         end
         if not ok then note("Players", "Roblox did not open its " .. kind .. " prompt here", RED) end
         if kind == "friend" or kind == "unfriend" then PL.friendChanged(p) end
@@ -32336,7 +32524,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", evade = "evade",
-        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", news = "news", rng = true, commands = "commands",
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", news = "news", rng = true, commands = true,
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -32514,52 +32702,25 @@ end
         task.defer(function() pcall(function() box.CursorPosition = #box.Text + 1 end) end)
     end
 
-    function UIAPI.buildCommandsPanel(screenGui)
-        local W, HGT = 680, 480
-        local f = uiWindow(screenGui, "commands", "Command list", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+    -- the command cards (used by the Hub's Commands and Favourites pages; owner: "Overhaul menu/hub, delete command list,
+    -- give menu button command list icon and make it work like the new command list where you can favorite and run
+    -- things there"). `list` = a ScrollingFrame with a UIListLayout; hooks.act(e, how) for the card's button ("Open" /
+    -- "Run" / "Use"), hooks.pick(e) for a click on the card, hooks.starred() after a star click. Cards are made once
+    -- and refilled.
+    function CL.cardList(list, hooks)
+        local L = { cards = {}, picked = nil }
         local neu = UIAPI.Neu.on()
-        local SIDE = 140
-        local search = make("TextBox", { Position = UDim2.fromOffset(SIDE + 22, 46), Size = UDim2.fromOffset(W - SIDE - 36, 30),
-            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Text = "", PlaceholderText = "Search commands, aliases and descriptions",
-            TextColor3 = PAL.TEXT, PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false,
-            TextXAlignment = Enum.TextXAlignment.Left }, f)
-        corner(search, 10)
-        make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, search)
-        if neu then UIAPI.Neu.edge(search, true) else stroke(search) end
-        local summary = label(f, { Position = UDim2.fromOffset(14, 46), Size = UDim2.fromOffset(SIDE, 30), TextSize = 11,
-            TextColor3 = PAL.DIM, Text = "" })
-        local function well(pos, size)
-            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, f)
-            corner(w, 14)
-            if neu then UIAPI.Neu.edge(w, true, 2) else stroke(w) end
-            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
-                BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
-                AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, w)
-            make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, s)
-            return s
-        end
-        local side = well(UDim2.fromOffset(14, 84), UDim2.new(0, SIDE, 1, -98))
-        local list = well(UDim2.fromOffset(SIDE + 22, 84), UDim2.new(1, -SIDE - 36, 1, -128))
-        local pager = make("Frame", { Name = "Pager", Position = UDim2.new(0, SIDE + 22, 1, -38), Size = UDim2.new(1, -SIDE - 36, 0, 26),
-            BackgroundTransparency = 1 }, f)
-        local st = { cat = "All", page = 1, entries = nil, built = -1, cards = {}, tabBtns = {} }
-        local prev = uiButton(pager, "<  Prev", UDim2.fromOffset(80, 26), UDim2.fromOffset(0, 0), function() st.page = st.page - 1; CL.render() end)
-        local nxt = uiButton(pager, "Next  >", UDim2.fromOffset(80, 26), UDim2.new(1, -80, 0, 0), function() st.page = st.page + 1; CL.render() end)
-        prev.TextSize, nxt.TextSize = 11, 11
-        local pageLbl = label(pager, { Position = UDim2.fromOffset(84, 0), Size = UDim2.new(1, -168, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
-            TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
-
-        -- one card, made once and refilled
         local function newCard(i)
             local c = {}
-            c.frame = make("Frame", { Name = "Command" .. i, Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-                BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, LayoutOrder = i, Visible = false }, list)
+            c.frame = make("TextButton", { Name = "Command" .. i, Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, LayoutOrder = i, Visible = false, Text = "", AutoButtonColor = false }, list)
+            c.frame:SetAttribute("EclipseNoFit", true)
             corner(c.frame, 10)
             if neu then UIAPI.Neu.edge(c.frame, false, 1.5) else stroke(c.frame) end
             make("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 8) }, c.frame)
             -- the text lines stack in Body; the buttons sit beside it (a list layout would stack them too)
             local body = make("Frame", { Name = "Body", Size = UDim2.new(1, -100, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-                BackgroundTransparency = 1 }, c.frame)
+                BackgroundTransparency = 1, Active = false }, c.frame)
             make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, body)
             local function line(order, font, size, color)
                 local l = label(body, { LayoutOrder = order, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -32573,18 +32734,7 @@ end
             c.desc = line(3, Enum.Font.Gotham, 12, PAL.TEXT)
             c.extra = line(4, Enum.Font.Gotham, 11, PAL.DIM)
             c.btn = uiButton(c.frame, "Use", UDim2.fromOffset(62, 26), UDim2.new(1, -62, 0, 0), function()
-                local e = c.e
-                if not e then return end
-                local how = c.btn.Text
-                if how == "Open" then
-                    f.Visible = false
-                    UIAPI.openForCommand(e.name)
-                elseif how == "Run" then
-                    task.spawn(function() pcall(processCommandString, firstPrefix() .. e.name) end)
-                else
-                    f.Visible = false
-                    CL.use(e.name)
-                end
+                if c.e and hooks.act then hooks.act(c.e, c.btn.Text) end
             end)
             c.btn.TextSize = 11
             c.star = make("TextButton", { Size = UDim2.fromOffset(24, 24), Position = UDim2.new(1, -92, 0, 1), BackgroundTransparency = 1,
@@ -32594,12 +32744,18 @@ end
                 if not c.e then return end
                 Cfg.cmdFavs = CL.favToggle(Cfg.cmdFavs, c.e.name)
                 cfgSave()
-                CL.render(true)
+                if hooks.starred then hooks.starred() end
             end)
-            st.cards[i] = c
+            c.frame.MouseButton1Click:Connect(function()
+                if not c.e then return end
+                L.picked = c.e.name
+                L.paint()
+                if hooks.pick then hooks.pick(c.e) end
+            end)
+            L.cards[i] = c
             return c
         end
-        local function fillCard(c, e, favs)
+        local function fillCard(c, e, favs, showCat)
             c.e = e
             local aka = #e.aliases > 0 and ('  <font size="11" color="#' .. PAL.DIM:ToHex() .. '">also ' .. table.concat(e.aliases, ", ") .. '</font>') or ""
             c.title.Text = e.name .. aka
@@ -32607,7 +32763,7 @@ end
             c.desc.Text = e.desc ~= "" and e.desc or "No description yet."
             local extra = {}
             if #e.offs > 0 then extra[#extra + 1] = "Off: " .. table.concat(e.offs, "  /  ") end
-            if st.cat == "All" or st.cat == "Favourites" or search.Text:match("%S") then extra[#extra + 1] = e.cat end
+            if showCat then extra[#extra + 1] = e.cat end
             c.extra.Text = table.concat(extra, "   ·   ")
             c.extra.Visible = #extra > 0
             c.btn.Text = CL.action(e, UIAPI.cmdOpensWindow(e.name))
@@ -32616,66 +32772,22 @@ end
             c.star.TextColor3 = fav and Color3.fromRGB(255, 200, 80) or PAL.DIM
             c.frame.Visible = true
         end
-        local function paintTabs()
-            for name, b in pairs(st.tabBtns) do
-                local on = name == st.cat
-                b.BackgroundColor3 = on and PAL.ELEVATED or (neu and PAL.PANEL or PAL.CARD)
-                b.TextColor3 = on and PAL.TEXT or PAL.DIM
+        function L.paint()
+            for _, c in ipairs(L.cards) do
+                if c.e then c.frame.BackgroundColor3 = (c.e.name == L.picked) and PAL.ELEVATED or PAL.CARD end
             end
         end
-        local function buildTabs(favs)
-            for _, b in pairs(st.tabBtns) do b:Destroy() end
-            st.tabBtns = {}
-            for i, t in ipairs(CL.tabs(st.entries, UIAPI.CMD_CATEGORIES, favs)) do
-                local name = t[1]
-                local b = uiButton(side, name .. "  " .. t[2], UDim2.new(1, -6, 0, 28), UDim2.new(), function()
-                    st.cat, st.page = name, 1
-                    search.Text = ""
-                    CL.render()
-                    list.CanvasPosition = Vector2.new(0, 0)
-                end)
-                b.LayoutOrder, b.TextSize, b.TextXAlignment = i, 11, Enum.TextXAlignment.Left
-                make("UIPadding", { PaddingLeft = UDim.new(0, 10) }, b)
-                st.tabBtns[name] = b
-            end
-            paintTabs()
-        end
-        -- keepPage: a star click redraws the page it is on
-        function CL.render(keepPage)
-            if not f.Parent then return end
-            local favs = CL.favSet(Cfg.cmdFavs)
-            if st.built ~= #cmds or not st.entries then
-                st.built = #cmds
-                st.entries = CL.all()
-                buildTabs(favs)
-            elseif keepPage then
-                buildTabs(favs)
-            end
-            local shown = CL.filter(st.entries, st.cat, search.Text, favs)
-            local page, pages, first, last = CL.slice(#shown, st.page)
-            st.page = page
+        -- shows entries first..last of `shown`
+        function L.fill(shown, first, last, favs, showCat)
             local n = 0
             for i = first, last do
                 n = n + 1
-                fillCard(st.cards[n] or newCard(n), shown[i], favs)
+                fillCard(L.cards[n] or newCard(n), shown[i], favs, showCat)
             end
-            for i = n + 1, #st.cards do st.cards[i].frame.Visible = false; st.cards[i].e = nil end
-            pageLbl.Text = #shown == 0 and (st.cat == "Favourites" and "No favourites yet: press the star on a command" or "Nothing matches")
-                or ("Page " .. page .. " / " .. pages .. "   (" .. #shown .. ")")
-            prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
-            summary.Text = #st.entries .. " commands"
-            paintTabs()
-            if not keepPage then list.CanvasPosition = Vector2.new(0, 0) end
+            for i = n + 1, #L.cards do L.cards[i].frame.Visible = false; L.cards[i].e = nil end
+            L.paint()
         end
-        local waitId = 0
-        search:GetPropertyChangedSignal("Text"):Connect(function()
-            waitId = waitId + 1
-            local mine = waitId
-            task.delay(0.2, function() if mine == waitId then st.page = 1; CL.render() end end)
-        end)
-        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then pcall(CL.render, true) end end)
-        CL.render()
-        return f
+        return L
     end
 end)()
 
@@ -32782,7 +32894,7 @@ local function createUI()
     }, inputContainer)
     UIAPI.cmdInput = cmdInput
 
-    -- the command list is its own window now (UIAPI.buildCommandsPanel, panel key "commands")
+    -- the command list lives in the Hub (its Commands page, UIAPI.CmdList.cardList; build 223)
 
     -- Settings window: command prefixes, UI key, kill switch
     local function windowFrame(size, title)

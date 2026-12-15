@@ -91,21 +91,21 @@ check(CL.action({ name = "tp", usage = "<player>" }, false) == "Use", "needs an 
 check(CL.action({ name = "stop", usage = "" }, false) == "Use" and CL.action({ name = "kill", usage = "" }, false) == "Use", "stop / kill are never one click")
 check(CL.action({ name = "commands", usage = "" }, true) == "Use", "the list itself does not close itself")
 
--- wiring
+-- wiring (build 223: the list lives in the Hub; the Menu button wears the console icon)
 local order_ = src:match("D%.ICON_ORDER = (%b{})")
-check(order_ and order_:find('"commands"', 1, true), "dock icon cell for commands")
-check(src:find('{ "commands", "', 1, true) and src:find('D.ICON_ART = "assets/dock/icons_v3.png"', 1, true), "dock entry + icon sheet v3")
-local names = io.open("tools/make_dock_icons.py"):read("a"):match("NAMES = (%b[])")
 local lua = {}
 for n_ in order_:gmatch('"([%w_]+)"') do lua[#lua + 1] = n_ end
+check(lua[16] == "hub" and lua[1] == "eclipse", "the Menu / Hub button uses the 16th (console) cell")
+check(src:find('{ "hub", "⌘", "Menu", "menu" },', 1, true) and not src:find('{ "commands", "', 1, true), "one Menu entry on the dock, no separate command list")
+check(src:find('D.ICON_ART = "assets/dock/icons_v3.png"', 1, true), "icon sheet v3")
+local names = io.open("tools/make_dock_icons.py"):read("a"):match("NAMES = (%b[])")
 local py = {}
 for n_ in names:gmatch('"([%w_]+)"') do py[#py + 1] = n_ end
 check(table.concat(lua, ",") == table.concat(py, ","), "dock order matches make_dock_icons.py")
-local fh = io.open("assets/dock/icons_v3.png", "rb")
-check(fh ~= nil, "icons_v3.png exists")
-if fh then fh:close() end
-check(src:find("B.commands = function() UIAPI.buildCommandsPanel(screenGui) end", 1, true), "builder registered")
-check(src:find('UIAPI.togglePanel("commands")', 1, true) and not src:find("helpFrame", 1, true), "help opens the new window; the old one is gone")
+check(not src:find("buildCommandsPanel", 1, true) and not src:find("B.commands =", 1, true), "the separate command list window is gone")
+check(src:find("cardList = CL.cardList(cards, {", 1, true) and src:find('local tabs = { "Home", "Favourites", "Commands", "Players", "Waypoints", "Binds", "Grip" }', 1, true), "the Hub's Commands / Favourites pages use the cards")
+check(src:find('if UIAPI.Hub and UIAPI.Hub.open then UIAPI.Hub.open("Commands") end', 1, true), "help / showDirectory open the Hub on Commands")
+check(src:find("task.spawn(PL.report, p)", 1, true) and src:find('if name:find("submit", 1, true) or name:find("send", 1, true) then return false end', 1, true), "Report opens Roblox's menu and never presses submit")
 print(string.format("%d entries", #es))
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
