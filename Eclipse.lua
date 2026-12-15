@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-234" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-235" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2481,6 +2481,7 @@ SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
 SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
 SETTINGS.OwnerOnlyAuras = { gothic_tomes = true }
+SETTINGS.OwnerTag = "Owner Tag" -- tags.json tag: its wearers have the owner-only auras and may give / take them
 
 local function canEditTags()
     if SETTINGS.OwnerIds[plr.UserId] then return true end
@@ -3323,10 +3324,18 @@ do
     -- grant (on) or take back an aura from players' libraries; one write. Yields.
     -- auras only SETTINGS.AuraOwner may give or take (Gothic Tomes)
     function AuraSync.ownerOnly(id) return id ~= nil and SETTINGS.OwnerOnlyAuras[id] == true end
-    function AuraSync.isAuraOwner() return plr.UserId == SETTINGS.AuraOwner end
+    -- who gives / takes them: the aura owner and everyone wearing the "Owner Tag" nametag
+    -- (owner: "make it so all the owner tag users can use the command")
+    function AuraSync.hasOwnerTag()
+        local def = Tags.byUser and Tags.byUser[tostring(plr.UserId)]
+        return def ~= nil and tostring(def.name):lower() == tostring(SETTINGS.OwnerTag or "Owner Tag"):lower()
+    end
+    function AuraSync.isAuraOwner() return plr.UserId == SETTINGS.AuraOwner or AuraSync.hasOwnerTag() end
+    -- may run aura / giveaura / takeaura / unaura for this aura: tag managers, and owner-tag users for owner-only auras
+    function AuraSync.mayGive(id) return canEditTags() or (AuraSync.ownerOnly(id) and AuraSync.isAuraOwner()) end
     function AuraSync.libSet(uids, id, on)
         if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end
-        if not canEditTags() then return false, "Only tag managers can change aura libraries", 0 end
+        if not AuraSync.mayGive(id) then return false, "Only tag managers can change aura libraries", 0 end
         if not TagSync.token() then return false, "Needs the GitHub token (Settings > Tag sync)", 0 end
         local L = AuraSync.lib
         L.etag = nil
@@ -6099,8 +6108,8 @@ end
 -- unaura <name|all> [players]     take it away
 -- Allowlisted (same accounts as the tag editor); shared with everyone using the script.
 function H.aura(a)
-    if not canEditTags() then note("Aura", "Only tag managers can give out auras", RED); return end
     local name = a[1] and a[1]:lower()
+    if not AuraSync.mayGive(name) then note("Aura", "Only tag managers can give out auras", RED); return end
     if not name then note("Aura", "Usage: aura [name] [players] [color] - see 'auras'"); return end
     if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras' (VFX effects: vfx_<id>)", RED); return end
     if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can give " .. name, RED); return end
@@ -6118,8 +6127,8 @@ end
 -- giveaura <name> <players> [wear]: put ONE aura in players' aura libraries (wear = make them wear it too)
 -- takeaura <name|all> <players>: take it out of their libraries and off them
 function H.giveaura(a)
-    if not canEditTags() then note("Aura", "Only tag managers can give out auras", RED); return end
     local name = a[1] and a[1]:lower()
+    if not AuraSync.mayGive(name) then note("Aura", "Only tag managers can give out auras", RED); return end
     if not name or not a[2] then note("Aura", "Usage: giveaura <name> <players> [wear]"); return end
     if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras'", RED); return end
     if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can give " .. name, RED); return end
@@ -6135,8 +6144,8 @@ function H.giveaura(a)
     end)
 end
 function H.takeaura(a)
-    if not canEditTags() then note("Aura", "Only tag managers can take auras back", RED); return end
     local name = a[1] and a[1]:lower()
+    if not AuraSync.mayGive(name) then note("Aura", "Only tag managers can take auras back", RED); return end
     if not name or not a[2] then note("Aura", "Usage: takeaura <name|all> <players>"); return end
     if name == "all" then name = nil end
     task.spawn(function()
@@ -6149,8 +6158,8 @@ function H.takeaura(a)
 end
 
 function H.unaura(a)
-    if not canEditTags() then note("Aura", "Only tag managers can remove auras", RED); return end
     local name = a[1] and a[1]:lower()
+    if not AuraSync.mayGive(name) then note("Aura", "Only tag managers can remove auras", RED); return end
     if not name then note("Aura", "Usage: unaura [name|all] [players]"); return end
     if name == "all" then name = nil end
     if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can take " .. name .. " away", RED); return end
@@ -30919,11 +30928,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         return St ~= nil and St.can ~= nil and St.can(plr, "auras") == true
     end
     -- the auras in MY library: given to me (aura_library.json / auras.json) or rolled by me
-    SETTINGS.OwnerTag = "Owner Tag" -- the tags.json tag whose wearers have the owner-only auras
-    function L.hasOwnerTag()
-        local def = Tags.byUser and Tags.byUser[tostring(plr.UserId)]
-        return def ~= nil and tostring(def.name):lower() == SETTINGS.OwnerTag:lower()
-    end
+    function L.hasOwnerTag() return AuraSync.hasOwnerTag() end
     function L.rolled(id)
         local d = type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned
         return d and d[id] ~= nil or false
@@ -30962,7 +30967,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     local GOLD = Color3.fromRGB(255, 205, 90)
     -- the Library page of the Auras window (UIAPI.buildLibraryPanel below makes the window)
     function L.buildPage(f, W)
-        local owner = canEditTags()
+        local owner = canEditTags() or AuraSync.isAuraOwner()
         local tab, selected, shown = "models", nil, 90
         local search = uiBox(f, UDim2.fromOffset(12, 44), UDim2.fromOffset(W - 24, 28), "Search auras")
         local foot = owner and 96 or 52
