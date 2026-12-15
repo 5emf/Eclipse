@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-238" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-239" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -5702,7 +5702,7 @@ local cmds = {
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
-    sban = "serverban", unsban = "unserverban", audit = "auditlog",
+    sban = "serverban", unsban = "unserverban", audit = "auditlog", auradebug = "peeraura",
     anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
@@ -32381,6 +32381,8 @@ end)()
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
 ;(function()
     local BASE, SPAN, LIMIT = 1000000, 1000003, 8 -- speeds BASE .. BASE+SPAN are ours (exact in a float32)
+    -- polls a signal may be missing before the aura is taken off (a carrier being swapped, a respawn): was 3
+    local GRACE = 8
     -- one more track, always on, says "this player runs Eclipse" (the User Tag for everyone with the
     -- script, no presence server needed); its speed is outside the aura range
     local MARK = 999983
@@ -32405,16 +32407,44 @@ end)()
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         return hum and hum:FindFirstChildOfClass("Animator"), hum
     end
-    -- an animation this game already uses (the character's own idle), so no id is assumed
+    -- an animation this game already uses, so no id is assumed. (build 239, owner's tester: an aura "entirely
+    -- vanishes" after 10-15 s or when the wearer walks; the console showed the game's own animation
+    -- 133579887721475 failing to load again and again.) A carrier that does not load gives a track that
+    -- stops, so others lose the signal: prefer an animation the Animator is ALREADY playing (it loaded), never
+    -- reuse an id whose track stayed empty (badCarrier), and keep the same carrier while it works.
+    local badCarrier, goodCarrier = {}, nil
     local function carrier(char, animator)
-        local animate = char:FindFirstChild("Animate")
-        local idle = animate and animate:FindFirstChild("idle")
-        local anim = (idle and idle:FindFirstChildOfClass("Animation")) or (animate and animate:FindFirstChildWhichIsA("Animation", true))
-        if not anim then
-            local track = animator:GetPlayingAnimationTracks()[1]
-            anim = track and track.Animation
+        if goodCarrier and not badCarrier[goodCarrier] then return goodCarrier end
+        local ids = {}
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            local anim = track.Animation
+            local okL, len = pcall(function() return track.Length end)
+            if anim and anim.AnimationId ~= "" and okL and (len or 0) > 0 and math.abs(track.Speed) < BASE - 1 then
+                ids[#ids + 1] = anim.AnimationId
+            end
         end
-        return anim and anim.AnimationId ~= "" and anim.AnimationId or nil
+        local animate = char:FindFirstChild("Animate")
+        if animate then
+            for _, slot in ipairs({ "idle", "walk", "run", "jump", "fall", "climb", "swim" }) do
+                local holder = animate:FindFirstChild(slot)
+                local anim = holder and holder:FindFirstChildWhichIsA("Animation", true)
+                if anim and anim.AnimationId ~= "" then ids[#ids + 1] = anim.AnimationId end
+            end
+        end
+        for _, id in ipairs(ids) do
+            if not badCarrier[id] then goodCarrier = id; return id end
+        end
+        return ids[1]
+    end
+    -- a carrier whose track never got a length (the asset did not load) is not used again
+    local function checkCarrier(track, id)
+        task.delay(2, function()
+            local okL, len = pcall(function() return track.Length end)
+            if okL and (len or 0) <= 0 then
+                badCarrier[id] = true
+                if goodCarrier == id then goodCarrier = nil end
+            end
+        end)
     end
 
     local function stop(name)
@@ -32444,6 +32474,7 @@ end)()
                     track.Looped = true
                     track:Play(0, 0.001, MARK)
                     markSent = { track = track, animator = animator }
+                    checkCarrier(track, id)
                 end)
             end
         end
@@ -32452,7 +32483,8 @@ end)()
         table.sort(names)
         for i = 1, math.min(#names, LIMIT) do worn[names[i]] = true end
         for name, s in pairs(sent) do
-            if not worn[name] or s.animator ~= animator or not s.track.IsPlaying or math.abs(s.track.Speed - s.speed) > 0.5 then stop(name) end
+            if not worn[name] or s.animator ~= animator or not s.track.IsPlaying or math.abs(s.track.Speed - s.speed) > 0.5
+                or (s.id and badCarrier[s.id]) then stop(name) end
         end
         local count = 0
         for name in pairs(worn) do
@@ -32467,7 +32499,8 @@ end)()
                     track.Priority = Enum.AnimationPriority.Core
                     track.Looped = true
                     track:Play(0, 0.001, speed)
-                    sent[name] = { track = track, animator = animator, speed = speed }
+                    sent[name] = { track = track, animator = animator, speed = speed, id = id }
+                    checkCarrier(track, id)
                 end)
             end
             if sent[name] then count = count + (1) end
@@ -32525,7 +32558,7 @@ end)()
                 end
                 for name, missed in pairs(mine) do
                     if not found[name] then
-                        if missed >= 3 then
+                        if missed >= GRACE then
                             Aura.remove(p, name)
                             mine[name] = nil
                         else
@@ -32551,7 +32584,33 @@ end)()
         end
     end
 
-    UIAPI.peerAuras = { read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, receive = function() return receive() end,
+    -- peeraura: what this copy sends and what it reads from everyone else (written to Eclipse/peer_auras_log.txt)
+    local function report()
+        local lines = { "Sending: " .. status, "Carrier: " .. tostring(goodCarrier or "none yet") }
+        local bad = {}
+        for id in pairs(badCarrier) do bad[#bad + 1] = id end
+        if #bad > 0 then lines[#lines + 1] = "Carriers that did not load (skipped): " .. table.concat(bad, ", ") end
+        for name, sTrack in pairs(sent) do
+            local okL, len = pcall(function() return sTrack.track.Length end)
+            lines[#lines + 1] = "  sent " .. name .. ": playing " .. tostring(sTrack.track.IsPlaying) .. ", length " .. tostring(okL and len or "?")
+        end
+        lines[#lines + 1] = ""
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr then
+                local found = p.Character and read(p.Character) or {}
+                local names = {}
+                for name in pairs(found) do names[#names + 1] = name end
+                local mine = applied[p.UserId] or {}
+                local shown = {}
+                for name, missed in pairs(mine) do shown[#shown + 1] = name .. (missed > 0 and (" (missed " .. missed .. ")") or "") end
+                lines[#lines + 1] = p.Name .. ": Eclipse " .. tostring(p.Character and marked(p.Character) or false) .. " | reads: "
+                    .. (#names > 0 and table.concat(names, ", ") or "-") .. " | drawn from signal: " .. (#shown > 0 and table.concat(shown, ", ") or "-")
+            end
+        end
+        pcall(function() writefile("Eclipse/peer_auras_log.txt", table.concat(lines, "\n")) end)
+        return lines
+    end
+    UIAPI.peerAuras = { read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
         status = function()
             if unknownSince then
                 local L = UIAPI.Library
@@ -32583,6 +32642,14 @@ end)()
 end)()
 
 function H.library() UIAPI.openAuras("Library") end
+function H.peeraura()
+    local P = UIAPI.peerAuras
+    if not (P and P.report) then note("Aura", "Peer auras are not running", RED); return end
+    local okR, lines = pcall(P.report)
+    UIAPI.showOutput("AURAS OTHER ECLIPSE USERS SEE", okR and lines or { "Report failed: " .. tostring(lines) })
+end
+table.insert(cmds, "peeraura")
+cmdDocs.peeraura = "peeraura - What your auras send to other Eclipse users and what this copy reads from them (also Eclipse/peer_auras_log.txt; alias auradebug)"
 table.insert(cmds, "library")
 cmdDocs.library = "library - The Auras window on its Library tab: your model auras and the rarity auras, to wear or give"
 -- credits [reload] - the window; reload reads credits.json again now
