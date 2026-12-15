@@ -108,7 +108,22 @@ do
     local mine, theirs = GT.configFor(true, false), GT.configFor(false, false)
     ok(mine.orbitCount == 6 and theirs.orbitCount == 4 and theirs.visualizerBars == 24 and GT.configFor(true, true).maxDandelions == 8,
         "lighter scenes for other wearers and in low-end mode")
+    -- build 246: the owner's texture sheets become PNG faces on the plain books
+    ok(GT.b64decode("QUJD") == "ABC" and GT.b64decode("QUI=") == "AB", "base64 without a bit library")
+    local pal = string.char(255, 0, 0, 0, 0, 255) .. string.rep("\0", 42)
+    local rle = pal .. string.char(0, 4, 1, 2)   -- 4 red then 2 blue = a 3 x 2 picture
+    local rows = GT.rleRows(rle, 3, 2)
+    ok(rows and rows[1] == string.char(255, 0, 0):rep(3) and rows[2] == string.char(255, 0, 0, 0, 0, 255, 0, 0, 255), "palette runs wrap onto the next row")
+    ok(GT.rleRows(pal .. string.char(0, 5), 3, 2) == nil, "a short picture is refused")
+    local crop = GT.cropRows(rows, 1, 3)
+    ok(#crop[1] == 6 and crop[2] == string.char(0, 0, 255, 0, 0, 255), "a face is cut out by x range")
+    local bit = assert(load("return { bxor = function(a, b) return a ~ b end }"))()
+    local png = GT.png(crop, bit)
+    ok(png:sub(1, 8) == "\137PNG\r\n\26\n" and png:find("IHDR\0\0\0\2\0\0\0\2", 1, true) and png:sub(-8, -5) == "IEND", "a PNG with the cut size")
+    ok(GT.FILE_CROPS.cover[2] == 232 and GT.FILE_CROPS.back[3] == 168 and GT.FILE_CROPS.spine[1] == "inner", "crops follow the model's UVs")
 end
+ok(src:find('GT.face(board, Enum.NormalId.Back, side == 1 and "cover" or "back")', 1, true) and src:find('GT.face(spine, Enum.NormalId.Back, "spine")', 1, true)
+    and src:find('if not templates then GT.loadArt() end', 1, true), "the plain books wear cover, spine, endpaper and page pictures")
 ok(src:find('RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)', 1, true),
     "the music plays from the wearer with a rolloff distance")
 ok(src:find('Aura.register(GT.ID,', 1, true) and src:find('if entry.h and entry.h.destroy then pcall(entry.h.destroy) end', 1, true),
