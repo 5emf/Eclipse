@@ -70,6 +70,11 @@
   "bytes": 17443330
  },
  {
+  "name": "Ariana Event Scaled",
+  "file": "Ariana_Event_Scaled.lua",
+  "bytes": 17477803
+ },
+ {
   "name": "Ariana Intro",
   "file": "Ariana_Intro.lua",
   "bytes": 14671
@@ -698,6 +703,11 @@
   "name": "Drunk Idle",
   "file": "Drunk_Idle.lua",
   "bytes": 113248
+ },
+ {
+  "name": "Dumbo Event",
+  "file": "Dumbo_Event.lua",
+  "bytes": 9516911
  },
  {
   "name": "E Girl Dance",
@@ -2700,6 +2710,11 @@
   "bytes": 2745232
  },
  {
+  "name": "Recorded 1785959709",
+  "file": "Recorded_1785959709.lua",
+  "bytes": 6127218
+ },
+ {
   "name": "Recordedanim 1785958287",
   "file": "Recordedanim_1785958287.lua",
   "bytes": 3722451
@@ -3213,6 +3228,11 @@
   "name": "S4x Idle",
   "file": "S4x_Idle.lua",
   "bytes": 160871
+ },
+ {
+  "name": "S4x Idle 2",
+  "file": "S4x_Idle_2.lua",
+  "bytes": 209327
  },
  {
   "name": "S4x Liar Rest",
@@ -3910,6 +3930,16 @@
   "bytes": 3076689
  },
  {
+  "name": "Thriller Event",
+  "file": "Thriller_Event.lua",
+  "bytes": 3077711
+ },
+ {
+  "name": "Thriller Event Scaled",
+  "file": "Thriller_Event_Scaled.lua",
+  "bytes": 3081214
+ },
+ {
   "name": "Thrust Down Sydrome",
   "file": "Thrust_Down_Sydrome.lua",
   "bytes": 68681
@@ -4278,6 +4308,11 @@
   "name": "Uni Eyp",
   "file": "Uni_Eyp.lua",
   "bytes": 174240
+ },
+ {
+  "name": "Uni Eyp 2",
+  "file": "Uni_Eyp_2.lua",
+  "bytes": 172596
  },
  {
   "name": "Uni Face Ride",
