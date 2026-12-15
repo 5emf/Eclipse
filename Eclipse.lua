@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-227" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-228" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3556,6 +3556,120 @@ do
         end)
     end
 
+    --// AUDIT-BEGIN (pure: no Roblox calls)
+    -- Staff audit log (build 228, owner: "Add an audit log for staff commands"):
+    -- audit.json on main = the newest AUDIT_MAX staff actions, oldest first:
+    --   { at, by, byName, action, targets = { { userId, name } }, reason, result, jobId, placeId }
+    Moderation.AUDIT_PATH, Moderation.AUDIT_MAX = "audit.json", 500
+    Moderation.AUDIT_ACTIONS = { ban = true, unban = true, kick = true, serverban = true, unserverban = true, bring = true }
+    function Moderation.auditClean(list)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        local function str(v, n) return type(v) == "string" and v:sub(1, n) or "" end
+        for _, e in ipairs(list) do
+            if type(e) == "table" and Moderation.AUDIT_ACTIONS[e.action] and tonumber(e.at) then
+                local targets = {}
+                if type(e.targets) == "table" then
+                    for _, t in ipairs(e.targets) do
+                        local uid = type(t) == "table" and tostring(t.userId or "") or ""
+                        if uid:match("^%d+$") and #uid <= 20 and #targets < 50 then
+                            targets[#targets + 1] = { userId = uid, name = str(t.name, 40) }
+                        end
+                    end
+                end
+                local by = tostring(e.by or "")
+                out[#out + 1] = {
+                    at = math.floor(tonumber(e.at)), by = by:match("^%d+$") and by:sub(1, 20) or "",
+                    byName = str(e.byName, 40), action = e.action, targets = targets,
+                    reason = str(e.reason, 120), result = str(e.result, 160),
+                    jobId = str(e.jobId, 64), placeId = tostring(e.placeId or ""):match("^%d+$") and tostring(e.placeId):sub(1, 20) or "",
+                }
+            end
+        end
+        while #out > Moderation.AUDIT_MAX do table.remove(out, 1) end
+        return out
+    end
+    -- one line for the viewer; `when` = a formatted time (the caller has os.date)
+    function Moderation.auditLine(e, when, thisJob)
+        local names = {}
+        for i, t in ipairs(e.targets or {}) do
+            if i > 6 then names[#names + 1] = "+" .. (#e.targets - 6); break end
+            names[#names + 1] = (t.name ~= "" and t.name) or t.userId
+        end
+        local line = (when or tostring(e.at)) .. "  " .. ((e.byName ~= "" and e.byName) or e.by) .. "  " .. e.action:upper()
+            .. "  " .. (#names > 0 and table.concat(names, ", ") or "-")
+        if e.reason ~= "" then line = line .. "  -  " .. e.reason end
+        if thisJob and e.jobId ~= "" and e.jobId == thisJob then line = line .. "  (this server)" end
+        return line
+    end
+    --// AUDIT-END
+
+    Moderation.audit = { etag = nil, entries = {}, status = "not read yet", queue = {} }
+    local AUDIT_LOCAL = "Eclipse/audit_log.txt"
+    local function auditLocal(e)
+        pcall(function()
+            local line = os.date("%Y-%m-%d %H:%M:%S", e.at) .. "  " .. Moderation.auditLine(e) .. "\n"
+            if appendfile and isfile and isfile(AUDIT_LOCAL) then appendfile(AUDIT_LOCAL, line)
+            elseif writefile then writefile(AUDIT_LOCAL, line) end
+        end)
+    end
+    function Moderation.auditPull()
+        local A = Moderation.audit
+        local ok, text = TagSync.readPath(Moderation.AUDIT_PATH, A, true)
+        if not ok then A.status = "read failed: " .. tostring(text); return false, A.status end
+        if text == "unchanged" then A.status = "up to date"; return true end
+        if not text then A.entries = {}; A.status = "no audit log yet"; return true end
+        local okJ, data = pcall(HttpService.JSONDecode, HttpService, text)
+        if not okJ then A.status = "audit.json is not valid"; return false, A.status end
+        A.entries = Moderation.auditClean(data)
+        A.status = #A.entries .. " entries"
+        return true
+    end
+    -- record one staff action (after its moderation write succeeded); yields
+    function Moderation.auditRecord(action, uids, reason, result)
+        local targets = {}
+        for _, uid in ipairs(uids or {}) do
+            targets[#targets + 1] = { userId = tostring(uid), name = Moderation.nameOf(uid, true) or "" }
+        end
+        local e = Moderation.auditClean({ {
+            at = os.time(), by = tostring(plr.UserId), byName = plr.Name, action = action, targets = targets,
+            reason = reason or "", result = tostring(result or ""), jobId = game.JobId, placeId = tostring(game.PlaceId),
+        } })[1]
+        if not e then return false, "bad entry" end
+        auditLocal(e)
+        local A = Moderation.audit
+        for attempt = 1, 2 do
+            A.etag = nil
+            local okR = Moderation.auditPull()
+            if okR then
+                local list = {}
+                for _, x in ipairs(A.entries) do list[#list + 1] = x end
+                list[#list + 1] = e
+                list = Moderation.auditClean(list)
+                local ok, err = TagSync.writePath(Moderation.AUDIT_PATH, HttpService:JSONEncode(list),
+                    "Audit: " .. (e.byName ~= "" and e.byName or e.by) .. " " .. action, A)
+                if ok then A.entries = list; A.status = #list .. " entries"; return true end
+                A.status = "write failed: " .. tostring(err)
+            end
+            task.wait(1)
+        end
+        return false, A.status
+    end
+    -- wrap the staff actions: a successful write is logged in the background
+    for name, action in pairs({ ban = "ban", unban = "unban", kick = "kick", serverBan = "serverban", unserverBan = "unserverban", bring = "bring" }) do
+        local orig = Moderation[name]
+        Moderation[name] = function(uids, reason)
+            local ok, msg = orig(uids, reason)
+            if ok then
+                task.spawn(function()
+                    local okA, why = Moderation.auditRecord(action, uids, reason, msg)
+                    if not okA then note("Audit", "Not written to audit.json (" .. tostring(why) .. "); kept in " .. AUDIT_LOCAL, RED) end
+                end)
+            end
+            return ok, msg
+        end
+    end
+
     task.spawn(function()
         local fetchStart = os.clock()
         pcall(Moderation.pull, true)
@@ -5401,14 +5515,14 @@ local cmds = {
     "hide", "unhide", "mute", "unmute",
     "tp",
     "aura", "unaura", "auras",
-    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
+    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
     "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
-    sban = "serverban", unsban = "unserverban",
+    sban = "serverban", unsban = "unserverban", audit = "auditlog",
     anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
@@ -5431,6 +5545,7 @@ local cmdDocs = {
     kick = "kick <players> [reason] - Kick players who run the script from this server once; they can rejoin (owners only)",
     serverban = "serverban <players> [reason] - Ban players who run the script from this server: kicked whenever they join it, for 24 h (owners only; also: sban)",
     unserverban = "unserverban <players> - Lift a server ban (owners only)",
+    auditlog = "auditlog [count] - Staff audit log: who banned, kicked, server banned or brought whom, and when (owners only; also: audit)",
     bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only; they can turn it off in Settings)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
@@ -5749,6 +5864,27 @@ function H.unban(a)
         local uids = Tags.resolveUsers({ a[1] })
         local ok, msg = Moderation.unban(uids)
         note("Owner", tostring(msg), ok and LIGHT or RED)
+    end)
+end
+-- staff audit log (audit.json on main, newest first); `auditlog [count]`
+function H.auditlog(a)
+    if not ownerOnly() then return end
+    local count = math.clamp(tonumber(a and a[1]) or 60, 1, Moderation.AUDIT_MAX)
+    note("Audit", "Reading audit.json...", LIGHT)
+    task.spawn(function()
+        Moderation.audit.etag = nil
+        local ok, err = Moderation.auditPull()
+        local list = Moderation.audit.entries
+        local lines = {}
+        if not ok then lines[1] = "Could not read audit.json: " .. tostring(err) end
+        for i = #list, math.max(1, #list - count + 1), -1 do
+            local e = list[i]
+            lines[#lines + 1] = Moderation.auditLine(e, os.date("%Y-%m-%d %H:%M", e.at), game.JobId)
+        end
+        if #list == 0 and ok then lines[#lines + 1] = "No staff actions logged yet" end
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "Showing " .. math.min(count, #list) .. " of " .. #list .. " (kept: last " .. Moderation.AUDIT_MAX .. "). A copy of your own actions is in Eclipse/audit_log.txt"
+        UIAPI.showOutput("STAFF AUDIT LOG", lines)
     end)
 end
 function H.bans()
@@ -10685,6 +10821,8 @@ local function buildOwnerPanel(screenGui)
     y = add(38)
     uiButton(body, "Bring to me", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
     uiButton(body, "Blacklist menu", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.blacklist() end)
+    y = add(38)
+    uiButton(body, "Staff audit log", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.auditlog({}) end)
     local status = label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
     local banList = make("ScrollingFrame", {
         Position = UDim2.fromOffset(12, add(128)), Size = UDim2.fromOffset(IW, 120), BackgroundColor3 = PAL.CARD,
@@ -28818,11 +28956,20 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         end
         local function clear(s) for _, c in ipairs(s:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end end
         local function actions(order, p) -- a player's buttons
-            local holder = make("Frame", { Size = UDim2.new(1, -8, 0, 64), LayoutOrder = order, BackgroundTransparency = 1 }, list)
-            make("UIGridLayout", { CellSize = UDim2.fromOffset(88, 28), CellPadding = UDim2.fromOffset(5, 6) }, holder)
-            for _, b in ipairs({ { "Goto", "tp" }, { "Spectate", "spectate" }, { "Locate", "locate" }, { "Follow", "walkto" }, { "Head sit", "headsit" },
-                { "Backpack", "backpack" }, { "Mute", "mute" }, { "Hide", "hide" }, { "Friend", "friend" }, { "Copy id", "userid" } }) do
-                uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), function() Hub.run(b[2] .. " " .. p.Name) end)
+            local btns = { { "Goto", "tp" }, { "Spectate", "spectate" }, { "Locate", "locate" }, { "Follow", "walkto" }, { "Head sit", "headsit" },
+                { "Backpack", "backpack" }, { "Mute", "mute" }, { "Hide", "hide" }, { "Friend", "friend" }, { "Copy id", "userid" } }
+            -- staff (build 228): kick once / server ban from here too; never against an owner
+            if canEditTags() and p ~= plr and not Moderation.isOwnerId(p.UserId) then
+                btns[#btns + 1] = { "Kick", "kick", true }
+                btns[#btns + 1] = { "Server ban", "serverban", true }
+            end
+            local perRow = math.max(1, math.floor((CW - 8 + 5) / 93))
+            local rows = math.ceil(#btns / perRow)
+            local holder = make("Frame", { Size = UDim2.new(1, -8, 0, rows * 34 - 6), LayoutOrder = order, BackgroundTransparency = 1 }, list)
+            make("UIGridLayout", { CellSize = UDim2.fromOffset(88, 28), CellPadding = UDim2.fromOffset(5, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+            for i, b in ipairs(btns) do
+                local btn = uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), function() Hub.run(b[2] .. " " .. p.Name) end, b[3])
+                if btn then btn.LayoutOrder = i end
             end
         end
         -- the line Run sends for a command: the player box when its usage names a player, then the values box
@@ -32866,7 +33013,7 @@ do
         Games = { "games", "gameboy", "gba", "doom" },
         Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
         Performance = { "perf", "performance" },
-        Owner = { "owner", "kick", "serverban", "unserverban", "ban", "unban", "bans", "blacklist" },
+        Owner = { "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
             "barkey", "togglebar", "menusounds", "mobile" },
     }

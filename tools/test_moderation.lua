@@ -20,4 +20,28 @@ ok(not M.sbanApplies(sban, 9000 + 24 * 3600 + 1, job), "server ban ends after 24
 ok(src:find('{ "Server ban", function() H.serverban({ p.Name }) end }', 1, true), "player list has a Server ban button")
 ok(src:find('uiButton(body, "Server ban"', 1, true) and src:find('"Lift server ban"', 1, true), "owner window has Server ban / Lift server ban")
 ok(src:find('e.type == "sban"', 1, true) and src:find('sban = "serverban"', 1, true), "sban entries kept + alias")
+-- staff audit log (build 228): the pure part
+do
+    local a2 = assert(src:find("    --// AUDIT-BEGIN", 1, true))
+    local b2 = assert(src:find("    --// AUDIT-END", a2, true))
+    local A = {}
+    assert(load("local Moderation = ...\n" .. src:sub(a2, b2 - 1), "audit", "t", _G))(A)
+    local clean = A.auditClean({
+        { at = 100, by = "12", byName = "Owner", action = "kick", targets = { { userId = "5", name = "bob" }, { userId = "x" } }, reason = "spam", jobId = "j" },
+        { at = 101, action = "delete_everything" },
+        "junk",
+        { at = "nope", action = "ban" },
+    })
+    ok(#clean == 1 and clean[1].action == "kick" and #clean[1].targets == 1, "auditClean keeps known staff actions and valid targets only")
+    local many = {}
+    for i = 1, 520 do many[i] = { at = i, by = "1", action = "ban" } end
+    local trimmed = A.auditClean(many)
+    ok(#trimmed == 500 and trimmed[1].at == 21 and trimmed[500].at == 520, "audit keeps the newest 500")
+    local line = A.auditLine(clean[1], "2026-12-15 10:00", "j")
+    ok(line:find("Owner", 1, true) and line:find("KICK", 1, true) and line:find("bob", 1, true) and line:find("spam", 1, true)
+        and line:find("(this server)", 1, true), "audit line: who, what, whom, why, where")
+end
+ok(src:find("Moderation.auditRecord(action, uids, reason, msg)", 1, true), "staff actions are recorded after a successful write")
+ok(src:find('function H.auditlog', 1, true) and src:find('audit = "auditlog"', 1, true) and src:find('"Staff audit log"', 1, true), "auditlog command, alias, owner window button")
+ok(src:find('btns[#btns + 1] = { "Server ban", "serverban", true }', 1, true), "Hub players page has Server ban for staff")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)
