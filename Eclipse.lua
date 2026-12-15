@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.14-217" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-218" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -29953,6 +29953,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     C.AVATARS = { "circle", "rounded", "square" }
     C.MAX_ENTRIES, C.MAX_LINKS = 40, 3
     C.PAD, C.TOP, C.GAP, C.MIN_H, C.MAX_H = 12, 48, 8, 160, 620
+    C.EDGE = 6 -- room around the cards inside the scroll area for their outlines and the hover lift
     C.INTRO_TIME = 0.35
     C.DEFAULT = {
         version = 1, title = "Credits", width = 420, layout = "list", columns = 2, accent = "#FFCD5A",
@@ -30197,14 +30198,28 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         for _, t in ipairs(f:GetDescendants()) do
             if t:IsA("TextLabel") and t:GetAttribute("EclipseTitle") then t.Text = d.title end
         end
-        local body = make("ScrollingFrame", { Name = "CreditsBody", Position = UDim2.fromOffset(C.PAD, C.TOP),
-            Size = UDim2.new(1, -2 * C.PAD, 1, -C.TOP - C.PAD), BackgroundTransparency = 1, BorderSizePixel = 0,
-            ScrollBarThickness = 4, CanvasSize = UDim2.fromOffset(0, lay.body), ScrollingDirection = Enum.ScrollingDirection.Y }, f)
+        -- the cards' outlines are drawn OUTSIDE each card (UIStroke Border, thicker on hover) and a hovered card lifts:
+        -- the scroll area reaches C.EDGE past the layout on every side so it no longer clips them, and while it scrolls
+        -- the cards make room for the scroll bar (owner's screenshot: outlines cut off at the window's edges)
+        local M = C.EDGE
+        local visibleH = lay.height - C.TOP - C.PAD
+        local scrolls = lay.body > visibleH
+        local bar = scrolls and 6 or 0
+        local body = make("ScrollingFrame", { Name = "CreditsBody", Position = UDim2.fromOffset(C.PAD - M, C.TOP - M),
+            Size = UDim2.new(1, -2 * C.PAD + 2 * M, 1, -C.TOP - C.PAD + 2 * M), BackgroundTransparency = 1, BorderSizePixel = 0,
+            ScrollBarThickness = 4, CanvasSize = UDim2.fromOffset(0, lay.body + 2 * M), ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarImageColor3 = PAL.DIM }, f)
+        pcall(function() body:SetAttribute("EclipseKeepScroll", true) end)
         C.body = body
+        local cols = (d.layout == "grid") and math.max(1, d.columns or 1) or 1
         local font = Enum.Font[d.titleFont] or Enum.Font.GothamBlack
         for _, it in ipairs(lay.items) do
             local e = d.entries[it.i]
-            local slot = make("Frame", { Name = "Slot", Position = UDim2.fromOffset(it.x, it.y), Size = UDim2.fromOffset(it.w, it.h), BackgroundTransparency = 1 }, body)
+            local shrink = math.ceil(bar / cols)
+            local col = (it.w < lay.inner) and math.floor(it.x / math.max(1, it.w)) or 0
+            local slot = make("Frame", { Name = "Slot", Position = UDim2.fromOffset(M + it.x - col * shrink, M + it.y),
+                Size = UDim2.fromOffset(it.w - (it.w < lay.inner and shrink or bar), it.h), BackgroundTransparency = 1 }, body)
+            it.w = slot.Size.X.Offset
             local card = make("Frame", { Name = "Card", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0 }, slot)
             local scale = make("UIScale", { Scale = 1 }, card)
             local fades = {} -- { object, property, value when shown }
@@ -30271,7 +30286,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             C.cards[#C.cards + 1] = entry
         end
         if lay.footer then
-            label(body, { Position = UDim2.fromOffset(lay.footer.x + 4, lay.footer.y), Size = UDim2.fromOffset(lay.footer.w - 8, lay.footer.h),
+            label(body, { Position = UDim2.fromOffset(M + lay.footer.x + 4, M + lay.footer.y), Size = UDim2.fromOffset(lay.footer.w - 8 - bar, lay.footer.h),
                 Text = d.footer, TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
         end
         if f.Visible then C.introStart = os.clock() else C.introStart = nil end
@@ -31052,14 +31067,64 @@ end)()
         local tag = def and tostring(def.text or "") or ""
         local role, _, roleColor = roleOf(p)
         local aura = auraOf(p)
-        return { def = def, sub = sub, tag = tag, role = role, roleColor = roleColor, aura = aura,
+        local friend = PL.isFriend(p)
+        return { def = def, sub = sub, tag = tag, role = role, roleColor = roleColor, aura = aura, friend = friend,
             key = table.concat({ p.UserId, p.DisplayName, tag, role or "", aura or "", def and tostring(def.rainbow) or "",
-                def and tostring(colorOfTag(def)) or "", tostring(PL.open == p.UserId) }, "|") }
+                def and tostring(colorOfTag(def)) or "", tostring(PL.open == p.UserId), tostring(friend) }, "|") }
+    end
+
+    -- friends (owner: "make it so there's an icon for people you already have on your friends list"): asked of
+    -- Roblox once per player (IsFriendsWith yields) and again every PL.FRIEND_AGE seconds or after a friend change
+    PL.friends, PL.friendAt, PL.FRIEND_AGE = {}, {}, 60
+    function PL.isFriend(p)
+        if p == plr then return false end
+        local now = os.clock()
+        if not PL.friendAt[p.UserId] or now - PL.friendAt[p.UserId] > PL.FRIEND_AGE then
+            PL.friendAt[p.UserId] = now
+            task.spawn(function()
+                local ok, yes = pcall(function() return plr:IsFriendsWith(p.UserId) end)
+                if ok and PL.friends[p.UserId] ~= (yes == true) then
+                    PL.friends[p.UserId] = yes == true
+                    pcall(PL.refresh)
+                end
+            end)
+        end
+        return PL.friends[p.UserId] == true
+    end
+    function PL.friendChanged(p)
+        PL.friendAt[p.UserId] = nil
+        task.delay(2, function() pcall(PL.refresh) end)
+    end
+    -- Roblox's own prompts (the player confirms in Roblox's dialog): friend / unfriend / block; report opens
+    -- Roblox's report flow. The SetCore names are from memory of Roblox's CoreScripts and unverified here.
+    function PL.prompt(kind, p)
+        local SG = game:GetService("StarterGui")
+        local ok = false
+        if kind == "friend" then
+            ok = pcall(SG.SetCore, SG, "PromptSendFriendRequest", p) or pcall(function() plr:RequestFriendship(p) end)
+        elseif kind == "unfriend" then
+            ok = pcall(SG.SetCore, SG, "PromptUnfriend", p) or pcall(function() plr:RevokeFriendship(p) end)
+        elseif kind == "block" then
+            ok = pcall(SG.SetCore, SG, "PromptBlockPlayer", p)
+        elseif kind == "report" then
+            ok = pcall(function() game:GetService("GuiService"):SetMenuIsOpen(true, "ReportPlayer") end)
+                or pcall(SG.SetCore, SG, "ReportAbuseMenu", p)
+            if ok then note("Report", "Roblox's menu is open: pick " .. p.DisplayName .. " under Report", LIGHT) end
+        end
+        if not ok then note("Players", "Roblox did not open its " .. kind .. " prompt here", RED) end
+        if kind == "friend" or kind == "unfriend" then PL.friendChanged(p) end
+        return ok
     end
 
     local function actions(row, p)
-        local holder = make("Frame", { Position = UDim2.fromOffset(6, 50), Size = UDim2.new(1, -12, 0, 62), BackgroundTransparency = 1 }, row)
-        make("UIGridLayout", { CellSize = UDim2.fromOffset(60, 28), CellPadding = UDim2.fromOffset(5, 5), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+        -- the options scroll inside the open row (owner: "make the options you see on a player on the leaderboard scrollable")
+        local holder = make("ScrollingFrame", { Name = "Options", Position = UDim2.fromOffset(6, 50), Size = UDim2.new(1, -12, 0, PL.OPTIONS_H),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM,
+            ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ElasticBehavior = Enum.ElasticBehavior.Never }, row)
+        pcall(function() holder:SetAttribute("EclipseKeepScroll", true) end)
+        make("UIGridLayout", { CellSize = UDim2.new(1 / 3, -5, 0, 28), CellPadding = UDim2.fromOffset(5, 5), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+        local friend = PL.isFriend(p)
         local list_ = {
             { "Goto", function() run("tp " .. p.Name) end },
             { UIAPI.watching == p and "Stop" or "Watch", function()
@@ -31076,6 +31141,11 @@ end)()
             end },
             { "Profile", function() pcall(function() game:GetService("GuiService"):InspectPlayerFromUserId(p.UserId) end) end },
         }
+        if p ~= plr then
+            list_[#list_ + 1] = { friend and "Unfriend" or "Friend", function() PL.prompt(friend and "unfriend" or "friend", p) end }
+            list_[#list_ + 1] = { "Block", function() PL.prompt("block", p) end }
+            list_[#list_ + 1] = { "Report", function() PL.prompt("report", p) end }
+        end
         if canEditTags() then
             list_[#list_ + 1] = { "Aura", function()
                 UIAPI.Library.giveTo = p.Name
@@ -31085,12 +31155,14 @@ end)()
             if not Moderation.isOwnerId(p.UserId) then list_[#list_ + 1] = { "Kick", function() H.kick({ p.Name }) end } end
         end
         for i, a in ipairs(list_) do
-            local b = uiButton(holder, a[1], UDim2.fromOffset(60, 28), UDim2.new(), a[2], a[1] == "Kick")
+            local b = uiButton(holder, a[1], UDim2.fromOffset(60, 28), UDim2.new(), a[2], a[1] == "Kick" or a[1] == "Block" or a[1] == "Report")
             b.LayoutOrder, b.TextSize = i, 11
         end
     end
 
     PL.BADGE_PAD = 9
+    PL.OPTIONS_H = 61 -- two rows of options show, the rest scroll
+    PL.FRIEND_ICON = "rbxasset://textures/ui/PlayerList/FriendIcon.png" -- Roblox's own player-list icon (path from memory)
     -- width of a rank pill: its text in GothamBlack 10 plus padding on both sides
     function PL.badgeWidth(text)
         local ok, size = pcall(function() return TextService:GetTextSize(text, 10, Enum.Font.GothamBlack, Vector2.new(1000, 18)) end)
@@ -31117,7 +31189,17 @@ end)()
         -- the rank pill fits its text (CONTRIBUTOR, LUNAR HELPER ...) and the name stops before it
         local badgeW = 0
         if data.role then badgeW = PL.badgeWidth(data.role) end
-        local nameLbl = label(row, { Position = UDim2.fromOffset(50, 5), Size = UDim2.new(1, -(58 + (badgeW > 0 and badgeW + 8 or 0)), 0, 18),
+        local nameX = 50
+        if data.friend then
+            -- a friend: a small icon before the name (Roblox's own, with a lettered disc under it if that does not load)
+            local disc = make("Frame", { Name = "FriendIcon", Position = UDim2.fromOffset(50, 7), Size = UDim2.fromOffset(14, 14),
+                BackgroundColor3 = Color3.fromRGB(70, 200, 120), BorderSizePixel = 0 }, row)
+            corner(disc, 7)
+            make("ImageLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = PL.FRIEND_ICON,
+                ImageColor3 = Color3.new(1, 1, 1) }, disc)
+            nameX = 68
+        end
+        local nameLbl = label(row, { Position = UDim2.fromOffset(nameX, 5), Size = UDim2.new(1, -(nameX + 8 + (badgeW > 0 and badgeW + 8 or 0)), 0, 18),
             Text = p.DisplayName, Font = Enum.Font.GothamBold, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd })
         local under = label(row, { Position = UDim2.fromOffset(50, 23), Size = UDim2.new(1, -58, 0, 16), TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd,
             Text = (data.tag ~= "" and data.tag or data.sub) .. (data.aura and ("   *  " .. data.aura) or ""),
@@ -31134,7 +31216,7 @@ end)()
                     local w = math.ceil(badge.TextBounds.X) + 2 * PL.BADGE_PAD
                     if w > badge.Size.X.Offset then
                         badge.Size = UDim2.fromOffset(w, 18)
-                        nameLbl.Size = UDim2.new(1, -(58 + w + 8), 0, 18)
+                        nameLbl.Size = UDim2.new(1, -(nameX + 8 + w + 8), 0, 18)
                     end
                 end)
             end)
