@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-250" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-251" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22656,9 +22656,39 @@ end)()
             saved[j.p1] = { anchored = j.p1.Anchored, collide = j.p1.CanCollide }
             pcall(function() j.p1.Anchored = true; j.p1.CanCollide = false end)
         end
+        pcall(I.holdStates, true)
         I.rod = { clone = true, char = body, root = root, joints = joints, motors = {}, off = off, anchored = saved, live = true, gen = I.flightGen }
         I.rodWhy = puppet and "reanimated (puppet game): poses on your body, only you see them"
             or "reanimated: flight poses on the reanim body, copied onto yours (others see them)"
+    end
+    -- (owner: "Make it override states"): while you fly reanimated, the reanim engine's own players are held
+    -- off so they cannot fight the flight poses: whatever reanim animation plays is stopped, its idle / walk /
+    -- jump state loop (States tab) is paused through its own `manualOverride` flag, and the clone's Animate
+    -- script is switched off. Landing / ifly off gives everything back (the state loop restarts and picks the
+    -- slot for how you move). The joints ifly switched off are held off every frame too.
+    function I.holdStates(on)
+        local rs = _G._pup_reanimState
+        if on then
+            if I.statesHeld or type(rs) ~= "table" or not reanimNow() then return end
+            pcall(function() if rs.stopCurrent then rs.stopCurrent() end end) -- also resets manualOverride: set it after
+            local held = { animate = nil }
+            pcall(function() rs.manualOverride = true end)
+            pcall(function() if rs.stopStateLoop then rs.stopStateLoop() end end)
+            pcall(function()
+                local api = pupApi and pupApi()
+                local clone = api and api.get_clone and api.get_clone()
+                local an = clone and clone:FindFirstChild("Animate")
+                if an and an.Enabled then an.Enabled = false; held.animate = an end
+            end)
+            I.statesHeld = held
+        elseif I.statesHeld then
+            local held = I.statesHeld
+            I.statesHeld = nil
+            if type(rs) ~= "table" then return end
+            pcall(function() rs.manualOverride = false end)
+            pcall(function() if held.animate and held.animate.Parent then held.animate.Enabled = true end end)
+            pcall(function() if rs.startStateLoop and reanimNow() then rs.startStateLoop() end end)
+        end
     end
     function I.rodLoose(r)
         for _, m in ipairs(r.motors) do
@@ -22690,6 +22720,9 @@ end)()
                 I.rodWhy = "the game did not ragdoll you (poses only you see)"
             end
             return
+        end
+        for _, m in ipairs(r.off or {}) do -- something turned a joint back on (an engine restore): off again
+            if m.Parent and m.Enabled then pcall(function() m.Enabled = false end) end
         end
         local pose = I.anim.last or {}
         local placed = I.rodPlace(r.root.CFrame, r.root.Name, r.joints, pose)
@@ -23042,6 +23075,7 @@ end)()
         I.anim.cur = nil
         I.animSet("Floating")
         pcall(I.rodBegin, ch)
+        pcall(I.holdStates, true)
         if not I.KF.ready and not I.KF.loading and os.clock() - (I.KF.failAt or -1e9) > I.KF.RETRY then
             task.spawn(function() if I.kfFetch() then if I.flying then I.anim.cur = nil end else I.KF.failAt = os.clock() end end)
         end
@@ -23077,6 +23111,7 @@ end)()
         if not I.flying then return end
         I.flying, I.boosting, I.climb = false, false, false
         pcall(I.rodEnd, "landed")
+        pcall(I.holdStates, false)
         I.removeMovers()
         local root, hum = myRoot()
         if hum then pcall(function() hum.PlatformStand = false end) end
