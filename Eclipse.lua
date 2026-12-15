@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-240" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-241" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -35157,9 +35157,21 @@ local function createUI()
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
     }, outFrame)
     make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, outScroll)
+    -- (build 241, owner: "Make it able to copy to clipboard") Copy puts the window's title and every line on the clipboard
+    local outCopy = actionButton(outFrame, "Copy", UDim2.new(1, -112, 0, 8), UDim2.new(0, 62, 0, 24))
+    outCopy.TextSize = 12
+    outCopy.MouseButton1Click:Connect(function()
+        local text = UIAPI.outputText or ""
+        local clip = setclipboard or toclipboard or (Clipboard and Clipboard.set)
+        local ok = clip and pcall(clip, text)
+        outCopy.Text = ok and "Copied" or "No clipboard"
+        task.delay(1.5, function() if outCopy.Parent then outCopy.Text = "Copy" end end)
+        if not ok then note("Output", "This executor has no clipboard function", RED) end
+    end)
 
     UIAPI.showOutput = function(title, lines)
         outTitle.Text = title
+        UIAPI.outputText = tostring(title) .. "\n" .. table.concat(lines, "\n")
         for _, ch in ipairs(outScroll:GetChildren()) do
             if ch:IsA("TextLabel") then ch:Destroy() end
         end
