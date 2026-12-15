@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-251" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-252" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22329,11 +22329,13 @@ end)()
     I.KF = {
         dir = "Eclipse/ifly",
         files = {
-            Forward = { "FlyForward_v1.lua", 218232, "Fly forward" },
-            Flying = { "FlyForwardBoost_v1.lua", 218664, "Fly forward boost" },
-            Backward = { "FlyBackward_v1.lua", 217978, "Fly backward" },
-            Left = { "FlyLeft_v1.lua", 218499, "Fly left" },
-            Right = { "FlyRight_v1.lua", 218135, "Fly right" },
+            -- build 252 (owner: "Replace old Ifly anims with these"): the owner's Hero Fly set (1.6 s loops,
+            -- boost 1.2 s); the v1 files stay in the repo for older builds
+            Forward = { "FlyForward_v2.lua", 117615, "Hero fly forward" },
+            Flying = { "FlyForwardBoost_v2.lua", 88960, "Hero fly boost" },
+            Backward = { "FlyBackward_v2.lua", 117615, "Hero fly backward" },
+            Left = { "FlyLeft_v2.lua", 117786, "Hero fly left" },
+            Right = { "FlyRight_v2.lua", 117639, "Hero fly right" },
             Land = { "FlyLanding_v1.lua", 176271, "Landing" },
             Floating = { "HoverIdle_v1.lua", 290506, "Hover idle" },
             Up = { "FlyUp_v1.lua", 146341, "Flying straight up" },

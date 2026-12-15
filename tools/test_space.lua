@@ -250,7 +250,7 @@ do
     local bare = I.parseKeyframes('{{Time=.5,Data={["Head"]=CFrame.new(1,2,3)}},{Time=0,Data={["Head"]=CFrame.new()}},{Time=1,Data={}}}')
     check(bare and #bare == 2 and bare[1].Time == 0 and bare[2].Data.Head[3] == 3 and I.parseKeyframes("return {}") == nil,
         "the parser takes files without a name wrapper, sorts by time, drops empty keyframes, refuses non-animations")
-    check(I.KF.files.Floating[1] == "HoverIdle_v1.lua" and I.KF.files.Up[1] == "FlyUp_v1.lua" and I.kfPath("Flying") == "Eclipse/ifly/FlyForwardBoost_v1.lua" and I.kfPath("x") == nil,
+    check(I.KF.files.Floating[1] == "HoverIdle_v1.lua" and I.KF.files.Up[1] == "FlyUp_v1.lua" and I.kfPath("Flying") == "Eclipse/ifly/FlyForwardBoost_v2.lua" and I.KF.files.Forward[1] == "FlyForward_v2.lua" and I.kfPath("x") == nil,
         "build 249: hovering plays Hero Hover Idle, Space plays Flying straight up; files go to Eclipse/ifly")
     local m = I.ascend(V3(5, -3, 0), true, 100)
     check(m.Y == 100 and m.X == 5 and I.ascend(V3(1, 2, 3), false, 100).Y == 2, "Space adds a straight climb (and cancels a dive)")
