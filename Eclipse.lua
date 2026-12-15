@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-252" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-253" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4083,8 +4083,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "e416b177d5"
-local ENGINE_BYTES = 732436
+local ENGINE_VERSION = "55fcef6272"
+local ENGINE_BYTES = 732623
 local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
@@ -22568,7 +22568,7 @@ end)()
     -- puts your own loose parts there with the netless push, so the server (and everyone) gets the pose. No
     -- reanim engine, no clone. No remote, or no ragdoll in time = the local poses as before (I.rodWhy says why).
     -- Ends when you land / stop: the joints come back on and the landing plays locally.
-    I.ROD = { WAIT = 3, PUSH_Y = 220.290009 }
+    I.ROD = { WAIT = 3, AWAKE = 0.5 }
     -- pure: joints {part, parent, c0, c1} ordered parents first from rootName (joints not reached are left out)
     function I.rodOrder(list, rootName)
         local kids = {}
@@ -22728,7 +22728,11 @@ end)()
         end
         local pose = I.anim.last or {}
         local placed = I.rodPlace(r.root.CFrame, r.root.Name, r.joints, pose)
-        local push = Vector3.new(0, I.ROD.PUSH_Y + math.sin(os.clock()), 0)
+        -- (build 253, owner: "issues with delay in movement on others screens ... even more when flying"):
+        -- other players' clients carry each part along by the velocity it last sent; the old fixed 220
+        -- studs/s upward push made them place the limbs far above you between updates. Now every part
+        -- carries the root's own velocity (+ 0.5 up so a hovering part never reads as asleep).
+        local push = r.root.AssemblyLinearVelocity + Vector3.new(0, I.ROD.AWAKE, 0)
         for _, j in ipairs(r.joints) do
             local cf, part = placed[j.part], j.p1
             if cf and part.Parent then
