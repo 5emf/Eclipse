@@ -44,4 +44,22 @@ end
 ok(src:find("Moderation.auditRecord(action, uids, reason, msg)", 1, true), "staff actions are recorded after a successful write")
 ok(src:find('function H.auditlog', 1, true) and src:find('audit = "auditlog"', 1, true) and src:find('"Staff audit log"', 1, true), "auditlog command, alias, owner window button")
 ok(src:find('btns[#btns + 1] = { "Server ban", "serverban", true }', 1, true), "Hub players page has Server ban for staff")
+-- build 229: only whitelisted people read the audit log
+do
+    local a3 = assert(src:find("    function Moderation.canAudit()", 1, true))
+    local b3 = assert(src:find("\n    end\n", a3, true))
+    local function canAudit(uid, perms)
+        local M2 = {}
+        local env = setmetatable({ plr = { UserId = uid }, UIAPI = { Staff = { can = function(_, perm) return perms[perm] == true end } },
+            SETTINGS = { OwnerIds = { [1] = true }, AuditViewers = { [2] = true } } }, { __index = _G })
+        assert(load("local Moderation = ...\n" .. src:sub(a3, b3 + 8), "canAudit", "t", env))(M2)
+        return M2.canAudit()
+    end
+    ok(canAudit(1, {}), "owner can read the audit log")
+    ok(canAudit(2, {}), "SETTINGS.AuditViewers can read the audit log")
+    ok(canAudit(3, { audit = true }), "a staff rank with the audit perm can read it")
+    ok(not canAudit(3, { kick = true, ban = true }), "other staff cannot")
+    ok(src:find('function H.auditlog(a)\n    if not Moderation.canAudit() then', 1, true), "auditlog command checks the whitelist")
+    ok(src:find('if Moderation.canAudit() then\n        y = add(38)\n        uiButton(body, "Staff audit log"', 1, true), "owner window shows the button only to whitelisted staff")
+end
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

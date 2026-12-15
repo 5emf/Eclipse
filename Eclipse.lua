@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-228" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-229" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2475,6 +2475,8 @@ end)
 -- real security: anyone who can edit the file can change this list.
 local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052", "byepksharp" }
 SETTINGS.OwnerIds = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
+-- who may READ the staff audit log (build 229): these UserIds, the owners above, and staff ranks with the "audit" perm in staff.json
+SETTINGS.AuditViewers = {}
 
 local function canEditTags()
     if SETTINGS.OwnerIds[plr.UserId] then return true end
@@ -3605,6 +3607,12 @@ do
     --// AUDIT-END
 
     Moderation.audit = { etag = nil, entries = {}, status = "not read yet", queue = {} }
+    -- the audit log's readers (owner: "Make sure only whitelisted people can check audit logs")
+    function Moderation.canAudit()
+        if SETTINGS.OwnerIds[plr.UserId] or SETTINGS.AuditViewers[plr.UserId] then return true end
+        local St = UIAPI.Staff
+        return St ~= nil and St.can ~= nil and St.can(plr, "audit") == true
+    end
     local AUDIT_LOCAL = "Eclipse/audit_log.txt"
     local function auditLocal(e)
         pcall(function()
@@ -5545,7 +5553,7 @@ local cmdDocs = {
     kick = "kick <players> [reason] - Kick players who run the script from this server once; they can rejoin (owners only)",
     serverban = "serverban <players> [reason] - Ban players who run the script from this server: kicked whenever they join it, for 24 h (owners only; also: sban)",
     unserverban = "unserverban <players> - Lift a server ban (owners only)",
-    auditlog = "auditlog [count] - Staff audit log: who banned, kicked, server banned or brought whom, and when (owners only; also: audit)",
+    auditlog = "auditlog [count] - Staff audit log: who banned, kicked, server banned or brought whom, and when (whitelisted staff only: owners, SETTINGS.AuditViewers, ranks with the audit perm; also: audit)",
     bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only; they can turn it off in Settings)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
@@ -5868,7 +5876,7 @@ function H.unban(a)
 end
 -- staff audit log (audit.json on main, newest first); `auditlog [count]`
 function H.auditlog(a)
-    if not ownerOnly() then return end
+    if not Moderation.canAudit() then note("Audit", "The audit log is for whitelisted staff only", RED); return end
     local count = math.clamp(tonumber(a and a[1]) or 60, 1, Moderation.AUDIT_MAX)
     note("Audit", "Reading audit.json...", LIGHT)
     task.spawn(function()
@@ -10821,8 +10829,10 @@ local function buildOwnerPanel(screenGui)
     y = add(38)
     uiButton(body, "Bring to me", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
     uiButton(body, "Blacklist menu", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.blacklist() end)
-    y = add(38)
-    uiButton(body, "Staff audit log", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.auditlog({}) end)
+    if Moderation.canAudit() then
+        y = add(38)
+        uiButton(body, "Staff audit log", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.auditlog({}) end)
+    end
     local status = label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
     local banList = make("ScrollingFrame", {
         Position = UDim2.fromOffset(12, add(128)), Size = UDim2.fromOffset(IW, 120), BackgroundColor3 = PAL.CARD,
@@ -31744,7 +31754,7 @@ cmdDocs.news = "news [reload|debug] - Eclipse news: updates and announcements fr
     UIAPI.Staff = Staff
     Staff.PATH = "staff.json"
     --// STAFF-BEGIN
-    Staff.PERMS = { "kick", "ban", "bring", "tags", "auras", "credits", "staff" }
+    Staff.PERMS = { "kick", "ban", "bring", "tags", "auras", "credits", "staff", "audit" }
     Staff.MAX_RANKS, Staff.MAX_MEMBERS = 12, 200
     Staff.DEFAULT = {
         version = 1,

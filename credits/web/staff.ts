@@ -1,7 +1,7 @@
 // Eclipse staff ranks (staff.json on main): the player list shows each member's rank. Mirrors the script's
 // UIAPI.Staff (between `--// STAFF-BEGIN` and `--// STAFF-END`); tools/test_site_rules.mjs compares them.
 // `perms` is stored for later staff powers; the script does not act on it yet.
-export const PERMS = ["kick", "ban", "bring", "tags", "auras", "credits", "staff"] as const;
+export const PERMS = ["kick", "ban", "bring", "tags", "auras", "credits", "staff", "audit"] as const;
 export const MAX_RANKS = 12, MAX_MEMBERS = 200;
 export interface Rank { id: string; label: string; color: string; order: number; tag: string; perms: string[] }
 export interface Member { userId: string; name: string; rank: string }

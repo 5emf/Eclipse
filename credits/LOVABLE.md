@@ -57,5 +57,5 @@ The three `.ts` files are the script's own rules: `tools/test_credits.mjs` and `
 
 - Saves go to `main`, where the script reads them. Commits say "(via Eclipse control)" and contain no e-mail address.
 - Two people saving the same file: the second gets a 409 and must reload; nothing is overwritten silently. The in-game tag editor also writes tags.json, so reload before big tag edits.
-- Ranks are display-only today. `perms` is saved so staff powers can be wired to it later (`UIAPI.Staff.can(player, "kick")` in the script); until then a rank gives nobody any power.
+- Ranks are display-only today, with one exception: the `audit` perm lets that rank read the staff audit log in game (`auditlog`, build 229). The other `perms` are saved so staff powers can be wired to them later (`UIAPI.Staff.can(player, "kick")` in the script).
 - Roblox's username lookup (`users.roblox.com/v1/usernames/users`) is from memory and was not reachable from the build machine.
