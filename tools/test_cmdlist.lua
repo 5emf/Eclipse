@@ -105,7 +105,7 @@ check(table.concat(lua, ",") == table.concat(py, ","), "dock order matches make_
 check(not src:find("buildCommandsPanel", 1, true) and not src:find("B.commands =", 1, true), "the separate command list window is gone")
 check(src:find("cardList = CL.cardList(cards, {", 1, true) and src:find('local tabs = { "Home", "Favourites", "Commands", "Players", "Waypoints", "Binds", "Grip" }', 1, true), "the Hub's Commands / Favourites pages use the cards")
 check(src:find('if UIAPI.Hub and UIAPI.Hub.open then UIAPI.Hub.open("Commands") end', 1, true), "help / showDirectory open the Hub on Commands")
-check(src:find("task.spawn(PL.report, p)", 1, true) and src:find('if name:find("submit", 1, true) or name:find("send", 1, true) then return false end', 1, true), "Report opens Roblox's menu and never presses submit")
+check(src:find('if name:find("submit", 1, true) or name:find("send", 1, true) then return false end', 1, true), "the (unused) report helper never presses submit")
 print(string.format("%d entries", #es))
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

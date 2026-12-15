@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-225" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-226" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31835,7 +31835,7 @@ end)()
         if p ~= plr then
             list_[#list_ + 1] = { friend and "Unfriend" or "Friend", function() PL.prompt(friend and "unfriend" or "friend", p) end }
             list_[#list_ + 1] = { "Block", function() PL.prompt("block", p) end }
-            list_[#list_ + 1] = { "Report", function() PL.prompt("report", p) end }
+            -- (build 226, owner: "Remove report button for now, it breaks you entirely": no Report button; PL.report stays, unused)
         end
         if canEditTags() then
             list_[#list_ + 1] = { "Aura", function()
