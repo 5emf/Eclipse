@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-242" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-243" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -32878,17 +32878,27 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                 end)
             end
             if p.body ~= "" then
-                -- the text in its own scroll box, kept as a scroll by the one-scroll rule (EclipseKeepScroll)
+                -- the text in its own scroll box, kept as a scroll by the one-scroll rule (EclipseKeepScroll).
+                -- Build 243 (owner: "it collapsed it ... wont allow me to see the full thing"): the box was made inside
+                -- the card before it was marked EclipseKeepScroll, so the one-scroll rule could take it over the moment
+                -- it was parented, and the text's height came from an AutomaticSize label inside a scroll, which can
+                -- stay at its first tiny size. Now the mark is set before parenting and the height comes from the
+                -- text's own TextBounds (the full wrapped height whatever the label's size).
                 local box = make("ScrollingFrame", { Name = "BodyScroll", LayoutOrder = 4, Size = UDim2.new(1, 0, 0, 16),
                     BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, ScrollBarImageColor3 = col,
-                    CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = false }, card)
+                    CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = false })
                 pcall(function() box:SetAttribute("EclipseKeepScroll", true) end)
-                local body = label(box, { Size = UDim2.new(1, -10, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.body, TextSize = 13,
+                box.Parent = card
+                local body = label(box, { Size = UDim2.new(1, -10, 0, 16), Text = p.body, TextSize = 13,
                     TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+                pcall(function() body:SetAttribute("EclipseNoFit", true); body.TextScaled = false end)
                 local more = label(card, { LayoutOrder = 5, Size = UDim2.new(1, 0, 0, 14), Text = "Scroll the text for more", TextSize = 10,
                     TextColor3 = col, Font = Enum.Font.GothamBold, Visible = false })
                 local function fitBody()
-                    local textH = body.AbsoluteSize.Y
+                    if not body.Parent then return end
+                    local textH = math.ceil(body.TextBounds.Y) + 4
+                    if textH < 8 then return end -- not laid out yet
+                    body.Size = UDim2.new(1, -10, 0, textH)
                     local h, long = N.bodyBox(textH)
                     box.Size = UDim2.new(1, 0, 0, math.max(h, 14))
                     box.CanvasSize = UDim2.fromOffset(0, textH)
@@ -32896,7 +32906,8 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                     box.ScrollBarThickness = long and 4 or 0
                     more.Visible = long
                 end
-                body:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBody)
+                body:GetPropertyChangedSignal("TextBounds"):Connect(fitBody)
+                box:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBody)
                 task.defer(fitBody)
             end
             if p.link then
