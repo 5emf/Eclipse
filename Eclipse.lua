@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-246" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-247" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -100,7 +100,7 @@ local SETTINGS = {
     -- Nametags: drawn up to renderDistance studs from the camera; the full tag
     -- (text, backdrop) while it is within fullDistance of your camera, past that
     -- just the profile picture.
-    TagView = { renderDistance = 300, fullDistance = 50 },
+    TagView = { renderDistance = 1000, fullDistance = 300 },
     -- Shared auras: who wears which aura (auras.json, same repository and
     -- branch as tags) and where aura textures are downloaded from.
     Auras = {
@@ -2012,7 +2012,7 @@ function Tags.asset(src, onReady)
             Tags.assets[src] = resolved or false
             local waiting = Tags.pending[src]
             Tags.pending[src] = nil
-            if resolved then for _, fn in ipairs(waiting) do pcall(fn) end end
+            for _, fn in ipairs(waiting) do pcall(fn) end
         end)
     end
     return nil
@@ -2056,29 +2056,54 @@ function Tags.build(player, char)
     local color = tagColor(def.color)
     local bd, pf = def.backdrop, def.pfp
     local text, subText = tostring(def.text or ""), tostring(def.sub or "")
-    local rebuild = function() if player.Parent and player.Character == char then Tags.build(player, char) end end
+    local uid = player.UserId
+    local g -- the billboard (set below); fills that arrive after it was replaced are dropped
+    local rebuild = function() if player.Parent and player.Character == char and Tags.gui[uid] == g then Tags.build(player, char) end end
 
-    -- an animated picture shows its still image until the sheet is in (or if it never loads)
-    local function animated(part)
-        local a = Tags.cleanAnim(part.anim, part.image)
-        local tex = a and Tags.asset(a.sheet, rebuild)
-        if tex then return tex, a end
-        return Tags.asset(part.image, rebuild), nil
-    end
-    local pfpTex, pfpAnim
-    if pf.mode == "avatar" then
-        pfpTex = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
-    elseif pf.mode == "custom" then
-        pfpTex, pfpAnim = animated(pf)
-    end
-    local anims = {}
+    -- Pictures load into the finished tag (owner: "fix initial nametag load its a bit glitchy"): the layout
+    -- keeps room for a picture that is still downloading and the image is set in place when it arrives;
+    -- the whole tag used to be rebuilt once per picture (size jumps, a reset fade / glitch each time).
+    -- Only a custom picture that turns out not to load rebuilds once, without it.
+    local anims, flipped = {}, {}
     local function flipbook(label, a)
-        if not a then return end
+        if not a or flipped[label] then return end
+        flipped[label] = true
         label.ImageRectSize = Vector2.new(a.w, a.h)
         label.ImageRectOffset = Vector2.new(0, 0)
         local total = 0
         for _, d in ipairs(a.delays) do total = total + d end
         table.insert(anims, { label = label, anim = a, total = total, idx = 1 })
+    end
+    -- an animated picture shows its still image until the sheet is in (or if it never loads)
+    local function fill(label, part, dropIfFailed)
+        local a = Tags.cleanAnim(part.anim, part.image)
+        local function try()
+            if Tags.gui[uid] and Tags.gui[uid] ~= g then return end
+            local sheet = a and Tags.asset(a.sheet, try)
+            if sheet then
+                if label.Image ~= sheet then label.Image = sheet end
+                flipbook(label, a)
+                return
+            end
+            local still = Tags.asset(part.image, try)
+            if still then
+                if label.Image ~= still and not flipped[label] then label.Image = still end
+            elseif Tags.assets[tostring(part.image or "")] == false and not (a and Tags.assets[a.sheet] == nil) and dropIfFailed and g then
+                task.defer(rebuild)
+            end
+        end
+        try()
+    end
+    local function willLoad(part)
+        local src = tostring(part.image or "")
+        local a = Tags.cleanAnim(part.anim, part.image)
+        return src ~= "" and (Tags.assets[src] ~= false or (a and Tags.assets[a.sheet] ~= false))
+    end
+    local pfpTex
+    if pf.mode == "avatar" then
+        pfpTex = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
+    elseif pf.mode == "custom" and willLoad(pf) then
+        pfpTex = "" -- filled by fill() below
     end
 
     -- Text boxes get a full line height (glyphs are taller than TextSize) and
@@ -2094,7 +2119,7 @@ function Tags.build(player, char)
     local cardW = math.ceil(padX * 2 + pic + gap + textW)
     local cardH = math.ceil(padY * 2 + math.max(textH, pic))
 
-    local g = make("BillboardGui", {
+    g = make("BillboardGui", {
         Name = "EclipseTag", Adornee = head, AlwaysOnTop = true, Active = true,
         Size = UDim2.fromOffset(cardW, cardH), StudsOffset = Vector3.new(0, tonumber(def.offset) or 3, 0),
         MaxDistance = SETTINGS.TagView.renderDistance, LightInfluence = 0, ResetOnSpawn = false,
@@ -2108,14 +2133,13 @@ function Tags.build(player, char)
     }, g)
     if bd.on then
         if bd.round then make("UICorner", { CornerRadius = UDim.new(0, math.min(14, cardH / 2)) }, card) end
-        local tex, bdAnim = animated(bd)
-        if tex then
+        if willLoad(bd) then
             local img = make("ImageLabel", {
-                Name = "BackdropImage", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = tex,
+                Name = "BackdropImage", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = "",
                 ImageTransparency = math.clamp(tonumber(bd.imageTransparency) or 0.15, 0, 1), ScaleType = Enum.ScaleType.Crop,
             }, card)
             if bd.round then make("UICorner", { CornerRadius = UDim.new(0, math.min(14, cardH / 2)) }, img) end
-            flipbook(img, bdAnim)
+            fill(img, bd, false)
         end
     end
 
@@ -2126,7 +2150,7 @@ function Tags.build(player, char)
             BackgroundTransparency = 1, Image = pfpTex, ScaleType = Enum.ScaleType.Crop, ZIndex = 2,
         }, card)
         make("UICorner", { CornerRadius = pf.round and UDim.new(1, 0) or UDim.new(0, 6) }, picture)
-        flipbook(picture, pfpAnim)
+        if pf.mode == "custom" then fill(picture, pf, true) end
     end
 
     -- Text the way the original tags did it: a scale-sized area filling the
@@ -2191,17 +2215,22 @@ function Tags.build(player, char)
     Tags.gui[player.UserId] = g
     if def.rainbow then Tags.rainbow[player.UserId] = { main, sub } end
     if ghosts then Tags.glitchy[player.UserId] = { main = main, sub = sub, ghosts = ghosts, slices = slices, text = text, subText = subText, area = area } end
-    if #anims > 0 then Tags.anims[player.UserId] = anims end
+    Tags.anims[player.UserId] = anims -- pictures that arrive later add their flipbook to this list
     -- what Tags.step needs to switch between the full tag and the picture only
     Tags.view[player.UserId] = {
         g = g, head = head, card = card, area = area, picture = picture, pic = pic,
         fullSize = g.Size, picPos = picture and picture.Position, cardTr = card.BackgroundTransparency,
         backdrop = card:FindFirstChild("BackdropImage"), compact = false,
     }
+    -- near / far look decided now, not on the next view pass (a far tag no longer pops in full first)
+    do
+        local cam = workspace and workspace.CurrentCamera
+        local far = cam and (head.Position - cam.CFrame.Position).Magnitude or 0
+        pcall(Tags.setCompact, Tags.view[player.UserId], far > SETTINGS.TagView.fullDistance)
+    end
 
     -- the tag goes with the player: gone on death, or once the body leaves the
     -- world; the respawned character gets a fresh one from Watch
-    local uid = player.UserId
     local watch = {}
     table.insert(watch, head.AncestryChanged:Connect(function()
         if Tags.gui[uid] == g and not head:IsDescendantOf(workspace) then Tags.destroy(uid) end
@@ -2376,43 +2405,30 @@ function Tags.stepAnim(t)
         end
     end
 end
--- pure: boxes are { x, y, w, h } in pixels; how far up `box` must move to clear every placed one
-function Tags.clearance(box, placed)
-    local lift = 0
-    for _ = 1, #placed + 1 do
-        local hit
-        for _, o in ipairs(placed) do
-            if box.x < o.x + o.w and o.x < box.x + box.w and box.y - lift < o.y + o.h and o.y < box.y - lift + box.h then hit = o; break end
-        end
-        if not hit then return lift end
-        lift = box.y + box.h - hit.y + 2
-    end
-    return lift
+-- Overlapping tags (owner: "the tag overlay ... shift position of other tag its in front of ... depending on
+-- the angle the view takes priority rather than moves the other tag"): no tag is moved or hidden any more;
+-- the one nearer your camera draws on top (BillboardGui.ZIndexOffset by depth rank), so turning the camera
+-- decides which one is in front. Tags.depthOrder is pure.
+function Tags.depthOrder(list)
+    table.sort(list, function(a, b) return a.depth > b.depth end)
+    local z = {}
+    for i, e in ipairs(list) do z[e.key] = i end
+    return z
 end
 function Tags.declutter()
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local order = {}
+    local camPos = cam.CFrame.Position
+    local list = {}
     for uid, v in pairs(Tags.view) do
-        if v.head.Parent and v.g.Parent and v.g.Enabled then
-            local world = v.head.Position + v.g.StudsOffset
-            local point, onScreen = cam:WorldToScreenPoint(world)
-            if onScreen then order[#order + 1] = { v = v, point = point, depth = uid == plr.UserId and 0 or point.Z } end
+        if v.head.Parent and v.g.Parent then
+            if v.g.SizeOffset ~= Vector2.zero then v.g.SizeOffset = Vector2.zero end
+            list[#list + 1] = { key = v, depth = (v.head.Position - camPos).Magnitude }
         end
     end
-    table.sort(order, function(a, b) return a.depth < b.depth end)
-    local placed = {}
-    for _, e in ipairs(order) do
-        local w, h = e.v.g.Size.X.Offset, e.v.g.Size.Y.Offset
-        local box = { x = e.point.X - w / 2, y = e.point.Y - h / 2, w = w, h = h }
-        local lift = Tags.clearance(box, placed)
-        if lift > h * 2.5 then
-            e.v.g.Enabled = false
-        else
-            e.v.g.SizeOffset = Vector2.new(0, h > 0 and lift / h or 0)
-            box.y = box.y - (lift)
-            placed[#placed + 1] = box
-        end
+    local z = Tags.depthOrder(list)
+    for v, rank in pairs(z) do
+        if v.z ~= rank then v.z = rank; pcall(function() v.g.ZIndexOffset = rank end) end
     end
 end
 function Tags.stepView()
@@ -31766,7 +31782,8 @@ end)()
     GT.TRACKS = { idle = { "assets/gothic/idle_v1.ogg", "assets/gothic/idle_v1.mp3" }, walk = { "assets/gothic/walk_v1.ogg", "assets/gothic/walk_v1.mp3" } }
     GT.LOCAL_DIR = "Eclipse/gothic"
     GT.settings = { light = true, mood = true, muted = false, book = true, slowWalk = true }
-    local LEATHER, GILT = Color3.fromRGB(88, 96, 119), Color3.fromRGB(176, 186, 188)
+    -- eclipse / black hole colours (owner: "make the colors themed after an eclipse/blackhole for the book")
+    local LEATHER, GILT = Color3.fromRGB(24, 20, 30), Color3.fromRGB(255, 122, 47)
     local PARCHMENT, INK = Color3.fromRGB(252, 253, 247), Color3.fromRGB(10, 24, 44)
     local GLOW = Color3.fromRGB(184, 206, 255)
 
@@ -31907,6 +31924,35 @@ end)()
         z[#z + 1] = be32(b * 65536 + a)
         return "\137PNG\r\n\26\n" .. chunk("IHDR", be32(w) .. be32(h) .. "\8\2\0\0\0") .. chunk("IDAT", table.concat(z)) .. chunk("IEND", "")
     end
+    -- the owner's sheets in the eclipse colours: by brightness, dark leather -> near black, tooling -> the black
+    -- hole's orange glow, the brightest -> warm white; "paper" keeps light colours (pages / endpapers)
+    GT.ECLIPSE_RAMP = { { 0, 8, 7, 12 }, { 0.45, 28, 22, 34 }, { 0.6, 178, 60, 30 }, { 0.75, 255, 122, 47 }, { 1, 255, 214, 170 } }
+    function GT.eclipseColor(r, g, b, paper)
+        local lum = (0.3 * r + 0.59 * g + 0.11 * b) / 255
+        if paper and lum >= 0.5 then return r, g, b end
+        if paper then lum = lum * 0.9 end
+        local ramp = GT.ECLIPSE_RAMP
+        for i = 2, #ramp do
+            local a, c = ramp[i - 1], ramp[i]
+            if lum <= c[1] then
+                local t = (lum - a[1]) / (c[1] - a[1])
+                local function mix(k) return math.floor(a[k] + (c[k] - a[k]) * t + 0.5) end
+                return mix(2), mix(3), mix(4)
+            end
+        end
+        local last = ramp[#ramp]
+        return last[2], last[3], last[4]
+    end
+    -- the 48-byte palette at the start of a sheet, recoloured
+    function GT.recolorSheet(bytes, paper)
+        local pal = {}
+        for i = 0, 15 do
+            local r, g, b = bytes:byte(i * 3 + 1, i * 3 + 3)
+            pal[#pal + 1] = string.char(GT.eclipseColor(r or 0, g or 0, b or 0, paper))
+        end
+        return table.concat(pal) .. bytes:sub(49)
+    end
+    GT.PAPER_SHEETS = { outer = true, script = true }
     --// GOTHIC-END
 
     ------------------------------------------------------------ the owner's book model (optional)
@@ -31931,9 +31977,13 @@ end)()
         return out
     end
     local TEX_SIZE = Vector2.new(400, 252)
-    local function buildTexture(encoded)
+    local function buildTexture(encoded, paper)
         local AssetService = game:GetService("AssetService")
         local data = decodeBase64(encoded)
+        for i = 0, 15 do -- the eclipse colours, as on the plain books
+            local r, g, b = GT.eclipseColor(buffer.readu8(data, i * 3), buffer.readu8(data, i * 3 + 1), buffer.readu8(data, i * 3 + 2), paper)
+            buffer.writeu8(data, i * 3, r); buffer.writeu8(data, i * 3 + 1, g); buffer.writeu8(data, i * 3 + 2, b)
+        end
         local total = TEX_SIZE.X * TEX_SIZE.Y
         local pixels = buffer.create(total * 4)
         local at, pixel = 48, 0
@@ -31972,8 +32022,8 @@ end)()
     ------------------------------------------------------------ book faces (textured stand-in books)
     -- original art for everyone (tools/make_gothic_book_art.py); on a screen that has the owner's file,
     -- the covers / spine / endpapers are cut from its textures instead (PNG written to Eclipse/gothic/cache)
-    GT.BOOK_ART = { cover = "assets/gothic/book_cover_v1.png", back = "assets/gothic/book_back_v1.png", spine = "assets/gothic/book_spine_v1.png",
-        endpaper = "assets/gothic/book_endpaper_v1.png", page = "assets/gothic/book_page_v1.png" }
+    GT.BOOK_ART = { cover = "assets/gothic/book_cover_v2.png", back = "assets/gothic/book_back_v2.png", spine = "assets/gothic/book_spine_v2.png",
+        endpaper = "assets/gothic/book_endpaper_v2.png", page = "assets/gothic/book_page_v2.png" }
     GT.art = {}
     GT.artUse = setmetatable({}, { __mode = "k" })   -- ImageLabel -> slot
     GT.gilt = setmetatable({}, { __mode = "k" })     -- the plain books' metal corners (hidden once covers are drawn)
@@ -31990,9 +32040,9 @@ end)()
         for slot, c in pairs(GT.FILE_CROPS) do
             local ok, id = pcall(function()
                 local tex = data.textures[c[1]]
-                rowsOf[c[1]] = rowsOf[c[1]] or GT.rleRows(GT.b64decode(tex), GT.TEX_W, GT.TEX_H)
+                rowsOf[c[1]] = rowsOf[c[1]] or GT.rleRows(GT.recolorSheet(GT.b64decode(tex), GT.PAPER_SHEETS[c[1]]), GT.TEX_W, GT.TEX_H)
                 assert(rowsOf[c[1]], "texture data is damaged")
-                local path = GT.LOCAL_DIR .. "/cache/" .. slot .. "_" .. #tex .. ".png"
+                local path = GT.LOCAL_DIR .. "/cache/" .. slot .. "_" .. #tex .. "_eclipse.png"
                 if not (isfile and isfile(path)) then writefile(path, GT.png(GT.cropRows(rowsOf[c[1]], c[2], c[3]), bit32)) end
                 return getcustomasset(path)
             end)
@@ -32049,7 +32099,7 @@ end)()
                 end
                 local meshPart = AssetService:CreateMeshPartAsync(Content.fromObject(mesh))
                 if entry.tex ~= "script" then
-                    images[entry.tex] = images[entry.tex] or buildTexture(data.textures[entry.tex])
+                    images[entry.tex] = images[entry.tex] or buildTexture(data.textures[entry.tex], GT.PAPER_SHEETS[entry.tex])
                     meshPart.TextureContent = Content.fromObject(images[entry.tex])
                     meshPart.Color = Color3.new(1, 1, 1)
                 else

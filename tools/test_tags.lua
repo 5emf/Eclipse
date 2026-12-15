@@ -78,7 +78,7 @@ local def = { text = "Pup", sub = "", color = { 255, 255, 255 }, size = 20, offs
     pfp = { mode = "custom", image = "https://x/still.png", round = true, anim = good } }
 function Tags.defFor() return def end
 local benv = setmetatable({
-    Tags = Tags, Cfg = { tagsHidden = false, tagClickTp = false }, Hide = { map = {} }, SETTINGS = { TagView = { renderDistance = 500 } },
+    Tags = Tags, Cfg = { tagsHidden = false, tagClickTp = false }, Hide = { map = {} }, SETTINGS = { TagView = { renderDistance = 500, fullDistance = 300 } },
     UIAPI = {}, -- build 189: Tags.build asks UIAPI.visibleChar for the body you see
     plr = {}, make = function(class, props, parent) return inst(class, props, parent) end, parentGui = function() end,
     tagColor = function() return { Lerp = function(s2) return s2 end } end, textWidth = function(t) return #t * 10 end,
@@ -113,14 +113,14 @@ assets[good.sheet] = nil
 made = {}
 Tags.build(player, char)
 for _, o in ipairs(made) do if o.Name == "Pfp" then pfp = o end end
-check(pfp.Image == "rbxasset://still" and pfp.ImageRectSize == nil and Tags.anims[7] == nil,
+check(pfp.Image == "rbxasset://still" and pfp.ImageRectSize == nil and #Tags.anims[7] == 0,
     "while the sheet loads (or if it fails) the still image shows, not animated")
 
 def.pfp.image = "https://x/changed.png"; assets["https://x/changed.png"] = "rbxasset://changed"; assets[good.sheet] = "rbxasset://sheet"
 made = {}
 Tags.build(player, char)
 for _, o in ipairs(made) do if o.Name == "Pfp" then pfp = o end end
-check(pfp.Image == "rbxasset://changed" and Tags.anims[7] == nil, "a changed image drops the old animation")
+check(pfp.Image == "rbxasset://changed" and #Tags.anims[7] == 0, "a changed image drops the old animation")
 
 def.pfp = { mode = "none", image = "", round = true }
 def.backdrop.image = "https://x/still.png"; def.backdrop.anim = good
@@ -285,5 +285,22 @@ do
     check(ok and text == '{"posts":[]}' and how == "api" and #calls == 1 and calls[1]:find("api.github.com", 1, true), "with API reads left, one fresh API read")
 end
 
+
+-- build 247: a picture still downloading keeps its room and is filled in place (no rebuild)
+do
+    local waiting = {}
+    function Tags.asset(s2, cb) if assets[s2] then return assets[s2] end; if cb then waiting[#waiting + 1] = cb end end
+    def.pfp = { mode = "custom", image = "https://x/late.png", round = true }
+    made = {}
+    Tags.build(player, char)
+    local g0 = Tags.gui[7]
+    for _, o in ipairs(made) do if o.Name == "Pfp" then pfp = o end end
+    check(pfp ~= nil and pfp.Image == "", "a picture that is still loading keeps its place in the tag")
+    assets["https://x/late.png"] = "rbxasset://late"
+    for _, cb in ipairs(waiting) do cb() end
+    check(pfp.Image == "rbxasset://late" and Tags.gui[7] == g0, "the picture is set in place when it arrives, the tag is not rebuilt")
+    local z = Tags.depthOrder({ { key = "near", depth = 5 }, { key = "far", depth = 80 }, { key = "mid", depth = 20 } })
+    check(z.near == 3 and z.mid == 2 and z.far == 1, "the tag nearer the camera draws on top")
+end
 print(fails == 0 and "all tag animation checks passed" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

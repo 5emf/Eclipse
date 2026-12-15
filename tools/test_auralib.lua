@@ -120,6 +120,11 @@ do
     local bit = assert(load("return { bxor = function(a, b) return a ~ b end }"))()
     local png = GT.png(crop, bit)
     ok(png:sub(1, 8) == "\137PNG\r\n\26\n" and png:find("IHDR\0\0\0\2\0\0\0\2", 1, true) and png:sub(-8, -5) == "IEND", "a PNG with the cut size")
+    local r0, g0, b0 = GT.eclipseColor(88, 96, 119)
+    local r1, g1, b1 = GT.eclipseColor(176, 186, 188)
+    ok(r0 < 40 and g0 < 40 and b0 < 50 and r1 > 200 and g1 > 90 and g1 < 160 and b1 < 90,
+        "build 247: leather turns near black, silver tooling the black hole's orange")
+    ok(select(1, GT.eclipseColor(252, 253, 247, true)) == 252 and #GT.recolorSheet(pal .. "xy", false) == #pal + 2, "pages stay light; only the palette changes")
     ok(GT.FILE_CROPS.cover[2] == 232 and GT.FILE_CROPS.back[3] == 168 and GT.FILE_CROPS.spine[1] == "inner", "crops follow the model's UVs")
 end
 ok(src:find('GT.face(board, Enum.NormalId.Back, side == 1 and "cover" or "back")', 1, true) and src:find('GT.face(spine, Enum.NormalId.Back, "spine")', 1, true)
