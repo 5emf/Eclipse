@@ -47,4 +47,14 @@ ok(Pup.looksLikeFile("A.lua") and Pup.looksLikeFile("B.JSON") and not Pup.looksL
 -- Evade saves elsewhere
 ok(src:find('V.DIR = "Eclipse/evade"', 1, true) and src:find('local path = V.DIR .. "/" .. name .. ".lua"', 1, true), "Evade's pack saves to Eclipse/evade")
 ok(src:find("function V.clearOldDir()", 1, true), "the old Eclipse/custom/Evade is cleared once")
+-- build 224: Preloaded rows get the Library's menu, a Favorites tab for both, animation keys deletable by right-click
+ok(src:find("Pg.menu, Pg.favSlotOf = openMenu, favSlotOf", 1, true) and src:find("if Pg.menu then Pg.menu({ name = e.name, url = path }, anchor) end", 1, true), "Preloaded rows open the Library's menu (after the file is downloaded)")
+ok(src:find("local page = pages.Favorites", 1, true) and src:find("local items = type(rs) == \"table\" and rs.favsItems or {}", 1, true), "Favorites tab lists the engine's favourites")
+local fa = assert(src:find("        function FV.kind(url)", 1, true))
+local fb = assert(src:find("        local info = label(page", fa, true))
+local FV = {}
+assert(load("local FV = ...\n" .. src:sub(fa, fb - 1), "fv", "t", _G))(FV)
+ok(FV.kind("Eclipse/preloaded/Wave.lua") == "Preloaded" and FV.kind("Eclipse/custom/A.lua") == "Custom" and FV.kind("https://x/y") == "Link" and FV.kind("1234") == "Link", "favourite kinds")
+ok(src:find("row.MouseButton2Click:Connect(function() unbind(k) end)", 1, true), "animation keys: right-click deletes")
+ok(src:find("button.MouseButton2Click:Connect(function()", 1, true) and src:find("if listening or os.clock() - (UIAPI.keySetAt or -10) < 0.6 then return end", 1, true), "every clearable key button: right-click deletes (not the right click just bound)")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

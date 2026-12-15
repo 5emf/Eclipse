@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-223" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-224" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6056,11 +6056,23 @@ function UIAPI.keyCapture(button, getName, onSet, labelFor, canClear)
                     return
                 end
                 onSet(name)
+                UIAPI.keySetAt = os.clock()
                 stop()
             end)
             table.insert(conns, conn)
         end)
     end)
+    -- right-click a key button to delete its key (owner: "right click being able to delete keybinds"); not the
+    -- right click that has just been bound as the key itself
+    if canClear then
+        button.MouseButton2Click:Connect(function()
+            if listening or os.clock() - (UIAPI.keySetAt or -10) < 0.6 then return end
+            local okCur, cur = pcall(getName)
+            if okCur and (cur == nil or cur == "" or cur == "None") then return end
+            onSet("")
+            pcall(show)
+        end)
+    end
     show()
     return show
 end
@@ -9178,7 +9190,7 @@ end
 ------------------------------------------------------------------------
 
 local function buildReanimPanel(screenGui)
-    local W, HGT = 440, 600
+    local W, HGT = 520, 600 -- 520 wide (was 440): nine tabs since build 224 (Favorites)
     local f = uiWindow(screenGui, "reanim", "Reanimation", UDim2.fromOffset(W, HGT), UDim2.new(0.5, 30, 0.5, -HGT / 2))
     local IW = W - 40
     local function RS() return _G._pup_reanimState end
@@ -9201,7 +9213,7 @@ local function buildReanimPanel(screenGui)
     end)
 
     -- tabs ------------------------------------------------------------------
-    local TABS = { "Main", "Preloaded", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
+    local TABS = { "Main", "Preloaded", "Favorites", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
     local onTab = {} -- name -> run the first time (and every time) the tab is shown
     local tabW = math.floor((W - 32 - 4 * (#TABS - 1)) / #TABS)
@@ -9231,6 +9243,7 @@ local function buildReanimPanel(screenGui)
     local Pg = UIAPI.ReanimPages or {}
     UIAPI.ReanimPages = Pg
     Pg.PER = 40
+    Pg.refreshers = {} -- tabs redrawn after a right-click menu action (favourite, key, rename)
     -- pure: the page to show (clamped), how many pages, and the first / last item on it
     function Pg.slice(total, page, per)
         per = per or Pg.PER
@@ -9357,18 +9370,42 @@ local function buildReanimPanel(screenGui)
             list.CanvasPosition = Vector2.new(0, 0)
             for i = first, last do
                 local e = shown[i]
+                local fav = Pg.isFav and Pg.isFav(e.name)
+                local key = Pg.favSlotOf and Pg.favSlotOf(e.name)
                 local row = make("TextButton", {
                     Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3, BorderSizePixel = 0,
-                    AutoButtonColor = true, LayoutOrder = i, Text = "  " .. e.name, TextColor3 = PAL.TEXT, Font = Enum.Font.GothamSemibold,
+                    AutoButtonColor = true, LayoutOrder = i, Text = "  " .. (fav and "★ " or "") .. e.name, TextColor3 = PAL.TEXT, Font = Enum.Font.GothamSemibold,
                     TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
                 }, list)
                 corner(row, 6)
+                make("UIPadding", { PaddingRight = UDim.new(0, key and 74 or 36) }, row)
                 row.MouseButton1Click:Connect(function() task.spawn(play, e, row) end)
+                -- right-click / ...: the Library's menu (play, favourites, key, rename, idle / walk / jump); the file is
+                -- downloaded first, so a favourite or a key always points at a file that is there
+                local function menu(anchor)
+                    task.spawn(function()
+                        local path, why = P.fetch(e)
+                        if not path then note("Preloaded", e.name .. ": " .. tostring(why), RED); return end
+                        if Pg.menu then Pg.menu({ name = e.name, url = path }, anchor) end
+                    end)
+                end
+                row.MouseButton2Click:Connect(function() menu(row) end)
+                if key then
+                    label(row, { Size = UDim2.new(0, 36, 1, 0), Position = UDim2.new(1, 4, 0, 0), Text = key,
+                        TextColor3 = PAL.ACCENT, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right })
+                end
+                local more = make("TextButton", {
+                    Size = UDim2.fromOffset(26, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 32, 0.5, 0),
+                    BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.2, BorderSizePixel = 0, AutoButtonColor = false,
+                    Text = "...", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 12,
+                }, row)
+                corner(more, 5)
+                more.MouseButton1Click:Connect(function() menu(more) end)
                 rows[#rows + 1] = row
             end
             if loaded then
                 info.Text = #entries == 0 and "No preloaded animations yet." or
-                    (#shown .. " of " .. #entries .. " animations. Click one to play it (reanimate first).")
+                    (#shown .. " of " .. #entries .. " animations. Click to play (reanimate first); right-click or ... for more.")
             end
         end
         local function load(force)
@@ -9397,6 +9434,12 @@ local function buildReanimPanel(screenGui)
             task.delay(0.25, function() if my == searchGen then pageNo = 1; fill() end end)
         end)
         onTab.Preloaded = function() load(false) end
+        Pg.refreshers.preloaded = function()
+            if not (loaded and page.Visible) then return end
+            local cp = list.CanvasPosition
+            fill()
+            list.CanvasPosition = cp
+        end
     end
 
     -- Main --------------------------------------------------------------------
@@ -9681,14 +9724,14 @@ local function buildReanimPanel(screenGui)
             menuRow(nextO(), playing and "Stop" or "Play", nil, false, function()
                 closeMenu()
                 if playing then call("stopCurrent") else call("playAnim", item.name, item.url) end
-                task.delay(0.3, function() refreshLibrary(true) end)
+                task.delay(0.3, function() Pg.refreshAll() end)
             end)
             if L and type(L.toggleFav) == "function" then
                 local fav = type(L.isFav) == "function" and L.isFav(item.name)
                 menuRow(nextO(), fav and "Remove from favorites" or "Add to favorites", nil, false, function()
                     closeMenu()
                     pcall(L.toggleFav, item)
-                    task.delay(0.1, function() refreshLibrary(true) end)
+                    task.delay(0.1, function() Pg.refreshAll() end)
                 end)
             end
             local slot = favSlotOf(item.name)
@@ -9735,7 +9778,7 @@ local function buildReanimPanel(screenGui)
                             local text = box.Text:sub(1, 40)
                             pcall(L.setTitle, item.name, text ~= "" and text or nil)
                             note("Reanim", "Renamed to " .. titleOf(item.name):sub(1, 24), LIGHT)
-                            refreshLibrary(true)
+                            Pg.refreshAll()
                         end
                         closeMenu()
                     end)
@@ -9746,7 +9789,7 @@ local function buildReanimPanel(screenGui)
                         closeMenu()
                         pcall(L.setTitle, item.name, nil)
                         note("Reanim", "Name reset to " .. item.name:sub(1, 24))
-                        refreshLibrary(true)
+                        Pg.refreshAll()
                     end)
                 end
             end
@@ -9764,11 +9807,18 @@ local function buildReanimPanel(screenGui)
                 menuRow(nextO(), "Delete file", nil, true, function()
                     closeMenu()
                     pcall(L.deleteCustom, item)
-                    task.delay(0.1, function() refreshLibrary(true) end)
+                    task.delay(0.1, function() Pg.refreshAll() end)
                 end)
             end
             catcher.Visible, menu.Visible = true, true
             task.defer(function() placeMenu(anchor) end)
+        end
+        -- the same menu for the Preloaded and Favorites tabs (owner: "Right click thing customs have for preloaded")
+        Pg.menu, Pg.favSlotOf = openMenu, favSlotOf
+        function Pg.isFav(name) local L = LAYOUT(); return L ~= nil and type(L.isFav) == "function" and L.isFav(name) == true end
+        function Pg.refreshAll()
+            if refreshLibrary then pcall(refreshLibrary, true) end
+            for _, fn in pairs(Pg.refreshers or {}) do pcall(fn) end
         end
 
         refreshLibrary = function(force)
@@ -9840,6 +9890,101 @@ local function buildReanimPanel(screenGui)
             task.delay(0.25, function() if my == libSearchGen then libPage = 1; refreshLibrary() end end)
         end)
         table.insert(syncers, function() refreshLibrary() end)
+    end
+
+    -- Favorites (owner: "Favorites tab that can save both preloaded and customs"): the engine's favourites list
+    -- (rs.favsItems, saved in Eclipse/reanim_favs.json with each one's file path or link), so a favourite made from
+    -- Preloaded (its downloaded file in Eclipse/preloaded), Your animations or a link shows here together.
+    do
+        local page = pages.Favorites
+        local FV = UIAPI.ReanimFavs or {}
+        UIAPI.ReanimFavs = FV
+        -- pure: where a favourite comes from, by its saved path / link
+        function FV.kind(url)
+            url = tostring(url or "")
+            if url:sub(1, #"Eclipse/preloaded/") == "Eclipse/preloaded/" then return "Preloaded" end
+            if url:match("^https?://") or url:match("^rbxassetid://") or url:match("^%d+$") then return "Link" end
+            return "Custom"
+        end
+        local info = label(page, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 16), TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "Right-click an animation in Preloaded or Library > Add to favorites." })
+        local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW, 28), "Search favourites")
+        local list = make("ScrollingFrame", {
+            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -94), BackgroundColor3 = PAL.CARD,
+            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
+            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        }, page)
+        corner(list, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        local favPage, lastSig, fill = 1, nil, nil
+        local pager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) favPage = n; fill(true) end)
+        fill = function(force)
+            if not page.Visible then lastSig = nil; return end
+            local rs = RS()
+            local items = type(rs) == "table" and rs.favsItems or {}
+            local q = search.Text:lower()
+            local keys = 0
+            for _ in pairs(type(rs) == "table" and rs.favKeybinds or {}) do keys = keys + 1 end
+            local sig = #items .. "|" .. q .. "|" .. favPage .. "|" .. tostring(rs and rs.reanimCurrentName) .. "|" .. keys
+            if sig == lastSig and not force then return end
+            lastSig = sig
+            local cp = list.CanvasPosition
+            for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+            local shown = {}
+            for _, it in ipairs(items) do
+                if type(it) == "table" and type(it.name) == "string" and (q == "" or it.name:lower():find(q, 1, true)) then shown[#shown + 1] = it end
+            end
+            local pages, first, last
+            favPage, pages, first, last = Pg.slice(#shown, favPage)
+            pager.set(favPage, pages, #shown)
+            for i = first, last do
+                local it = shown[i]
+                local playing = rs and rs.reanimCurrentName == it.name
+                local key = Pg.favSlotOf and Pg.favSlotOf(it.name)
+                local row = make("TextButton", {
+                    Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = playing and PAL.ELEVATED or PAL.CARD, BackgroundTransparency = 0.2,
+                    BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = i, Text = it.name, TextColor3 = playing and PAL.ACCENT or PAL.TEXT,
+                    Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+                }, list)
+                corner(row, 6)
+                make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 140) }, row)
+                label(row, { Size = UDim2.new(0, 70, 1, 0), Position = UDim2.new(1, 4, 0, 0), Text = FV.kind(it.url),
+                    TextColor3 = PAL.DIM, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left })
+                if key then
+                    label(row, { Size = UDim2.new(0, 36, 1, 0), Position = UDim2.new(1, 70, 0, 0), Text = key,
+                        TextColor3 = PAL.ACCENT, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right })
+                end
+                row.MouseButton1Click:Connect(function()
+                    if not Reanim.active then note("Reanim", "Reanimate first (the Reanimate button above)", RED); return end
+                    if rs.reanimCurrentName == it.name then call("stopCurrent") else call("playAnim", it.name, it.url) end
+                    task.delay(0.3, function() fill(true) end)
+                end)
+                row.MouseButton2Click:Connect(function() if Pg.menu then Pg.menu(it, row) end end)
+                local more = make("TextButton", {
+                    Size = UDim2.fromOffset(26, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 136, 0.5, 0),
+                    BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.2, BorderSizePixel = 0, AutoButtonColor = false,
+                    Text = "...", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 12,
+                }, row)
+                corner(more, 5)
+                more.MouseButton1Click:Connect(function() if Pg.menu then Pg.menu(it, more) end end)
+            end
+            if #shown == 0 then
+                label(list, { Size = UDim2.new(1, -6, 0, 40), TextWrapped = true, TextSize = 12, LayoutOrder = 1, TextColor3 = PAL.DIM,
+                    Text = #items == 0 and "No favourites yet. Right-click an animation in Preloaded or Library > Add to favorites." or "Nothing matches" })
+            end
+            info.Text = #items .. " favourite" .. (#items == 1 and "" or "s") .. ". Click to play; right-click or ... for more."
+            list.CanvasPosition = cp
+        end
+        onTab.Favorites = function() task.defer(function() fill(true) end) end
+        Pg.refreshers.favorites = function() fill(true) end
+        local gen = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            gen = gen + 1
+            local my = gen
+            task.delay(0.25, function() if my == gen then favPage = 1; fill(true) end end)
+        end)
+        table.insert(syncers, function() fill(false) end)
     end
 
     -- States ------------------------------------------------------------------
@@ -10169,6 +10314,74 @@ local function buildReanimPanel(screenGui)
                 set(name == "" and "None" or name)
             end, function(v) return keyText(v) end, true)
         end
+        -- Animation keys (owner: "Keybinds option with right click being able to delete keybinds"): every key that plays an
+        -- animation (rs.favKeybinds, set from any animation's right-click menu > Set key); click plays it, right-click or X
+        -- deletes the key
+        sectionTitle(body, add, "Animation keys")
+        label(body, { Position = UDim2.fromOffset(12, add(36)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            Text = "Set one: right-click an animation (Preloaded, Favorites or Library) > Set key. Right-click a key here (or X) to delete it." })
+        local akY = add(164)
+        local akList = make("ScrollingFrame", {
+            Position = UDim2.fromOffset(12, akY), Size = UDim2.fromOffset(IW, 156), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.4,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        }, body)
+        pcall(function() akList:SetAttribute("EclipseKeepScroll", true) end)
+        corner(akList, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, akList)
+        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, akList)
+        local akSig
+        local function unbind(k)
+            local rs = RS()
+            if not (rs and type(rs.favKeybinds) == "table") then return end
+            local b = rs.favKeybinds[k]
+            rs.favKeybinds[k] = nil
+            call("saveReanimKeybinds")
+            note("Reanim", k .. " no longer plays " .. tostring(b and b.name or "anything"):sub(1, 24))
+            akSig = nil
+            if Pg.refreshAll then Pg.refreshAll() end
+        end
+        local function akFill()
+            local rs = RS()
+            local binds = type(rs) == "table" and type(rs.favKeybinds) == "table" and rs.favKeybinds or {}
+            local keys = {}
+            for k, b in pairs(binds) do if type(b) == "table" and type(b.name) == "string" then keys[#keys + 1] = k end end
+            table.sort(keys)
+            local parts_ = {}
+            for _, k in ipairs(keys) do parts_[#parts_ + 1] = k .. "=" .. binds[k].name end
+            local sig = table.concat(parts_, "|")
+            if sig == akSig then return end
+            akSig = sig
+            for _, c in ipairs(akList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+            for i, k in ipairs(keys) do
+                local b = binds[k]
+                local row = make("TextButton", {
+                    Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3, BorderSizePixel = 0,
+                    AutoButtonColor = true, LayoutOrder = i, Text = "", }, akList)
+                corner(row, 6)
+                label(row, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(0, 90, 1, 0), Text = k, TextColor3 = PAL.ACCENT,
+                    Font = Enum.Font.GothamBold, TextSize = 11 })
+                label(row, { Position = UDim2.fromOffset(100, 0), Size = UDim2.new(1, -136, 1, 0), Text = b.name, TextSize = 12,
+                    TextTruncate = Enum.TextTruncate.AtEnd })
+                local x = make("TextButton", { Size = UDim2.fromOffset(24, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0),
+                    BackgroundColor3 = Color3.fromRGB(110, 35, 35), BackgroundTransparency = 0.2, BorderSizePixel = 0, AutoButtonColor = true,
+                    Text = "X", TextColor3 = PAL.TEXT, Font = Enum.Font.GothamBold, TextSize = 11 }, row)
+                corner(x, 5)
+                x.MouseButton1Click:Connect(function() unbind(k) end)
+                row.MouseButton2Click:Connect(function() unbind(k) end)
+                row.MouseButton1Click:Connect(function()
+                    if not Reanim.active then note("Reanim", "Reanimate first (the Reanimate button above)", RED); return end
+                    call("playAnim", b.name, b.url)
+                end)
+            end
+            if #keys == 0 then
+                label(akList, { Size = UDim2.new(1, -6, 0, 30), TextSize = 11, TextColor3 = PAL.DIM, LayoutOrder = 1, TextWrapped = true,
+                    Text = "No animation keys yet." })
+            end
+        end
+        table.insert(syncers, function() pcall(akFill) end)
+        Pg.refreshers.keys = function() akSig = nil; pcall(akFill) end
+
         local repaints = {}
         for _, sec in ipairs(SECTIONS) do
             sectionTitle(body, add, sec[1])
