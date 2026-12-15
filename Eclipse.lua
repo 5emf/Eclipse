@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-230" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-231" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3136,7 +3136,7 @@ do
         local ok, text = TagSync.readPath(CFG.path, AuraSync, fresh)
         if not ok then AuraSync.status = "read failed: " .. tostring(text); return false, AuraSync.status end
         if text == "unchanged" then return true, AuraSync.status end
-        if not text then AuraSync.status = "no auras file yet"; return true, AuraSync.status end
+        if not text then AuraSync.pulledOnce = true; AuraSync.status = "no auras file yet"; return true, AuraSync.status end
         local okJ, decoded = pcall(function() return HttpService:JSONDecode(text) end)
         local new = okJ and sanitize(decoded)
         if not new then AuraSync.status = "auras file is not valid"; return false, AuraSync.status end
@@ -3148,7 +3148,9 @@ do
         end
         local n = 0
         for _, set in pairs(new) do for _ in pairs(set) do n = n + 1 end end
+        AuraSync.pulledOnce = true
         AuraSync.status = "up to date (" .. n .. " auras)"
+        for _, fn in ipairs(AuraSync.libListeners or {}) do pcall(fn) end
         return true, AuraSync.status
     end
 
@@ -3201,9 +3203,147 @@ do
         return n
     end
 
+    ------------------------------------------------------------ aura libraries
+    -- (owner: "Aura giving doesn't give just selected, it sends them all the auras into their library /
+    -- Wipe aura library of everyone not whitelisted / Allow me to give them selected aura and put it in
+    -- their library"; build 231). aura_library.json on main says which auras each player has in their
+    -- library: { "version": 1, "owners": { "<UserId>": [ "aura_id", ... ] } }. Only whitelisted players
+    -- (tag managers, staff ranks with the "auras" perm) see every aura; everyone else sees what was given
+    -- to them (this file or auras.json) and what they rolled themselves.
+    --// AURALIB-BEGIN (pure)
+    AuraSync.LIB_PATH, AuraSync.LIB_USERS, AuraSync.LIB_PER = "aura_library.json", 1000, 200
+    function AuraSync.libClean(t)
+        local out = {}
+        if type(t) ~= "table" or type(t.owners) ~= "table" then return out end
+        local users = 0
+        local keys = {}
+        for uid in pairs(t.owners) do keys[#keys + 1] = tostring(uid) end
+        table.sort(keys)
+        for _, uid in ipairs(keys) do
+            local list = t.owners[uid]
+            if uid:match("^%d+$") and #uid <= 20 and type(list) == "table" and users < AuraSync.LIB_USERS then
+                local ids, seen = {}, {}
+                for _, id in ipairs(list) do
+                    id = type(id) == "string" and id:lower() or ""
+                    if #id <= 40 and id:match("^[%w_]+$") and not seen[id] and #ids < AuraSync.LIB_PER then
+                        seen[id] = true
+                        ids[#ids + 1] = id
+                    end
+                end
+                if #ids > 0 then
+                    table.sort(ids)
+                    out[uid] = ids
+                    users = users + 1
+                end
+            end
+        end
+        return out
+    end
+    -- owners: the cleaned table. uids: UserIds. id: an aura id, or nil with on = false (every aura).
+    -- Returns the new table and how many entries changed.
+    function AuraSync.libChange(owners, uids, id, on)
+        local new, n = {}, 0
+        for uid, ids in pairs(owners) do
+            local copy = {}
+            for i, v in ipairs(ids) do copy[i] = v end
+            new[uid] = copy
+        end
+        for _, u in ipairs(uids) do
+            local uid = tostring(u)
+            local ids = new[uid] or {}
+            local at
+            for i, v in ipairs(ids) do if v == id then at = i end end
+            if on and id and not at then
+                ids[#ids + 1] = id
+                table.sort(ids)
+                n = n + 1
+            elseif not on and id and at then
+                table.remove(ids, at)
+                n = n + 1
+            elseif not on and not id then
+                n = n + #ids
+                ids = {}
+            end
+            new[uid] = #ids > 0 and ids or nil
+        end
+        return new, n
+    end
+    function AuraSync.libHas(owners, uid, id)
+        for _, v in ipairs(owners[tostring(uid)] or {}) do if v == id then return true end end
+        return false
+    end
+    --// AURALIB-END
+    AuraSync.lib = { owners = {}, loaded = false, status = "not read yet" }
+    local function libEncode(owners)
+        local keys = {}
+        for uid in pairs(owners) do keys[#keys + 1] = uid end
+        table.sort(keys)
+        local parts = {}
+        for _, uid in ipairs(keys) do parts[#parts + 1] = HttpService:JSONEncode(uid) .. ":" .. HttpService:JSONEncode(owners[uid]) end
+        return '{"version":1,"owners":{' .. table.concat(parts, ",") .. "}}"
+    end
+    AuraSync.libEncode = libEncode
+    -- my library changed: refresh the Auras window, tell me about new auras, take off one I no longer have
+    AuraSync.libListeners = {}
+    local function libChanged(old)
+        local me = tostring(plr.UserId)
+        local fresh = {}
+        for _, id in ipairs(AuraSync.lib.owners[me] or {}) do
+            if AuraSync.lib.loaded and not AuraSync.libHas(old, me, id) then fresh[#fresh + 1] = id end
+        end
+        if #fresh > 0 and AuraSync.lib.told then
+            note("Aura library", "You were given: " .. table.concat(fresh, ", ") .. "  -  open: library", LIGHT)
+        end
+        AuraSync.lib.told = true
+        for _, fn in ipairs(AuraSync.libListeners) do pcall(fn) end
+    end
+    function AuraSync.libPull(fresh)
+        local L = AuraSync.lib
+        local ok, text = TagSync.readPath(AuraSync.LIB_PATH, L, fresh)
+        if not ok then L.status = "read failed: " .. tostring(text); return false, L.status end
+        if text == "unchanged" then return true, L.status end
+        local old = L.owners
+        if not text then
+            L.owners, L.loaded, L.status = {}, true, "no aura_library.json yet"
+        else
+            local okJ, decoded = pcall(function() return HttpService:JSONDecode(text) end)
+            if not okJ then L.status = "aura_library.json is not valid"; return false, L.status end
+            L.owners, L.loaded = AuraSync.libClean(decoded), true
+            local n = 0
+            for _ in pairs(L.owners) do n = n + 1 end
+            L.status = "up to date (" .. n .. " players)"
+        end
+        libChanged(old)
+        return true, L.status
+    end
+    -- grant (on) or take back an aura from players' libraries; one write. Yields.
+    function AuraSync.libSet(uids, id, on)
+        if not canEditTags() then return false, "Only tag managers can change aura libraries", 0 end
+        if not TagSync.token() then return false, "Needs the GitHub token (Settings > Tag sync)", 0 end
+        local L = AuraSync.lib
+        L.etag = nil
+        local okR, why = AuraSync.libPull(true)
+        if not okR then return false, why, 0 end
+        local new, n = AuraSync.libChange(L.owners, uids, id, on)
+        if n == 0 then return true, "nothing to change", 0 end
+        local ok, err = TagSync.writePath(AuraSync.LIB_PATH, libEncode(new), "Update aura libraries from Eclipse", L)
+        if not ok then return false, err, 0 end
+        local old = L.owners
+        L.owners = new
+        libChanged(old)
+        return true, "saved", n
+    end
+    -- a player owns an aura: given to their library, or given to wear (auras.json)
+    function AuraSync.owns(uid, id)
+        if AuraSync.libHas(AuraSync.lib.owners, uid, id) then return true end
+        local set = AuraSync.shared[tostring(uid)]
+        return set ~= nil and set[id] ~= nil
+    end
+
     task.spawn(function()
         local fetchStart = os.clock()
         pcall(AuraSync.pull, true)
+        pcall(AuraSync.libPull, true)
         Perf.since("First auras read (background)", fetchStart)
     end)
 end
@@ -3699,6 +3839,7 @@ do
         { path = SETTINGS.TagSync.path, pull = function() return TagSync.pull() end, ready = function() return TagSync.canPull() end },
         { path = SETTINGS.Auras.path, pull = function() return AuraSync.pull() end, ready = function() return not AuraSync.queued end },
         { path = "moderation.json", pull = function() return Moderation.pull() end, ready = function() return true end },
+        { path = "aura_library.json", pull = function() return AuraSync.libPull() end, ready = function() return true end },
         -- the credits window's list (written by the credits website); the module registers later
         { path = "credits.json", pull = function() local C = UIAPI.Credits; if C then return C.pull() end end, ready = function() return true end },
         { path = "staff.json", pull = function() local St = UIAPI.Staff; if St then return St.pull() end end, ready = function() return true end },
@@ -5522,7 +5663,7 @@ local cmds = {
     "moveui", "infbaseplate", "uninfbaseplate", "esp", "unesp",
     "hide", "unhide", "mute", "unmute",
     "tp",
-    "aura", "unaura", "auras",
+    "aura", "unaura", "giveaura", "takeaura", "auras",
     "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
     "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
@@ -5582,6 +5723,8 @@ local cmdDocs = {
     antivcban = "antivcban [close] - Voice chat bypass panel (execute, then mute/unmute)",
     aura = "aura [name] [players] [color] - Give an aura everyone using the script sees (tag managers only)",
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
+    giveaura = "giveaura <name> <players> [wear] - Put one aura in players' aura libraries; wear = they wear it too (tag managers only)",
+    takeaura = "takeaura <name|all> <players> - Take an aura out of players' libraries and off them (tag managers only)",
     auras = "auras - List auras and who has them",
     alts = "alts - Alt formations: your alts (from Puppy Companion) take a shape around you that everyone sees (also: altui)",
     form = "form [wings|halo|ring|star|spiral|tower|wall|trail|scatter|wingshalo|starring] [size] - Main account: your alts in this server form that shape around you (also: formation)",
@@ -5947,6 +6090,38 @@ function H.aura(a)
         if #uids == 0 then note("Aura", "No matching player" .. (#missing > 0 and (": " .. table.concat(missing, ", ")) or ""), RED); return end
         AuraSync.give(uids, name, color)
         note("Aura", name .. " -> " .. (#uids == 1 and Tags.memberName(uids[1]) or (#uids .. " players")), LIGHT)
+    end)
+end
+
+-- giveaura <name> <players> [wear]: put ONE aura in players' aura libraries (wear = make them wear it too)
+-- takeaura <name|all> <players>: take it out of their libraries and off them
+function H.giveaura(a)
+    if not canEditTags() then note("Aura", "Only tag managers can give out auras", RED); return end
+    local name = a[1] and a[1]:lower()
+    if not name or not a[2] then note("Aura", "Usage: giveaura <name> <players> [wear]"); return end
+    if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras'", RED); return end
+    local wear = a[3] and a[3]:lower() == "wear"
+    task.spawn(function()
+        local uids, missing = Tags.resolveUsers({ a[2] })
+        if #uids == 0 then note("Aura", "No matching player" .. (#missing > 0 and (": " .. table.concat(missing, ", ")) or ""), RED); return end
+        local ok, msg, n = AuraSync.libSet(uids, name, true)
+        local who = #uids == 1 and Tags.memberName(uids[1]) or (#uids .. " players")
+        if not ok then note("Aura", "Library not saved: " .. tostring(msg), RED); return end
+        if wear then AuraSync.give(uids, name, nil) end
+        note("Aura", name .. " -> " .. who .. "'s library" .. (n == 0 and " (already there)" or "") .. (wear and ", and wearing it" or ""), LIGHT)
+    end)
+end
+function H.takeaura(a)
+    if not canEditTags() then note("Aura", "Only tag managers can take auras back", RED); return end
+    local name = a[1] and a[1]:lower()
+    if not name or not a[2] then note("Aura", "Usage: takeaura <name|all> <players>"); return end
+    if name == "all" then name = nil end
+    task.spawn(function()
+        local uids = Tags.resolveUsers({ a[2] })
+        if #uids == 0 then note("Aura", "No matching player", RED); return end
+        local ok, msg, n = AuraSync.libSet(uids, name, false)
+        local worn = AuraSync.take(uids, name)
+        note("Aura", ok and ("Took back " .. n .. " from libraries, " .. worn .. " worn") or ("Library not saved: " .. tostring(msg)), ok and LIGHT or RED)
     end)
 end
 
@@ -29975,9 +30150,23 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         end)
     end
 
-    function A.wear(name)
+    function A.wear(name, rolled)
         local a = A.find(name)
         if not a then return false, "No aura called " .. tostring(name) end
+        local L0 = UIAPI.Library
+        local rid0 = "r_" .. a[1]:lower():gsub("%s+", "_")
+        -- a rolled aura goes into your own library; any other one must be in it already
+        if rolled then
+            pcall(function()
+                local d = type(Cfg.rng) == "table" and Cfg.rng or { rolls = 0, owned = {} }
+                d.owned = type(d.owned) == "table" and d.owned or {}
+                d.owned[rid0] = (d.owned[rid0] or 0) + 1
+                Cfg.rng = d
+                cfgSave()
+            end)
+        elseif L0 and L0.owned and not L0.owned(rid0) then
+            return false, a[1] .. " is not in your aura library (roll for it, or ask a tag manager)"
+        end
         A.off()
         -- worn through the aura system (r_<name>, registered by the library block) so the peer-aura
         -- signal carries it and every other Eclipse user sees it, like the Roll tab's auras
@@ -30045,7 +30234,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         Cfg.rolls = (tonumber(Cfg.rolls) or 0) + 1 -- shown nowhere else now
         cfgSave()
         local a = A.pick(math.random(), luck)
-        A.wear(a[1])
+        A.wear(a[1], true)
         banner(a)
         return a
     end
@@ -30572,22 +30761,39 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         task.defer(applyShared, names)
     end
 
+    -- Every copy must load the SAME file: model aura ids come from the file's order, and the peer-aura
+    -- signal carries the id, so a player with an older or own AURAS.rbxm named auras differently and
+    -- others could not show them (build 231, owner: "Make sure all auras are visible to other script
+    -- users"). The repository's file is pinned by size; a local copy of another size is replaced.
+    L.FILE_BYTES = 610897
+    local function localPlace()
+        if not isfile then return nil end
+        for _, path in ipairs(PLACES) do
+            local ok, there = pcall(isfile, path)
+            if ok and there then return path end
+        end
+    end
     local function findFile()
-        if isfile then
-            for _, path in ipairs(PLACES) do
-                local ok, there = pcall(isfile, path)
-                if ok and there then return path end
+        local okSize, size = pcall(function() return isfile and isfile(FILE) and readfile and #readfile(FILE) end)
+        if okSize and size == L.FILE_BYTES then return FILE end
+        -- missing or not the repository's copy: fetch the copy kept next to the script
+        if writefile then
+            local ok, body = pcall(function() return game:HttpGet(URL) end)
+            if ok and type(body) == "string" and body:sub(1, 7) == "<roblox" then
+                pcall(function() if isfolder and makefolder and not isfolder("Eclipse") then makefolder("Eclipse") end end)
+                if pcall(writefile, FILE, body) then
+                    if #body ~= L.FILE_BYTES then L.sizeNote = "the repository's AURAS.rbxm is " .. #body .. " bytes, pinned " .. L.FILE_BYTES end
+                    return FILE
+                end
             end
         end
-        -- not on this device yet: fetch the copy kept next to the script
-        if not writefile then return nil, "this executor has no writefile" end
-        local ok, body = pcall(function() return game:HttpGet(URL) end)
-        if not ok or type(body) ~= "string" or body:sub(1, 7) ~= "<roblox" then
-            return nil, "AURAS.rbxm is not in the workspace and could not be downloaded from the repository"
+        local path = localPlace()
+        if path then
+            L.sizeNote = "could not download the repository's AURAS.rbxm: using your own copy, others may not see the same auras"
+            return path
         end
-        pcall(function() if isfolder and makefolder and not isfolder("Eclipse") then makefolder("Eclipse") end end)
-        if not pcall(writefile, FILE, body) then return nil, "could not save the download" end
-        return FILE
+        if not writefile then return nil, "this executor has no writefile" end
+        return nil, "AURAS.rbxm is not in the workspace and could not be downloaded from the repository"
     end
 
     local function fail(why)
@@ -30660,12 +30866,45 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         L.loading = false
         L.status = #L.models .. " auras from your file" .. (skipped > 0 and (" (" .. skipped .. " could not be used)") or "")
         applyShared(names)
+        if UIAPI.peerAuras and UIAPI.peerAuras.learn then pcall(UIAPI.peerAuras.learn) end
+        if L.sizeNote then L.status = L.status .. " (" .. L.sizeNote .. ")" end
+        L.enforce()
         if Cfg.myAura and names[Cfg.myAura] then Aura.apply(plr, Cfg.myAura) end
         if L.refresh then L.refresh() end
         return true
     end
 
+    -- who sees every aura: tag managers and staff ranks with the "auras" perm
+    function L.whitelisted()
+        if canEditTags() then return true end
+        local St = UIAPI.Staff
+        return St ~= nil and St.can ~= nil and St.can(plr, "auras") == true
+    end
+    -- the auras in MY library: given to me (aura_library.json / auras.json) or rolled by me
+    function L.rolled(id)
+        local d = type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned
+        return d and d[id] ~= nil or false
+    end
+    function L.owned(id)
+        if not id then return false end
+        return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
+    end
+    -- the library is only as wide as the libraries file says once both shared files were read:
+    -- an aura you wear but no longer have is taken off (never on a failed read)
+    function L.enforce()
+        if L.whitelisted() or not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end
+        local id = Cfg.myAura
+        if id and not L.owned(id) then
+            L.wearSelf(nil)
+            note("Aura library", "Took off " .. tostring(id) .. ": it is not in your aura library", GREY)
+        end
+    end
+    table.insert(AuraSync.libListeners, function()
+        L.enforce()
+        if L.refresh then L.refresh() end
+    end)
     function L.wearSelf(id)
+        if id and not L.owned(id) then return false, "not in your aura library" end
         Aura.remove(plr)
         Cfg.myAura = id
         cfgSave()
@@ -30687,7 +30926,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         make("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, grid)
         local status = label(f, { Position = UDim2.new(0, 12, 1, -foot + 4), Size = UDim2.new(1, -24, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
 
-        local function list()
+        local function all()
             if tab == "models" then return L.models end
             if tab == "rarity" then return L.rarity end
             local mine, out = {}, {}
@@ -30696,6 +30935,14 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             for _, id in ipairs(Aura.order) do
                 if not mine[id] then out[#out + 1] = { id = id, name = id:sub(1, 1):upper() .. id:sub(2) } end
             end
+            return out
+        end
+        -- whitelisted: everything; everyone else: their own library
+        local function list()
+            local full = all()
+            if L.whitelisted() then return full end
+            local out = {}
+            for _, e in ipairs(full) do if L.owned(e.id) then out[#out + 1] = e end end
             return out
         end
         local cards = {}
@@ -30728,8 +30975,9 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         b.MouseButton1Click:Connect(function()
                             selected = entry.id
                             mark()
-                            L.wearSelf(entry.id)
-                            status.Text = "Wearing " .. entry.name .. " (only you see it until an owner gives it to you)"
+                            local okW, why = L.wearSelf(entry.id)
+                            status.Text = okW == false and (entry.name .. ": " .. tostring(why))
+                                or ("Wearing " .. entry.name .. " (other Eclipse users here see it too)")
                         end)
                     end
                 end
@@ -30738,7 +30986,9 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 local more = uiButton(grid, "Show more (" .. (total - n) .. ")", UDim2.new(), UDim2.new(), function() shown = shown + (90); fill() end)
                 more.LayoutOrder = n + 1
             end
-            status.Text = total .. " auras   |   " .. L.status
+            status.Text = (L.whitelisted() and (total .. " auras (you see every aura)")
+                or (total == 0 and "Your aura library is empty: auras given to you and ones you roll show here" or (total .. " auras in your library")))
+                .. "   |   " .. L.status
             mark()
         end
         L.refresh = function() if f.Parent then fill() end end
@@ -30753,15 +31003,26 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             task.spawn(function() L.load(); fill() end)
         end)
         if owner then
-            local who = uiBox(f, UDim2.new(0, 12, 1, -72), UDim2.fromOffset(300, 28), "Owner: give to (names, all, others)")
+            -- ONLY the selected aura goes anywhere: Give puts it in their library (they wear it themselves),
+            -- Put on also makes them wear it (auras.json), Take back removes it from both
+            local who = uiBox(f, UDim2.new(0, 12, 1, -72), UDim2.fromOffset(230, 28), "Give to (names, UserIds)")
             f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible and L.giveTo then who.Text, L.giveTo = L.giveTo, nil end end)
             if L.giveTo then who.Text, L.giveTo = L.giveTo, nil end
-            uiButton(f, "Give selected", UDim2.fromOffset(150, 28), UDim2.new(0, 320, 1, -72), function()
+            local function target() return who.Text ~= "" and who.Text or nil end
+            uiButton(f, "Give to library", UDim2.fromOffset(120, 28), UDim2.new(0, 250, 1, -72), function()
                 if not selected then status.Text = "Pick an aura first"; return end
-                H.aura({ selected, who.Text ~= "" and who.Text or "me" })
+                if not target() then status.Text = "Type who gets it"; return end
+                H.giveaura({ selected, target() })
             end)
-            uiButton(f, "Take from them", UDim2.fromOffset(150, 28), UDim2.new(0, 478, 1, -72), function()
-                H.unaura({ "all", who.Text ~= "" and who.Text or "me" })
+            uiButton(f, "Put on them", UDim2.fromOffset(120, 28), UDim2.new(0, 376, 1, -72), function()
+                if not selected then status.Text = "Pick an aura first"; return end
+                if not target() then status.Text = "Type who gets it"; return end
+                H.giveaura({ selected, target(), "wear" })
+            end)
+            uiButton(f, "Take back", UDim2.fromOffset(120, 28), UDim2.new(0, 502, 1, -72), function()
+                if not selected then status.Text = "Pick the aura to take back"; return end
+                if not target() then status.Text = "Type who loses it"; return end
+                H.takeaura({ selected, target() })
             end, true)
         end
         f:GetPropertyChangedSignal("Visible"):Connect(function()
@@ -31241,7 +31502,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
 
     -- owner entries are only listed for owners (the commands themselves refuse everyone else)
     if not canEditTags() then
-        for _, name in ipairs({ "owner", "kick", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "tagui" }) do cmdDocs[name] = nil end
+        for _, name in ipairs({ "owner", "kick", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "giveaura", "takeaura", "tagui" }) do cmdDocs[name] = nil end
     end
 
     -- the model file loads in the background, so auras shared with other players show up
@@ -33043,7 +33304,7 @@ do
             "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
         Reanim = { "reanim", "anim", "limbs" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
-        ["Tools & auras"] = { "tools", "aura", "unaura", "auras" },
+        ["Tools & auras"] = { "tools", "aura", "unaura", "giveaura", "takeaura", "auras" },
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
