@@ -62,7 +62,22 @@ ok(src:find('L.FILE_BYTES = 610897', 1, true) and src:find('pcall(UIAPI.peerAura
     "every copy loads the repository's AURAS.rbxm and re-learns the peer hashes after loading it")
 
 -- build 232: owner-only auras (Gothic Tomes)
-ok(src:find('SETTINGS.AuraOwner = 11506817656', 1, true) and src:find('SETTINGS.OwnerOnlyAuras = { gothic_tomes = true }', 1, true), "Gothic Tomes is owner-only, owner = InternetPuppyboy")
+ok(src:find('SETTINGS.AuraOwner = 11506817656', 1, true) and src:find('SETTINGS.OwnerOnlyAuras = { gothic_tomes = true,', 1, true), "Gothic Tomes is owner-only, owner = InternetPuppyboy")
+do -- build 245: the eight removed RNG auras and every rarity aura are given only by owners; rolled rarity auras stay yours
+    local a = assert(src:find("    function AuraSync.ownerOnly(id)", 1, true))
+    local b = assert(src:find("\n    end\n", a, true))
+    local SETTINGS = {}
+    assert(load("local SETTINGS = ...\n" .. src:match("SETTINGS%.OwnerOnlyAuras = %b{}"), "o", "t", {}))(SETTINGS)
+    local AuraSync = {}
+    assert(load("local AuraSync, SETTINGS = ...\n" .. src:sub(a, b + 8), "oo", "t", { type = type }))(AuraSync, SETTINGS)
+    local all = true
+    for _, id in ipairs({ "accurate_archangel", "infinite_reality", "universal_keys", "solar_eclipse", "lunar_eclipse", "sun_necromancer", "apostolos", "incognito", "gothic_tomes", "r_voltage" }) do
+        all = all and AuraSync.ownerOnly(id)
+    end
+    ok(all and not AuraSync.ownerOnly("sonar_star") and not AuraSync.ownerOnly(nil), "the eight removed auras, Gothic Tomes and rarity auras are owner-only; others are not")
+    ok(src:find('or (id:sub(1, 2) == "r_" and L.rolled(id)) end', 1, true), "a rolled rarity aura stays in your library")
+    ok(src:find('if not AuraSync.ownerOnly(m.id) then list[#list + 1]', 1, true), "owner-only auras are left out of the RNG roll")
+end
 ok(src:find('if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end', 1, true),
     "library writes of an owner-only aura are refused for everyone else")
 ok(select(2, src:gsub('if AuraSync.ownerOnly%(name%) and not AuraSync.isAuraOwner%(%) then note', '')) == 3, "aura / giveaura / unaura refuse it too")
@@ -70,7 +85,7 @@ ok(src:find('function AuraSync.isAuraOwner() return plr.UserId == SETTINGS.AuraO
     and select(2, src:gsub('if not AuraSync.mayGive%(name%) then note', '')) == 4
     and src:find('if not AuraSync.mayGive(id) then return false, "Only tag managers can change aura libraries", 0 end', 1, true),
     "every Owner Tag wearer may give / take Gothic Tomes with the commands and the Library buttons")
-ok(src:find('if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) end', 1, true)
+ok(src:find('if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id)', 1, true)
     and src:find('SETTINGS.OwnerTag = "Owner Tag"', 1, true) and not src:find('SETTINGS.OwnerIds[plr.UserId] == true or AuraSync.owns', 1, true),
     "everyone with the Owner Tag nametag has it (not every owner id); others only once the aura owner gave it")
 ok(src:find('-- "take back all" by anyone else leaves the owner-only auras where they are', 1, true), "take back all keeps owner-only auras for non-owners")

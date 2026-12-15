@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-244" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-245" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2554,7 +2554,8 @@ SETTINGS.OwnerIds = { [11506817656] = true } -- InternetPuppyboy
 SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
 SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
-SETTINGS.OwnerOnlyAuras = { gothic_tomes = true }
+-- build 245 (owner): eight AURAS.rbxm auras left the RNG and are owner-given only, like Gothic Tomes
+SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
 SETTINGS.OwnerTag = "Owner Tag" -- tags.json tag: its wearers have the owner-only auras and may give / take them
 
 local function canEditTags()
@@ -3397,7 +3398,12 @@ do
     end
     -- grant (on) or take back an aura from players' libraries; one write. Yields.
     -- auras only SETTINGS.AuraOwner may give or take (Gothic Tomes)
-    function AuraSync.ownerOnly(id) return id ~= nil and SETTINGS.OwnerOnlyAuras[id] == true end
+    -- rarity auras (r_<name>) too (build 245, owner: "make rarity auras so only owners can give"); players still
+    -- own the ones they roll (L.owned)
+    function AuraSync.ownerOnly(id)
+        if type(id) ~= "string" then return false end
+        return SETTINGS.OwnerOnlyAuras[id] == true or id:sub(1, 2) == "r_"
+    end
     -- who gives / takes them: the aura owner and everyone wearing the "Owner Tag" nametag
     -- (owner: "make it so all the owner tag users can use the command")
     function AuraSync.hasOwnerTag()
@@ -31052,7 +31058,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         if not id then return false end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
         -- owner tag not sharp"), everyone else once the aura owner gave it to them
-        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) end
+        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) or (id:sub(1, 2) == "r_" and L.rolled(id)) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
     -- the library is only as wide as the libraries file says once both shared files were read:
@@ -32893,6 +32899,17 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         if textH > N.BODY_MAX then return N.BODY_MAX, true end
         return textH, false
     end
+    -- pure: a floor for the text's height: each line break starts a line, long lines wrap at about
+    -- 0.55 x the text size per letter, lines 1.25 x the text size apart
+    function N.bodyGuess(text, size, width)
+        size = tonumber(size) or 13
+        local perLine = math.max(1, math.floor((tonumber(width) or 300) / (size * 0.55)))
+        local lines = 0
+        for line in (tostring(text or "") .. "\n"):gmatch("([^\n]*)\n") do
+            lines = lines + math.max(1, math.ceil(#line / perLine))
+        end
+        return math.ceil(lines * size * 1.25)
+    end
     --// NEWS-END
     N.data = N.sanitize(nil)
 
@@ -32966,9 +32983,27 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                 pcall(function() body:SetAttribute("EclipseNoFit", true); body.TextScaled = false end)
                 local more = label(card, { LayoutOrder = 5, Size = UDim2.new(1, 0, 0, 14), Text = "Scroll the text for more", TextSize = 10,
                     TextColor3 = col, Font = Enum.Font.GothamBold, Visible = false })
+                -- build 245 (owner's screenshot: still one line): TextBounds came back as one line inside the
+                -- small box, so the height is the largest of three measures: TextBounds, the text service's
+                -- wrapped size at the box's width (GetTextBoundsAsync with the label's own font, else GetTextSize
+                -- in Gotham), and a floor from the text's own line breaks and length (N.bodyGuess)
+                local measured = 0
+                local function measure()
+                    local w = math.max(40, box.AbsoluteSize.X - 10)
+                    local TS = game:GetService("TextService")
+                    local h = 0
+                    pcall(function()
+                        local params = Instance.new("GetTextBoundsParams")
+                        params.Text, params.Font, params.Size, params.Width = p.body, body.FontFace, body.TextSize, w
+                        h = TS:GetTextBoundsAsync(params).Y
+                    end)
+                    if h <= 0 then pcall(function() h = TS:GetTextSize(p.body, body.TextSize, Enum.Font.Gotham, Vector2.new(w, 100000)).Y end) end
+                    return h, w
+                end
                 local function fitBody()
                     if not body.Parent then return end
-                    local textH = math.ceil(body.TextBounds.Y) + 4
+                    local w = math.max(40, box.AbsoluteSize.X - 10)
+                    local textH = math.max(math.ceil(body.TextBounds.Y), measured, N.bodyGuess(p.body, body.TextSize, w)) + 4
                     if textH < 8 then return end -- not laid out yet
                     body.Size = UDim2.new(1, -10, 0, textH)
                     local h, long = N.bodyBox(textH)
@@ -32978,9 +33013,16 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                     box.ScrollBarThickness = long and 4 or 0
                     more.Visible = long
                 end
+                local lastW = -1
+                local function remeasure()
+                    local w = math.floor(box.AbsoluteSize.X)
+                    if w == lastW or w < 50 then return end
+                    lastW = w
+                    task.spawn(function() measured = (measure()); fitBody() end)
+                end
                 body:GetPropertyChangedSignal("TextBounds"):Connect(fitBody)
-                box:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBody)
-                task.defer(fitBody)
+                box:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() remeasure(); fitBody() end)
+                task.defer(function() remeasure(); fitBody() end)
             end
             if p.link then
                 local b = uiButton(card, p.link.label, UDim2.fromOffset(160, 26), UDim2.new(), function()
@@ -33804,7 +33846,10 @@ end)()
     function G.pool()
         if G.list and G.count == #L.models then return G.list end
         local list = {}
-        for i, m in ipairs(L.models) do list[i] = { id = m.id, name = m.name, score = m.score or 0, rarity = m.odds } end
+        -- owner-only auras are not in the roll (build 245, owner: "from the rng remove Accurate Archangel ...")
+        for _, m in ipairs(L.models) do
+            if not AuraSync.ownerOnly(m.id) then list[#list + 1] = { id = m.id, name = m.name, score = m.score or 0, rarity = m.odds } end
+        end
         local ranked = {}
         for _, e in ipairs(list) do if not e.rarity then ranked[#ranked + 1] = e end end
         table.sort(ranked, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.id < b.id end)

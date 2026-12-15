@@ -94,6 +94,9 @@ do -- a long post scrolls inside its card
     check(h1 == 120 and not s1 and h2 == N.BODY_MAX and s2, "short text shows whole, long text gets a scroll box of BODY_MAX")
     check(src:find('Name = "BodyScroll"', 1, true) and src:find('box:SetAttribute("EclipseKeepScroll", true)', 1, true)
         and src:find('"Scroll the text for more"', 1, true), "the card's text box is kept as its own scroll")
+    -- build 245: the height never drops to one line: a floor from line breaks + length
+    check(N.bodyGuess("a\nb\nc", 13, 300) >= 3 * 13 and N.bodyGuess(string.rep("x", 300), 13, 300) >= 6 * 13, "line breaks and long lines each count")
+    check(src:find("GetTextBoundsAsync", 1, true) and src:find("N.bodyGuess(p.body, body.TextSize, w)", 1, true), "the box is sized from the largest of three measures")
 end
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

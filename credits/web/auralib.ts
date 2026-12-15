@@ -4,7 +4,9 @@
 // Eclipse.lua --dump`. Owner-only auras (OWNER_ONLY, the script's SETTINGS.OwnerOnlyAuras) may only be
 // given or taken by the owner: the edge function checks AURA_OWNER_EMAILS before saving such a change.
 export const LIB_USERS = 1000, LIB_PER = 200;
-export const OWNER_ONLY = ["gothic_tomes"];
+export const OWNER_ONLY = ["gothic_tomes", "accurate_archangel", "apostolos", "incognito", "infinite_reality", "lunar_eclipse", "solar_eclipse", "sun_necromancer", "universal_keys"];
+// AuraSync.ownerOnly: the list above and every rarity aura (r_<name>)
+export function isOwnerOnly(id: string): boolean { return OWNER_ONLY.includes(id) || id.startsWith("r_"); }
 export type Owners = Record<string, string[]>;
 export interface AuraLibrary { version: 1; owners: Owners }
 
@@ -48,7 +50,7 @@ export function libChange(owners: Owners, uids: (string | number)[], id: string 
 export function libHas(owners: Owners, uid: string | number, id: string): boolean { return (owners[luaStr(uid)] || []).includes(id); }
 // the owner-only entries of two versions differ (the function then needs an AURA_OWNER_EMAILS sign-in)
 export function ownerOnlyChanged(before: Owners, after: Owners): boolean {
-  const pick = (o: Owners) => JSON.stringify(Object.keys(o).sort(cmp).map((u) => [u, o[u].filter((i) => OWNER_ONLY.includes(i))]).filter(([, l]) => (l as string[]).length > 0));
+  const pick = (o: Owners) => JSON.stringify(Object.keys(o).sort(cmp).map((u) => [u, o[u].filter((i) => isOwnerOnly(i))]).filter(([, l]) => (l as string[]).length > 0));
   return pick(before) !== pick(after);
 }
 // every aura id named in the libraries file or auras.json, for the site's picker (model auras are named

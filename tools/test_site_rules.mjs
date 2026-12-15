@@ -66,6 +66,7 @@ JSON.parse(readFileSync(join(root, "credits/auralib_fixtures.json"), "utf8")).fo
   same(Al.OWNER_ONLY, ids, "OWNER_ONLY matches the script's SETTINGS.OwnerOnlyAuras");
   same(Al.ownerOnlyChanged({ "1": ["a"] }, { "1": ["a", "b"] }), false, "giving a normal aura is not an owner-only change");
   same(Al.ownerOnlyChanged({ "1": ["a"] }, { "1": ["a", "gothic_tomes"] }), true, "giving Gothic Tomes is");
+  same(Al.ownerOnlyChanged({ "1": ["a"] }, { "1": ["a", "r_voltage"] }), true, "giving a rarity aura is too");
 }
 // moderation + audit log
 const luaMod = JSON.parse(execFileSync("lua5.4", [join(root, "tools/test_moderation.lua"), process.argv[2] || join(root, "Eclipse.lua"), "--dump"], { encoding: "utf8" }));
