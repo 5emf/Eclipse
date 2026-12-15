@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-249" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-250" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22603,7 +22603,7 @@ end)()
     function I.rodBegin(ch)
         I.rod, I.rodWhy = nil, nil
         if not I.cfg().rod or not I.cfg().anims then I.rodWhy = "off in the window"; return end
-        if reanimNow() then I.rodWhy = "reanimated: the reanim body carries the poses"; return end
+        if reanimNow() then return I.cloneBegin() end
         local A2 = UIAPI.Alts
         local remote = A2 and A2.findRagdoll and A2.findRagdoll()
         if not remote then
@@ -22627,6 +22627,39 @@ end)()
         end)
         I.rodWhy = "asked the game to ragdoll you ('" .. remote.Name .. "')..."
     end
+    -- Reanimated: the Limbs & welding way (owner: "Read weld features to figure out how to position limbs freely
+    -- and play ifly animations off of that"). The reanim engine copies every part of its clone onto your real
+    -- body each frame (real part = clone root * the clone part's place relative to it), and where it ragdolled
+    -- you those real parts replicate one by one. So, like `limbs`, the clone's joints are switched off, its
+    -- parts anchored, and each frame every part is put where the flight pose says (I.rodPlace from the clone
+    -- root); the engine carries that to your body. Puppet games (clone root has PuppetRoot: not ragdolled) pose
+    -- the real body on your screen only, as Limbs does. Steps aside while the Limbs tool runs.
+    function I.cloneBegin()
+        local api = pupApi and pupApi()
+        local clone = api and api.get_clone and api.get_clone()
+        local real = api and api.get_real_character and api.get_real_character()
+        local croot = clone and clone:FindFirstChild("HumanoidRootPart")
+        if not (croot and real) then I.rodWhy = "reanimated, but no reanim body found"; return end
+        if UIAPI.Limbs and UIAPI.Limbs.on then I.rodWhy = "the Limbs tool has your limbs (limbs off for flight poses)"; return end
+        local puppet = croot:FindFirstChild("PuppetRoot") ~= nil
+        local body = puppet and real or clone
+        local list, off, saved = {}, {}, {}
+        for _, d in ipairs(body:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Name ~= "PuppetRoot" and d.Part0 and d.Part1 and d.Part0:IsDescendantOf(body) and d.Part1:IsDescendantOf(body) then
+                list[#list + 1] = { part = d.Part1.Name, parent = d.Part0.Name, c0 = d.C0, c1 = d.C1, p1 = d.Part1 }
+                if d.Enabled then off[#off + 1] = d; pcall(function() d.Enabled = false end) end
+            end
+        end
+        local root = body:FindFirstChild("HumanoidRootPart") or croot
+        local joints = I.rodOrder(list, root.Name)
+        for _, j in ipairs(joints) do
+            saved[j.p1] = { anchored = j.p1.Anchored, collide = j.p1.CanCollide }
+            pcall(function() j.p1.Anchored = true; j.p1.CanCollide = false end)
+        end
+        I.rod = { clone = true, char = body, root = root, joints = joints, motors = {}, off = off, anchored = saved, live = true, gen = I.flightGen }
+        I.rodWhy = puppet and "reanimated (puppet game): poses on your body, only you see them"
+            or "reanimated: flight poses on the reanim body, copied onto yours (others see them)"
+    end
     function I.rodLoose(r)
         for _, m in ipairs(r.motors) do
             if m.Parent and m.Enabled and m.Part0 and m.Part1 and m.Part0.Parent and m.Part1.Parent then
@@ -22639,7 +22672,7 @@ end)()
     function I.rodStep()
         local r = I.rod
         if not r then return end
-        if not (I.flying and r.char.Parent and r.root.Parent and r.gen == I.flightGen) or reanimNow() then I.rodEnd(); return end
+        if not (I.flying and r.char.Parent and r.root.Parent and r.gen == I.flightGen) or reanimNow() ~= (r.clone == true) then I.rodEnd(); return end
         if not r.live then
             if I.rodLoose(r) then
                 r.live, r.collide = true, {}
@@ -22665,8 +22698,10 @@ end)()
             local cf, part = placed[j.part], j.p1
             if cf and part.Parent then
                 part.CFrame = cf
-                part.AssemblyLinearVelocity = push
-                part.AssemblyAngularVelocity = Vector3.zero
+                if not r.clone then -- anchored clone parts need no push: the engine copies them
+                    part.AssemblyLinearVelocity = push
+                    part.AssemblyAngularVelocity = Vector3.zero
+                end
             end
         end
     end
@@ -22676,8 +22711,13 @@ end)()
         I.rod = nil
         for _, m in ipairs(r.off or {}) do if m.Parent then pcall(function() m.Enabled = true end) end end
         for part, was in pairs(r.collide or {}) do if part.Parent then pcall(function() part.CanCollide = was end) end end
-        for _, j in ipairs(r.joints) do
-            if j.p1.Parent then pcall(function() j.p1.AssemblyLinearVelocity = Vector3.zero end) end
+        for part, was in pairs(r.anchored or {}) do
+            if part.Parent then pcall(function() part.Anchored = was.anchored; part.CanCollide = was.collide end) end
+        end
+        if not r.clone then
+            for _, j in ipairs(r.joints) do
+                if j.p1.Parent then pcall(function() j.p1.AssemblyLinearVelocity = Vector3.zero end) end
+            end
         end
         I.rodWhy = why and ("joints back (" .. why .. ")") or nil
     end
@@ -22685,6 +22725,9 @@ end)()
         -- after physics (what replicates) and before drawing (what you see)
         table.insert(conns, RunService.Heartbeat:Connect(function() if I.rod then pcall(I.rodStep) end end))
         table.insert(conns, RunService.RenderStepped:Connect(function() if I.rod and I.rod.live then pcall(I.rodStep) end end))
+        -- the reanim engine copies the clone after RenderStepped / on Heartbeat; Stepped places the anchored
+        -- clone parts before that copy too
+        table.insert(conns, RunService.Stepped:Connect(function() if I.rod and I.rod.clone then pcall(I.rodStep) end end))
     end
     -- the landing plays once, then the joints go back
     function I.landPlay()
@@ -23087,6 +23130,7 @@ end)()
             I.char = ch
             I.attach(root, hum)
             I.anim.char = nil -- the player re-reads the joints of the new body
+            pcall(I.rodEnd); pcall(I.rodBegin, ch) -- the flight poses move to the new body (reanim clone or back)
         end
         if not (root and hum) or ch ~= I.char or hum.Health <= 0 or not (I.lv and I.lv.Parent and I.ao and I.ao.Parent) then
             I.stop(true)
