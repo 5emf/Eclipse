@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-239" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-240" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -32594,6 +32594,26 @@ end)()
             local okL, len = pcall(function() return sTrack.track.Length end)
             lines[#lines + 1] = "  sent " .. name .. ": playing " .. tostring(sTrack.track.IsPlaying) .. ", length " .. tostring(okL and len or "?")
         end
+        -- (build 240) the raw tracks: what really arrives from other players. Our signals are tracks with a speed
+        -- of about 1,000,000 (auras) or 999,983 (the Eclipse mark) and weight 0.001; a different speed means
+        -- Roblox changed it on the way, none at all means it never arrived.
+        local function rawTracks(char)
+            local animator = animatorOf(char)
+            if not animator then return "no Animator" end
+            local all, odd = 0, {}
+            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                all = all + 1
+                local okW, w = pcall(function() return track.WeightTarget end)
+                local sp = track.Speed
+                if math.abs(sp - 1) > 0.01 or (okW and w and w < 0.05) then
+                    local id = track.Animation and tostring(track.Animation.AnimationId):match("(%d+)$") or "?"
+                    odd[#odd + 1] = string.format("speed %.2f weight %s id %s", sp, okW and string.format("%.3f", w or -1) or "?", id)
+                end
+            end
+            return all .. " tracks" .. (#odd > 0 and (", unusual: " .. table.concat(odd, "; ")) or ", none unusual")
+        end
+        local myChar = plr.Character
+        lines[#lines + 1] = "My own tracks (as I see them): " .. (myChar and rawTracks(myChar) or "no character")
         lines[#lines + 1] = ""
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr then
@@ -32605,6 +32625,7 @@ end)()
                 for name, missed in pairs(mine) do shown[#shown + 1] = name .. (missed > 0 and (" (missed " .. missed .. ")") or "") end
                 lines[#lines + 1] = p.Name .. ": Eclipse " .. tostring(p.Character and marked(p.Character) or false) .. " | reads: "
                     .. (#names > 0 and table.concat(names, ", ") or "-") .. " | drawn from signal: " .. (#shown > 0 and table.concat(shown, ", ") or "-")
+                    .. " | " .. (p.Character and rawTracks(p.Character) or "no character")
             end
         end
         pcall(function() writefile("Eclipse/peer_auras_log.txt", table.concat(lines, "\n")) end)
