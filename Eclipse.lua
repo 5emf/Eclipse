@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-236" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-237" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -30929,6 +30929,10 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     -- the auras in MY library: given to me (aura_library.json / auras.json) or rolled by me
     function L.hasOwnerTag() return AuraSync.hasOwnerTag() end
+    -- "gothic_tomes" -> "Gothic Tomes"
+    function L.niceName(id)
+        return (tostring(id):gsub("_", " "):gsub("(%a)([%w]*)", function(a, b) return a:upper() .. b end))
+    end
     function L.rolled(id)
         local d = type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned
         return d and d[id] ~= nil or false
@@ -30968,8 +30972,23 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     -- the Library page of the Auras window (UIAPI.buildLibraryPanel below makes the window)
     function L.buildPage(f, W)
         local owner = canEditTags() or AuraSync.isAuraOwner()
-        local tab, selected, shown = "models", nil, 90
-        local search = uiBox(f, UDim2.fromOffset(12, 44), UDim2.fromOffset(W - 24, 28), "Search auras")
+        -- (build 237, owner: "It is not appearing in the library": the page only ever showed the "models"
+        -- list and nothing switched to the others, so Gothic Tomes / the built-in auras could never show)
+        local tab, selected, shown = "all", nil, 90
+        local CHIPS = { { "all", "All" }, { "special", "Special" }, { "models", "Auras" }, { "rarity", "Rarity" } }
+        local CW = 72
+        local search = uiBox(f, UDim2.fromOffset(12, 44), UDim2.fromOffset(W - 24 - #CHIPS * (CW + 4), 28), "Search auras")
+        local chipBtns = {}
+        local fillRef
+        for i, c in ipairs(CHIPS) do
+            chipBtns[c[1]] = uiButton(f, c[2], UDim2.fromOffset(CW, 28), UDim2.new(1, -12 - (#CHIPS - i + 1) * (CW + 4) + 4, 0, 44), function()
+                tab, shown = c[1], 90
+                if fillRef then fillRef() end
+            end)
+        end
+        local function paintChips()
+            for k, b in pairs(chipBtns) do b.BackgroundTransparency = k == tab and 0 or 0.6 end
+        end
         local foot = owner and 96 or 52
         local grid = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 80), Size = UDim2.new(1, -24, 1, -80 - foot), BackgroundTransparency = 1,
             BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
@@ -30977,15 +30996,28 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         make("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, grid)
         local status = label(f, { Position = UDim2.new(0, 12, 1, -foot + 4), Size = UDim2.new(1, -24, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
 
-        local function all()
-            if tab == "models" then return L.models end
-            if tab == "rarity" then return L.rarity end
+        local function special()
             local mine, out = {}, {}
             for _, m in ipairs(L.models) do mine[m.id] = true end
             for _, m in ipairs(L.rarity) do mine[m.id] = true end
             for _, id in ipairs(Aura.order) do
-                if not mine[id] then out[#out + 1] = { id = id, name = id:sub(1, 1):upper() .. id:sub(2) } end
+                if not mine[id] then
+                    local only = AuraSync.ownerOnly(id)
+                    out[#out + 1] = { id = id, name = L.niceName(id) .. (only and "  (owner)" or ""), special = only,
+                        color = only and Color3.fromRGB(184, 206, 255) or nil }
+                end
             end
+            -- owner-only ones first
+            table.sort(out, function(a, b) if a.special ~= b.special then return a.special end return a.id < b.id end)
+            return out
+        end
+        local function all()
+            if tab == "models" then return L.models end
+            if tab == "rarity" then return L.rarity end
+            if tab == "special" then return special() end
+            local out = special()
+            for _, m in ipairs(L.models) do out[#out + 1] = m end
+            for _, m in ipairs(L.rarity) do out[#out + 1] = m end
             return out
         end
         -- whitelisted: everything; everyone else: their own library
@@ -31036,6 +31068,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 local more = uiButton(grid, "Show more (" .. (total - n) .. ")", UDim2.new(), UDim2.new(), function() shown = shown + (90); fill() end)
                 more.LayoutOrder = n + 1
             end
+            paintChips()
             status.Text = (L.whitelisted() and (total .. " auras (you see every aura)")
                 or (total == 0 and "Your aura library is empty: auras given to you and ones you roll show here" or (total .. " auras in your library")))
                 .. "   |   " .. L.status
@@ -31045,6 +31078,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
 
         search:GetPropertyChangedSignal("Text"):Connect(function() shown = 90; fill() end)
         L.showTab = function(which) tab, shown = which, 90; fill() end
+        fillRef = fill
 
         uiButton(f, "Take mine off", UDim2.fromOffset(150, 28), UDim2.new(0, 12, 1, -36), function()
             selected = nil; L.wearSelf(nil); mark(); status.Text = "Aura off"
@@ -31076,7 +31110,9 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             end, true)
         end
         f:GetPropertyChangedSignal("Visible"):Connect(function()
-            if f.Visible and #L.models == 0 and not L.loading then task.spawn(function() L.load(); fill() end) end
+            if not f.Visible then return end
+            fill() -- who owns what may have changed since (tags / libraries read later)
+            if #L.models == 0 and not L.loading then task.spawn(function() L.load(); fill() end) end
         end)
         fill()
     end

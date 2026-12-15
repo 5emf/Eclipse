@@ -98,4 +98,14 @@ ok(src:find('RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance =
     "the music plays from the wearer with a rolloff distance")
 ok(src:find('Aura.register(GT.ID,', 1, true) and src:find('if entry.h and entry.h.destroy then pcall(entry.h.destroy) end', 1, true),
     "Gothic Tomes is an aura (peer-synced like every aura) and cleans up through its destroy hook")
+-- build 237: the page can reach every list
+ok(src:find('local tab, selected, shown = "all", nil, 90', 1, true) and src:find('{ "special", "Special" }', 1, true)
+    and src:find('if tab == "special" then return special() end', 1, true), "the Library opens on All (special + model + rarity auras) with list buttons")
+do
+    local a1 = assert(src:find("    function L.niceName(id)", 1, true))
+    local b1 = assert(src:find("\n    end\n", a1, true))
+    local L = {}
+    assert(load("local L = ...\n" .. src:sub(a1, b1 + 8), "nice", "t", _G))(L)
+    ok(L.niceName("gothic_tomes") == "Gothic Tomes", "gothic_tomes reads as Gothic Tomes")
+end
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)
