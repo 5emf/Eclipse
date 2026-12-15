@@ -94,13 +94,6 @@ do
     local g2 = assert(src:find("    --// GOTHIC-END", g1, true))
     local GT = { CONFIG = { orbitCount = 6, visualizerBars = 48, maxDandelions = 28 }, LITE = { orbitCount = 4, visualizerBars = 24, maxDandelions = 8 } }
     assert(load("local GT = ...\n" .. src:sub(g1, g2 - 1), "gothic", "t", _G))(GT)
-    local fake = 'local BOOK_TEXTURES = {\n\tinner = "QUJD",\n\touter = "REVG",\n}\nlocal BOOK_MESHES = {\n'
-        .. '\t{ part = "boardL", tex = "inner", center = Vector3.new(0.6350, -0.0003, 0.1190),\n\t\tdata = "AAAA" },\n'
-        .. '\t{ part = "spine", tex = "outer", center = Vector3.new(-0.0002, -0.0003, 0.0952),\n\t\tdata = "BBBB" },\n}\n'
-    local d = GT.parseBookData(fake)
-    ok(d and #d.meshes == 2 and d.meshes[1].part == "boardL" and d.meshes[1].center[1] == 0.635 and d.textures.inner == "QUJD" and d.meshes[2].tex == "outer",
-        "the owner's book data is read from the file as text")
-    ok(GT.parseBookData("print('hi')") == nil and GT.parseBookData(fake:gsub('inner = "QUJD",', '')) == nil, "no / incomplete book data = plain books")
     local r, sw = GT.turnState(1.25, true, false, 10, 2.5)
     ok(r == 1 and math.abs(sw - 0.5) < 1e-9, "turning a page: hand out, halfway across")
     ok(select(1, GT.turnState(0, false, false, 10, 2.5)) == 0, "between turns the hand rests")
@@ -108,27 +101,11 @@ do
     local mine, theirs = GT.configFor(true, false), GT.configFor(false, false)
     ok(mine.orbitCount == 6 and theirs.orbitCount == 4 and theirs.visualizerBars == 24 and GT.configFor(true, true).maxDandelions == 8,
         "lighter scenes for other wearers and in low-end mode")
-    -- build 246: the owner's texture sheets become PNG faces on the plain books
-    ok(GT.b64decode("QUJD") == "ABC" and GT.b64decode("QUI=") == "AB", "base64 without a bit library")
-    local pal = string.char(255, 0, 0, 0, 0, 255) .. string.rep("\0", 42)
-    local rle = pal .. string.char(0, 4, 1, 2)   -- 4 red then 2 blue = a 3 x 2 picture
-    local rows = GT.rleRows(rle, 3, 2)
-    ok(rows and rows[1] == string.char(255, 0, 0):rep(3) and rows[2] == string.char(255, 0, 0, 0, 0, 255, 0, 0, 255), "palette runs wrap onto the next row")
-    ok(GT.rleRows(pal .. string.char(0, 5), 3, 2) == nil, "a short picture is refused")
-    local crop = GT.cropRows(rows, 1, 3)
-    ok(#crop[1] == 6 and crop[2] == string.char(0, 0, 255, 0, 0, 255), "a face is cut out by x range")
-    local bit = assert(load("return { bxor = function(a, b) return a ~ b end }"))()
-    local png = GT.png(crop, bit)
-    ok(png:sub(1, 8) == "\137PNG\r\n\26\n" and png:find("IHDR\0\0\0\2\0\0\0\2", 1, true) and png:sub(-8, -5) == "IEND", "a PNG with the cut size")
-    local r0, g0, b0 = GT.eclipseColor(88, 96, 119)
-    local r1, g1, b1 = GT.eclipseColor(176, 186, 188)
-    ok(r0 < 40 and g0 < 40 and b0 < 50 and r1 > 200 and g1 > 90 and g1 < 160 and b1 < 90,
-        "build 247: leather turns near black, silver tooling the black hole's orange")
-    ok(select(1, GT.eclipseColor(252, 253, 247, true)) == 252 and #GT.recolorSheet(pal .. "xy", false) == #pal + 2, "pages stay light; only the palette changes")
-    ok(GT.FILE_CROPS.cover[2] == 232 and GT.FILE_CROPS.back[3] == 168 and GT.FILE_CROPS.spine[1] == "inner", "crops follow the model's UVs")
 end
 ok(src:find('GT.face(board, Enum.NormalId.Back, side == 1 and "cover" or "back")', 1, true) and src:find('GT.face(spine, Enum.NormalId.Back, "spine")', 1, true)
-    and src:find('if not templates then GT.loadArt() end', 1, true), "the plain books wear cover, spine, endpaper and page pictures")
+    and src:find('        GT.loadArt()', 1, true), "the books wear cover, spine, endpaper and page pictures")
+ok(not src:find('parseBookData', 1, true) and not src:find('CreateEditableMesh', 1, true) and not src:find('GT.fileArt', 1, true),
+    "build 248: the owner's ripped book model and its textures are not read any more (Eclipse's art for everyone)")
 ok(src:find('RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)', 1, true),
     "the music plays from the wearer with a rolloff distance")
 ok(src:find('Aura.register(GT.ID,', 1, true) and src:find('if entry.h and entry.h.destroy then pcall(entry.h.destroy) end', 1, true),

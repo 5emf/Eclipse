@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-247" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-248" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31742,11 +31742,8 @@ end)()
 -- Music: a Sound on the wearer's root (RollOffMode InverseTapered, heard by players within
 -- GT.ROLLOFF studs), from the repository's assets/gothic/<track>_v1.ogg when present, else the
 -- player's own Eclipse/gothic/<track>.ogg|mp3 (players without either hear nothing).
--- The book model ("KH MMD Book of Prophecies" by KiteGamer, converted from a .pmd) is a game ripped
--- model with no licence for a public repo, so it is NOT in the repository: a player who keeps the
--- owner's Gothic_Tomes.luau in Eclipse/gothic/ gets the meshes read from that file AS TEXT (never run;
--- needs Roblox's EditableMesh / EditableImage, normally refused to executors), everyone else the
--- script's own plain stand-in books. Only the wearer's own screen poses the walk / turning hand,
+-- The books are Eclipse's own (parts + the pictures in assets/gothic/book_*_v2.png), the same on every
+-- screen; the owner's ripped book model is not used. Only the wearer's own screen poses the walk / turning hand,
 -- slows the walk and dims the lighting (the mood); hotkeys became the `tomes` command.
 ------------------------------------------------------------------------
 ;(function()
@@ -31788,23 +31785,6 @@ end)()
     local GLOW = Color3.fromRGB(184, 206, 255)
 
     --// GOTHIC-BEGIN (pure)
-    -- the book data inside the owner's script, read as text: textures { name = base64 }, meshes
-    function GT.parseBookData(src)
-        if type(src) ~= "string" then return nil end
-        local tStart = src:find("BOOK_TEXTURES%s*=%s*{")
-        local mStart = src:find("BOOK_MESHES%s*=%s*{")
-        if not tStart or not mStart then return nil end
-        local textures, meshes = {}, {}
-        local tBlock = src:sub(tStart, mStart - 1)
-        for name, data in tBlock:gmatch('\n%s*([%w_]+)%s*=%s*"([A-Za-z0-9+/=]+)"') do textures[name] = data end
-        local mBlock = src:sub(mStart, (src:find("\n}", mStart, true) or #src) + 2)
-        for partName, tex, x, y, z, data in mBlock:gmatch('part%s*=%s*"([%w_]+)",%s*tex%s*=%s*"([%w_]+)",%s*center%s*=%s*Vector3%.new%(%s*([-%d%.]+),%s*([-%d%.]+),%s*([-%d%.]+)%s*%),%s*data%s*=%s*"([A-Za-z0-9+/=]+)"') do
-            meshes[#meshes + 1] = { part = partName, tex = tex, center = { tonumber(x), tonumber(y), tonumber(z) }, data = data }
-        end
-        if #meshes == 0 or next(textures) == nil then return nil end
-        for _, m in ipairs(meshes) do if not textures[m.tex] then return nil end end
-        return { textures = textures, meshes = meshes }
-    end
     -- the page-turn timing of one book: reach (hand out, 0..1) and sweep (right page to left, 0..1)
     function GT.turnState(clock, flipping, turned, interval, seconds)
         local lead = 1.3
@@ -31834,194 +31814,11 @@ end)()
         if not isSelf or low then for k, v in pairs(GT.LITE) do c[k] = v end end
         return c
     end
-    -- the book's faces cut from the owner's texture sheets (400 x 252: covers + spine, endpapers);
-    -- x ranges from the model's own UVs (u 0 .. 0.421 back cover, .. 0.579 spine, .. 1 front cover)
-    GT.FILE_CROPS = {
-        cover = { "inner", 232, 400 }, back = { "inner", 0, 168 }, spine = { "inner", 168, 232 }, endpaper = { "outer", 0, 168 },
-    }
-    GT.TEX_W, GT.TEX_H = 400, 252
-    -- plain base64 -> byte string (no bit library needed)
-    function GT.b64decode(text)
-        local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        local map = {}
-        for i = 1, 64 do map[alphabet:byte(i)] = i - 1 end
-        local out, acc, bits = {}, 0, 0
-        for i = 1, #text do
-            local v = map[text:byte(i)]
-            if v then
-                acc = (acc * 64 + v) % 16777216
-                bits = bits + 6
-                if bits >= 8 then
-                    bits = bits - 8
-                    out[#out + 1] = string.char(math.floor(acc / 2 ^ bits) % 256)
-                end
-            end
-        end
-        return table.concat(out)
-    end
-    -- the owner's texture format: 16-colour palette (48 bytes), then (index, run) pairs; -> rows of RGB strings
-    function GT.rleRows(bytes, w, h)
-        if type(bytes) ~= "string" or #bytes < 50 then return nil end
-        local pal = {}
-        for i = 0, 15 do pal[i] = bytes:sub(i * 3 + 1, i * 3 + 3) end
-        local rows, cur, curN = {}, {}, 0
-        for at = 49, #bytes - 1, 2 do
-            local rgb, run = pal[bytes:byte(at)], bytes:byte(at + 1)
-            if not rgb or #rgb < 3 then return nil end
-            while run > 0 do
-                local take = math.min(run, w - curN)
-                cur[#cur + 1] = rgb:rep(take)
-                curN, run = curN + take, run - take
-                if curN == w then
-                    rows[#rows + 1] = table.concat(cur)
-                    cur, curN = {}, 0
-                    if #rows > h then return nil end
-                end
-            end
-        end
-        if #rows ~= h or curN ~= 0 then return nil end
-        return rows
-    end
-    function GT.cropRows(rows, x0, x1)
-        local out = {}
-        for i, r in ipairs(rows) do out[i] = r:sub(x0 * 3 + 1, x1 * 3) end
-        return out
-    end
-    -- rows of RGB -> a PNG file (zlib stored blocks, no compression); bit = a bit32-like table
-    function GT.png(rows, bit)
-        local w, h = #rows[1] / 3, #rows
-        local function be32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
-        local crcT = GT.crcTable
-        if not crcT then
-            crcT = {}
-            for n = 0, 255 do
-                local c = n
-                for _ = 1, 8 do
-                    if c % 2 == 1 then c = bit.bxor(3988292384, math.floor(c / 2)) else c = math.floor(c / 2) end
-                end
-                crcT[n] = c
-            end
-            GT.crcTable = crcT
-        end
-        local function crc(s)
-            local c = 4294967295
-            for i = 1, #s do c = bit.bxor(crcT[bit.bxor(c, s:byte(i)) % 256], math.floor(c / 256)) end
-            return bit.bxor(c, 4294967295)
-        end
-        local function chunk(kind, data) return be32(#data) .. kind .. data .. be32(crc(kind .. data)) end
-        local raw = {}
-        for i, r in ipairs(rows) do raw[i] = "\0" .. r end
-        raw = table.concat(raw)
-        local a, b = 1, 0
-        for i = 1, #raw do a = (a + raw:byte(i)) % 65521; b = (b + a) % 65521 end
-        local z, at = { "\120\1" }, 1
-        repeat
-            local piece = raw:sub(at, at + 65534)
-            at = at + #piece
-            local n = #piece
-            z[#z + 1] = string.char(at > #raw and 1 or 0, n % 256, math.floor(n / 256), (65535 - n) % 256, math.floor((65535 - n) / 256)) .. piece
-        until at > #raw
-        z[#z + 1] = be32(b * 65536 + a)
-        return "\137PNG\r\n\26\n" .. chunk("IHDR", be32(w) .. be32(h) .. "\8\2\0\0\0") .. chunk("IDAT", table.concat(z)) .. chunk("IEND", "")
-    end
-    -- the owner's sheets in the eclipse colours: by brightness, dark leather -> near black, tooling -> the black
-    -- hole's orange glow, the brightest -> warm white; "paper" keeps light colours (pages / endpapers)
-    GT.ECLIPSE_RAMP = { { 0, 8, 7, 12 }, { 0.45, 28, 22, 34 }, { 0.6, 178, 60, 30 }, { 0.75, 255, 122, 47 }, { 1, 255, 214, 170 } }
-    function GT.eclipseColor(r, g, b, paper)
-        local lum = (0.3 * r + 0.59 * g + 0.11 * b) / 255
-        if paper and lum >= 0.5 then return r, g, b end
-        if paper then lum = lum * 0.9 end
-        local ramp = GT.ECLIPSE_RAMP
-        for i = 2, #ramp do
-            local a, c = ramp[i - 1], ramp[i]
-            if lum <= c[1] then
-                local t = (lum - a[1]) / (c[1] - a[1])
-                local function mix(k) return math.floor(a[k] + (c[k] - a[k]) * t + 0.5) end
-                return mix(2), mix(3), mix(4)
-            end
-        end
-        local last = ramp[#ramp]
-        return last[2], last[3], last[4]
-    end
-    -- the 48-byte palette at the start of a sheet, recoloured
-    function GT.recolorSheet(bytes, paper)
-        local pal = {}
-        for i = 0, 15 do
-            local r, g, b = bytes:byte(i * 3 + 1, i * 3 + 3)
-            pal[#pal + 1] = string.char(GT.eclipseColor(r or 0, g or 0, b or 0, paper))
-        end
-        return table.concat(pal) .. bytes:sub(49)
-    end
-    GT.PAPER_SHEETS = { outer = true, script = true }
     --// GOTHIC-END
 
-    ------------------------------------------------------------ the owner's book model (optional)
-    local function decodeBase64(text)
-        local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        local map = {}
-        for i = 1, 64 do map[string.byte(alphabet, i)] = i - 1 end
-        local pad = (text:sub(-2) == "==" and 2) or (text:sub(-1) == "=" and 1) or 0
-        local out = buffer.create(math.floor(#text / 4) * 3 - pad)
-        local size, o, acc, bits = buffer.len(out), 0, 0, 0
-        for i = 1, #text do
-            local v = map[string.byte(text, i)]
-            if v then
-                acc = bit32.band(bit32.bor(bit32.lshift(acc, 6), v), 0xFFFFFF)
-                bits = bits + 6
-                if bits >= 8 then
-                    bits = bits - 8
-                    if o < size then buffer.writeu8(out, o, bit32.band(bit32.rshift(acc, bits), 255)); o = o + 1 end
-                end
-            end
-        end
-        return out
-    end
-    local TEX_SIZE = Vector2.new(400, 252)
-    local function buildTexture(encoded, paper)
-        local AssetService = game:GetService("AssetService")
-        local data = decodeBase64(encoded)
-        for i = 0, 15 do -- the eclipse colours, as on the plain books
-            local r, g, b = GT.eclipseColor(buffer.readu8(data, i * 3), buffer.readu8(data, i * 3 + 1), buffer.readu8(data, i * 3 + 2), paper)
-            buffer.writeu8(data, i * 3, r); buffer.writeu8(data, i * 3 + 1, g); buffer.writeu8(data, i * 3 + 2, b)
-        end
-        local total = TEX_SIZE.X * TEX_SIZE.Y
-        local pixels = buffer.create(total * 4)
-        local at, pixel = 48, 0
-        while at < buffer.len(data) do
-            local entry = buffer.readu8(data, at) * 3
-            for _ = 1, buffer.readu8(data, at + 1) do
-                buffer.writeu8(pixels, pixel * 4, buffer.readu8(data, entry))
-                buffer.writeu8(pixels, pixel * 4 + 1, buffer.readu8(data, entry + 1))
-                buffer.writeu8(pixels, pixel * 4 + 2, buffer.readu8(data, entry + 2))
-                buffer.writeu8(pixels, pixel * 4 + 3, 255)
-                pixel = pixel + 1
-            end
-            at = at + 2
-        end
-        assert(pixel == total, "book texture data is damaged")
-        local image = AssetService:CreateEditableImage({ Size = TEX_SIZE })
-        assert(image, "EditableImage memory budget is full")
-        image:WritePixelsBuffer(Vector2.zero, TEX_SIZE, pixels)
-        return image
-    end
-    -- the book data from the owner's Gothic_Tomes.luau in Eclipse/gothic (read as text, never run), once
-    function GT.readBookFile()
-        if GT.fileRead then return GT.fileData end
-        GT.fileRead = true
-        local okList, files = pcall(function() return listfiles and isfolder and isfolder(GT.LOCAL_DIR) and listfiles(GT.LOCAL_DIR) or {} end)
-        for _, f in ipairs(okList and files or {}) do
-            if tostring(f):lower():find("%.luau?$") then
-                local okR, src = pcall(readfile, f)
-                local data = okR and GT.parseBookData(src)
-                if data then GT.fileData = data; break end
-            end
-        end
-        return GT.fileData
-    end
-
     ------------------------------------------------------------ book faces (textured stand-in books)
-    -- original art for everyone (tools/make_gothic_book_art.py); on a screen that has the owner's file,
-    -- the covers / spine / endpapers are cut from its textures instead (PNG written to Eclipse/gothic/cache)
+    -- Eclipse's own art for everyone (tools/make_gothic_book_art.py). The owner's ripped book model is no longer
+    -- read at all (owner: "fuck my custom textures, i want yours"): no file, no EditableMesh, same book on every screen.
     GT.BOOK_ART = { cover = "assets/gothic/book_cover_v2.png", back = "assets/gothic/book_back_v2.png", spine = "assets/gothic/book_spine_v2.png",
         endpaper = "assets/gothic/book_endpaper_v2.png", page = "assets/gothic/book_page_v2.png" }
     GT.art = {}
@@ -32033,29 +31830,10 @@ end)()
         end
         if GT.art.cover then for p in pairs(GT.gilt) do pcall(function() p.Transparency = 1 end) end end
     end
-    function GT.fileArt(data)
-        if not (data and writefile and getcustomasset and bit32) then return 0 end
-        local got, rowsOf = 0, {}
-        pcall(function() if makefolder and not isfolder(GT.LOCAL_DIR .. "/cache") then makefolder(GT.LOCAL_DIR .. "/cache") end end)
-        for slot, c in pairs(GT.FILE_CROPS) do
-            local ok, id = pcall(function()
-                local tex = data.textures[c[1]]
-                rowsOf[c[1]] = rowsOf[c[1]] or GT.rleRows(GT.recolorSheet(GT.b64decode(tex), GT.PAPER_SHEETS[c[1]]), GT.TEX_W, GT.TEX_H)
-                assert(rowsOf[c[1]], "texture data is damaged")
-                local path = GT.LOCAL_DIR .. "/cache/" .. slot .. "_" .. #tex .. "_eclipse.png"
-                if not (isfile and isfile(path)) then writefile(path, GT.png(GT.cropRows(rowsOf[c[1]], c[2], c[3]), bit32)) end
-                return getcustomasset(path)
-            end)
-            if ok and type(id) == "string" and id ~= "" then GT.art[slot] = id; got = got + 1 end
-        end
-        return got
-    end
     function GT.loadArt()
         if GT.artStarted then return end
         GT.artStarted = true
         task.spawn(function()
-            local fromFile = GT.fileArt(GT.readBookFile())
-            GT.artFrom = fromFile > 0 and "your Gothic_Tomes.luau" or "Eclipse's own book art"
             for slot, path in pairs(GT.BOOK_ART) do
                 if not GT.art[slot] then
                     local ok, id = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. path, "gothic")
@@ -32073,47 +31851,6 @@ end)()
             ScaleType = Enum.ScaleType.Stretch, Image = GT.art[slot] or "", Visible = GT.art[slot] ~= nil }, gui)
         GT.artUse[img] = slot
         return gui, img
-    end
-
-    -- once a session: the meshes from Eclipse/gothic/*.luau, or nil (plain stand-in books)
-    function GT.templates()
-        if GT.tried then return GT.books end
-        GT.tried = true
-        local data = GT.readBookFile()
-        if not data then GT.bookStatus = "plain books (no Gothic_Tomes.luau in " .. GT.LOCAL_DIR .. ")"; return nil end
-        local ok, result = pcall(function()
-            local AssetService = game:GetService("AssetService")
-            local images, out = {}, {}
-            for _, entry in ipairs(data.meshes) do
-                local bytes = decodeBase64(entry.data)
-                local mesh = AssetService:CreateEditableMesh()
-                assert(mesh, "EditableMesh memory budget is full")
-                for at = 0, buffer.len(bytes) - 60, 60 do
-                    local verts, uvs = {}, {}
-                    for corner = 0, 2 do
-                        local q = at + corner * 20
-                        verts[corner + 1] = mesh:AddVertex(Vector3.new(buffer.readf32(bytes, q), buffer.readf32(bytes, q + 4), buffer.readf32(bytes, q + 8)))
-                        uvs[corner + 1] = mesh:AddUV(Vector2.new(buffer.readf32(bytes, q + 12), buffer.readf32(bytes, q + 16)))
-                    end
-                    mesh:SetFaceUVs(mesh:AddTriangle(verts[1], verts[2], verts[3]), uvs)
-                end
-                local meshPart = AssetService:CreateMeshPartAsync(Content.fromObject(mesh))
-                if entry.tex ~= "script" then
-                    images[entry.tex] = images[entry.tex] or buildTexture(data.textures[entry.tex], GT.PAPER_SHEETS[entry.tex])
-                    meshPart.TextureContent = Content.fromObject(images[entry.tex])
-                    meshPart.Color = Color3.new(1, 1, 1)
-                else
-                    meshPart.Color = PARCHMENT
-                end
-                meshPart.Material = Enum.Material.SmoothPlastic
-                meshPart.Anchored, meshPart.CanCollide, meshPart.CanQuery, meshPart.CanTouch, meshPart.CastShadow = true, false, false, false, false
-                out[#out + 1] = { part = entry.part, center = Vector3.new(entry.center[1], entry.center[2], entry.center[3]), template = meshPart }
-            end
-            return out
-        end)
-        GT.books = ok and result or nil
-        GT.bookStatus = ok and "the book model from your file" or ("plain books (Roblox refused the mesh: " .. tostring(result) .. ")")
-        return GT.books
     end
 
     ------------------------------------------------------------ music
@@ -32178,9 +31915,8 @@ end)()
             p.Parent = parent or folder
             return p
         end
-        local templates = GT.templates()
         local english = true
-        if not templates then GT.loadArt() end
+        GT.loadArt()
 
         -- books (book space: spine along Y, pages face -Z, the reader's right-hand page is at -X)
         local booksMade = 0
@@ -32212,26 +31948,9 @@ end)()
                 return p
             end
             local function hinged(side, x, y, z) return CFrame.Angles(0, side * open, 0) * CFrame.new(Vector3.new(side * x, y, z) * scale) end
-            local meshMode = templates ~= nil
-            local textX = meshMode and 0.6 or W / 2
-            local pageW = meshMode and 1.0 or W
-            local leafMesh
-            if meshMode then
-                local sides = { boardR = -1, pageR = -1, boardL = 1, pageL = 1, spine = 0, leaf = 0 }
-                for _, entry in ipairs(templates) do
-                    local p = entry.template:Clone()
-                    p.Size = p.MeshSize * scale
-                    p.Parent = folder
-                    if entry.part == "leaf" then
-                        p.Transparency = 1
-                        leafMesh = { part = p, offset = CFrame.new(entry.center * scale) }
-                    else
-                        table.insert(book.pieces, { part = p, offset = CFrame.Angles(0, (sides[entry.part] or 0) * open, 0) * CFrame.new(entry.center * scale) })
-                    end
-                end
-            end
+            local textX, pageW = W / 2, W
             for _, side in ipairs({ -1, 1 }) do
-                if not meshMode then
+                do
                     -- board: the outside (+Z) wears the cover (front cover on the reader's left board), the inside the endpaper
                     local board = add({ Size = Vector3.new(W + 0.12, H + 0.14, 0.08), Color = LEATHER }, hinged(side, W / 2 + 0.03, 0, 0.13))
                     GT.face(board, Enum.NormalId.Back, side == 1 and "cover" or "back")
@@ -32244,22 +31963,22 @@ end)()
                 end
                 add({ Size = Vector3.new(pageW, H - 0.08, 0.08), Color = PARCHMENT, Material = Enum.Material.SmoothPlastic }, hinged(side, textX, 0, 0.047))
                 local face = add({ Size = Vector3.new(pageW - 0.08, H - 0.08, 0.01), Color = PARCHMENT, Material = Enum.Material.SmoothPlastic,
-                    Transparency = meshMode and 1 or 0 }, hinged(side, textX, 0, -0.008))
-                local lbl = pageText(face, Enum.NormalId.Front, ppu, not meshMode)
+                    Transparency = 0 }, hinged(side, textX, 0, -0.008))
+                local lbl = pageText(face, Enum.NormalId.Front, ppu, true)
                 if side == 1 then book.leftLabel = lbl else book.rightLabel = lbl end
             end
-            if not meshMode then
+            do
                 local spine = add({ Size = Vector3.new(0.16, H + 0.16, 0.14), Color = LEATHER }, CFrame.new(Vector3.new(0, 0, 0.17) * scale))
                 GT.face(spine, Enum.NormalId.Back, "spine")
             end
             local leaf = part({ Size = Vector3.new(pageW - 0.04, H - 0.04, 0.012) * scale, Color = PARCHMENT, Material = Enum.Material.SmoothPlastic, Transparency = 1 })
-            local front, frontPage = pageText(leaf, Enum.NormalId.Front, ppu, not meshMode)
-            local back, backPage = pageText(leaf, Enum.NormalId.Back, ppu, not meshMode)
+            local front, frontPage = pageText(leaf, Enum.NormalId.Front, ppu, true)
+            local back, backPage = pageText(leaf, Enum.NormalId.Back, ppu, true)
             front.Visible, back.Visible = false, false
             -- the turning leaf's parchment only shows while it turns
             for _, img in ipairs({ frontPage or false, backPage or false }) do if img then GT.artUse[img] = nil; img.Visible = false end end
             local function showLeaf(visible)
-                if leafMesh then leafMesh.part.Transparency = visible and 0 or 1 else leaf.Transparency = visible and 0 or 1 end
+                leaf.Transparency = visible and 0 or 1
                 front.Visible, back.Visible = visible and english, visible and english
                 for _, img in ipairs({ frontPage or false, backPage or false }) do
                     if img then img.Image = GT.art.page or ""; img.Visible = visible and GT.art.page ~= nil end
@@ -32287,7 +32006,6 @@ end)()
                     local alpha = open + (math.pi - 2 * open) * (t * t * (3 - 2 * t))
                     local hinge = cf * CFrame.new(0, 0, (-0.03 - 0.08 * math.sin(alpha)) * scale) * CFrame.Angles(0, -alpha, 0)
                     leaf.CFrame = hinge * CFrame.new(-textX * scale, 0, 0)
-                    if leafMesh then leafMesh.part.CFrame = hinge * leafMesh.offset end
                     if t >= 1 then
                         book.flipping, book.clock, book.turned = false, 0, true
                         book.spread = nextSpread
@@ -32298,7 +32016,6 @@ end)()
             end
             function book.setVisible(visible)
                 local all = { leaf }
-                if leafMesh then all[#all + 1] = leafMesh.part end
                 for _, piece in ipairs(book.pieces) do all[#all + 1] = piece.part end
                 for _, p in ipairs(all) do
                     p.LocalTransparencyModifier = visible and 0 or 1
@@ -32707,7 +32424,7 @@ end)()
             note("Gothic Tomes", (mine and "Wearing it" or "Not wearing it (Auras > Library, once the owner gives it to you)")
                 .. " | light " .. (S2.light and "on" or "off") .. ", mood " .. (S2.mood and "on" or "off") .. ", music " .. (S2.muted and "muted" or "on")
                 .. ", book " .. (S2.book and "shown" or "hidden") .. ", slow walk " .. (S2.slowWalk and "on" or "off")
-                .. " | " .. tostring(GT.bookStatus or "book model not loaded yet") .. (GT.artFrom and (", textures from " .. GT.artFrom) or "") .. " | tomes light|replay|mood|mute|book|walk", LIGHT)
+                .. " | book art " .. (GT.art.cover and "loaded" or "still loading (or the download failed)") .. " | tomes light|replay|mood|mute|book|walk", LIGHT)
             return
         end
         note("Gothic Tomes", what .. " switched", LIGHT)
