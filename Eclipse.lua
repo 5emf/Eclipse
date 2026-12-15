@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-243" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-244" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1392,6 +1392,78 @@ table.insert(cleanups, function()
     for char in pairs(Mute.charConns) do Mute.unmuteChar(char) end
     Mute.removeChat()
 end)
+
+-- Keep hidden / muted players muted (owner: "When someone hidden/muted mutes and unmutes it unmutes them for me").
+-- SubscribePause was called once; when that player turns their own mic off and on, Roblox subscribes to their voice
+-- again and the pause is gone. Now it is put back whenever the voice participants change and, as a backstop, once
+-- a second, and with Roblox's Audio API the player's AudioDeviceInput is also turned down on this screen only.
+do
+    local VH = { last = 0, EVERY = 1, held = {} }
+    UIAPI.VoiceHold = VH
+    -- pure: the players that must stay paused (hidden or muted, never yourself)
+    function VH.wanted(hidden, muted, me)
+        local out = {}
+        for uid in pairs(hidden or {}) do if uid ~= me then out[uid] = true end end
+        for uid, on in pairs(muted or {}) do if on and uid ~= me then out[uid] = true end end
+        return out
+    end
+    local function deviceOf(p)
+        local d
+        pcall(function() d = p:FindFirstChildWhichIsA("AudioDeviceInput", true) end)
+        if not d and p.Character then pcall(function() d = p.Character:FindFirstChildWhichIsA("AudioDeviceInput", true) end) end
+        return d
+    end
+    local function quiet(p, on)
+        local d = deviceOf(p)
+        if not d then return end
+        pcall(function()
+            if on then
+                if d:GetAttribute("EclipseVoiceVol") == nil then d:SetAttribute("EclipseVoiceVol", d.Volume) end
+                d.Volume = 0
+            else
+                local v = d:GetAttribute("EclipseVoiceVol")
+                if v ~= nil then d.Volume = v; d:SetAttribute("EclipseVoiceVol", nil) end
+            end
+        end)
+    end
+    function VH.apply()
+        local want = VH.wanted(Hide.map, Mute.players, plr.UserId)
+        for uid in pairs(want) do
+            voicePause(uid, true)
+            local p = Players:GetPlayerByUserId(uid)
+            if p then quiet(p, true) end
+            VH.held[uid] = true
+        end
+        for uid in pairs(VH.held) do
+            if not want[uid] then
+                VH.held[uid] = nil
+                local p = Players:GetPlayerByUserId(uid)
+                if p then quiet(p, false) end
+            end
+        end
+    end
+    pcall(function()
+        local vci = game:GetService("VoiceChatInternal")
+        for _, ev in ipairs({ "ParticipantsStateChanged", "StateChanged" }) do
+            pcall(function()
+                table.insert(conns, vci[ev]:Connect(function() if next(VH.held) or next(Mute.players) or next(Hide.map) then task.defer(VH.apply) end end))
+            end)
+        end
+    end)
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        local now = os.clock()
+        if now - VH.last < VH.EVERY then return end
+        VH.last = now
+        if next(VH.held) or next(Mute.players) or next(Hide.map) then VH.apply() end
+    end))
+    table.insert(cleanups, function()
+        for uid in pairs(VH.held) do
+            local p = Players:GetPlayerByUserId(uid)
+            if p then quiet(p, false) end
+        end
+        VH.held = {}
+    end)
+end
 
 ------------------------------------------------------------------------
 -- Auras / VFX (add your own with Aura.register). Assigned auras are shared
