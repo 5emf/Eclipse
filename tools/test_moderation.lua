@@ -1,5 +1,81 @@
--- lua5.4 tools/test_moderation.lua Eclipse.lua : kicks act once (build 227), server bans keep you out of one server
+-- lua5.4 tools/test_moderation.lua Eclipse.lua [--dump] : kicks act once (build 227), server bans keep you out of one server,
+-- the staff audit log (228 / 229). --dump prints the script's results on credits/moderation_fixtures.json as JSON
+-- for tools/test_site_rules.mjs (the website's moderation.ts must clean the same data the same way).
 local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a")
+if arg[2] == "--dump" then
+    local repo = (arg[1] or "Eclipse.lua"):match("^(.*)[/\\]") or "."
+    local function decode(s)
+        local i = 1
+        local function ws() i = s:find("[^ \t\r\n]", i) or #s + 1 end
+        local val
+        local function str()
+            i = i + 1
+            local out = {}
+            while true do
+                local c = s:sub(i, i)
+                if c == '"' then i = i + 1; break end
+                if c == "\\" then out[#out + 1] = ({ n = "\n", t = "\t" })[s:sub(i + 1, i + 1)] or s:sub(i + 1, i + 1); i = i + 2
+                else out[#out + 1] = c; i = i + 1 end
+            end
+            return table.concat(out)
+        end
+        function val()
+            ws()
+            local c = s:sub(i, i)
+            if c == "{" then
+                local t = {}; i = i + 1; ws()
+                if s:sub(i, i) == "}" then i = i + 1; return t end
+                while true do ws(); local k = str(); ws(); i = i + 1; t[k] = val(); ws(); local d = s:sub(i, i); i = i + 1; if d == "}" then return t end end
+            elseif c == "[" then
+                local t = {}; i = i + 1; ws()
+                if s:sub(i, i) == "]" then i = i + 1; return t end
+                local n = 0
+                while true do n = n + 1; t[n] = val(); ws(); local d = s:sub(i, i); i = i + 1; if d == "]" then return t end end
+            elseif c == '"' then return str()
+            elseif s:sub(i, i + 3) == "true" then i = i + 4; return true
+            elseif s:sub(i, i + 4) == "false" then i = i + 5; return false
+            elseif s:sub(i, i + 3) == "null" then i = i + 4; return nil
+            -- whole numbers stay integers: Luau's tostring(123.0) is "123" like Lua 5.4's tostring(123)
+            else local n = s:match("^-?%d+%.?%d*[eE]?[-+]?%d*", i); i = i + #n; return math.tointeger(tonumber(n)) or tonumber(n) end
+        end
+        ws(); i = i + 1
+        local list, n = {}, 0
+        while true do ws(); if s:sub(i, i) == "]" then break end; n = n + 1; list[n] = val(); ws(); if s:sub(i, i) == "," then i = i + 1 end end
+        return list, n
+    end
+    local function encode(v)
+        local t = type(v)
+        if t == "nil" then return "null" end
+        if t == "boolean" then return tostring(v) end
+        if t == "number" then return math.type(v) == "integer" and tostring(v) or string.format("%.17g", v) end
+        if t == "string" then return '"' .. v:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"' end
+        if #v > 0 or next(v) == nil then local o = {}; for k = 1, #v do o[k] = encode(v[k]) end; return "[" .. table.concat(o, ",") .. "]" end
+        local keys = {}; for k in pairs(v) do keys[#keys + 1] = k end; table.sort(keys)
+        local o = {}; for _, k in ipairs(keys) do o[#o + 1] = encode(k) .. ":" .. encode(v[k]) end
+        return "{" .. table.concat(o, ",") .. "}"
+    end
+    local sa = assert(src:find("    local function sanitize(list)", assert(src:find("Moderation = { etag = nil", 1, true)), true))
+    local sb = assert(src:find("    local function kickSelf", sa, true))
+    local sanitize = assert(load(src:sub(sa, sb - 1) .. "\nreturn sanitize", "=sanitize", "t", _ENV))()
+    local a2 = assert(src:find("    --// AUDIT-BEGIN", 1, true))
+    local b2 = assert(src:find("    --// AUDIT-END", a2, true))
+    local A = {}
+    assert(load("local Moderation = ...\n" .. src:sub(a2, b2 - 1), "=audit", "t", _ENV))(A)
+    local fixtures, count = decode(assert(io.open(repo .. "/credits/moderation_fixtures.json", "rb")):read("a"))
+    local results = {}
+    for n = 1, count do
+        local fx = fixtures[n]
+        if fx.kind == "mod" then results[n] = sanitize(fx.data) or {}
+        else
+            local d = A.auditClean(fx.data)
+            local lines = {}
+            for i, e in ipairs(d) do lines[i] = A.auditLine(e, "T", "abc") end
+            results[n] = { data = d, lines = lines }
+        end
+    end
+    io.write(encode(results))
+    return
+end
 local fails = 0
 local function ok(c, m) if not c then fails = fails + 1; print("FAIL " .. m) else print("ok   " .. m) end end
 local a = assert(src:find("    Moderation.KICK_WINDOW, Moderation.SBAN_SECONDS", 1, true))

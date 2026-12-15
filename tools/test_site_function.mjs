@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "eclipse-fn-"));
 mkdirSync(join(dir, "functions/_shared"), { recursive: true });
 mkdirSync(join(dir, "functions/eclipse-github"), { recursive: true });
-for (const f of ["credits", "tags", "staff", "news"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
+for (const f of ["credits", "tags", "staff", "news", "moderation"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
 copyFileSync(join(root, "credits/web/supabase/functions/eclipse-github/index.ts"), join(dir, "functions/eclipse-github/index.ts"));
 const { handle } = await import(join(dir, "functions/eclipse-github/index.ts"));
 
@@ -22,7 +22,8 @@ async function fake(url, init = {}) {
   const ok = (b, s = 200) => new Response(JSON.stringify(b), { status: s });
   if (url.endsWith("/auth/v1/user")) {
     const a = (init.headers || {}).Authorization;
-    return a === "Bearer good" ? ok({ email: "Owner@Example.com" }) : a === "Bearer other" ? ok({ email: "x@y.z" }) : ok({}, 401);
+    return a === "Bearer good" ? ok({ email: "Owner@Example.com" }) : a === "Bearer helper" ? ok({ email: "helper@example.com" })
+      : a === "Bearer other" ? ok({ email: "x@y.z" }) : ok({}, 401);
   }
   if (url.startsWith("https://users.roblox.com/")) {
     const n = JSON.parse(init.body).usernames[0];
@@ -49,7 +50,8 @@ async function fake(url, init = {}) {
   }
   return ok({ message: "unexpected " + p }, 500);
 }
-const env = { GITHUB_TOKEN: "ghp_test", EDITOR_EMAILS: "owner@example.com, helper@example.com", SUPABASE_URL: "https://sb.test", SUPABASE_ANON_KEY: "anon" };
+const env = { GITHUB_TOKEN: "ghp_test", EDITOR_EMAILS: "owner@example.com, helper@example.com", AUDIT_EMAILS: "owner@example.com",
+  EDITOR_NAMES: "owner@example.com=InternetPuppyboy", SUPABASE_URL: "https://sb.test", SUPABASE_ANON_KEY: "anon" };
 const call = async (body, token = "good") => {
   const res = await handle(new Request("https://fn.test", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, fake);
   return [res.status, await res.json()];
@@ -97,5 +99,44 @@ check(st === 200 && news.posts.length === 1 && news.posts[0].id === "20261214-1"
 check(st === 200 && r.id === "11506817656", "username -> user id");
 [st, r] = await call({ action: "robloxUser", username: "nobody_here" });
 check(st === 404, "unknown username");
+// moderation + audit log
+[st, r] = await call({ action: "me" });
+check(st === 200 && r.canAudit === true && r.name === "InternetPuppyboy", "me: the owner may read the audit log, named from EDITOR_NAMES");
+[st, r] = await call({ action: "me" }, "helper");
+check(st === 200 && r.canAudit === false && r.name === "Eclipse control", "me: another editor may not");
+[st, r] = await call({ action: "moderate", op: "kick", targets: [{ userId: "5", name: "bob" }] });
+check(st === 400 && /JobId/.test(r.error), "kick without the server's JobId is refused");
+[st, r] = await call({ action: "moderate", op: "nuke", targets: [{ userId: "5" }] });
+check(st === 400, "unknown op refused");
+const commitsBefore = repo.commits.length;
+[st, r] = await call({ action: "moderate", op: "kick", jobId: "0b6d1c7e-aaaa-bbbb-cccc-123456789abc", reason: "spam",
+  targets: [{ userId: "5", name: "bob" }, { userId: "11506817656", name: "InternetPuppyboy" }] }, "helper");
+let mod = JSON.parse(repo.files["moderation.json"]), audit = JSON.parse(repo.files["audit.json"]);
+check(st === 200 && r.committed && repo.commits.length === commitsBefore + 1, "kick: one commit");
+check(mod.length === 1 && mod[0].type === "kick" && mod[0].userId === "5" && mod[0].jobId.startsWith("0b6d"), "kick entry written, the owner skipped");
+check(audit.length === 1 && audit[0].action === "kick" && audit[0].byName === "Eclipse control (site)" && audit[0].targets.length === 2
+  && audit[0].reason === "spam", "the same commit logs it in audit.json");
+check(!repo.files["audit.json"].toString().includes("@"), "no e-mail address in the audit log");
+check(/^Audit: Eclipse control kick \(via Eclipse control\)$/.test(repo.commits.at(-1).message), "commit message names the action");
+[st, r] = await call({ action: "moderate", op: "serverban", jobId: "0b6d1c7e-aaaa-bbbb-cccc-123456789abc", targets: [{ userId: "5", name: "bob" }] });
+[st, r] = await call({ action: "moderate", op: "ban", targets: [{ userId: "6", name: "carl" }], reason: "cheats" });
+mod = JSON.parse(repo.files["moderation.json"]); audit = JSON.parse(repo.files["audit.json"]);
+check(mod.length === 3 && mod.some((e) => e.type === "sban") && mod.some((e) => e.type === "ban" && e.name === "carl")
+  && audit.length === 3 && audit[2].byName === "InternetPuppyboy (site)", "server ban + script ban, each logged");
+const n0 = repo.commits.length;
+[st, r] = await call({ action: "moderate", op: "unban", targets: [{ userId: "999" }] });
+check(st === 200 && r.committed === false && repo.commits.length === n0, "nothing to change: no commit, no log line");
+[st, r] = await call({ action: "moderate", op: "unserverban", targets: [{ userId: "5" }] });
+check(st === 200 && !JSON.parse(repo.files["moderation.json"]).some((e) => e.type === "sban"), "unserverban");
+[st, r] = await call({ action: "audit" }, "helper");
+check(st === 403, "audit log refused to editors not in AUDIT_EMAILS");
+[st, r] = await call({ action: "audit" });
+check(st === 200 && r.entries.length === 4 && r.entries[3].action === "unserverban", "audit log for the whitelisted owner");
+[st, r] = await call({ action: "save", files: [{ name: "moderation.json", sha: null, content: [] }] });
+check(st === 400, "moderation.json cannot be saved directly (only through moderate, so it is always logged)");
+[st, r] = await call({ action: "save", files: [{ name: "audit.json", sha: null, content: [] }] });
+check(st === 400, "audit.json cannot be rewritten from the site");
+[st, r] = await call({ action: "read", files: ["moderation.json", "audit.json"] });
+check(st === 200 && r.files["moderation.json"].content.length === 2 && !("audit.json" in r.files), "read: moderation.json yes, audit.json only through audit");
 console.log(fails === 0 ? "ALL OK" : fails + " FAILED");
 process.exit(fails ? 1 : 0);
