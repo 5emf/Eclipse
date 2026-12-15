@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-224" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-225" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -9190,7 +9190,7 @@ end
 ------------------------------------------------------------------------
 
 local function buildReanimPanel(screenGui)
-    local W, HGT = 520, 600 -- 520 wide (was 440): nine tabs since build 224 (Favorites)
+    local W, HGT = 440, 600
     local f = uiWindow(screenGui, "reanim", "Reanimation", UDim2.fromOffset(W, HGT), UDim2.new(0.5, 30, 0.5, -HGT / 2))
     local IW = W - 40
     local function RS() return _G._pup_reanimState end
@@ -9216,16 +9216,81 @@ local function buildReanimPanel(screenGui)
     local TABS = { "Main", "Preloaded", "Favorites", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
     local onTab = {} -- name -> run the first time (and every time) the tab is shown
-    local tabW = math.floor((W - 32 - 4 * (#TABS - 1)) / #TABS)
+    -- one row that scrolls sideways, every tab at its full width (owner: "Make the reanim tabs fit on one row without
+    -- shrinking by adding a scroll with an arrow indicator"): arrows at the ends show while more tabs are that way
+    -- and scroll by one step; the chosen tab is scrolled into view
+    local TabBar = UIAPI.ReanimTabs or {}
+    UIAPI.ReanimTabs = TabBar
+    TabBar.GAP, TabBar.PAD, TabBar.MIN, TabBar.STEP = 4, 22, 58, 140
+    -- pure: each tab's x and width from its text width, and the row's whole width
+    function TabBar.layout(widths, gap, pad, min)
+        local xs, ws, x = {}, {}, 0
+        for i, w in ipairs(widths) do
+            ws[i] = math.max(min, math.ceil(w) + pad)
+            xs[i] = x
+            x = x + ws[i] + gap
+        end
+        return xs, ws, math.max(0, x - gap)
+    end
+    -- pure: which arrows show for a scroll position
+    function TabBar.arrows(pos, view, total)
+        return pos > 1, pos + view < total - 1
+    end
+    local barW = W - 32
+    local tabRow = make("ScrollingFrame", {
+        Name = "Tabs", Position = UDim2.fromOffset(16, 85), Size = UDim2.fromOffset(barW, 28), BackgroundTransparency = 1,
+        BorderSizePixel = 0, ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.new(),
+        ElasticBehavior = Enum.ElasticBehavior.Never,
+    }, f)
+    pcall(function() tabRow:SetAttribute("EclipseKeepScroll", true) end)
+    local widths = {}
+    for i, name in ipairs(TABS) do
+        local okW, v = pcall(function() return game:GetService("TextService"):GetTextSize(name, 11, Enum.Font.GothamBold, Vector2.new(1000, 100)).X end)
+        widths[i] = (okW and type(v) == "number") and v or #name * 7
+    end
+    local tabXs, tabWs, rowW = TabBar.layout(widths, TabBar.GAP, TabBar.PAD, TabBar.MIN)
+    tabRow.CanvasSize = UDim2.fromOffset(rowW, 0)
+    local arrowL, arrowR
+    local function scrollX() local ok, v = pcall(function() return tabRow.CanvasPosition.X end); return ok and v or 0 end
+    local function scrollTo(x)
+        local maxX = math.max(0, rowW - barW)
+        x = math.clamp(x, 0, maxX)
+        pcall(function() TweenService:Create(tabRow, TweenInfo.new(0.2, Enum.EasingStyle.Quad), { CanvasPosition = Vector2.new(x, 0) }):Play() end)
+    end
+    local function paintArrows()
+        local l, r = TabBar.arrows(scrollX(), barW, rowW)
+        if arrowL then arrowL.Visible, arrowR.Visible = l, r end
+    end
+    local function arrow(text, left)
+        local b = make("TextButton", {
+            Size = UDim2.fromOffset(22, 26), Position = left and UDim2.fromOffset(16, 86) or UDim2.fromOffset(16 + barW - 22, 86),
+            BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.05, BorderSizePixel = 0, AutoButtonColor = true, Visible = false,
+            Text = text, TextColor3 = PAL.ACCENT, Font = Enum.Font.GothamBlack, TextSize = 16, ZIndex = 3,
+        }, f)
+        corner(b, 6)
+        pcall(function() b:SetAttribute("EclipseNoFit", true) end)
+        b.MouseButton1Click:Connect(function() scrollTo(scrollX() + (left and -TabBar.STEP or TabBar.STEP)) end)
+        return b
+    end
+    arrowL, arrowR = arrow("‹", true), arrow("›", false)
+    pcall(function() tabRow:GetPropertyChangedSignal("CanvasPosition"):Connect(paintArrows) end)
+    task.defer(paintArrows)
     local function showTab(name)
         current = name
         if onTab[name] then task.spawn(onTab[name]) end
         for n, pg in pairs(pages) do pg.Visible = n == name end
         for n, b in pairs(tabBtns) do b.BackgroundColor3 = n == name and PAL.ELEVATED or PAL.CARD end
+        local i
+        for k, n in ipairs(TABS) do if n == name then i = k end end
+        if i then
+            local x, w, pos = tabXs[i], tabWs[i], scrollX()
+            if x < pos + 24 then scrollTo(x - 24) elseif x + w > pos + barW - 24 then scrollTo(x + w - barW + 24) end
+        end
     end
     for i, name in ipairs(TABS) do
-        tabBtns[name] = uiButton(f, name, UDim2.fromOffset(tabW, 26), UDim2.fromOffset(16 + (i - 1) * (tabW + 4), 86), function() showTab(name) end)
+        tabBtns[name] = uiButton(tabRow, name, UDim2.fromOffset(tabWs[i], 26), UDim2.fromOffset(tabXs[i], 1), function() showTab(name) end)
         tabBtns[name].TextSize = 11
+        pcall(function() tabBtns[name]:SetAttribute("EclipseNoFit", true) end)
         pages[name] = make("Frame", {
             Name = name, Position = UDim2.fromOffset(0, 118), Size = UDim2.new(1, 0, 1, -118),
             BackgroundTransparency = 1, Visible = false,
@@ -9349,6 +9414,8 @@ local function buildReanimPanel(screenGui)
         local pager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) pageNo = n; fill() end)
         local function play(e, row)
             if not Reanim.active then note("Preloaded", "Reanimate first (the Reanimate button above), then pick an animation", RED); return end
+            local now = RS()
+            if type(now) == "table" and now.reanimCurrentName == e.name then call("stopCurrent"); return end -- a second click stops it
             row.Text = "  " .. e.name .. "   (loading...)"
             local path, why = P.fetch(e)
             row.Text = "  " .. e.name
@@ -10371,7 +10438,8 @@ local function buildReanimPanel(screenGui)
                 row.MouseButton2Click:Connect(function() unbind(k) end)
                 row.MouseButton1Click:Connect(function()
                     if not Reanim.active then note("Reanim", "Reanimate first (the Reanimate button above)", RED); return end
-                    call("playAnim", b.name, b.url)
+                    local now = RS()
+                    if type(now) == "table" and now.reanimCurrentName == b.name then call("stopCurrent") else call("playAnim", b.name, b.url) end
                 end)
             end
             if #keys == 0 then
@@ -16941,7 +17009,7 @@ end)()
     function E.stop(quiet)
         if E.moveConn then E.moveConn:Disconnect(); E.moveConn = nil end
         local t = E.track
-        E.track = nil
+        E.track, E.trackId = nil, nil
         if t then pcall(function() t:Stop(0.2) end); pcall(function() t:Destroy() end) end
         if not quiet then say("Stopped") end
     end
@@ -16949,6 +17017,8 @@ end)()
     function E.play(id, name)
         id = E.parseId(id)
         if not id then say("Paste an emote id or a catalog link", true); return false end
+        -- the same emote again stops it (owner: "when you click an animation a 2nd time it stops it instead of replaying")
+        if E.track and E.trackId == id then E.stop(); return true end
         E.stop(true)
         local c = plr.Character
         local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -16969,7 +17039,7 @@ end)()
         pcall(function() track.Priority = Enum.AnimationPriority.Action4 end)
         track.Looped = E.loop
         track:Play(0.15, 1, E.speed)
-        E.track = track
+        E.track, E.trackId = track, id
         local label_ = name or ("Emote " .. id)
         E.addRecent(id, label_)
         task.delay(2.5, function()
