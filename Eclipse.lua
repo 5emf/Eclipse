@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-235" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-236" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31767,7 +31767,7 @@ end)()
         if GT.trackIds[name] ~= nil then return GT.trackIds[name] or nil end
         local id
         for _, path in ipairs(GT.TRACKS[name]) do
-            id = urlImageAsset("https://raw.githubusercontent.com/5emf/Eclipse/main/" .. path, "gothic")
+            id = urlImageAsset(SETTINGS.Auras.assetBase .. path, "gothic")
             if id then break end
         end
         if not id and getcustomasset and isfile then
