@@ -275,7 +275,7 @@ local model = { Name = "EVADE", IsA = function() return false end, GetDescendant
 PACK_OBJS = { model }
 local okP, names = V.loadPack("15516031564")
 check(okP and LOADED_URL == "rbxassetid://15516031564" and #names == 5, "loads the pack: 4 sequences + 1 Animation followed to its sequence")
-check(WROTE["Eclipse/custom/Evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
+check(WROTE["Eclipse/evade/Idle.lua"] ~= nil and V.pack[1].localId == "rbxassetid://local-Idle", "each saved as a reanim file + registered locally")
 check(Cfg.evade.animMap.idle == "Idle" and Cfg.evade.animMap.sprint == "Sprint" and Cfg.evade.animMap.slide == "Slide", "slots filled from the names")
 local jumpE; for _, e in ipairs(V.pack) do if e.name == "Jump" then jumpE = e end end
 check(jumpE and jumpE.loop == false and V.pack[1].loop == true, "each animation keeps its own looping (Jump plays once)")
@@ -367,7 +367,7 @@ function RS.stopCurrent() RS.stops = RS.stops + 1 end
 _G._pup_reanimState = RS
 REANIM = { is_reanimated = function() return true end, get_real_character = function() return nil end }
 hb:Fire(1 / 60)
-check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "Eclipse/custom/Evade/Walk.lua",
+check(V.anim.mode == "reanim" and RS.plays[#RS.plays][1] == "Walk" and RS.plays[#RS.plays][2] == "Eclipse/evade/Walk.lua",
     "reanimated: the slot's file plays through the engine")
 check(V.pose.frames == nil, "local posing stops when switching to reanim")
 check(RS.reanimSpeed ~= 1 and RS.reanimSpeed >= 0.4, "engine speed follows your speed")

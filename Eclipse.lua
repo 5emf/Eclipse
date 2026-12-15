@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-218" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-219" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4007,6 +4007,17 @@ end
 -- then adds anything it missed: files in any subfolder, any letter case.
 Pup.legacyCopy = migrateLegacyData
 
+-- Folders under Eclipse/custom that belong to other features, not to Your animations (owner: "make sure
+-- animations from other commands don't save to reanim customs anymore. Example being evade command
+-- animations"): Evade's pack now saves to Eclipse/evade; an old Eclipse/custom/Evade is moved out once
+-- (V.clearOldDir in the Evade block) and skipped by the scans meanwhile.
+Pup.NOT_CUSTOM = { evade = true }
+-- pure-ish: does a listed path look like a file (has an animation-file extension)? Then no isfolder call is
+-- needed: one executor call per file on every open was the big cost of opening Reanim with many animations.
+function Pup.looksLikeFile(leaf)
+    local ext = (tostring(leaf):match("%.(%w+)$") or ""):lower()
+    return ext == "lua" or ext == "txt" or ext == "json" or ext == "dat" or ext == "png" or ext == "mp3" or ext == "ogg"
+end
 -- Every path under Eclipse/custom, sorted: equal means nothing changed.
 local function customFolderSignature()
     if not (listfiles and isfolder) then return nil end
@@ -4017,9 +4028,14 @@ local function customFolderSignature()
         if not ok or type(items) ~= "table" then return end
         for _, p in ipairs(items) do
             p = tostring(p):gsub("\\", "/")
-            parts[#parts + 1] = p
-            local okF, isDir = pcall(isfolder, p)
-            if okF and isDir then walk(p, depth + 1) end
+            local leaf = p:match("([^/]+)$") or p
+            if not (depth == 0 and Pup.NOT_CUSTOM[leaf:lower()]) then
+                parts[#parts + 1] = p
+                if not Pup.looksLikeFile(leaf) then
+                    local okF, isDir = pcall(isfolder, p)
+                    if okF and isDir then walk(p, depth + 1) end
+                end
+            end
         end
     end
     walk("Eclipse/custom", 0)
@@ -4055,9 +4071,10 @@ function Pup.reloadCustom(force)
             path = tostring(path)
             local norm = path:gsub("\\", "/")
             local leaf = norm:match("([^/]+)$") or norm
-            local okF, isDir = pcall(isfolder, norm)
+            local okF, isDir = false, false
+            if not Pup.looksLikeFile(leaf) then okF, isDir = pcall(isfolder, norm) end
             if okF and isDir then
-                scan(norm, depth + 1, category or leaf)
+                if not (depth == 0 and Pup.NOT_CUSTOM[leaf:lower()]) then scan(norm, depth + 1, category or leaf) end
             else
                 local ext = (leaf:match("%.(%w+)$") or ""):lower()
                 if (ext == "lua" or ext == "txt" or ext == "json") and not have[norm:lower()] then
@@ -4069,6 +4086,13 @@ function Pup.reloadCustom(force)
         end
     end
     scan("Eclipse/custom", 0, nil)
+    -- anything another feature saved under Eclipse/custom (Evade's pack) is not one of Your animations
+    for i = #rs.customItems, 1, -1 do
+        local it = rs.customItems[i]
+        local u = type(it) == "table" and type(it.url) == "string" and it.url:gsub("\\", "/"):lower() or ""
+        local top = u:match("^eclipse/custom/([^/]+)/")
+        if top and Pup.NOT_CUSTOM[top] then table.remove(rs.customItems, i) end
+    end
     Perf.since("Animation folder read (" .. #rs.customItems .. " files)", scanStart)
     return #rs.customItems, added
 end
@@ -9189,6 +9213,42 @@ local function buildReanimPanel(screenGui)
         return s
     end
 
+    -- Pages (owner: "I had major lag issues opening reanim ... A maximum of 40 animations per page"): the Library
+    -- and Preloaded lists draw one page of rows at a time instead of up to 150 / 300.
+    local Pg = UIAPI.ReanimPages or {}
+    UIAPI.ReanimPages = Pg
+    Pg.PER = 40
+    -- pure: the page to show (clamped), how many pages, and the first / last item on it
+    function Pg.slice(total, page, per)
+        per = per or Pg.PER
+        local pages = math.max(1, math.ceil(total / per))
+        page = math.max(1, math.min(pages, math.floor(tonumber(page) or 1)))
+        local first = (page - 1) * per + 1
+        return page, pages, first, math.min(total, first + per - 1)
+    end
+    -- the Prev / "Page x / y" / Next row; onChange(page) when a button is pressed
+    function Pg.bar(parent, pos, width, onChange)
+        local row = make("Frame", { Name = "Pager", Position = pos, Size = UDim2.fromOffset(width, 26), BackgroundTransparency = 1 }, parent)
+        local b = { page = 1, pages = 1 }
+        local prev = uiButton(row, "<  Prev", UDim2.fromOffset(74, 26), UDim2.fromOffset(0, 0), function()
+            if b.page > 1 then onChange(b.page - 1) end
+        end)
+        local nxt = uiButton(row, "Next  >", UDim2.fromOffset(74, 26), UDim2.new(1, -74, 0, 0), function()
+            if b.page < b.pages then onChange(b.page + 1) end
+        end)
+        prev.TextSize, nxt.TextSize = 11, 11
+        local lbl = label(row, { Position = UDim2.fromOffset(78, 0), Size = UDim2.new(1, -156, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
+            TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
+        function b.set(page, pages, total)
+            b.page, b.pages = page, pages
+            lbl.Text = "Page " .. page .. " / " .. pages .. "   (" .. total .. ")"
+            prev.AutoButtonColor, nxt.AutoButtonColor = page > 1, page < pages
+            prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
+            row.Visible = pages > 1
+        end
+        return b
+    end
+
     -- Preloaded ---------------------------------------------------------------
     -- (owner: "Add back the preloaded animations tab ... make this tab the secondary tab and only first load
     -- the animations when you click on it"): the owner's animation files live in the repository under anims/,
@@ -9250,7 +9310,7 @@ local function buildReanimPanel(screenGui)
         local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW - 76, 28), "Search")
         local reloadB
         local list = make("ScrollingFrame", {
-            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -62), BackgroundColor3 = PAL.CARD,
+            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -94), BackgroundColor3 = PAL.CARD,
             BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
             CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
         }, page)
@@ -9259,6 +9319,8 @@ local function buildReanimPanel(screenGui)
         make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
         local entries, loaded, loading = {}, false, false
         local rows = {}
+        local pageNo, fill = 1, nil
+        local pager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) pageNo = n; fill() end)
         local function play(e, row)
             if not Reanim.active then note("Preloaded", "Reanimate first (the Reanimate button above), then pick an animation", RED); return end
             row.Text = "  " .. e.name .. "   (loading...)"
@@ -9273,11 +9335,15 @@ local function buildReanimPanel(screenGui)
                 note("Preloaded", "Reanimation is not ready yet - try again in a moment", RED)
             end
         end
-        local function fill()
+        fill = function()
             for i = #rows, 1, -1 do rows[i]:Destroy(); rows[i] = nil end
             local shown = P.filter(entries, search.Text)
-            for i, e in ipairs(shown) do
-                if i > 300 then break end
+            local pages, first, last
+            pageNo, pages, first, last = Pg.slice(#shown, pageNo)
+            pager.set(pageNo, pages, #shown)
+            list.CanvasPosition = Vector2.new(0, 0)
+            for i = first, last do
+                local e = shown[i]
                 local row = make("TextButton", {
                     Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = PAL.ELEVATED, BackgroundTransparency = 0.3, BorderSizePixel = 0,
                     AutoButtonColor = true, LayoutOrder = i, Text = "  " .. e.name, TextColor3 = PAL.TEXT, Font = Enum.Font.GothamSemibold,
@@ -9309,7 +9375,14 @@ local function buildReanimPanel(screenGui)
         end
         reloadB = uiButton(page, "Reload", UDim2.fromOffset(64, 28), UDim2.fromOffset(16 + IW - 64, 20), function() task.spawn(load, true) end)
         reloadB.TextSize = 11
-        search:GetPropertyChangedSignal("Text"):Connect(function() if loaded then fill() end end)
+        -- a search waits for the typing to stop and starts on page 1
+        local searchGen = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            if not loaded then return end
+            searchGen = searchGen + 1
+            local my = searchGen
+            task.delay(0.25, function() if my == searchGen then pageNo = 1; fill() end end)
+        end)
         onTab.Preloaded = function() load(false) end
     end
 
@@ -9407,6 +9480,7 @@ local function buildReanimPanel(screenGui)
         for i, src in ipairs(SOURCES) do srcLabels[i] = src[2] end
         local srcDd = uiDropdown(page, "", UDim2.fromOffset(112, 28), UDim2.fromOffset(16 + IW - 112, 0), srcLabels, 1, function(i)
             source = i
+            libPage = 1
             refreshLibrary()
         end)
         srcDd.button.TextSize = 11
@@ -9487,14 +9561,15 @@ local function buildReanimPanel(screenGui)
         local hint = label(page, { Position = UDim2.fromOffset(16, 66), Size = UDim2.new(1, -32, 0, 14), TextSize = 10, TextColor3 = PAL.DIM,
             Text = "Click to play.  Right-click or ... for more." })
         local list = make("ScrollingFrame", {
-            Position = UDim2.fromOffset(16, 84), Size = UDim2.new(1, -32, 1, -92), BackgroundColor3 = PAL.CARD,
+            Position = UDim2.fromOffset(16, 84), Size = UDim2.new(1, -32, 1, -124), BackgroundColor3 = PAL.CARD,
             BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
             CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
         }, page)
         corner(list, 8)
         make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
         make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
-        local MAX_ROWS = 150
+        local libPage = 1
+        local libPager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) libPage = n; if refreshLibrary then refreshLibrary(true) end end)
         local lastSig
         local function LAYOUT() local L = _G._pup_reanimLayout; return type(L) == "table" and L or nil end
         local function titleOf(name)
@@ -9684,20 +9759,31 @@ local function buildReanimPanel(screenGui)
         end
 
         refreshLibrary = function(force)
+            if not page.Visible then lastSig = nil; return end -- built when the Library tab is opened (onTab.Library)
             local rs = RS()
             local items = type(rs) == "table" and rs[SOURCES[source][1]] or {}
             local q = search.Text:lower()
-            local sig = SOURCES[source][1] .. "|" .. q .. "|" .. #items .. "|" .. tostring(rs and rs.reanimCurrentName)
+            local sig = SOURCES[source][1] .. "|" .. q .. "|" .. #items .. "|" .. tostring(rs and rs.reanimCurrentName) .. "|" .. libPage
             if sig == lastSig and not force then return end
             lastSig = sig
             for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-            local shown = 0
+            -- the matches first (plain tables, cheap), then rows for this page only
+            local matches = {}
             for _, item in ipairs(items) do
                 local shownName = (type(item) == "table" and type(item.name) == "string") and titleOf(item.name) or nil
                 if shownName and not item.isHeader
                     and (q == "" or item.name:lower():find(q, 1, true) or shownName:lower():find(q, 1, true)) then
+                    matches[#matches + 1] = { item = item, shownName = shownName }
+                end
+            end
+            local pages, first, last
+            libPage, pages, first, last = Pg.slice(#matches, libPage)
+            libPager.set(libPage, pages, #matches)
+            local shown = 0
+            for mi = first, last do
+                local item, shownName = matches[mi].item, matches[mi].shownName
+                do
                     shown = shown + 1
-                    if shown > MAX_ROWS then break end
                     local playing = rs.reanimCurrentName == item.name
                     local key = favSlotOf(item.name)
                     local row = make("TextButton", {
@@ -9731,10 +9817,15 @@ local function buildReanimPanel(screenGui)
                     Text = (#items == 0 and (source == 1 and "No animations yet. Import an ID or link above, or put .lua / .txt / .json keyframe files in your executor's workspace/Eclipse/custom and press Reload files."
                         or "No favourites yet. Right-click one of your animations > Add to favorites.") or "Nothing matches") })
             end
-            hint.Text = (shown > MAX_ROWS and ("Showing the first " .. MAX_ROWS .. " - search to narrow.  ") or "")
-                .. "Click to play.  Right-click or ... for more."
+            hint.Text = "Click to play.  Right-click or ... for more."
         end
-        search:GetPropertyChangedSignal("Text"):Connect(function() refreshLibrary() end)
+        onTab.Library = function() task.defer(function() lastSig = nil; refreshLibrary(true) end) end -- after showTab shows the page
+        local libSearchGen = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            libSearchGen = libSearchGen + 1
+            local my = libSearchGen
+            task.delay(0.25, function() if my == libSearchGen then libPage = 1; refreshLibrary() end end)
+        end)
         table.insert(syncers, function() refreshLibrary() end)
     end
 
@@ -18003,6 +18094,25 @@ end)()
 -- server speed checks can flag high caps.
 ;(function()
     local V = { built = 0, sprint = false, crouch = false, on = false, conns = {} }
+    -- the pack's converted animations live here, NOT in Eclipse/custom (owner: "make sure animations from other
+    -- commands don't save to reanim customs anymore. Example being evade command animations saving directly to my
+    -- customs"). Builds before 219 saved them to Eclipse/custom/Evade: that folder is removed once (the pack is
+    -- converted again whenever it loads), so they leave Your animations.
+    V.DIR = "Eclipse/evade"
+    V.OLD_DIR = "Eclipse/custom/Evade"
+    function V.clearOldDir()
+        if not (isfolder and listfiles) then return 0 end
+        local okF, there = pcall(isfolder, V.OLD_DIR)
+        if not (okF and there) then return 0 end
+        local n = 0
+        local ok, files = pcall(listfiles, V.OLD_DIR)
+        for _, f in ipairs(ok and files or {}) do
+            if delfile and pcall(delfile, tostring(f)) then n = n + 1 end
+        end
+        if delfolder then pcall(delfolder, V.OLD_DIR) end
+        return n
+    end
+    task.defer(function() pcall(V.clearOldDir) end)
     UIAPI.Evade = V
     -- defaults = the original script's values (cap lowered from 200 to 120 for server speed checks)
     V.DEFAULTS = {
@@ -18518,7 +18628,7 @@ end)()
     -- A Creator Store pack (default asset 15516031564, from the owner's link) is loaded with
     -- game:GetObjects; every KeyframeSequence in it (Animations are followed to theirs with
     -- findKeyframeSequence) is (a) converted to the reanim engine's keyframe file in
-    -- Eclipse/custom/Evade (sequenceFrames + encodeFrames, the catalog importer's converter) and
+    -- Eclipse/evade (sequenceFrames + encodeFrames, the catalog importer's converter) and
     -- (b) registered locally with KeyframeSequenceProvider. Movement picks a slot (idle / walk / sprint
     -- / crouch / crouch walk / slide / jump / fall); while reanimated the slot's file plays through the
     -- engine (_pup_reanimState.playAnim; the engine copies the clone onto your body, so others see it in
@@ -18698,8 +18808,7 @@ end)()
         if okB and type(slideFrames) == "table" then seqs[#seqs + 1] = { name = "Eclipse Slide", frames = slideFrames, loop = true } end
         pcall(function()
             if not isfolder("Eclipse") then makefolder("Eclipse") end
-            if not isfolder("Eclipse/custom") then makefolder("Eclipse/custom") end
-            if not isfolder("Eclipse/custom/Evade") then makefolder("Eclipse/custom/Evade") end
+            if not isfolder(V.DIR) then makefolder(V.DIR) end
         end)
         local KSP = game:GetService("KeyframeSequenceProvider")
         local pack, used, names, origs = {}, {}, {}, {}
@@ -18721,7 +18830,7 @@ end)()
                 if okX and type(folded) == "table" then frames = folded; e.folded = true; V.folded = (V.folded or 0) + 1 end
             end
             if okF and type(frames) == "table" and #frames >= 2 then
-                local path = "Eclipse/custom/Evade/" .. name .. ".lua"
+                local path = V.DIR .. "/" .. name .. ".lua"
                 e.rig = V.rigOf(frames)
                 e.frames = frames
                 local okE, src = pcall(encodeFrames, name, frames)
