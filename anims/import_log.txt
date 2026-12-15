@@ -1,1 +1,7 @@
-0 animation(s) written (0 replaced)
+4 animation(s) written (0 replaced)
+unpacked anims_part01_of_20.zip
+skipped anims_part01_of_20_unzipped/Unicorns Workspace/custom_Ariana_Event_Scaled.dat: not a keyframe animation
+imported Billie_Jean.lua <- anims_part01_of_20_unzipped/Unicorns Workspace/custom_BILLIE_JEAN_.dat (12781 keyframes)
+imported Intresting_Activitys.lua <- anims_part01_of_20_unzipped/Unicorns Workspace/custom_Intresting_Activitys.dat (2 keyframes)
+imported Uni_Wrecking_Ball.lua <- anims_part01_of_20_unzipped/Unicorns Workspace/custom_Uni_Wrecking_Ball.dat (6733 keyframes)
+imported Yappa_Is_Here.lua <- anims_part01_of_20_unzipped/Unicorns Workspace/custom_Yappa_Is_Here.dat (931 keyframes)
