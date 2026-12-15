@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-241" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-242" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -9747,12 +9747,49 @@ local function buildReanimPanel(screenGui)
     for i, name in ipairs(TABS) do
         tabBtns[name] = uiButton(tabRow, name, UDim2.fromOffset(tabWs[i], 26), UDim2.fromOffset(tabXs[i], 1), function() showTab(name) end)
         tabBtns[name].TextSize = 11
-        pcall(function() tabBtns[name]:SetAttribute("EclipseNoFit", true) end)
+        pcall(function()
+            tabBtns[name]:SetAttribute("EclipseNoFit", true)
+            tabBtns[name].TextWrapped = false
+            tabBtns[name].TextScaled = false
+            tabBtns[name].ClipsDescendants = false
+        end)
         pages[name] = make("Frame", {
             Name = name, Position = UDim2.fromOffset(0, 118), Size = UDim2.new(1, 0, 1, -118),
             BackgroundTransparency = 1, Visible = false,
         }, f)
     end
+    -- the tabs were measured in GothamBold 11, but the chosen font and text size (UIFont.attach) draw them wider,
+    -- so the words ran over each other (owner's screenshot): measure what is actually drawn and lay the row out again
+    local function relayoutTabs()
+        local ws = {}
+        for i, name in ipairs(TABS) do
+            local b, w = tabBtns[name], widths[i]
+            local ok, tb = pcall(function() return b.TextBounds.X end)
+            if ok and type(tb) == "number" and tb > 0 then w = math.max(w, tb) end
+            ws[i] = w
+        end
+        local xs, nw, total = TabBar.layout(ws, TabBar.GAP, TabBar.PAD, TabBar.MIN)
+        local changed = total ~= rowW
+        for i = 1, #TABS do if nw[i] ~= tabWs[i] then changed = true end end
+        if not changed then return end
+        tabXs, tabWs, rowW = xs, nw, total
+        for i, name in ipairs(TABS) do
+            local b = tabBtns[name]
+            pcall(function()
+                b.Size = UDim2.fromOffset(tabWs[i], 26)
+                b.Position = UDim2.fromOffset(tabXs[i], 1)
+            end)
+        end
+        pcall(function() tabRow.CanvasSize = UDim2.fromOffset(rowW, 0) end)
+        paintArrows()
+    end
+    for _, name in ipairs(TABS) do
+        local b = tabBtns[name]
+        for _, prop in ipairs({ "TextBounds", "TextSize", "Font", "FontFace" }) do
+            pcall(function() b:GetPropertyChangedSignal(prop):Connect(function() task.defer(relayoutTabs) end) end)
+        end
+    end
+    task.defer(relayoutTabs)
     local syncers = {}
     local function switch(body, add, text, get, set)
         local s = uiSwitch(body, text, UDim2.fromOffset(12, add(32)), IW, false, function(on) if ready() then set(on) end end)
