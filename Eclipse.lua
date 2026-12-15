@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-220" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-221" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -33492,9 +33492,9 @@ function UIAPI.companionStart()
         pcall(function()
             if not isfolder("Eclipse") then makefolder("Eclipse") end
             if not isfolder(DIR) then makefolder(DIR) end
-            -- best effort: a client may not see that its server is a private one
+            -- never read game.PrivateServerId / PrivateServerOwnerId here: a client cannot see them (always "" / 0)
+            -- and Roblox prints a warning for each read, which filled the console every 10 s
             local private = false
-            pcall(function() private = game.PrivateServerId ~= "" or game.PrivateServerOwnerId ~= 0 end)
             writefile(FILE, HttpService:JSONEncode({
                 userId = plr.UserId, name = plr.Name, displayName = plr.DisplayName,
                 placeId = game.PlaceId, jobId = game.JobId, privateServer = private,
