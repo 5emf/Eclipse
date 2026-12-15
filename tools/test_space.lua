@@ -194,6 +194,23 @@ check(t == 0 and want == true, "NaN altitude changes nothing")
 check(I.slotFor(true, 1, 1) == "Flying" and I.slotFor(false, 1, 0) == "Forward" and I.slotFor(false, -1, 1) == "Backward"
     and I.slotFor(false, 0, 1) == "Right" and I.slotFor(false, 0, -1) == "Left" and I.slotFor(false, 0, 0) == "Floating",
     "animation per input: boost = Flying, W / S / D / A, still = Floating")
+check(I.slotFor(false, 1, 0, true) == "Up" and I.slotFor(false, 0, 0, true) == "Up" and I.slotFor(true, 0, 0, true) == "Flying",
+    "build 249: holding Space plays Flying straight up (boost still wins)")
+do -- build 249: rod ragdoll posing (pure parts)
+    local order = I.rodOrder({ { part = "Head", parent = "UpperTorso" }, { part = "LowerTorso", parent = "HumanoidRootPart" },
+        { part = "UpperTorso", parent = "LowerTorso" }, { part = "Stray", parent = "Nowhere" } }, "HumanoidRootPart")
+    check(#order == 3 and order[1].part == "LowerTorso" and order[3].part == "Head", "joints ordered parents first, unreachable ones left out")
+    -- translation-only stand-in CFrames: a * b adds, Inverse negates
+    local mt = {}
+    local function T(x) return setmetatable({ x = x }, mt) end
+    mt.__mul = function(a, b) return T(a.x + b.x) end
+    mt.__index = { Inverse = function(a) return T(-a.x) end }
+    local realNew = env.CFrame.new
+    env.CFrame.new = function() return T(0) end
+    local placed = I.rodPlace(T(10), "Root", { { part = "A", parent = "Root", c0 = T(1), c1 = T(0.5) }, { part = "B", parent = "A", c0 = T(2), c1 = T(0) } }, { A = T(3) })
+    env.CFrame.new = realNew
+    check(placed.A.x == 13.5 and placed.B.x == 15.5, "each part = parent * C0 * pose * C1^-1 (a missing pose = rest)")
+end
 local c = I.cfg()
 check(I.speedFor(c, false, false) == 100 and I.speedFor(c, true, false) == 500 and I.speedFor(c, true, true) == 1500, "speeds: float, boost, boost x3 in space")
 local fa, fb = I.mix(false, 1, 1)
@@ -206,7 +223,7 @@ check(near(I.ease(0, 100, 0.1), 50) and I.ease(0, 100, 1) == 100, "velocity ease
 do
     local repo = arg[1]:match("^(.*)[/\\]") or "."
     local allOk, why = true, ""
-    for _, slot in ipairs({ "Floating", "Flying", "Forward", "Backward", "Left", "Right", "Land" }) do
+    for _, slot in ipairs({ "Floating", "Up", "Flying", "Forward", "Backward", "Left", "Right", "Land" }) do
         local f = I.KF.files[slot]
         local h = f and io.open(repo .. "/assets/ifly/" .. f[1], "rb")
         local body = h and h:read("a")
@@ -233,8 +250,8 @@ do
     local bare = I.parseKeyframes('{{Time=.5,Data={["Head"]=CFrame.new(1,2,3)}},{Time=0,Data={["Head"]=CFrame.new()}},{Time=1,Data={}}}')
     check(bare and #bare == 2 and bare[1].Time == 0 and bare[2].Data.Head[3] == 3 and I.parseKeyframes("return {}") == nil,
         "the parser takes files without a name wrapper, sorts by time, drops empty keyframes, refuses non-animations")
-    check(I.KF.files.Floating == I.KF.files.Forward and I.kfPath("Flying") == "Eclipse/ifly/FlyForwardBoost_v1.lua" and I.kfPath("x") == nil,
-        "hovering plays Fly forward; files go to Eclipse/ifly")
+    check(I.KF.files.Floating[1] == "HoverIdle_v1.lua" and I.KF.files.Up[1] == "FlyUp_v1.lua" and I.kfPath("Flying") == "Eclipse/ifly/FlyForwardBoost_v1.lua" and I.kfPath("x") == nil,
+        "build 249: hovering plays Hero Hover Idle, Space plays Flying straight up; files go to Eclipse/ifly")
     local m = I.ascend(V3(5, -3, 0), true, 100)
     check(m.Y == 100 and m.X == 5 and I.ascend(V3(1, 2, 3), false, 100).Y == 2, "Space adds a straight climb (and cancels a dive)")
 end
@@ -807,12 +824,12 @@ do
     env.task.delay = function(t, fn) delayed = { t, fn } end
     -- stand-in keyframes: each slot moves the Left Arm joint to its own marker
     local function kf(tag) return { { Time = 0, Data = { ["Left Arm"] = CF({ tag, 0 }) } }, { Time = 1, Data = { ["Left Arm"] = CF({ tag, 1 }) } } } end
-    for slot, f in pairs(I.KF.files) do I.KF.frames[f[1]] = kf(slot == "Floating" and "Forward" or slot) end
+    for slot, f in pairs(I.KF.files) do I.KF.frames[f[1]] = kf(slot) end
     I.KF.ready = true
     H.ifly({ "on" })
     check(#FAKE.sets == 0 and FAKE.plays == 0, "taking off does not start the reanim engine or play through it")
     stepped:Fire(0, 0.05)
-    check(type(shoulder.Transform) == "table" and shoulder.Transform[1] == "Forward", "hovering poses Fly forward on the joints")
+    check(type(shoulder.Transform) == "table" and shoulder.Transform[1] == "Floating", "hovering poses Hero Hover Idle on the joints")
     keys["KeyCode.D"] = true
     hb:Fire(0.05); stepped:Fire(0, 0.3)
     check(shoulder.Transform[1] == "Right", "D poses Fly right (after the cross-fade)")

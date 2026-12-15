@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-248" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-249" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20546,7 +20546,7 @@ end)()
     S.DEFAULTS = { on = true, height = 1500, fade = 400, hideWorld = true, holdLight = true, walk = true, cinematic = true, renderKick = true,
         travel = "above", travelVer = 0, station = true, stationFloat = false, stationTextures = true, shared = true }
     I.DEFAULTS = { key = "F", boostKey = "LeftShift", floatSpeed = 100, flySpeed = 500, spaceMult = 3, boostFov = 110,
-        layFlat = true, pitch = true, effects = true, sounds = true, anims = true, pad = true }
+        pitch = true, effects = true, sounds = true, anims = true, pad = true, rod = true }
     local function cfgOf(name, defaults)
         if type(Cfg[name]) ~= "table" then Cfg[name] = {} end
         local out = {}
@@ -20651,8 +20651,9 @@ end)()
         return t, want
     end
     -- the animation for this input (the original played Flying while boosting, else the direction held)
-    function I.slotFor(boost, fwd, side)
+    function I.slotFor(boost, fwd, side, up)
         if boost then return "Flying" end
+        if up then return "Up" end -- Space held: rising (owner: "upward flying animation triggered by holding space")
         if fwd > 0 then return "Forward" elseif fwd < 0 then return "Backward" end
         if side > 0 then return "Right" elseif side < 0 then return "Left" end
         return "Floating"
@@ -22262,7 +22263,13 @@ end)()
         if S.inSpace then pcall(S.revealCarried) end
         local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
         -- only Invincible fly takes you out of the atmosphere (owner: "only ifly can go to space")
-        if want and not S.inSpace and I.flying then S.enter()
+        if want and not S.inSpace and I.flying then
+            -- an error on the way in used to vanish inside the Heartbeat's pcall: now it is kept and shown once
+            local okE, errE = pcall(S.enter)
+            if not okE then
+                S.lastErr = tostring(errE)
+                if S.lastErrShown ~= S.lastErr then S.lastErrShown = S.lastErr; note("Space", "Could not load space: " .. S.lastErr .. " (space debug)", RED) end
+            end
         elseif S.inSpace and S.shiftV then
             -- void / far out: the map's height means nothing out here; falling out of the solar system takes you home
             if S.fellOut(myRoot()) then S.wayOut("You fell back to Earth") end
@@ -22316,7 +22323,9 @@ end)()
     -- (`UIAPI.Retarget.toR6` with your own joints' rest rotations), worked out once per body. Any file in the
     -- same form plays this way (`I.playFile`). Others see the poses only while you are reanimated yourself
     -- (your character is then the reanim clone, copied onto your real body); otherwise they are yours alone.
-    -- No hover file was sent: hovering in place plays "Fly forward" (I.KF.files.Floating).
+    -- Build 249 (owner: "Make upward flying animation triggered by holding space to ascend" / "changed idle to
+    -- hover idle"): Floating = the owner's "Hero Hover Idle" (4 s loop), Up = "Flying Straight Up" (2 s loop),
+    -- played while Space / the phone's jump button is held or while climbing to space.
     I.KF = {
         dir = "Eclipse/ifly",
         files = {
@@ -22326,13 +22335,14 @@ end)()
             Left = { "FlyLeft_v1.lua", 218499, "Fly left" },
             Right = { "FlyRight_v1.lua", 218135, "Fly right" },
             Land = { "FlyLanding_v1.lua", 176271, "Landing" },
+            Floating = { "HoverIdle_v1.lua", 290506, "Hover idle" },
+            Up = { "FlyUp_v1.lua", 146341, "Flying straight up" },
         },
         LAND_TIME = 2.43, -- the landing file's length (s): it plays once
         FADE = 0.2,
         RETRY = 15, -- seconds between download tries after a failure
         frames = {}, -- file name -> parsed keyframes
     }
-    I.KF.files.Floating = I.KF.files.Forward
     -- pure: the file on the device for a slot (nil for an unknown slot)
     function I.kfPath(name)
         local f = I.KF.files[name]
@@ -22542,9 +22552,139 @@ end)()
     end
     -- stops and puts every touched joint back
     function I.animStop()
+        pcall(I.rodEnd)
         local A = I.anim
         for m in pairs(A.touched or {}) do pcall(function() m.Transform = CFrame.identity end) end
         A.cur, A.src, A.frames, A.from, A.last, A.touched, A.motors, A.char = nil, nil, nil, nil, nil, {}, nil, nil
+    end
+    ------------------------------------------------------------ poses others can see: the rod ragdoll
+    -- (owner: "make ifly animations run off rod ragdoll not a full reanim engine"). Motor6D.Transform set by a
+    -- client never replicates, so the poses above were yours alone unless you reanimated. Now, like the alts'
+    -- limbs: ifly fires the game's ragdoll remote (Cfg.altRagdollName, "rod" by default, `altragdoll <name>`),
+    -- waits up to I.ROD.WAIT for the body's joints to go loose, then every frame works out where each body part
+    -- sits in the current pose from your root and the joints' rest C0 / C1 (read BEFORE the remote fires) and
+    -- puts your own loose parts there with the netless push, so the server (and everyone) gets the pose. No
+    -- reanim engine, no clone. No remote, or no ragdoll in time = the local poses as before (I.rodWhy says why).
+    -- Ends when you land / stop: the joints come back on and the landing plays locally.
+    I.ROD = { WAIT = 3, PUSH_Y = 220.290009 }
+    -- pure: joints {part, parent, c0, c1} ordered parents first from rootName (joints not reached are left out)
+    function I.rodOrder(list, rootName)
+        local kids = {}
+        for _, j in ipairs(list) do
+            kids[j.parent] = kids[j.parent] or {}
+            table.insert(kids[j.parent], j)
+        end
+        local out, queue, seen = {}, { rootName }, { [rootName] = true }
+        local i = 1
+        while queue[i] do
+            local name = queue[i]; i = i + 1
+            for _, j in ipairs(kids[name] or {}) do
+                if not seen[j.part] then
+                    seen[j.part] = true
+                    out[#out + 1] = j
+                    queue[#queue + 1] = j.part
+                end
+            end
+        end
+        return out
+    end
+    -- pure (CFrame maths): every part's CFrame from the root's and the pose (part -> joint Transform)
+    function I.rodPlace(rootCF, rootName, joints, pose)
+        local at, out = { [rootName] = rootCF }, {}
+        for _, j in ipairs(joints) do
+            local p = at[j.parent]
+            if p then
+                local cf = p * j.c0 * (pose[j.part] or CFrame.new()) * j.c1:Inverse()
+                at[j.part], out[j.part] = cf, cf
+            end
+        end
+        return out
+    end
+    function I.rodBegin(ch)
+        I.rod, I.rodWhy = nil, nil
+        if not I.cfg().rod or not I.cfg().anims then I.rodWhy = "off in the window"; return end
+        if reanimNow() then I.rodWhy = "reanimated: the reanim body carries the poses"; return end
+        local A2 = UIAPI.Alts
+        local remote = A2 and A2.findRagdoll and A2.findRagdoll()
+        if not remote then
+            I.rodWhy = "this game has no ragdoll remote named '" .. tostring(Cfg.altRagdollName or "rod") .. "' (poses only you see)"
+            return
+        end
+        local root = ch:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local list, motors = {}, {}
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("Motor6D") and d.Part0 and d.Part1 and d.Part0:IsDescendantOf(ch) and d.Part1:IsDescendantOf(ch) then
+                list[#list + 1] = { part = d.Part1.Name, parent = d.Part0.Name, c0 = d.C0, c1 = d.C1, p1 = d.Part1 }
+                motors[#motors + 1] = d
+            end
+        end
+        local joints = I.rodOrder(list, root.Name)
+        if #joints == 0 then I.rodWhy = "no joints to pose"; return end
+        I.rod = { char = ch, root = root, joints = joints, motors = motors, untilT = os.clock() + I.ROD.WAIT, live = false, gen = I.flightGen }
+        task.spawn(function()
+            pcall(function() if remote:IsA("RemoteFunction") then remote:InvokeServer() else remote:FireServer() end end)
+        end)
+        I.rodWhy = "asked the game to ragdoll you ('" .. remote.Name .. "')..."
+    end
+    function I.rodLoose(r)
+        for _, m in ipairs(r.motors) do
+            if m.Parent and m.Enabled and m.Part0 and m.Part1 and m.Part0.Parent and m.Part1.Parent then
+                -- the root joint may stay: ifly carries the root itself
+                if m.Part0 ~= r.root and m.Part1 ~= r.root then return false end
+            end
+        end
+        return true
+    end
+    function I.rodStep()
+        local r = I.rod
+        if not r then return end
+        if not (I.flying and r.char.Parent and r.root.Parent and r.gen == I.flightGen) or reanimNow() then I.rodEnd(); return end
+        if not r.live then
+            if I.rodLoose(r) then
+                r.live, r.collide = true, {}
+                for _, j in ipairs(r.joints) do
+                    if j.p1.Parent then r.collide[j.p1] = j.p1.CanCollide; pcall(function() j.p1.CanCollide = false end) end
+                end
+                r.off = {}
+                for _, m in ipairs(r.motors) do
+                    if m.Parent and m.Enabled then r.off[#r.off + 1] = m; pcall(function() m.Enabled = false end) end -- root joint too
+                end
+                pcall(function() settings().Physics.AllowSleep = false end)
+                I.rodWhy = "ragdolled by the game: others see the flight poses"
+            elseif os.clock() > r.untilT then
+                I.rod = nil
+                I.rodWhy = "the game did not ragdoll you (poses only you see)"
+            end
+            return
+        end
+        local pose = I.anim.last or {}
+        local placed = I.rodPlace(r.root.CFrame, r.root.Name, r.joints, pose)
+        local push = Vector3.new(0, I.ROD.PUSH_Y + math.sin(os.clock()), 0)
+        for _, j in ipairs(r.joints) do
+            local cf, part = placed[j.part], j.p1
+            if cf and part.Parent then
+                part.CFrame = cf
+                part.AssemblyLinearVelocity = push
+                part.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+    function I.rodEnd(why)
+        local r = I.rod
+        if not r then return end
+        I.rod = nil
+        for _, m in ipairs(r.off or {}) do if m.Parent then pcall(function() m.Enabled = true end) end end
+        for part, was in pairs(r.collide or {}) do if part.Parent then pcall(function() part.CanCollide = was end) end end
+        for _, j in ipairs(r.joints) do
+            if j.p1.Parent then pcall(function() j.p1.AssemblyLinearVelocity = Vector3.zero end) end
+        end
+        I.rodWhy = why and ("joints back (" .. why .. ")") or nil
+    end
+    do
+        -- after physics (what replicates) and before drawing (what you see)
+        table.insert(conns, RunService.Heartbeat:Connect(function() if I.rod then pcall(I.rodStep) end end))
+        table.insert(conns, RunService.RenderStepped:Connect(function() if I.rod and I.rod.live then pcall(I.rodStep) end end))
     end
     -- the landing plays once, then the joints go back
     function I.landPlay()
@@ -22858,6 +22998,7 @@ end)()
         I.attach(root, hum)
         I.anim.cur = nil
         I.animSet("Floating")
+        pcall(I.rodBegin, ch)
         if not I.KF.ready and not I.KF.loading and os.clock() - (I.KF.failAt or -1e9) > I.KF.RETRY then
             task.spawn(function() if I.kfFetch() then if I.flying then I.anim.cur = nil end else I.KF.failAt = os.clock() end end)
         end
@@ -22892,6 +23033,7 @@ end)()
     function I.stop(quiet, land)
         if not I.flying then return end
         I.flying, I.boosting, I.climb = false, false, false
+        pcall(I.rodEnd, "landed")
         I.removeMovers()
         local root, hum = myRoot()
         if hum then pcall(function() hum.PlatformStand = false end) end
@@ -22971,6 +23113,7 @@ end)()
         -- (owner: "spacebar makes you ascend rather than jump"): Space / the phone's jump button rises
         local up = (not UserInputService:GetFocusedTextBox() and UserInputService:IsKeyDown(Enum.KeyCode.Space)) or hum.Jump == true
         if hum.Jump then pcall(function() hum.Jump = false end) end
+        local rising = up
         move = I.ascend(move, up, c.floatSpeed)
         if move.Magnitude > 0 then
             I.lv.MaxForce = moveForce(root)
@@ -23000,9 +23143,10 @@ end)()
             up = up.Unit
         end
         local cf = CFrame.lookAt(Vector3.zero, dir, up)
-        if boost and c.layFlat and not I.climb then cf = cf * CFrame.Angles(-math.pi / 2, 0, 0) end
+        -- (build 249, owner: "remove the lie flat when boosting, it is so unnecessary and causes issues"):
+        -- boosting keeps the body upright; the Flying animation carries the pose
         I.ao.CFrame = cf
-        I.animSet(I.climb and "Floating" or I.slotFor(boost, fwd, side))
+        I.animSet(I.climb and "Up" or I.slotFor(boost and not I.climb, fwd, side, rising))
         if boost and c.effects then pcall(I.dust, root) end
     end
     -- pure: is a surface something to land on? (ground = faces up enough; in space anything solid, planets are round)
@@ -23140,8 +23284,8 @@ end)()
         UIAPI.keyCapture(bk, function() return I.cfg().boostKey end, function(n) I.setKey("boostKey", n) end,
             function(k) return "Boost: " .. (k == "" and "none" or k) end, true)
         for _, s in ipairs({
-            { "layFlat", "Lie flat when boosting (the Flying pose)" }, { "pitch", "Tilt with the camera (off = stay level)" },
-            { "anims", "Flying animations (posed on your body; others see them only while you are reanimated)" }, { "effects", "Shockwave, wind and dust (only you see them)" },
+            { "pitch", "Tilt with the camera (off = stay level)" },
+            { "anims", "Flying animations" }, { "rod", "Others see them: pose through the game's ragdoll remote (Alts' ragdoll name)" }, { "effects", "Shockwave, wind and dust (only you see them)" },
             { "sounds", "Boost sounds" }, { "pad", "Phone buttons (FLY / LAND, BOOST)" },
         }) do
             uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
@@ -23243,6 +23387,7 @@ end)()
                     math.floor(v + 0.5), S.inSpace and " (in space)" or "")
             end
             if I.animWhy and I.flying then s = s .. "\n" .. I.animWhy end
+            if I.rodWhy and I.flying then s = s .. "\nRagdoll: " .. I.rodWhy end
             status.Text = s
             if not ssc.on then spStatus.Text = "Space is off."
             elseif S.inSpace then spStatus.Text = string.format("In space: %d studs up. %s", math.floor((S.alt or 0) + 0.5), S.travelText())
@@ -23271,6 +23416,24 @@ end)()
             return
         end
         if w == "up" or w == "go" then I.goSpace(); return end
+        if w == "debug" or w == "status" then
+            -- what decides whether space loads (owner: "Space in its entirety does not load whatsoever")
+            local c = S.cfg()
+            local root = myRoot()
+            local lines = {
+                "build " .. tostring(SCRIPT_BUILD),
+                "space switched " .. (c.on and "on" or "OFF (space on)"),
+                "edge " .. tostring(c.height) .. " studs, fade " .. tostring(c.fade) .. ", way up " .. tostring(c.travel),
+                "Invincible fly " .. (I.flying and "flying" or "NOT flying (only ifly enters space)"),
+                "height over your last ground: " .. tostring(S.alt and math.floor(S.alt) or "unknown") .. " (ground Y " .. tostring(S.baseY and math.floor(S.baseY) or "none") .. ")",
+                "root Y " .. tostring(root and math.floor(root.Position.Y) or "no root"),
+                "in space " .. tostring(S.inSpace) .. ", entering " .. tostring(S.entering) .. ", arriving " .. tostring(S.arriving),
+                "planets folder " .. tostring(workspace:FindFirstChild("EclipseSpaceObjects") ~= nil),
+                "last error: " .. tostring(S.lastErr or "none"),
+            }
+            if UIAPI.showOutput then UIAPI.showOutput("Space debug", lines) else note("Space", table.concat(lines, " | "), LIGHT) end
+            return
+        end
         if w == "shared" or w == "private" then
             local on = w == "shared"
             S.setKey("shared", on)
@@ -23289,7 +23452,7 @@ end)()
     for _, n in ipairs({ "ifly", "unifly", "space", "tospace", "spaceout" }) do table.insert(cmds, n) end
     cmdDocs.ifly = "ifly [on|off|ui] - Invincible fly: WASD floats, Shift boosts along the camera, F lands / takes off (also: invinciblefly)"
     cmdDocs.unifly = "unifly - Invincible fly off"
-    cmdDocs.space = "space [on|off|up|shared|private] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
+    cmdDocs.space = "space [on|off|up|shared|private|debug] - space past the edge of the atmosphere: space sky, the world hidden on your screen (window: Invincible fly & space)"
     cmdDocs.tospace = "tospace - fly straight up with Invincible fly until you reach space"
     ALIASES.invinciblefly = "ifly"
     cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"
