@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-226" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-227" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3260,8 +3260,12 @@ table.insert(cleanups, function() AntiKick.on = false end)
 --     { "type": "kick", "userId": "123", "reason": "...", "id": "...", "at": 1700000000, "jobId": "..." } ]
 -- Every copy of the script checks it at start and every pollSeconds: a banned
 -- player is kicked whenever they run the script, in any server. A kick only
--- applies in the server it was sent from (jobId) and for ten minutes: the
--- player can join any other server. Owners (TAG_EDITORS) are never affected.
+-- applies in the server it was sent from (jobId), for ten minutes, and ONCE
+-- (build 227, owner: "Kick perma kicks from server ... make kick only remove from
+-- server once"): never to a player who joined after it was sent, and never twice
+-- (ids seen are kept in Eclipse/kicks_seen.json). A server ban ("sban") is what
+-- the old kick did on purpose: kicked whenever they are in that server (jobId),
+-- for SBAN_HOURS, until unserverban. Owners (TAG_EDITORS) are never affected.
 -- Like everything client-side, someone who edits the script can remove it.
 ------------------------------------------------------------------------
 
@@ -3270,6 +3274,40 @@ Moderation = { etag = nil, entries = {}, handled = {}, startedAt = os.time(), st
 do
     local PATH = "moderation.json"
     local KICK_WINDOW = 600
+    local SBAN_HOURS = 24
+    Moderation.KICK_WINDOW, Moderation.SBAN_SECONDS = KICK_WINDOW, SBAN_HOURS * 3600
+    -- pure: does a kick entry act on this player now? (same server, recent, sent after they joined, not seen yet)
+    function Moderation.kickApplies(e, now, jobId, joinedAt, seen)
+        if type(e) ~= "table" or e.type ~= "kick" or not e.id or not e.at then return false end
+        if seen and seen[e.id] then return false end
+        if now - e.at > KICK_WINDOW or not e.jobId or e.jobId == "" or e.jobId ~= jobId then return false end
+        return e.at >= joinedAt - 5
+    end
+    -- pure: does a server ban act on this player now?
+    function Moderation.sbanApplies(e, now, jobId)
+        return type(e) == "table" and e.type == "sban" and e.jobId ~= nil and e.jobId ~= "" and e.jobId == jobId
+            and e.at ~= nil and now - e.at <= Moderation.SBAN_SECONDS
+    end
+    -- when this player joined this server (os.time seconds): time() counts from the join on a client
+    Moderation.joinedAt = os.time() - math.floor((function() local ok, t = pcall(time); return ok and tonumber(t) or 0 end)())
+    local SEEN_FILE = "Eclipse/kicks_seen.json"
+    local function loadSeen()
+        local seen = {}
+        pcall(function()
+            if isfile and isfile(SEEN_FILE) then
+                for _, id in ipairs(HttpService:JSONDecode(readfile(SEEN_FILE))) do if type(id) == "string" then seen[id] = true end end
+            end
+        end)
+        return seen
+    end
+    local function markSeen(id)
+        local seen = loadSeen()
+        seen[id] = true
+        local list = {}
+        for k in pairs(seen) do list[#list + 1] = k end
+        while #list > 200 do table.remove(list, 1) end
+        pcall(function() writefile(SEEN_FILE, HttpService:JSONEncode(list)) end)
+    end
 
     local function isOwnerId(uid)
         uid = tonumber(uid)
@@ -3289,7 +3327,7 @@ do
         for i = 1, math.min(#list, 5000) do
             local e = list[i]
             local uid = type(e) == "table" and tostring(e.userId or "") or ""
-            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick" or e.type == "bring") then
+            if uid:match("^%d+$") and #uid <= 20 and (e.type == "ban" or e.type == "kick" or e.type == "bring" or e.type == "sban") then
                 out[#out + 1] = {
                     type = e.type, userId = uid,
                     reason = type(e.reason) == "string" and e.reason:sub(1, 120) or "",
@@ -3338,11 +3376,16 @@ do
                     if e.at and os.time() - e.at <= BRING_WINDOW and e.jobId and e.jobId == game.JobId then
                         pcall(Moderation.bringSelf, e)
                     end
+                elseif e.type == "sban" and Moderation.sbanApplies(e, os.time(), game.JobId) then
+                    kickSelf("You are banned from this server by an Eclipse owner. You can join any other server."
+                        .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
+                    return
                 elseif e.type == "kick" and e.id and not Moderation.handled[e.id] then
                     Moderation.handled[e.id] = true
-                    -- only in the server the kick was sent from (older kicks without a server are ignored)
-                    if e.at and os.time() - e.at <= KICK_WINDOW and e.jobId and e.jobId ~= "" and e.jobId == game.JobId then
-                        kickSelf("You were kicked by an Eclipse owner." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
+                    -- once: only in the server it was sent from, only if you were already in it, never again after a rejoin
+                    if Moderation.kickApplies(e, os.time(), game.JobId, Moderation.joinedAt, loadSeen()) then
+                        markSeen(e.id)
+                        kickSelf("You were kicked by an Eclipse owner. You can rejoin." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
                         return
                     end
                 end
@@ -3376,7 +3419,8 @@ do
         Moderation.pull(true)
         local list = {}
         for _, e in ipairs(Moderation.entries) do
-            if e.type == "ban" or (e.at and os.time() - e.at <= KICK_WINDOW) then list[#list + 1] = e end
+            if e.type == "ban" or (e.type == "sban" and e.at and os.time() - e.at <= Moderation.SBAN_SECONDS)
+                or (e.type ~= "sban" and e.at and os.time() - e.at <= KICK_WINDOW) then list[#list + 1] = e end
         end
         local msg = mutate(list)
         local ok, err = TagSync.writePath(PATH, HttpService:JSONEncode(list), "Update moderation from Eclipse", Moderation)
@@ -3477,6 +3521,38 @@ do
                 end
             end
             return "Kick sent to " .. n .. " (this server only, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run the script)"
+        end)
+    end
+
+    -- server ban: kicked from THIS server whenever they are in it (they can join any other), for SBAN_HOURS
+    function Moderation.serverBan(uids, reason)
+        return write(function(list)
+            local n = 0
+            for _, uid in ipairs(uids) do
+                if not isOwnerId(uid) then
+                    local key = tostring(uid)
+                    for i = #list, 1, -1 do
+                        if list[i].type == "sban" and list[i].userId == key and list[i].jobId == game.JobId then table.remove(list, i) end
+                    end
+                    list[#list + 1] = {
+                        type = "sban", userId = key, reason = reason or "", name = Moderation.nameOf(uid, true),
+                        id = "s" .. key .. "-" .. tostring(os.time()), at = os.time(), jobId = game.JobId,
+                    }
+                    n = n + 1
+                end
+            end
+            return "Server ban for " .. n .. " (this server, " .. SBAN_HOURS .. " h, if they run the script; unserverban lifts it)"
+        end)
+    end
+    function Moderation.unserverBan(uids)
+        return write(function(list)
+            local n = 0
+            for _, uid in ipairs(uids) do
+                for i = #list, 1, -1 do
+                    if list[i].type == "sban" and list[i].userId == tostring(uid) then table.remove(list, i); n = n + 1 end
+                end
+            end
+            return "Server ban lifted for " .. n
         end)
     end
 
@@ -5325,13 +5401,14 @@ local cmds = {
     "hide", "unhide", "mute", "unmute",
     "tp",
     "aura", "unaura", "auras",
-    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
+    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
     "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
+    sban = "serverban", unsban = "unserverban",
     anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
@@ -5351,7 +5428,9 @@ local cmdDocs = {
     unmute = "unmute [name|all|others] - Undo mute",
     tagui = "tagui - Nametag editor: text, colors, backdrop, profile picture (allowlisted users only)",
     owner = "owner - Owner panel: kick, ban, auras, tag tools (owners only)",
-    kick = "kick <players> [reason] - Kick players who run the script from this server only; they can join others (owners only)",
+    kick = "kick <players> [reason] - Kick players who run the script from this server once; they can rejoin (owners only)",
+    serverban = "serverban <players> [reason] - Ban players who run the script from this server: kicked whenever they join it, for 24 h (owners only; also: sban)",
+    unserverban = "unserverban <players> - Lift a server ban (owners only)",
     bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only; they can turn it off in Settings)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
@@ -5651,6 +5730,16 @@ local function ownerAction(label, a, fn)
 end
 
 function H.kick(a) ownerAction("kick", a, Moderation.kick) end
+function H.serverban(a) ownerAction("serverban", a, Moderation.serverBan) end
+function H.unserverban(a)
+    if not ownerOnly() then return end
+    if not a[1] then note("Owner", "Usage: unserverban <players or UserIds>"); return end
+    task.spawn(function()
+        local uids = Tags.resolveUsers({ a[1] })
+        local ok, msg = Moderation.unserverBan(uids)
+        note("Owner", tostring(msg), ok and LIGHT or RED)
+    end)
+end
 function H.bring(a) ownerAction("bring", a, function(uids) return Moderation.bring(uids) end) end
 function H.ban(a) ownerAction("ban", a, Moderation.ban) end
 function H.unban(a)
@@ -10583,6 +10672,11 @@ local function buildOwnerPanel(screenGui)
     uiButton(body, "Ban from script", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
         H.ban({ who.Text, reason.Text ~= "" and reason.Text or nil })
     end, true)
+    y = add(38)
+    uiButton(body, "Server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function()
+        H.serverban({ who.Text, reason.Text ~= "" and reason.Text or nil })
+    end, true)
+    uiButton(body, "Lift server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.unserverban({ who.Text }) end)
     y = add(38)
     uiButton(body, "Unban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.unban({ who.Text }) end)
     uiButton(body, "Refresh", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
@@ -31843,10 +31937,13 @@ end)()
                 H.library()
             end }
             list_[#list_ + 1] = { "Tags", function() H.tagui() end }
-            if not Moderation.isOwnerId(p.UserId) then list_[#list_ + 1] = { "Kick", function() H.kick({ p.Name }) end } end
+            if not Moderation.isOwnerId(p.UserId) then
+                list_[#list_ + 1] = { "Kick", function() H.kick({ p.Name }) end }
+                list_[#list_ + 1] = { "Server ban", function() H.serverban({ p.Name }) end }
+            end
         end
         for i, a in ipairs(list_) do
-            local b = uiButton(holder, a[1], UDim2.fromOffset(60, 28), UDim2.new(), a[2], a[1] == "Kick" or a[1] == "Block" or a[1] == "Report")
+            local b = uiButton(holder, a[1], UDim2.fromOffset(60, 28), UDim2.new(), a[2], a[1] == "Kick" or a[1] == "Block" or a[1] == "Server ban")
             b.LayoutOrder, b.TextSize = i, 11
         end
     end
@@ -32769,7 +32866,7 @@ do
         Games = { "games", "gameboy", "gba", "doom" },
         Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
         Performance = { "perf", "performance" },
-        Owner = { "owner", "kick", "ban", "unban", "bans", "blacklist" },
+        Owner = { "owner", "kick", "serverban", "unserverban", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
             "barkey", "togglebar", "menusounds", "mobile" },
     }
