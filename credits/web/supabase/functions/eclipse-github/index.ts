@@ -12,6 +12,8 @@
 //                  the script's SETTINGS.OwnerOnlyAuras): every other editor's save that changes one is refused
 //   EDITOR_NAMES   optional "email=RobloxName,email2=Name2": the name the audit log shows for a site action
 //                  (default "Eclipse control"); e-mail addresses never go into the repository
+//   ROBLOX_API_KEY optional Open Cloud key (legacy-asset: read): the Aura previews' particle pictures in full,
+//                  else Roblox's thumbnails of them (the assetImages action)
 //   SUPABASE_URL, SUPABASE_ANON_KEY  set by Supabase itself
 //
 // Every save is cleaned with the same rules the script uses (../_shared/*.ts, copies of credits/web/*.ts),
@@ -43,7 +45,7 @@ const CORS = {
 };
 
 export interface Env {
-  GITHUB_TOKEN?: string; EDITOR_EMAILS?: string; AUDIT_EMAILS?: string; EDITOR_NAMES?: string; AURA_OWNER_EMAILS?: string;
+  GITHUB_TOKEN?: string; ROBLOX_API_KEY?: string; EDITOR_EMAILS?: string; AUDIT_EMAILS?: string; EDITOR_NAMES?: string; AURA_OWNER_EMAILS?: string;
   SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string;
 }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -276,8 +278,47 @@ export async function handle(req: Request, env: Env, f: Fetch = fetch): Promise<
     const hit = data?.data?.[0];
     return hit ? json({ id: String(hit.id), name: hit.name }) : json({ error: `No Roblox user called ${name}` }, 404);
   }
+  // assetImages: { action: "assetImages", ids: ["123", ...] } (at most 30) -> { images: { id: data URL | null } }
+  // The Aura previews tab draws particles with the auras' own uploaded pictures. A browser cannot read them from
+  // Roblox (no CORS), so the function fetches them: with ROBLOX_API_KEY (an Open Cloud key with the
+  // "legacy-asset: read" permission) the picture itself through the Asset Delivery API, else Roblox's 420 px
+  // thumbnail of the asset. Both addresses are from memory and unchecked; a picture Roblox does not give is null
+  // and the page draws a faint dot instead. Kept in memory while the function instance lives.
+  if (body.action === "assetImages") {
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String).filter((s: string) => /^\d{1,19}$/.test(s)))].slice(0, 30) as string[] : [];
+    if (!ids.length) return json({ error: "Send ids: asset ids (digits)" }, 400);
+    const images: Record<string, string | null> = {};
+    const want = ids.filter((id) => { if (imageCache.has(id)) { images[id] = imageCache.get(id)!; return false; } return true; });
+    const asData = async (url: string): Promise<string | null> => {
+      const r = await f(url).catch(() => null);
+      if (!r || !r.ok) return null;
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      if (bytes.length > 4 * 1024 * 1024) return null;
+      const kind = pictureKind(bytes);
+      return kind ? `data:image/${kind === "jpg" ? "jpeg" : kind};base64,${b64encode(bytes)}` : null;
+    };
+    if (env.ROBLOX_API_KEY) {
+      for (const id of want) {
+        const r = await f(`https://apis.roblox.com/asset-delivery-api/v1/assetId/${id}`, { headers: { "x-api-key": env.ROBLOX_API_KEY } }).catch(() => null);
+        const loc = r && r.ok ? (await r.json().catch(() => null))?.location : null;
+        if (typeof loc === "string" && loc.startsWith("https://")) images[id] = await asData(loc);
+      }
+    }
+    const rest = want.filter((id) => !images[id]);
+    if (rest.length) {
+      const r = await f(`https://thumbnails.roblox.com/v1/assets?assetIds=${rest.join(",")}&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false`).catch(() => null);
+      const list = r && r.ok ? (await r.json().catch(() => null))?.data : null;
+      for (const id of rest) {
+        const hit = Array.isArray(list) ? list.find((d: any) => String(d.targetId) === id) : null;
+        images[id] = hit && hit.state === "Completed" && typeof hit.imageUrl === "string" ? await asData(hit.imageUrl) : null;
+      }
+    }
+    for (const id of want) { if (imageCache.size > 2000) imageCache.clear(); imageCache.set(id, images[id] ?? null); }
+    return json({ images });
+  }
   return json({ error: "Unknown action" }, 400);
 }
+const imageCache = new Map<string, string | null>();
 
 declare const Deno: any;
 if (typeof Deno !== "undefined" && Deno.serve) {

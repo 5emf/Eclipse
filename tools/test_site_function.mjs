@@ -29,6 +29,11 @@ async function fake(url, init = {}) {
     const n = JSON.parse(init.body).usernames[0];
     return ok({ data: n.toLowerCase() === "internetpuppyboy" ? [{ id: 11506817656, name: "InternetPuppyboy" }] : [] });
   }
+  if (url.startsWith("https://thumbnails.roblox.com/v1/assets?")) {
+    const ids = new URL(url).searchParams.get("assetIds").split(",");
+    return ok({ data: ids.map((id) => id === "111" ? { targetId: 111, state: "Completed", imageUrl: "https://tr.rbxcdn.com/pic111" } : { targetId: Number(id), state: "Blocked", imageUrl: "" }) });
+  }
+  if (url === "https://tr.rbxcdn.com/pic111") return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
   const p = url.replace("https://api.github.com/repos/5emf/Eclipse", "");
   let m;
   if ((m = p.match(/^\/contents\/([^?]+)\?ref=(.+)$/))) {
@@ -99,6 +104,15 @@ check(st === 200 && news.posts.length === 1 && news.posts[0].id === "20261214-1"
 check(st === 200 && r.id === "11506817656", "username -> user id");
 [st, r] = await call({ action: "robloxUser", username: "nobody_here" });
 check(st === 404, "unknown username");
+// the Aura previews' particle pictures: Roblox's thumbnails as data URLs, null when Roblox gives none
+[st, r] = await call({ action: "assetImages", ids: ["111", "222", "x1", "111"] });
+check(st === 200 && r.images["111"] === "data:image/png;base64," + Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString("base64") && r.images["222"] === null && !("x1" in r.images),
+  "assetImages: a thumbnail becomes a data URL, a refused one is null, bad ids are dropped");
+const before = calls.length;
+[st, r] = await call({ action: "assetImages", ids: ["111"] });
+check(st === 200 && r.images["111"].startsWith("data:image/png") && !calls.slice(before).some((c) => c.includes("thumbnails")), "assetImages: a second ask is answered from memory");
+[st, r] = await call({ action: "assetImages", ids: [] });
+check(st === 400, "assetImages: no ids is refused");
 // moderation + audit log
 [st, r] = await call({ action: "me" });
 check(st === 200 && r.canAudit === true && r.name === "InternetPuppyboy", "me: the owner may read the audit log, named from EDITOR_NAMES");

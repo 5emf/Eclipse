@@ -100,11 +100,14 @@ class R:
         return out
 
 
+CONTENT_ALIAS = {"TextureContent": ("Texture", "TextureID"), "MeshContent": ("MeshId",)}
+
+
 def load(path):
     b = open(path, "rb").read()
     assert b[:8] == b"<roblox!", "not a binary Roblox file"
     i = 32
-    classes, inst, parent = {}, {}, {}
+    classes, inst, parent, order = {}, {}, {}, {}
     while i < len(b):
         name = b[i:i + 4]; clen, ulen = struct.unpack_from("<II", b, i + 4); i += 16
         size = clen if clen else ulen
@@ -164,6 +167,11 @@ def load(path):
                 elif t == 0x0E:  # Vector3
                     xs, ys, zs = r.floats(n), r.floats(n), r.floats(n)
                     vals = list(zip(xs, ys, zs))
+                elif t == 0x22:  # Content (2024+ files: TextureContent / MeshContent): source types, then the uris in order
+                    kinds = r.ints(n)
+                    uris = [r.s().decode("utf-8", "replace") for _ in range(r.u32())]
+                    it = iter(uris)
+                    vals = [next(it, "") if k == 1 else "" for k in kinds]
                 elif t == 0x0D:
                     xs, ys = r.floats(n), r.floats(n)
                     vals = list(zip(xs, ys))
@@ -171,14 +179,22 @@ def load(path):
                 vals = None
             if vals is not None:
                 for x, v in zip(ids, vals): inst[x]["props"][pname] = v
+                # the old names the readers use: TextureContent -> Texture / TextureID, MeshContent -> MeshId
+                for alias in CONTENT_ALIAS.get(pname, ()):
+                    for x, v in zip(ids, vals):
+                        if v or alias not in inst[x]["props"]:
+                            inst[x]["props"][alias] = v
         elif name == b"PRNT":
             r.u8(); n = r.u32()
             kids = r.refs(n); pars = r.refs(n)
-            for c, p in zip(kids, pars): parent[c] = p
+            for c, p in zip(kids, pars):
+                parent[c] = p
+                order.setdefault(c, len(order))  # GetChildren order follows the PRNT chunk
         elif name == b"END\x00":
             break
     for x, d in inst.items():
         d["parent"] = parent.get(x, -1)
+        d["order"] = order.get(x, len(order) + x)
         d["Name"] = d["props"].get("Name", d["ClassName"])
     return inst
 

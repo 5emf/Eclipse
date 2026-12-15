@@ -19,6 +19,7 @@ The script (build 197+) shows built-in defaults until `credits.json` / `staff.js
 | File | Put it in the Lovable project at |
 |---|---|
 | `web/credits.ts`, `web/tags.ts`, `web/staff.ts`, `web/news.ts`, `web/moderation.ts`, `web/auralib.ts` | `src/lib/eclipse/` **and** `supabase/functions/_shared/` (same files in both) |
+| `web/auraview_core.ts`, `web/auraview.ts`, `web/AuraPreviews.tsx` | `src/lib/eclipse/` only (the Aura previews tab, prompt 10; needs `npm i three`) |
 | `web/supabase/functions/eclipse-github/index.ts` | `supabase/functions/eclipse-github/index.ts` |
 | `web/reference.html` | not in the project: open it in a browser (or the preview link) and show it to Lovable as the design |
 | `presets/eclipsed_admin_tag.json` | used by the "Add Eclipsed Admin tag" button (prompt 4) |
@@ -34,6 +35,7 @@ The `.ts` files are the script's own rules: `tools/test_credits.mjs` and `tools/
    - `EDITOR_EMAILS` = the e-mail addresses allowed to save, comma-separated
    - `AUDIT_EMAILS` = the e-mail addresses allowed to READ the audit log (the whitelist; each must also be in EDITOR_EMAILS). Unset = nobody sees it
    - `AURA_OWNER_EMAILS` = the e-mail address(es) allowed to give and take owner-only auras (Gothic Tomes). Every other editor's save that changes one is refused (403)
+   - `ROBLOX_API_KEY` (optional) = an Open Cloud API key (create.roblox.com > Open Cloud > API Keys) with the permission *legacy-asset: read*: the Aura previews then show each particle's real picture; without it they use Roblox's thumbnail of the picture (lower quality, and some come back empty)
    - `EDITOR_NAMES` (optional) = `email=RobloxName,email2=Name2`: the name the audit log shows for that editor's actions ("Eclipse control" otherwise). E-mail addresses never go into the repository
 4. The token never goes in the website's own code or in Lovable chat history beyond the Secrets screen.
 
@@ -67,6 +69,11 @@ The `.ts` files are the script's own rules: `tools/test_credits.mjs` and `tools/
 
 **9. Aura libraries tab**
 > Add an "Aura libraries" tab. Read `aura_library.json` (null = nobody has anything yet) and `auras.json` with `{ action: "read", files: ["aura_library.json", "auras.json"] }`. Left: the players in the file (look up each user id's name once with robloxUser if you have only the id; add a player with a username box + robloxUser), search box. Right, for the chosen player: their auras as chips with an X, and an "Add aura" box with suggestions from `knownIds(owners, auras)` (auralib.ts) plus free text (lower case letters, digits, `_`; the full list comes from typing `auraids` in game, which copies it). Gothic Tomes (`OWNER_ONLY`) shows a lock badge; only when `{ action: "me" }` says `auraOwner` can it be added or removed, otherwise its chip and the suggestion are disabled with "Only the owner can give this". Every edit goes through `libChange()` and then `sanitizeAuraLibrary()`; Save writes `aura_library.json` with the Save bar like the other files (409 = changed on GitHub, reload). A note at the top: "Players see only the auras listed here (plus ones they rolled); tag managers see every aura. Changes reach the game within about 20 s."
+
+**10. Aura previews tab** (paste the three files `auraview_core.ts`, `auraview.ts`, `AuraPreviews.tsx` into `src/lib/eclipse/` exactly as they are, install `three`, and redeploy the edge function from this kit first: it has the new `assetImages` action)
+> Add an "Aura previews" tab that renders `<AuraPreviews invoke={invoke} />` from `src/lib/eclipse/AuraPreviews.tsx`, where `invoke = (body) => supabase.functions.invoke("eclipse-github", { body }).then((r) => { if (r.error) throw r.error; return r.data; })`. Give it the full width of the page. Do not rewrite the three files; only style the area around the component to match the other tabs.
+
+What the tab shows: every aura Eclipse can wear (Gothic Tomes, the 116 AURAS.rbxm auras on the dummies saved with them, the 36 rarity auras with their name and odds floating above, the 10 built-in ones, and the 507 VFX pack effects), each running on a rig you can turn (drag) and zoom (wheel): R6 / R15 body, "Walk in a circle" (trails only show while moving), a colour for the built-in auras, gallery pictures made in the browser, search and kind filters, and each aura's id with a Copy button (the ids the Aura libraries tab and `giveaura` use). The data comes from `assets/auras/previews_v1.json` on the script's asset branch (made by `tools/make_aura_previews.py` from AURAS.rbxm and Eclipse.lua; re-run it and bump `_v` when AURAS.rbxm changes) and `assets/vfx/`.
 
 ## Notes
 
