@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-237" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-238" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2474,8 +2474,10 @@ end)
 -- Only these accounts may open the nametag editor and change tags (Player.Name,
 -- compared case-insensitively). This is a client-side gate inside the script, not
 -- real security: anyone who can edit the file can change this list.
-local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052", "byepksharp" }
-SETTINGS.OwnerIds = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
+-- (build 238, owner: "byepksharp should no longer have perms of an owner": removed from both lists; his credits /
+-- player-list label are display only)
+local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052" }
+SETTINGS.OwnerIds = { [11506817656] = true } -- InternetPuppyboy
 -- who may READ the staff audit log (build 229): these UserIds, the owners above, and staff ranks with the "audit" perm in staff.json
 SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")

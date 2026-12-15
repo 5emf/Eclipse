@@ -10,8 +10,8 @@
 // A script ban ("ban") kicks them whenever they run Eclipse, in any server.
 export const KICK_WINDOW = 600, SBAN_SECONDS = 24 * 3600, AUDIT_MAX = 500, MAX_ENTRIES = 5000;
 // the script's SETTINGS.OwnerIds and TAG_EDITORS: never targeted (the test checks they match Eclipse.lua)
-export const OWNER_IDS = ["8108749019", "11506817656"];
-export const TAG_EDITORS = ["internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052", "byepksharp"];
+export const OWNER_IDS = ["11506817656"];
+export const TAG_EDITORS = ["internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052"];
 export const TYPES = ["ban", "kick", "bring", "sban"] as const;
 export const AUDIT_ACTIONS = ["ban", "unban", "kick", "serverban", "unserverban", "bring"] as const;
 export type Op = "ban" | "unban" | "kick" | "serverban" | "unserverban";
