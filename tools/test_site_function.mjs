@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "eclipse-fn-"));
 mkdirSync(join(dir, "functions/_shared"), { recursive: true });
 mkdirSync(join(dir, "functions/eclipse-github"), { recursive: true });
-for (const f of ["credits", "tags", "staff", "news", "moderation"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
+for (const f of ["credits", "tags", "staff", "news", "moderation", "auralib"]) copyFileSync(join(root, `credits/web/${f}.ts`), join(dir, `functions/_shared/${f}.ts`));
 copyFileSync(join(root, "credits/web/supabase/functions/eclipse-github/index.ts"), join(dir, "functions/eclipse-github/index.ts"));
 const { handle } = await import(join(dir, "functions/eclipse-github/index.ts"));
 
@@ -51,7 +51,7 @@ async function fake(url, init = {}) {
   return ok({ message: "unexpected " + p }, 500);
 }
 const env = { GITHUB_TOKEN: "ghp_test", EDITOR_EMAILS: "owner@example.com, helper@example.com", AUDIT_EMAILS: "owner@example.com",
-  EDITOR_NAMES: "owner@example.com=InternetPuppyboy", SUPABASE_URL: "https://sb.test", SUPABASE_ANON_KEY: "anon" };
+  EDITOR_NAMES: "owner@example.com=InternetPuppyboy", AURA_OWNER_EMAILS: "owner@example.com", SUPABASE_URL: "https://sb.test", SUPABASE_ANON_KEY: "anon" };
 const call = async (body, token = "good") => {
   const res = await handle(new Request("https://fn.test", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, fake);
   return [res.status, await res.json()];
@@ -138,5 +138,19 @@ check(st === 400, "moderation.json cannot be saved directly (only through modera
 check(st === 400, "audit.json cannot be rewritten from the site");
 [st, r] = await call({ action: "read", files: ["moderation.json", "audit.json"] });
 check(st === 200 && r.files["moderation.json"].content.length === 2 && !("audit.json" in r.files), "read: moderation.json yes, audit.json only through audit");
+// aura libraries (build 232)
+[st, r] = await call({ action: "save", files: [{ name: "aura_library.json", sha: null, content: { owners: { "5": ["Chain_God", "bad id!"] } } }] }, "helper");
+let lib = repo.files["aura_library.json"] && JSON.parse(repo.files["aura_library.json"]);
+check(st === 200 && lib.version === 1 && lib.owners["5"].length === 1 && lib.owners["5"][0] === "chain_god", "aura_library.json saved, cleaned like the script does");
+[st, r] = await call({ action: "save", files: [{ name: "aura_library.json", sha: sha(repo.files["aura_library.json"]), content: { owners: { "5": ["chain_god", "gothic_tomes"] } } }] }, "helper");
+check(st === 403 && /owner/.test(r.error) && !JSON.parse(repo.files["aura_library.json"]).owners["5"].includes("gothic_tomes"), "another editor cannot give Gothic Tomes");
+[st, r] = await call({ action: "save", files: [{ name: "aura_library.json", sha: sha(repo.files["aura_library.json"]), content: { owners: { "5": ["chain_god", "gothic_tomes"] } } }] });
+check(st === 200 && JSON.parse(repo.files["aura_library.json"]).owners["5"].includes("gothic_tomes"), "the owner can");
+[st, r] = await call({ action: "save", files: [{ name: "aura_library.json", sha: sha(repo.files["aura_library.json"]), content: { owners: { "5": ["gothic_tomes"] } } }] }, "helper");
+check(st === 200, "another editor can still change the normal auras of a player who has Gothic Tomes");
+[st, r] = await call({ action: "save", files: [{ name: "aura_library.json", sha: sha(repo.files["aura_library.json"]), content: { owners: {} } }] }, "helper");
+check(st === 403, "...but not take Gothic Tomes away");
+[st, r] = await call({ action: "me" });
+check(r.auraOwner === true, "me says who may give owner-only auras");
 console.log(fails === 0 ? "ALL OK" : fails + " FAILED");
 process.exit(fails ? 1 : 0);

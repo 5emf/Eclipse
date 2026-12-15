@@ -9,6 +9,7 @@ A website where you edit three things and press Save; each save is one commit on
 | `staff.json` | the ranks beside names in the player list (OWNER, CO-OWNER, ECLIPSED ADMIN, HELPER, your own) | every 20 s |
 | `news.json` | the News window (dock button next to Auras): posts with title, text, date, tag, colour, pin, picture, one link | every 20 s, or `news reload` |
 | `moderation.json` | script bans, kicks (once, one server) and server bans (one server, 24 h); changed only through the Moderation tab's actions, never saved as a whole | every 20 s |
+| `aura_library.json` | which auras each player has in their Auras library (the Library page shows non-staff only those); Gothic Tomes may only be given / taken by `AURA_OWNER_EMAILS` | every 20 s |
 | `audit.json` | the staff audit log (newest 500 actions, from the game and the site); written by every moderation action, read only by `AUDIT_EMAILS` | when someone opens it (`auditlog` in game, the Audit log tab) |
 
 The script (build 197+) shows built-in defaults until `credits.json` / `staff.json` exist, so nothing breaks before the first save.
@@ -17,7 +18,7 @@ The script (build 197+) shows built-in defaults until `credits.json` / `staff.js
 
 | File | Put it in the Lovable project at |
 |---|---|
-| `web/credits.ts`, `web/tags.ts`, `web/staff.ts`, `web/news.ts`, `web/moderation.ts` | `src/lib/eclipse/` **and** `supabase/functions/_shared/` (same files in both) |
+| `web/credits.ts`, `web/tags.ts`, `web/staff.ts`, `web/news.ts`, `web/moderation.ts`, `web/auralib.ts` | `src/lib/eclipse/` **and** `supabase/functions/_shared/` (same files in both) |
 | `web/supabase/functions/eclipse-github/index.ts` | `supabase/functions/eclipse-github/index.ts` |
 | `web/reference.html` | not in the project: open it in a browser (or the preview link) and show it to Lovable as the design |
 | `presets/eclipsed_admin_tag.json` | used by the "Add Eclipsed Admin tag" button (prompt 4) |
@@ -32,13 +33,14 @@ The `.ts` files are the script's own rules: `tools/test_credits.mjs` and `tools/
    - `GITHUB_TOKEN` = the token
    - `EDITOR_EMAILS` = the e-mail addresses allowed to save, comma-separated
    - `AUDIT_EMAILS` = the e-mail addresses allowed to READ the audit log (the whitelist; each must also be in EDITOR_EMAILS). Unset = nobody sees it
+   - `AURA_OWNER_EMAILS` = the e-mail address(es) allowed to give and take owner-only auras (Gothic Tomes). Every other editor's save that changes one is refused (403)
    - `EDITOR_NAMES` (optional) = `email=RobloxName,email2=Name2`: the name the audit log shows for that editor's actions ("Eclipse control" otherwise). E-mail addresses never go into the repository
 4. The token never goes in the website's own code or in Lovable chat history beyond the Secrets screen.
 
 ## Prompts (paste one at a time, wait for each to finish)
 
 **1. Files**
-> Create these files exactly as I paste them, without changing their contents: `src/lib/eclipse/credits.ts`, `src/lib/eclipse/tags.ts`, `src/lib/eclipse/staff.ts`, `src/lib/eclipse/news.ts`, `src/lib/eclipse/moderation.ts`, the same five files again under `supabase/functions/_shared/`, and the edge function `supabase/functions/eclipse-github/index.ts`. Deploy the edge function.
+> Create these files exactly as I paste them, without changing their contents: `src/lib/eclipse/credits.ts`, `src/lib/eclipse/tags.ts`, `src/lib/eclipse/staff.ts`, `src/lib/eclipse/news.ts`, `src/lib/eclipse/moderation.ts`, `src/lib/eclipse/auralib.ts`, the same six files again under `supabase/functions/_shared/`, and the edge function `supabase/functions/eclipse-github/index.ts`. Deploy the edge function.
 
 (then paste each file's contents)
 
@@ -62,6 +64,9 @@ The `.ts` files are the script's own rules: `tools/test_credits.mjs` and `tools/
 
 **8. Audit log tab**
 > On load call `{ action: "me" }`; only when `canAudit` is true show an "Audit log" tab (hide it otherwise; the function refuses everyone else anyway). The tab calls `{ action: "audit" }` and shows `auditView(entries, filter)` from moderation.ts: newest first, one row per entry: local date and time from `at` (seconds), who (`byName`, else `by`), the action as a coloured pill (ban / serverban red, kick orange, unban / unserverban green, bring blue), the targets' names (else ids), the reason, the result in grey, and the JobId shortened to 8 letters with a copy button. Filters: action dropdown (all + AUDIT_ACTIONS) and a search box for a player or staff name / id. A Reload button. Read-only: there is no way to edit or delete entries.
+
+**9. Aura libraries tab**
+> Add an "Aura libraries" tab. Read `aura_library.json` (null = nobody has anything yet) and `auras.json` with `{ action: "read", files: ["aura_library.json", "auras.json"] }`. Left: the players in the file (look up each user id's name once with robloxUser if you have only the id; add a player with a username box + robloxUser), search box. Right, for the chosen player: their auras as chips with an X, and an "Add aura" box with suggestions from `knownIds(owners, auras)` (auralib.ts) plus free text (lower case letters, digits, `_`; the full list comes from typing `auraids` in game, which copies it). Gothic Tomes (`OWNER_ONLY`) shows a lock badge; only when `{ action: "me" }` says `auraOwner` can it be added or removed, otherwise its chip and the suggestion are disabled with "Only the owner can give this". Every edit goes through `libChange()` and then `sanitizeAuraLibrary()`; Save writes `aura_library.json` with the Save bar like the other files (409 = changed on GitHub, reload). A note at the top: "Players see only the auras listed here (plus ones they rolled); tag managers see every aura. Changes reach the game within about 20 s."
 
 ## Notes
 

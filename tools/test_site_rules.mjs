@@ -1,5 +1,6 @@
 // The website's staff, news and tag rules must clean data exactly like the script / Pupdates do:
 //  - credits/web/news.ts against the script's News block (tools/test_news.lua --dump)
+//  - credits/web/auralib.ts against the script's aura libraries (tools/test_auralib.lua --dump)
 //  - credits/web/moderation.ts against the script's Moderation block + audit log (tools/test_moderation.lua --dump)
 //  - credits/web/staff.ts against the script's Staff block (tools/test_staff.lua --dump)
 //  - credits/web/tags.ts against Pupdates' tags.py (the reference port of Eclipse's TagSync.sanitize),
@@ -14,6 +15,7 @@ const S = await import(join(root, "credits/web/staff.ts"));
 const T = await import(join(root, "credits/web/tags.ts"));
 const Nw = await import(join(root, "credits/web/news.ts"));
 const Md = await import(join(root, "credits/web/moderation.ts"));
+const Al = await import(join(root, "credits/web/auralib.ts"));
 let fails = 0, checks = 0;
 function same(a, b, path) {
   checks++;
@@ -51,6 +53,20 @@ JSON.parse(readFileSync(join(root, "credits/news_fixtures.json"), "utf8")).forEa
   const unseen = Nw.sorted(d).filter((p) => !seen.includes("," + p.id + ",")).map((p) => p.id);
   same(luaNews[n], { data: d, order, unseen, all: d.posts.map((p) => p.id).join(",") }, `news fixture ${n + 1}`);
 });
+// aura libraries
+const luaLib = JSON.parse(execFileSync("lua5.4", [join(root, "tools/test_auralib.lua"), process.argv[2] || join(root, "Eclipse.lua"), "--dump"], { encoding: "utf8" }));
+JSON.parse(readFileSync(join(root, "credits/auralib_fixtures.json"), "utf8")).forEach((fx, n) => {
+  const clean = Al.libClean(fx.data);
+  const [nw, count] = Al.libChange(clean, fx.change[0], fx.change[1], fx.change[2]);
+  same(luaLib[n], { clean, new: nw, n: count }, `aura library fixture ${n + 1}`);
+});
+{
+  const src = readFileSync(process.argv[2] || join(root, "Eclipse.lua"), "utf8");
+  const ids = [...src.match(/SETTINGS\.OwnerOnlyAuras = \{([^}]*)\}/)[1].matchAll(/(\w+) = true/g)].map((m) => m[1]);
+  same(Al.OWNER_ONLY, ids, "OWNER_ONLY matches the script's SETTINGS.OwnerOnlyAuras");
+  same(Al.ownerOnlyChanged({ "1": ["a"] }, { "1": ["a", "b"] }), false, "giving a normal aura is not an owner-only change");
+  same(Al.ownerOnlyChanged({ "1": ["a"] }, { "1": ["a", "gothic_tomes"] }), true, "giving Gothic Tomes is");
+}
 // moderation + audit log
 const luaMod = JSON.parse(execFileSync("lua5.4", [join(root, "tools/test_moderation.lua"), process.argv[2] || join(root, "Eclipse.lua"), "--dump"], { encoding: "utf8" }));
 JSON.parse(readFileSync(join(root, "credits/moderation_fixtures.json"), "utf8")).forEach((fx, n) => {

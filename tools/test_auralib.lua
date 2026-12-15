@@ -1,5 +1,24 @@
--- lua5.4 tools/test_auralib.lua Eclipse.lua : per-player aura libraries (build 231)
+-- lua5.4 tools/test_auralib.lua Eclipse.lua [--dump] : per-player aura libraries (build 231), owner-only Gothic Tomes (232).
+-- --dump prints libClean / libChange on credits/auralib_fixtures.json for tools/test_site_rules.mjs (website auralib.ts).
 local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a")
+if arg[2] == "--dump" then
+    local repo = (arg[1] or "Eclipse.lua"):match("^(.*)[/\\]") or "."
+    local J = dofile(repo .. "/tools/jsonlite.lua")
+    local a0 = assert(src:find("    --// AURALIB-BEGIN", 1, true))
+    local b0 = assert(src:find("    --// AURALIB-END", a0, true))
+    local A = {}
+    assert(load("local AuraSync = ...\n" .. src:sub(a0, b0 - 1), "auralib", "t", _ENV))(A)
+    local fx, n = J.decode(assert(io.open(repo .. "/credits/auralib_fixtures.json", "rb")):read("a"))
+    local out = {}
+    for i = 1, n do
+        local clean = A.libClean(fx[i].data)
+        local ch = fx[i].change
+        local new, count = A.libChange(clean, ch[1], ch[2], ch[3])
+        out[i] = { clean = clean, new = new, n = count }
+    end
+    io.write(J.encode(out))
+    return
+end
 local fails = 0
 local function ok(c, m) if not c then fails = fails + 1; print("FAIL " .. m) else print("ok   " .. m) end end
 local a = assert(src:find("    --// AURALIB-BEGIN", 1, true))
@@ -32,13 +51,46 @@ ok(n4 == 2 and none["5"] == nil and none["6"] == nil, "take back all: the player
 -- wiring
 ok(src:find('H.giveaura({ selected, target() })', 1, true) and not src:find('H.unaura({ "all", who.Text', 1, true),
     "Give to library sends only the selected aura; Take back no longer takes every aura")
-ok(src:find('if L.whitelisted() then return full end', 1, true) and src:find('if L.owned(e.id) then out[#out + 1] = e end', 1, true),
-    "the library shows every aura only to whitelisted players, otherwise only owned ones")
+ok(src:find('if L.owned(e.id) then out[#out + 1] = e end', 1, true) and src:find('return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)', 1, true),
+    "the library shows every aura to whitelisted players (owned = all), otherwise only owned ones")
 ok(src:find('if id and not L.owned(id) then return false, "not in your aura library" end', 1, true), "wearing an aura you do not own is refused")
-ok(src:find('if L.whitelisted() or not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end', 1, true),
+ok(src:find('if not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end', 1, true),
     "wiping waits for both files (never wipes on a failed read)")
 ok(src:find('{ path = "aura_library.json", pull = function() return AuraSync.libPull() end', 1, true), "aura_library.json is re-read by the repo check")
 ok(src:find('A.wear(a[1], true)', 1, true) and src:find('is not in your aura library (roll for it', 1, true), "rolled rarity auras go into your library; others must be owned")
 ok(src:find('L.FILE_BYTES = 610897', 1, true) and src:find('pcall(UIAPI.peerAuras.learn)', 1, true),
     "every copy loads the repository's AURAS.rbxm and re-learns the peer hashes after loading it")
+
+-- build 232: owner-only auras (Gothic Tomes)
+ok(src:find('SETTINGS.AuraOwner = 11506817656', 1, true) and src:find('SETTINGS.OwnerOnlyAuras = { gothic_tomes = true }', 1, true), "Gothic Tomes is owner-only, owner = InternetPuppyboy")
+ok(src:find('if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end', 1, true),
+    "library writes of an owner-only aura are refused for everyone else")
+ok(select(2, src:gsub('if AuraSync.ownerOnly%(name%) and not AuraSync.isAuraOwner%(%) then note', '')) == 3, "aura / giveaura / unaura refuse it too")
+ok(src:find('if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId, id) end', 1, true),
+    "even whitelisted staff only have it once the owner gave it")
+ok(src:find('-- "take back all" by anyone else leaves the owner-only auras where they are', 1, true), "take back all keeps owner-only auras for non-owners")
+do
+    local g1 = assert(src:find("    --// GOTHIC-BEGIN", 1, true))
+    local g2 = assert(src:find("    --// GOTHIC-END", g1, true))
+    local GT = { CONFIG = { orbitCount = 6, visualizerBars = 48, maxDandelions = 28 }, LITE = { orbitCount = 4, visualizerBars = 24, maxDandelions = 8 } }
+    assert(load("local GT = ...\n" .. src:sub(g1, g2 - 1), "gothic", "t", _G))(GT)
+    local fake = 'local BOOK_TEXTURES = {\n\tinner = "QUJD",\n\touter = "REVG",\n}\nlocal BOOK_MESHES = {\n'
+        .. '\t{ part = "boardL", tex = "inner", center = Vector3.new(0.6350, -0.0003, 0.1190),\n\t\tdata = "AAAA" },\n'
+        .. '\t{ part = "spine", tex = "outer", center = Vector3.new(-0.0002, -0.0003, 0.0952),\n\t\tdata = "BBBB" },\n}\n'
+    local d = GT.parseBookData(fake)
+    ok(d and #d.meshes == 2 and d.meshes[1].part == "boardL" and d.meshes[1].center[1] == 0.635 and d.textures.inner == "QUJD" and d.meshes[2].tex == "outer",
+        "the owner's book data is read from the file as text")
+    ok(GT.parseBookData("print('hi')") == nil and GT.parseBookData(fake:gsub('inner = "QUJD",', '')) == nil, "no / incomplete book data = plain books")
+    local r, sw = GT.turnState(1.25, true, false, 10, 2.5)
+    ok(r == 1 and math.abs(sw - 0.5) < 1e-9, "turning a page: hand out, halfway across")
+    ok(select(1, GT.turnState(0, false, false, 10, 2.5)) == 0, "between turns the hand rests")
+    ok(GT.barDelay(1, 48) == 1 and GT.barDelay(25, 48) == 25 and GT.barDelay(48, 48) == 2, "the visualizer ripples from the front to the back")
+    local mine, theirs = GT.configFor(true, false), GT.configFor(false, false)
+    ok(mine.orbitCount == 6 and theirs.orbitCount == 4 and theirs.visualizerBars == 24 and GT.configFor(true, true).maxDandelions == 8,
+        "lighter scenes for other wearers and in low-end mode")
+end
+ok(src:find('RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)', 1, true),
+    "the music plays from the wearer with a rolloff distance")
+ok(src:find('Aura.register(GT.ID,', 1, true) and src:find('if entry.h and entry.h.destroy then pcall(entry.h.destroy) end', 1, true),
+    "Gothic Tomes is an aura (peer-synced like every aura) and cleans up through its destroy hook")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

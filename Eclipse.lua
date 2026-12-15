@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-231" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-232" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1619,6 +1619,7 @@ Aura.register("lightning", "Pink lightning charge at your feet (animated)", func
 end, { ownColors = true })
 
 local function auraDestroyObjs(entry)
+    if entry.h and entry.h.destroy then pcall(entry.h.destroy) end
     if entry.h and entry.h.objs then
         for _, o in ipairs(entry.h.objs) do pcall(function() o:Destroy() end) end
     end
@@ -2477,6 +2478,9 @@ local TAG_EDITORS = { "internetpuppyboy", "toyospuppy", "enterhikari", "lalunees
 SETTINGS.OwnerIds = { [8108749019] = true, [11506817656] = true } -- ByePkSharp, InternetPuppyboy
 -- who may READ the staff audit log (build 229): these UserIds, the owners above, and staff ranks with the "audit" perm in staff.json
 SETTINGS.AuditViewers = {}
+-- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
+SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
+SETTINGS.OwnerOnlyAuras = { gothic_tomes = true }
 
 local function canEditTags()
     if SETTINGS.OwnerIds[plr.UserId] then return true end
@@ -3317,7 +3321,11 @@ do
         return true, L.status
     end
     -- grant (on) or take back an aura from players' libraries; one write. Yields.
+    -- auras only SETTINGS.AuraOwner may give or take (Gothic Tomes)
+    function AuraSync.ownerOnly(id) return id ~= nil and SETTINGS.OwnerOnlyAuras[id] == true end
+    function AuraSync.isAuraOwner() return plr.UserId == SETTINGS.AuraOwner end
     function AuraSync.libSet(uids, id, on)
+        if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end
         if not canEditTags() then return false, "Only tag managers can change aura libraries", 0 end
         if not TagSync.token() then return false, "Needs the GitHub token (Settings > Tag sync)", 0 end
         local L = AuraSync.lib
@@ -3325,7 +3333,19 @@ do
         local okR, why = AuraSync.libPull(true)
         if not okR then return false, why, 0 end
         local new, n = AuraSync.libChange(L.owners, uids, id, on)
-        if n == 0 then return true, "nothing to change", 0 end
+        if not id and not AuraSync.isAuraOwner() then
+            -- "take back all" by anyone else leaves the owner-only auras where they are
+            for _, u in ipairs(uids) do
+                local key = tostring(u)
+                for _, keep in ipairs(L.owners[key] or {}) do
+                    if AuraSync.ownerOnly(keep) then
+                        new = AuraSync.libChange(new, { key }, keep, true)
+                        n = n - 1
+                    end
+                end
+            end
+        end
+        if n <= 0 then return true, "nothing to change", 0 end
         local ok, err = TagSync.writePath(AuraSync.LIB_PATH, libEncode(new), "Update aura libraries from Eclipse", L)
         if not ok then return false, err, 0 end
         local old = L.owners
@@ -5663,7 +5683,7 @@ local cmds = {
     "moveui", "infbaseplate", "uninfbaseplate", "esp", "unesp",
     "hide", "unhide", "mute", "unmute",
     "tp",
-    "aura", "unaura", "giveaura", "takeaura", "auras",
+    "aura", "unaura", "giveaura", "takeaura", "auras", "auraids",
     "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
     "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
@@ -5725,6 +5745,7 @@ local cmdDocs = {
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
     giveaura = "giveaura <name> <players> [wear] - Put one aura in players' aura libraries; wear = they wear it too (tag managers only)",
     takeaura = "takeaura <name|all> <players> - Take an aura out of players' libraries and off them (tag managers only)",
+    auraids = "auraids - Copy every aura id (for the Eclipse control site's Aura libraries tab)",
     auras = "auras - List auras and who has them",
     alts = "alts - Alt formations: your alts (from Puppy Companion) take a shape around you that everyone sees (also: altui)",
     form = "form [wings|halo|ring|star|spiral|tower|wall|trail|scatter|wingshalo|starring] [size] - Main account: your alts in this server form that shape around you (also: formation)",
@@ -6082,6 +6103,7 @@ function H.aura(a)
     local name = a[1] and a[1]:lower()
     if not name then note("Aura", "Usage: aura [name] [players] [color] - see 'auras'"); return end
     if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras' (VFX effects: vfx_<id>)", RED); return end
+    if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can give " .. name, RED); return end
     local r, g, b = parseColorArgs(a, 3)
     local color = r and { r, g, b } or nil
     local who = a[2] or "me"
@@ -6100,6 +6122,7 @@ function H.giveaura(a)
     local name = a[1] and a[1]:lower()
     if not name or not a[2] then note("Aura", "Usage: giveaura <name> <players> [wear]"); return end
     if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras'", RED); return end
+    if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can give " .. name, RED); return end
     local wear = a[3] and a[3]:lower() == "wear"
     task.spawn(function()
         local uids, missing = Tags.resolveUsers({ a[2] })
@@ -6130,6 +6153,7 @@ function H.unaura(a)
     local name = a[1] and a[1]:lower()
     if not name then note("Aura", "Usage: unaura [name|all] [players]"); return end
     if name == "all" then name = nil end
+    if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can take " .. name .. " away", RED); return end
     local who = a[2] or "me"
     task.spawn(function()
         local uids = Tags.resolveUsers({ who })
@@ -6137,6 +6161,20 @@ function H.unaura(a)
     end)
 end
 
+-- auraids: every aura id this copy knows (model auras once the library file is loaded), copied and
+-- saved to Eclipse/aura_ids.txt, for the Eclipse control site's Aura libraries tab
+function H.auraids()
+    task.spawn(function()
+        local L = UIAPI.Library
+        if L and L.load and #L.models == 0 then pcall(L.load) end
+        local ids = {}
+        for _, id in ipairs(Aura.order) do ids[#ids + 1] = id end
+        local text = table.concat(ids, "\n")
+        pcall(function() writefile("Eclipse/aura_ids.txt", text) end)
+        local copied = (setclipboard or toclipboard) and pcall(setclipboard or toclipboard, text)
+        note("Aura", #ids .. " aura ids " .. (copied and "copied" or "saved") .. " (also in Eclipse/aura_ids.txt)", LIGHT)
+    end)
+end
 function H.auras()
     local lines = {}
     for _, name in ipairs(Aura.order) do
@@ -30887,12 +30925,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     function L.owned(id)
         if not id then return false end
+        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId, id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
     -- the library is only as wide as the libraries file says once both shared files were read:
     -- an aura you wear but no longer have is taken off (never on a failed read)
     function L.enforce()
-        if L.whitelisted() or not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end
+        if not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end
         local id = Cfg.myAura
         if id and not L.owned(id) then
             L.wearSelf(nil)
@@ -30940,7 +30979,6 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         -- whitelisted: everything; everyone else: their own library
         local function list()
             local full = all()
-            if L.whitelisted() then return full end
             local out = {}
             for _, e in ipairs(full) do if L.owned(e.id) then out[#out + 1] = e end end
             return out
@@ -31511,6 +31549,777 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         if genv.EclipseActive == true then pcall(L.load) end
     end)
 end)()
+
+------------------------------------------------------------------------
+-- GOTHIC TOMES (build 232; owner: "Use gothic tomes and implement into the aura library with peer
+-- sync with also the audio with a rolloff distance that i and only i can grant to people", then "I
+-- meant the aura as a whole"). The owner's Gothic Tomes scene (a held book of prophecies whose pages
+-- turn, six books orbiting, dandelions sprouting where you step and seeds blowing away, a lamp whose
+-- light drops and opens around you, a ring of bars dancing to the music, the music itself) rebuilt as
+-- the aura "gothic_tomes": one scene per wearer, built on every Eclipse screen that sees the wearer
+-- (peer-aura tracks), and only SETTINGS.AuraOwner can give it (SETTINGS.OwnerOnlyAuras).
+-- Music: a Sound on the wearer's root (RollOffMode InverseTapered, heard by players within
+-- GT.ROLLOFF studs), from the repository's assets/gothic/<track>_v1.ogg when present, else the
+-- player's own Eclipse/gothic/<track>.ogg|mp3 (players without either hear nothing).
+-- The book model ("KH MMD Book of Prophecies" by KiteGamer, converted from a .pmd) is a game ripped
+-- model with no licence for a public repo, so it is NOT in the repository: a player who keeps the
+-- owner's Gothic_Tomes.luau in Eclipse/gothic/ gets the meshes read from that file AS TEXT (never run;
+-- needs Roblox's EditableMesh / EditableImage, normally refused to executors), everyone else the
+-- script's own plain stand-in books. Only the wearer's own screen poses the walk / turning hand,
+-- slows the walk and dims the lighting (the mood); hotkeys became the `tomes` command.
+------------------------------------------------------------------------
+;(function()
+    local Lighting = game:GetService("Lighting")
+    local GT = { ID = "gothic_tomes", ROLLOFF = 70, ROLLOFF_MIN = 10, VOLUME = 0.5, FADE = 1.5 }
+    UIAPI.Gothic = GT
+    GT.CONFIG = {
+        orbitCount = 6, orbitRadius = 6, orbitSpeed = 0.35, orbitHeight = 1,
+        flipInterval = 10, flipSeconds = 2.5,
+        walkSpeed = 6, gaitRate = 0.58, hipSwing = 38, kneeBend = 62,
+        strideStuds = 3.2, maxDandelions = 28, seedsPerHead = 14, windStrength = 7,
+        lightHeight = 11, lightRadius = 6.5, lightBrightness = 3, visualizerBars = 48,
+    }
+    -- scaled down for other wearers and low-end mode: the scene is rebuilt per wearer on every screen
+    GT.LITE = { maxDandelions = 8, seedsPerHead = 8, visualizerBars = 24, shafts = 6, ring = 24, seeds = 60, orbitCount = 4 }
+    GT.SPREADS = {
+        { "I. Of the First Light\n\nBefore the maps\nwere drawn,\none light was shared\nby every heart,\nand none went cold.",
+          "Then hands reached out\nto own the dawn,\nand shadow learned\nthe shape of hands." },
+        { "II. The Sealed Page\n\nA page is sealed\nuntil its hour.\nWho reads too soon\nmay mistake\na warning for a wish.",
+          "The ink can tell\nwhat road will come.\nIt cannot tell\nwho walks it\nbeside you." },
+        { "III. The Parting\n\nTwo who shared\none lantern\nshall stand upon\nopposing hills\nand call it duty.",
+          "Neither will be\nthe first to strike.\nNeither will be\nthe first\nto put it down." },
+        { "IV. The Fallen Field\n\nWhere banners were,\nthe wind will count\nthe names\nno song remembers.",
+          "Yet one small seed\nshall cross the ash\nand root where\nno one thought\nto look." },
+        { "V. The Sleeper\n\nShe will sleep\nbeyond the hours,\nholding a promise\nin a closed hand.",
+          "He will grow old\nrehearsing words\nfor the morning\nher eyes open." },
+        { "VI. The Key\n\nNo door of the heart\nis forced.\nWhat opens it\nis given,\nnever taken.",
+          "Keep what you were given,\neven rusted,\neven when the door\nis gone." },
+        { "VII. The Return\n\nWhen the last star\nleans to listen,\nthe lost will know\nthe road\nby its ache.",
+          "This much is written.\nThe ending is not.\nThat page is left\nfor the two of you." },
+    }
+    GT.TRACKS = { idle = "assets/gothic/idle_v1.ogg", walk = "assets/gothic/walk_v1.ogg" }
+    GT.LOCAL_DIR = "Eclipse/gothic"
+    GT.settings = { light = true, mood = true, muted = false, book = true, slowWalk = true }
+    local LEATHER, GILT = Color3.fromRGB(88, 96, 119), Color3.fromRGB(176, 186, 188)
+    local PARCHMENT, INK = Color3.fromRGB(252, 253, 247), Color3.fromRGB(10, 24, 44)
+    local GLOW = Color3.fromRGB(184, 206, 255)
+
+    --// GOTHIC-BEGIN (pure)
+    -- the book data inside the owner's script, read as text: textures { name = base64 }, meshes
+    function GT.parseBookData(src)
+        if type(src) ~= "string" then return nil end
+        local tStart = src:find("BOOK_TEXTURES%s*=%s*{")
+        local mStart = src:find("BOOK_MESHES%s*=%s*{")
+        if not tStart or not mStart then return nil end
+        local textures, meshes = {}, {}
+        local tBlock = src:sub(tStart, mStart - 1)
+        for name, data in tBlock:gmatch('\n%s*([%w_]+)%s*=%s*"([A-Za-z0-9+/=]+)"') do textures[name] = data end
+        local mBlock = src:sub(mStart, (src:find("\n}", mStart, true) or #src) + 2)
+        for partName, tex, x, y, z, data in mBlock:gmatch('part%s*=%s*"([%w_]+)",%s*tex%s*=%s*"([%w_]+)",%s*center%s*=%s*Vector3%.new%(%s*([-%d%.]+),%s*([-%d%.]+),%s*([-%d%.]+)%s*%),%s*data%s*=%s*"([A-Za-z0-9+/=]+)"') do
+            meshes[#meshes + 1] = { part = partName, tex = tex, center = { tonumber(x), tonumber(y), tonumber(z) }, data = data }
+        end
+        if #meshes == 0 or next(textures) == nil then return nil end
+        for _, m in ipairs(meshes) do if not textures[m.tex] then return nil end end
+        return { textures = textures, meshes = meshes }
+    end
+    -- the page-turn timing of one book: reach (hand out, 0..1) and sweep (right page to left, 0..1)
+    function GT.turnState(clock, flipping, turned, interval, seconds)
+        local lead = 1.3
+        local pause = interval - seconds
+        if flipping then
+            local t = math.min(1, math.max(0, clock / seconds))
+            return 1, t * t * (3 - 2 * t)
+        end
+        if clock > pause - lead then return math.min(1, math.max(0, (clock - (pause - lead)) / lead)), 0 end
+        if turned and clock >= 0 and clock < lead then return 1 - clock / lead, 1 end
+        return 0, 0
+    end
+    function GT.easeOut(x)
+        x = math.min(1, math.max(0, x))
+        return 1 - (1 - x) ^ 3
+    end
+    -- the visualizer's delay index for bar i of n: the newest loudness in front, rippling to the back
+    function GT.barDelay(i, n)
+        local turn = (i - 1) / n
+        return math.floor(math.min(turn, 1 - turn) * n) + 1
+    end
+    -- the config for one wearer: full on your own screen, lighter for others and in low-end mode
+    function GT.configFor(isSelf, low)
+        local c = {}
+        for k, v in pairs(GT.CONFIG) do c[k] = v end
+        c.seeds, c.shafts, c.ring = 160, 14, 48
+        if not isSelf or low then for k, v in pairs(GT.LITE) do c[k] = v end end
+        return c
+    end
+    --// GOTHIC-END
+
+    ------------------------------------------------------------ the owner's book model (optional)
+    local function decodeBase64(text)
+        local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        local map = {}
+        for i = 1, 64 do map[string.byte(alphabet, i)] = i - 1 end
+        local pad = (text:sub(-2) == "==" and 2) or (text:sub(-1) == "=" and 1) or 0
+        local out = buffer.create(math.floor(#text / 4) * 3 - pad)
+        local size, o, acc, bits = buffer.len(out), 0, 0, 0
+        for i = 1, #text do
+            local v = map[string.byte(text, i)]
+            if v then
+                acc = bit32.band(bit32.bor(bit32.lshift(acc, 6), v), 0xFFFFFF)
+                bits = bits + 6
+                if bits >= 8 then
+                    bits = bits - 8
+                    if o < size then buffer.writeu8(out, o, bit32.band(bit32.rshift(acc, bits), 255)); o = o + 1 end
+                end
+            end
+        end
+        return out
+    end
+    local TEX_SIZE = Vector2.new(400, 252)
+    local function buildTexture(encoded)
+        local AssetService = game:GetService("AssetService")
+        local data = decodeBase64(encoded)
+        local total = TEX_SIZE.X * TEX_SIZE.Y
+        local pixels = buffer.create(total * 4)
+        local at, pixel = 48, 0
+        while at < buffer.len(data) do
+            local entry = buffer.readu8(data, at) * 3
+            for _ = 1, buffer.readu8(data, at + 1) do
+                buffer.writeu8(pixels, pixel * 4, buffer.readu8(data, entry))
+                buffer.writeu8(pixels, pixel * 4 + 1, buffer.readu8(data, entry + 1))
+                buffer.writeu8(pixels, pixel * 4 + 2, buffer.readu8(data, entry + 2))
+                buffer.writeu8(pixels, pixel * 4 + 3, 255)
+                pixel = pixel + 1
+            end
+            at = at + 2
+        end
+        assert(pixel == total, "book texture data is damaged")
+        local image = AssetService:CreateEditableImage({ Size = TEX_SIZE })
+        assert(image, "EditableImage memory budget is full")
+        image:WritePixelsBuffer(Vector2.zero, TEX_SIZE, pixels)
+        return image
+    end
+    -- once a session: the meshes from Eclipse/gothic/*.luau, or nil (plain stand-in books)
+    function GT.templates()
+        if GT.tried then return GT.books end
+        GT.tried = true
+        local okList, files = pcall(function() return listfiles and isfolder and isfolder(GT.LOCAL_DIR) and listfiles(GT.LOCAL_DIR) or {} end)
+        local data
+        for _, f in ipairs(okList and files or {}) do
+            if tostring(f):lower():find("%.luau?$") then
+                local okR, src = pcall(readfile, f)
+                data = okR and GT.parseBookData(src)
+                if data then break end
+            end
+        end
+        if not data then GT.bookStatus = "plain books (no Gothic_Tomes.luau in " .. GT.LOCAL_DIR .. ")"; return nil end
+        local ok, result = pcall(function()
+            local AssetService = game:GetService("AssetService")
+            local images, out = {}, {}
+            for _, entry in ipairs(data.meshes) do
+                local bytes = decodeBase64(entry.data)
+                local mesh = AssetService:CreateEditableMesh()
+                assert(mesh, "EditableMesh memory budget is full")
+                for at = 0, buffer.len(bytes) - 60, 60 do
+                    local verts, uvs = {}, {}
+                    for corner = 0, 2 do
+                        local q = at + corner * 20
+                        verts[corner + 1] = mesh:AddVertex(Vector3.new(buffer.readf32(bytes, q), buffer.readf32(bytes, q + 4), buffer.readf32(bytes, q + 8)))
+                        uvs[corner + 1] = mesh:AddUV(Vector2.new(buffer.readf32(bytes, q + 12), buffer.readf32(bytes, q + 16)))
+                    end
+                    mesh:SetFaceUVs(mesh:AddTriangle(verts[1], verts[2], verts[3]), uvs)
+                end
+                local meshPart = AssetService:CreateMeshPartAsync(Content.fromObject(mesh))
+                if entry.tex ~= "script" then
+                    images[entry.tex] = images[entry.tex] or buildTexture(data.textures[entry.tex])
+                    meshPart.TextureContent = Content.fromObject(images[entry.tex])
+                    meshPart.Color = Color3.new(1, 1, 1)
+                else
+                    meshPart.Color = PARCHMENT
+                end
+                meshPart.Material = Enum.Material.SmoothPlastic
+                meshPart.Anchored, meshPart.CanCollide, meshPart.CanQuery, meshPart.CanTouch, meshPart.CastShadow = true, false, false, false, false
+                out[#out + 1] = { part = entry.part, center = Vector3.new(entry.center[1], entry.center[2], entry.center[3]), template = meshPart }
+            end
+            return out
+        end)
+        GT.books = ok and result or nil
+        GT.bookStatus = ok and "the book model from your file" or ("plain books (Roblox refused the mesh: " .. tostring(result) .. ")")
+        return GT.books
+    end
+
+    ------------------------------------------------------------ music
+    -- content id for a track: the repository's file (cached) or your own copy, else nil
+    GT.trackIds = {}
+    function GT.track(name)
+        if GT.trackIds[name] ~= nil then return GT.trackIds[name] or nil end
+        local id = urlImageAsset("https://raw.githubusercontent.com/5emf/Eclipse/main/" .. GT.TRACKS[name], "gothic")
+        if not id and getcustomasset and isfile then
+            for _, ext in ipairs({ "ogg", "mp3" }) do
+                local path = GT.LOCAL_DIR .. "/" .. name .. "." .. ext
+                local okE, there = pcall(isfile, path)
+                if okE and there then
+                    local okA, got = pcall(getcustomasset, path)
+                    if okA and type(got) == "string" and got ~= "" then id = got; break end
+                end
+            end
+        end
+        GT.trackIds[name] = id or false
+        return id
+    end
+
+    ------------------------------------------------------------ mood (your own screen only)
+    local mood = { saved = nil, effects = {} }
+    function GT.setMood(on)
+        if on and not mood.saved then
+            mood.saved = { ClockTime = Lighting.ClockTime, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, Brightness = Lighting.Brightness }
+            Lighting.ClockTime = 0
+            Lighting.Ambient = Color3.fromRGB(56, 64, 90)
+            Lighting.OutdoorAmbient = Color3.fromRGB(58, 70, 100)
+            Lighting.Brightness = 0.6
+            mood.effects = {
+                make("ColorCorrectionEffect", { Name = "EclipseGothicCC", TintColor = Color3.fromRGB(224, 233, 255), Contrast = 0.12, Saturation = -0.1 }, Lighting),
+                make("BloomEffect", { Name = "EclipseGothicBloom", Intensity = 0.5, Size = 24, Threshold = 1.2 }, Lighting),
+            }
+        elseif not on and mood.saved then
+            for key, value in pairs(mood.saved) do pcall(function() Lighting[key] = value end) end
+            for _, e in ipairs(mood.effects) do pcall(function() e:Destroy() end) end
+            mood.saved, mood.effects = nil, {}
+        end
+    end
+
+    ------------------------------------------------------------ one wearer's scene
+    function GT.build(c)
+        local char, root = c.char, c.hrp
+        local wearer = Players:GetPlayerFromCharacter(char)
+        local isSelf = wearer == plr or char == plr.Character
+        local low = UIAPI.lowEnd and UIAPI.lowEnd() or false
+        local CONFIG = GT.configFor(isSelf, low)
+        local rng = Random.new()
+        local folder = make("Folder", { Name = "EclipseGothicTomes" }, Aura.getFolder())
+        local conns = {}
+        local function part(props, parent)
+            local p = Instance.new("Part")
+            p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+            p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+            for k, v in pairs(props) do p[k] = v end
+            p.Parent = parent or folder
+            return p
+        end
+        local templates = GT.templates()
+        local english = true
+
+        -- books (book space: spine along Y, pages face -Z, the reader's right-hand page is at -X)
+        local booksMade = 0
+        local function pageText(target, face, ppu)
+            local gui = make("SurfaceGui", { Face = face, SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud, PixelsPerStud = ppu, LightInfluence = 0, Brightness = 1 }, target)
+            return make("TextLabel", { Size = UDim2.fromScale(0.88, 0.9), Position = UDim2.fromScale(0.06, 0.05), BackgroundTransparency = 1,
+                TextColor3 = INK, Font = Enum.Font.Antique, TextScaled = true, Visible = english, Text = "" }, gui)
+        end
+        local function newBook(scale, phase)
+            local first = booksMade % #GT.SPREADS + 1
+            booksMade = booksMade + 1
+            local book = { pieces = {}, spread = first, clock = -phase, flipping = false }
+            local open = math.rad(14)
+            local W, H = 1.15, 1.6
+            local ppu = (isSelf and 150 or 60) / scale
+            local function add(props, offset)
+                props.Size = props.Size * scale
+                local p = part(props)
+                table.insert(book.pieces, { part = p, offset = offset })
+                return p
+            end
+            local function hinged(side, x, y, z) return CFrame.Angles(0, side * open, 0) * CFrame.new(Vector3.new(side * x, y, z) * scale) end
+            local meshMode = templates ~= nil
+            local textX = meshMode and 0.6 or W / 2
+            local pageW = meshMode and 1.0 or W
+            local leafMesh
+            if meshMode then
+                local sides = { boardR = -1, pageR = -1, boardL = 1, pageL = 1, spine = 0, leaf = 0 }
+                for _, entry in ipairs(templates) do
+                    local p = entry.template:Clone()
+                    p.Size = p.MeshSize * scale
+                    p.Parent = folder
+                    if entry.part == "leaf" then
+                        p.Transparency = 1
+                        leafMesh = { part = p, offset = CFrame.new(entry.center * scale) }
+                    else
+                        table.insert(book.pieces, { part = p, offset = CFrame.Angles(0, (sides[entry.part] or 0) * open, 0) * CFrame.new(entry.center * scale) })
+                    end
+                end
+            end
+            for _, side in ipairs({ -1, 1 }) do
+                if not meshMode then
+                    add({ Size = Vector3.new(W + 0.12, H + 0.14, 0.08), Color = LEATHER }, hinged(side, W / 2 + 0.03, 0, 0.13))
+                    for _, cy in ipairs({ -1, 1 }) do
+                        add({ Size = Vector3.new(0.2, 0.2, 0.11), Color = GILT, Material = Enum.Material.Metal }, hinged(side, W - 0.01, cy * (H / 2 - 0.02), 0.14))
+                    end
+                end
+                add({ Size = Vector3.new(pageW, H - 0.08, 0.08), Color = PARCHMENT, Material = Enum.Material.SmoothPlastic }, hinged(side, textX, 0, 0.047))
+                local face = add({ Size = Vector3.new(pageW - 0.08, H - 0.08, 0.01), Color = PARCHMENT, Material = Enum.Material.SmoothPlastic,
+                    Transparency = meshMode and 1 or 0 }, hinged(side, textX, 0, -0.008))
+                local lbl = pageText(face, Enum.NormalId.Front, ppu)
+                if side == 1 then book.leftLabel = lbl else book.rightLabel = lbl end
+            end
+            if not meshMode then add({ Size = Vector3.new(0.16, H + 0.16, 0.14), Color = LEATHER }, CFrame.new(Vector3.new(0, 0, 0.17) * scale)) end
+            local leaf = part({ Size = Vector3.new(pageW - 0.04, H - 0.04, 0.012) * scale, Color = PARCHMENT, Material = Enum.Material.SmoothPlastic, Transparency = 1 })
+            local front = pageText(leaf, Enum.NormalId.Front, ppu)
+            local back = pageText(leaf, Enum.NormalId.Back, ppu)
+            front.Visible, back.Visible = false, false
+            local function showLeaf(visible)
+                if leafMesh then leafMesh.part.Transparency = visible and 0 or 1 else leaf.Transparency = visible and 0 or 1 end
+                front.Visible, back.Visible = visible and english, visible and english
+            end
+            local function showStatic(l, r)
+                book.leftLabel.Text = GT.SPREADS[l][1]
+                book.rightLabel.Text = GT.SPREADS[r][2]
+            end
+            showStatic(book.spread, book.spread)
+            function book.turnState() return GT.turnState(book.clock, book.flipping, book.turned, CONFIG.flipInterval, CONFIG.flipSeconds) end
+            function book.update(cf, dt)
+                for _, piece in ipairs(book.pieces) do piece.part.CFrame = cf * piece.offset end
+                book.clock = book.clock + dt
+                local nextSpread = book.spread % #GT.SPREADS + 1
+                if not book.flipping and book.clock >= CONFIG.flipInterval - CONFIG.flipSeconds then
+                    book.flipping, book.clock = true, 0
+                    front.Text = GT.SPREADS[book.spread][2]
+                    back.Text = GT.SPREADS[nextSpread][1]
+                    showLeaf(true)
+                    showStatic(book.spread, nextSpread)
+                end
+                if book.flipping then
+                    local t = math.min(1, math.max(0, book.clock / CONFIG.flipSeconds))
+                    local alpha = open + (math.pi - 2 * open) * (t * t * (3 - 2 * t))
+                    local hinge = cf * CFrame.new(0, 0, (-0.03 - 0.08 * math.sin(alpha)) * scale) * CFrame.Angles(0, -alpha, 0)
+                    leaf.CFrame = hinge * CFrame.new(-textX * scale, 0, 0)
+                    if leafMesh then leafMesh.part.CFrame = hinge * leafMesh.offset end
+                    if t >= 1 then
+                        book.flipping, book.clock, book.turned = false, 0, true
+                        book.spread = nextSpread
+                        showStatic(nextSpread, nextSpread)
+                        showLeaf(false)
+                    end
+                end
+            end
+            function book.setVisible(visible)
+                local all = { leaf }
+                if leafMesh then all[#all + 1] = leafMesh.part end
+                for _, piece in ipairs(book.pieces) do all[#all + 1] = piece.part end
+                for _, p in ipairs(all) do
+                    p.LocalTransparencyModifier = visible and 0 or 1
+                    for _, ch in ipairs(p:GetChildren()) do if ch:IsA("SurfaceGui") then ch.Enabled = visible end end
+                end
+            end
+            return book
+        end
+        local heldBook = newBook(0.85, 0)
+        local orbit = {}
+        for i = 1, CONFIG.orbitCount do orbit[i] = newBook(0.6 + 0.08 * (i % 3), i * 1.3) end
+
+        -- dandelions and seeds
+        local dandelions, seeds = {}, {}
+        local function spawnSeed(position, velocity)
+            if #seeds >= CONFIG.seeds then return end
+            local core = part({ Size = Vector3.new(0.04, 0.22, 0.04), Color = Color3.fromRGB(150, 125, 95), CFrame = CFrame.new(position) })
+            local tuft = part({ Size = Vector3.new(0.2, 0.2, 0.2), Shape = Enum.PartType.Ball, Color = Color3.fromRGB(245, 245, 255), Material = Enum.Material.Neon, Transparency = 0.55 })
+            seeds[#seeds + 1] = { core = core, tuft = tuft, pos = position, vel = velocity, age = 0, life = rng:NextNumber(3, 5), phase = rng:NextNumber(0, 6.28) }
+        end
+        local function spawnDandelion(ground)
+            local model = Instance.new("Model")
+            model.Name = "Dandelion"
+            local height = rng:NextNumber(0.8, 1.3)
+            local top = ground + Vector3.new(0, height, 0)
+            part({ Size = Vector3.new(0.06, height, 0.06), Color = Color3.fromRGB(88, 112, 62), CFrame = CFrame.new(ground + Vector3.new(0, height / 2, 0)) }, model)
+            for i = 0, 3 do
+                part({ Size = Vector3.new(0.12, 0.03, 0.5), Color = Color3.fromRGB(66, 96, 52), CFrame = CFrame.new(ground) * CFrame.Angles(0, i * math.pi / 2 + rng:NextNumber(), 0)
+                    * CFrame.Angles(math.rad(18), 0, 0) * CFrame.new(0, 0.02, -0.22) }, model)
+            end
+            part({ Size = Vector3.new(0.16, 0.16, 0.16), Shape = Enum.PartType.Ball, Color = Color3.fromRGB(122, 100, 70), CFrame = CFrame.new(top) }, model)
+            local tufts = {}
+            for i = 1, CONFIG.seedsPerHead do
+                local y = 1 - 2 * (i - 0.5) / CONFIG.seedsPerHead
+                local r = math.sqrt(1 - y * y)
+                local a = i * 2.39996
+                local dir = Vector3.new(math.cos(a) * r, y, math.sin(a) * r)
+                local tip = top + dir * 0.32
+                local spoke = part({ Size = Vector3.new(0.015, 0.015, 0.3), Color = Color3.fromRGB(230, 225, 215), CFrame = CFrame.lookAt(top + dir * 0.17, tip) }, model)
+                local tuft = part({ Size = Vector3.new(0.13, 0.13, 0.13), Shape = Enum.PartType.Ball, Color = Color3.fromRGB(250, 250, 255),
+                    Material = Enum.Material.Neon, Transparency = 0.45, CFrame = CFrame.new(tip) }, model)
+                tufts[#tufts + 1] = { spoke = spoke, tuft = tuft, dir = dir }
+            end
+            model.Parent = folder
+            dandelions[#dandelions + 1] = { model = model, tufts = tufts, born = os.clock(), nextRelease = 0 }
+            if #dandelions > CONFIG.maxDandelions then table.remove(dandelions, 1).model:Destroy() end
+        end
+        local function updateParticles(dt, now, wind, walking)
+            for i = #dandelions, 1, -1 do
+                local d = dandelions[i]
+                if walking and now - d.born > 0.6 and now >= d.nextRelease and #d.tufts > 0 then
+                    local t = table.remove(d.tufts, rng:NextInteger(1, #d.tufts))
+                    spawnSeed(t.tuft.Position, wind * 0.25 + t.dir * 1.5)
+                    t.tuft:Destroy(); t.spoke:Destroy()
+                    d.nextRelease = now + rng:NextNumber(0.05, 0.2)
+                end
+                if now - d.born > 20 then d.model:Destroy(); table.remove(dandelions, i) end
+            end
+            for i = #seeds, 1, -1 do
+                local s2 = seeds[i]
+                s2.age = s2.age + dt
+                local swirl = Vector3.new(math.sin(now * 2 + s2.phase), math.cos(now * 3 + s2.phase) * 0.6 + 0.5, math.cos(now * 2 + s2.phase))
+                s2.vel = s2.vel:Lerp(wind + swirl, math.min(1, dt * 1.6))
+                s2.pos = s2.pos + s2.vel * dt
+                local cf = CFrame.new(s2.pos) * CFrame.Angles(math.sin(s2.phase + now) * 0.5, 0, math.cos(s2.phase + now) * 0.5)
+                s2.core.CFrame = cf
+                s2.tuft.CFrame = cf * CFrame.new(0, 0.14, 0)
+                local fade = math.min(1, math.max(0, (s2.age / s2.life - 0.6) / 0.4))
+                s2.core.Transparency, s2.tuft.Transparency = fade, 0.55 + 0.45 * fade
+                if s2.age >= s2.life then s2.core:Destroy(); s2.tuft:Destroy(); table.remove(seeds, i) end
+            end
+        end
+
+        -- wind streaks
+        local streaks = {}
+        for i = 1, (isSelf and 7 or 4) do
+            local p = part({ Size = Vector3.new(0.1, 0.1, 0.1), Transparency = 1 })
+            local a0 = make("Attachment", { Position = Vector3.new(0, 0.05, 0) }, p)
+            local a1 = make("Attachment", { Position = Vector3.new(0, -0.05, 0) }, p)
+            local trail = make("Trail", { Attachment0 = a0, Attachment1 = a1, Lifetime = 0.45, FaceCamera = true, LightEmission = 1, Enabled = false,
+                Color = ColorSequence.new(Color3.fromRGB(215, 220, 255)), Transparency = NumberSequence.new(0.6, 1) }, p)
+            streaks[i] = { part = p, trail = trail, t = i / 7, offset = Vector3.zero }
+        end
+
+        -- the lamp and its light
+        local function solid(name, size, color, material)
+            return part({ Name = name, Size = size, Color = color, Material = material })
+        end
+        local lamp = solid("LampBody", Vector3.new(1.3, 1.5, 1.5), INK, Enum.Material.Metal); lamp.Shape = Enum.PartType.Cylinder
+        local rim = solid("LampRim", Vector3.new(0.14, 1.75, 1.75), GILT, Enum.Material.Metal); rim.Shape = Enum.PartType.Cylinder
+        local lens = solid("LampLens", Vector3.new(0.12, 1.25, 1.25), GLOW, Enum.Material.Neon); lens.Shape = Enum.PartType.Cylinder
+        local emitter = part({ Name = "Emitter", Size = Vector3.new(0.4, 0.4, 0.4), Transparency = 1 })
+        local spot = make("SpotLight", { Face = Enum.NormalId.Bottom, Color = GLOW, Range = 40, Shadows = isSelf }, emitter)
+        local floorGlow = part({ Name = "FloorGlow", Size = Vector3.new(0.4, 0.4, 0.4), Transparency = 1 })
+        local point = make("PointLight", { Color = GLOW, Range = 12 }, floorGlow)
+        local function makeBeam(width0)
+            local a0 = make("Attachment", {}, emitter)
+            local a1 = make("Attachment", {}, floorGlow)
+            local beam = make("Beam", { Attachment0 = a0, Attachment1 = a1, FaceCamera = true, Color = ColorSequence.new(Color3.fromRGB(245, 247, 255), GLOW),
+                LightEmission = 1, LightInfluence = 0, Segments = 10, Width0 = width0 }, emitter)
+            return { beam = beam, a0 = a0, a1 = a1 }
+        end
+        local core, haze = makeBeam(0.9), makeBeam(1.1)
+        local shafts = {}
+        for i = 1, CONFIG.shafts do shafts[i] = makeBeam(0.12) end
+        local function makeRing(count)
+            local ring = {}
+            for i = 1, count do ring[i] = solid("Ring", Vector3.new(1, 0.06, 0.12), GLOW, Enum.Material.Neon) end
+            return ring
+        end
+        local function setRing(ring, center, radius, transparency, spin)
+            local n = #ring
+            local length = 2 * radius * math.sin(math.pi / n) * 0.82
+            for i, seg in ipairs(ring) do
+                local a = i / n * math.pi * 2 + spin
+                seg.Size = Vector3.new(math.max(length, 0.05), 0.06, 0.1)
+                seg.CFrame = CFrame.new(center + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)) * CFrame.Angles(0, -a + math.pi / 2, 0)
+                seg.Transparency = transparency
+            end
+        end
+        local lightRing, shockRing = makeRing(CONFIG.ring), makeRing(math.floor(CONFIG.ring * 0.8))
+        local st = { revealTime = 0, flash = 0, shock = 1, burst = 0, burstVel = 0, lightWas = true, replay = GT.replayAt }
+        local function updateLight(dt, center, floorY, time)
+            local lightOn = GT.settings.light
+            if lightOn ~= st.lightWas or st.replay ~= GT.replayAt then st.lightWas, st.replay, st.revealTime = lightOn, GT.replayAt, 0 end
+            st.revealTime = st.revealTime + dt
+            st.flash = st.flash * math.exp(-3.5 * dt)
+            local top = center + Vector3.new(0, CONFIG.lightHeight, 0)
+            local drop = GT.easeOut((st.revealTime - 0.25) / 1.1)
+            local opened = GT.easeOut((st.revealTime - 1.0) / 1.8)
+            local radius = (0.45 + (CONFIG.lightRadius - 0.45) * opened) * (1 + 0.035 * math.sin(time * 1.6)) + st.flash * 0.9
+            local length = math.max((top.Y - floorY) * drop, 0.2)
+            local tip = top - Vector3.new(0, length, 0)
+            local power = lightOn and math.min(1, st.revealTime / 0.25) or 0
+            local side = CFrame.Angles(0, 0, math.pi / 2)
+            lamp.CFrame = CFrame.new(top + Vector3.new(0, 0.75, 0)) * side
+            rim.CFrame = CFrame.new(top + Vector3.new(0, 0.05, 0)) * side
+            lens.CFrame = CFrame.new(top + Vector3.new(0, -0.05, 0)) * side
+            local hidden = lightOn and 0 or 1
+            lamp.Transparency, rim.Transparency, lens.Transparency = hidden, hidden, hidden
+            emitter.CFrame = CFrame.new(top + Vector3.new(0, -0.15, 0))
+            floorGlow.CFrame = CFrame.new(tip)
+            spot.Angle = math.min(120, math.max(8, math.deg(2 * math.atan(radius / CONFIG.lightHeight)) * 1.15))
+            spot.Brightness = power * (CONFIG.lightBrightness + st.flash * 6)
+            point.Brightness = power * opened * (1.1 + st.flash * 2)
+            local function fade(edge)
+                return NumberSequence.new({ NumberSequenceKeypoint.new(0, 1 - (1 - edge) * power),
+                    NumberSequenceKeypoint.new(0.55, 1 - (1 - edge) * power * 0.55), NumberSequenceKeypoint.new(1, 1) })
+            end
+            core.beam.Width1 = radius * 1.15
+            core.beam.Transparency = fade(0.78 - st.flash * 0.15)
+            haze.beam.Width1 = radius * 1.9
+            haze.beam.Transparency = fade(0.9)
+            for i, shaft in ipairs(shafts) do
+                local a = i / #shafts * math.pi * 2 + time * 0.12
+                local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+                shaft.a0.Position = dir * 0.55
+                shaft.a1.Position = dir * radius * 0.93
+                shaft.beam.Width1 = 0.5 + radius * 0.16
+                shaft.beam.Transparency = fade(0.84 + 0.07 * math.sin(time * 2.2 + i * 2))
+            end
+            local ground = Vector3.new(center.X, floorY + 0.05, center.Z)
+            setRing(lightRing, ground, radius, lightOn and (1 - 0.75 * drop * (0.4 + 0.6 * opened)) or 1, time * 0.25)
+            st.shock = math.min(st.shock + dt * 1.5, 1)
+            setRing(shockRing, ground, 1 + GT.easeOut(st.shock) * 10, st.shock >= 1 and 1 or (0.15 + 0.85 * st.shock), 0)
+        end
+
+        -- music on the wearer's root: everyone within the rolloff hears it
+        local function newTrack(name)
+            local id = GT.track(name)
+            if not id then return nil end
+            local sound = make("Sound", { Name = "EclipseGothicMusic", SoundId = id, Looped = true, Volume = 0,
+                RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)
+            sound:Play()
+            return sound
+        end
+        local tracks = {}
+        task.spawn(function()
+            local idle, walk = newTrack("idle"), newTrack("walk")
+            if folder.Parent then tracks.idle, tracks.walk = idle, walk
+            else if idle then idle:Destroy() end; if walk then walk:Destroy() end end
+        end)
+        local function fadeTrack(sound, target, dt)
+            if not sound then return end
+            local stepV = dt / GT.FADE * GT.VOLUME
+            sound.Volume = sound.Volume + math.min(stepV, math.max(-stepV, target - sound.Volume))
+        end
+
+        -- the visualizer ring
+        local bars, history, peak, sampleClock = {}, {}, 100, 0
+        for i = 1, CONFIG.visualizerBars do bars[i] = part({ Size = Vector3.new(0.14, 0.1, 0.14), Color = GLOW, Material = Enum.Material.Neon }) end
+        local function updateVisualizer(dt, rootCF, floorY)
+            local loudness = 0
+            for _, track in pairs(tracks) do
+                loudness = loudness + track.PlaybackLoudness * math.min(1, math.max(0, track.Volume / math.max(GT.VOLUME, 0.01)))
+            end
+            peak = math.max(loudness, peak * math.exp(-0.25 * dt), 100)
+            sampleClock = sampleClock + dt
+            if sampleClock >= 1 / 30 then
+                sampleClock = 0
+                table.insert(history, 1, loudness / peak)
+                history[math.floor(#bars / 2) + 2] = nil
+            end
+            local look = rootCF.LookVector
+            local frontA = math.atan2(look.Z, look.X)
+            for i, bar in ipairs(bars) do
+                local target = 0.08 + (history[GT.barDelay(i, #bars)] or 0) ^ 1.6 * 2.2
+                local height = bar.Size.Y + (target - bar.Size.Y) * math.min(1, dt * 18)
+                local a = frontA + (i - 1) / #bars * math.pi * 2
+                local radius = CONFIG.lightRadius + 0.8 + math.max(st.burst, 0) * 1.5
+                bar.Size = Vector3.new(0.14, height, 0.14)
+                bar.CFrame = CFrame.new(rootCF.Position.X + math.cos(a) * radius, floorY + height / 2, rootCF.Position.Z + math.sin(a) * radius)
+                bar.Color = GLOW:Lerp(Color3.new(1, 1, 1), math.min(1, math.max(0, height / 2.2)))
+            end
+        end
+
+        -- walking pose (your own body only: a client's joint poses are seen only by that client)
+        local walk = { phase = 0, blend = 0, on = false, speedOwner = nil, speed = nil }
+        local function restoreSpeed()
+            if walk.speedOwner and walk.speedOwner.Parent and walk.speed then walk.speedOwner.WalkSpeed = walk.speed end
+            walk.speedOwner = nil
+        end
+        if isSelf then
+            local function angles(x, y, z) return CFrame.Angles(math.rad(x), math.rad(y), math.rad(z)) end
+            local jointCache, jointOwner = {}, nil
+            local signal = RunService.PreSimulation or RunService.Stepped
+            conns[#conns + 1] = signal:Connect(function(dt)
+                if not GT.settings.book or (UIAPI.IFly and UIAPI.IFly.flying) then return end
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if not hum or not char.Parent then return end
+                if jointOwner ~= char then
+                    jointCache, jointOwner = {}, char
+                    for _, d in ipairs(char:GetDescendants()) do if d:IsA("Motor6D") then jointCache[d.Name] = d end end
+                end
+                walk.blend = walk.blend + ((walk.on and 1 or 0) - walk.blend) * math.min(1, (dt or 0.016) * 4)
+                local function set(name, target, weight)
+                    local j = jointCache[name]
+                    if j and j.Parent and weight > 0.001 then j.Transform = j.Transform:Lerp(target, weight) end
+                end
+                local reach, sweep = heldBook.turnState()
+                reach = reach * reach * (3 - 2 * reach)
+                local swing = math.sin(walk.phase)
+                local rightLift, leftLift = math.max(0, math.cos(walk.phase)), math.max(0, -math.cos(walk.phase))
+                local dip = -0.16 * math.abs(swing)
+                local breathe = math.sin(os.clock() * 1.6)
+                local wb = walk.blend
+                if hum.RigType == Enum.HumanoidRigType.R15 then
+                    set("Root", CFrame.new(0, dip, 0) * angles(0, swing * 5, 0), wb)
+                    set("Waist", angles(-7 - 15 * wb + breathe, -swing * 6 * wb, 0), 1)
+                    set("Neck", angles(-20 - 6 * wb, -6 + 12 * sweep * reach, 4), 1)
+                    set("LeftShoulder", angles(4 + 8 * wb + breathe, 0, 8), 1)
+                    set("LeftElbow", angles(0, -38, 0) * angles(72, 0, 0), 1)
+                    set("LeftWrist", angles(12, 0, 0), 1)
+                    set("RightShoulder", angles(-swing * 20, 0, 6), wb * (1 - reach))
+                    set("RightShoulder", angles(24 + 8 * math.sin(sweep * math.pi), 0, -6 - 20 * sweep), reach)
+                    set("RightElbow", angles(0, 18 + 34 * sweep, 0) * angles(62, 0, 0), reach)
+                    set("RightWrist", angles(0, 0, -25 + 50 * sweep), reach)
+                    set("RightHip", angles(swing * CONFIG.hipSwing, 0, 0), wb)
+                    set("LeftHip", angles(-swing * CONFIG.hipSwing, 0, 0), wb)
+                    set("RightKnee", angles(-rightLift * CONFIG.kneeBend, 0, 0), wb)
+                    set("LeftKnee", angles(-leftLift * CONFIG.kneeBend, 0, 0), wb)
+                    set("RightAnkle", angles(rightLift * 20, 0, 0), wb)
+                    set("LeftAnkle", angles(leftLift * 20, 0, 0), wb)
+                else
+                    local lean = 4 + 10 * wb
+                    set("RootJoint", CFrame.new(0, 0, dip * wb) * angles(lean, 0, 0), 1)
+                    set("Neck", angles(14 + 6 * wb, 0, 0), 1)
+                    set("Left Shoulder", angles(18, 0, -68 - breathe), 1)
+                    set("Right Shoulder", angles(0, 0, -swing * 20), wb * (1 - reach))
+                    set("Right Shoulder", angles(8 + 30 * sweep, 0, 68 + 10 * math.sin(sweep * math.pi)), reach)
+                    set("Right Hip", angles(0, 0, lean + swing * CONFIG.hipSwing), wb)
+                    set("Left Hip", angles(0, 0, -lean + swing * CONFIG.hipSwing), wb)
+                end
+            end)
+        end
+
+        -- every frame (Aura.step)
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Exclude
+        local lastStepPos, travelled, sideSign, wind, airborne = nil, 0, 1, Vector3.zero, false
+        local bookShown = true
+        local function step(_, dt)
+            dt = math.min(dt or 0.016, 0.1)
+            if not root.Parent then return end
+            local now = os.clock()
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if not hum or hum.Health <= 0 then return end
+            -- jumps from the body's own motion (another player's humanoid states do not reach this client)
+            local vel = root.AssemblyLinearVelocity
+            if vel.Y > 12 and not airborne then
+                airborne = true
+                st.burstVel, st.flash = st.burstVel + 9, 1
+                for _ = 1, (isSelf and 22 or 8) do
+                    local a = rng:NextNumber(0, math.pi * 2)
+                    spawnSeed(root.Position, Vector3.new(math.cos(a) * 9, rng:NextNumber(3, 12), math.sin(a) * 9))
+                end
+            elseif airborne and math.abs(vel.Y) < 1.5 then
+                airborne = false
+                st.burstVel, st.shock, st.flash = st.burstVel - 5, 0, 0.7
+            end
+            st.burstVel = st.burstVel + (-42 * st.burst - 7.5 * st.burstVel) * dt
+            st.burst = st.burst + st.burstVel * dt
+            local air = math.max(st.burst, 0)
+            rayParams.FilterDescendantsInstances = { folder, char }
+            local hit = workspace:Raycast(root.Position, Vector3.new(0, -30, 0), rayParams)
+            local ground = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
+            local flat = Vector3.new(vel.X, 0, vel.Z)
+            local walking = flat.Magnitude > 1 and not airborne
+            if isSelf then walking = walking and hum.MoveDirection.Magnitude > 0.1 end
+            walk.on = walking
+            if walking then walk.phase = walk.phase + dt * flat.Magnitude * CONFIG.gaitRate end
+            if isSelf then
+                local evadeOn = UIAPI.Evade and Cfg.evade and Cfg.evade.on
+                if GT.settings.book and GT.settings.slowWalk and not evadeOn then
+                    if walk.speedOwner ~= hum then restoreSpeed(); walk.speedOwner, walk.speed = hum, hum.WalkSpeed end
+                    hum.WalkSpeed = CONFIG.walkSpeed
+                else
+                    restoreSpeed()
+                end
+                local inSpace = UIAPI.Space and UIAPI.Space.inSpace
+                GT.setMood(GT.settings.mood and not inSpace)
+            end
+            if GT.settings.book ~= bookShown then bookShown = GT.settings.book; heldBook.setVisible(bookShown) end
+            local gust = 0.75 + 0.25 * math.sin(now * 1.7)
+            local targetWind = walking and (-flat.Unit * CONFIG.windStrength * gust) or Vector3.new(0.5, 0, 0.2)
+            wind = wind:Lerp(targetWind, math.min(1, dt * 2))
+            if walking and lastStepPos then
+                local delta = (root.Position - lastStepPos) * Vector3.new(1, 0, 1)
+                if delta.Magnitude < 10 then travelled = travelled + delta.Magnitude end
+                if travelled >= CONFIG.strideStuds then
+                    travelled, sideSign = 0, -sideSign
+                    local foot = root.Position + root.CFrame.RightVector * sideSign * 1.1
+                    local footHit = workspace:Raycast(foot, Vector3.new(0, -10, 0), rayParams)
+                    if footHit and footHit.Normal.Y > 0.7 then
+                        spawnDandelion(footHit.Position)
+                        for _ = 1, 3 do spawnSeed(footHit.Position + Vector3.new(0, 0.3, 0), Vector3.new(rng:NextNumber(-2, 2), rng:NextNumber(2, 4), rng:NextNumber(-2, 2))) end
+                    end
+                end
+            end
+            lastStepPos = root.Position
+            for _, s2 in ipairs(streaks) do
+                s2.t = s2.t + dt * 0.9
+                if s2.t >= 1 or not walking then
+                    s2.t = walking and 0 or s2.t % 1
+                    s2.trail.Enabled = false
+                    s2.offset = Vector3.new(rng:NextNumber(-6, 6), rng:NextNumber(-2, 3), rng:NextNumber(-6, 6))
+                end
+                if walking then
+                    s2.part.CFrame = CFrame.new(root.Position + s2.offset + wind.Unit * ((s2.t - 0.5) * 12) + Vector3.new(0, math.sin(s2.t * 9) * 0.4, 0))
+                    s2.trail.Enabled = s2.t > 0.1
+                end
+            end
+            if bookShown then
+                local arm = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+                if arm then
+                    local r15 = arm.Name == "LeftHand"
+                    local hand = r15 and arm.Position or (arm.CFrame * CFrame.new(0, -1, 0)).Position
+                    local lift = 0.72 + (r15 and arm.Size.Y * 0.5 or 0.15)
+                    heldBook.update(CFrame.new(hand) * root.CFrame.Rotation * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.rad(48), 0, 0) * CFrame.new(0, lift, -0.1), dt)
+                end
+            end
+            for i, book in ipairs(orbit) do
+                local angle = now * CONFIG.orbitSpeed + (i - 1) * math.pi * 2 / #orbit + st.burst * 0.7
+                local pos = root.Position + Vector3.new(math.cos(angle) * CONFIG.orbitRadius * (1 + air * 0.45),
+                    CONFIG.orbitHeight + math.sin(now * 1.3 + i * 1.7) * 0.6 + (i % 2) * 0.9 + air * (1.6 + math.sin(i * 1.7) * 0.6),
+                    math.sin(angle) * CONFIG.orbitRadius * (1 + air * 0.45))
+                book.update(CFrame.lookAt(pos, Vector3.new(root.Position.X, pos.Y, root.Position.Z)) * CFrame.Angles(math.rad(22) + air * 0.5, 0, math.sin(now + i) * 0.1), dt)
+            end
+            updateParticles(dt, now, wind, walking)
+            updateLight(dt, root.Position, ground.Y, now)
+            updateVisualizer(dt, root.CFrame, ground.Y)
+            local volume = GT.settings.muted and 0 or GT.VOLUME
+            fadeTrack(tracks.idle, (walking and tracks.walk) and 0 or volume, dt)
+            fadeTrack(tracks.walk, walking and volume or 0, dt)
+        end
+
+        local function destroy()
+            for _, cn in ipairs(conns) do pcall(function() cn:Disconnect() end) end
+            if isSelf then
+                restoreSpeed()
+                GT.setMood(false)
+                -- joints back to rest (the Animator takes over again next frame)
+                for _, d in ipairs(char:GetDescendants()) do if d:IsA("Motor6D") then pcall(function() d.Transform = CFrame.new() end) end end
+            end
+            for _, t in pairs(tracks) do pcall(function() t:Destroy() end) end
+            pcall(function() folder:Destroy() end)
+        end
+        return { objs = { folder }, step = step, destroy = destroy }
+    end
+
+    Aura.register(GT.ID, "Gothic Tomes: a book of prophecies, orbiting tomes, a lamp's light, dandelions and music (owner grants only)",
+        function(c) return GT.build(c) end, { ownColors = true })
+
+    -- tomes [light|replay|mood|mute|book|walk]: your own Gothic Tomes (the old R / T / K / M / B keys)
+    function H.tomes(a)
+        local what = a[1] and a[1]:lower() or ""
+        local S2 = GT.settings
+        if what == "light" then S2.light = not S2.light
+        elseif what == "replay" then S2.light = true; GT.replayAt = os.clock()
+        elseif what == "mood" then S2.mood = not S2.mood
+        elseif what == "mute" then S2.muted = not S2.muted
+        elseif what == "book" then S2.book = not S2.book
+        elseif what == "walk" then S2.slowWalk = not S2.slowWalk
+        else
+            local mine = Aura.state[plr.UserId] and Aura.state[plr.UserId][GT.ID]
+            note("Gothic Tomes", (mine and "Wearing it" or "Not wearing it (Auras > Library, once the owner gives it to you)")
+                .. " | light " .. (S2.light and "on" or "off") .. ", mood " .. (S2.mood and "on" or "off") .. ", music " .. (S2.muted and "muted" or "on")
+                .. ", book " .. (S2.book and "shown" or "hidden") .. ", slow walk " .. (S2.slowWalk and "on" or "off")
+                .. " | " .. tostring(GT.bookStatus or "book model not loaded yet") .. " | tomes light|replay|mood|mute|book|walk", LIGHT)
+            return
+        end
+        note("Gothic Tomes", what .. " switched", LIGHT)
+    end
+    table.insert(cmds, "tomes")
+    cmdDocs.tomes = "tomes [light|replay|mood|mute|book|walk] - Switch parts of your Gothic Tomes aura (no word: what is on)"
+end)()
+
 
 -- Peer auras: every copy of the script in a server sees what the others wear, with no server and no
 -- token. Your own character's animation tracks replicate to everyone, so each worn aura plays one

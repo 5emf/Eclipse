@@ -8,6 +8,8 @@
 //   GITHUB_TOKEN   fine-grained token, repository 5emf/Eclipse only, permission Contents: Read and write
 //   EDITOR_EMAILS  comma-separated e-mail addresses allowed to save (everyone else is refused)
 //   AUDIT_EMAILS   comma-separated e-mail addresses allowed to READ the audit log (must also be editors; unset = nobody)
+//   AURA_OWNER_EMAILS  comma-separated e-mail addresses allowed to give / take owner-only auras (Gothic Tomes;
+//                  the script's SETTINGS.OwnerOnlyAuras): every other editor's save that changes one is refused
 //   EDITOR_NAMES   optional "email=RobloxName,email2=Name2": the name the audit log shows for a site action
 //                  (default "Eclipse control"); e-mail addresses never go into the repository
 //   SUPABASE_URL, SUPABASE_ANON_KEY  set by Supabase itself
@@ -18,6 +20,7 @@ import { sanitize as cleanCredits } from "../_shared/credits.ts";
 import { sanitizeTags } from "../_shared/tags.ts";
 import { sanitizeStaff } from "../_shared/staff.ts";
 import { sanitizeNews } from "../_shared/news.ts";
+import { sanitizeAuraLibrary, ownerOnlyChanged, libClean } from "../_shared/auralib.ts";
 import { sanitizeModeration, applyOp, auditClean, OPS, JOB_ID, type Op, type AuditTarget } from "../_shared/moderation.ts";
 
 const OWNER = "5emf", REPO = "Eclipse", BRANCH = "main";
@@ -27,9 +30,10 @@ const FILES: Record<string, (v: unknown) => unknown> = {
   "tags.json": (v) => sanitizeTags(v),
   "staff.json": (v) => sanitizeStaff(v),
   "news.json": (v) => sanitizeNews(v),
+  "aura_library.json": (v) => sanitizeAuraLibrary(v),
 };
 // read-only here: moderation.json changes only through { action: "moderate" } (so every change is audited)
-const READABLE: Record<string, (v: unknown) => unknown> = { ...FILES, "moderation.json": (v) => sanitizeModeration(v) };
+const READABLE: Record<string, (v: unknown) => unknown> = { ...FILES, "moderation.json": (v) => sanitizeModeration(v), "auras.json": (v) => v };
 const PICTURE = /^tags\/img\/[a-f0-9]{16}\.(png|jpg|gif)$/;
 const MAX_PICTURE = 2 * 1024 * 1024;
 const CORS = {
@@ -39,7 +43,8 @@ const CORS = {
 };
 
 export interface Env {
-  GITHUB_TOKEN?: string; EDITOR_EMAILS?: string; AUDIT_EMAILS?: string; EDITOR_NAMES?: string; SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string;
+  GITHUB_TOKEN?: string; EDITOR_EMAILS?: string; AUDIT_EMAILS?: string; EDITOR_NAMES?: string; AURA_OWNER_EMAILS?: string;
+  SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string;
 }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -75,6 +80,7 @@ async function editor(req: Request, env: Env, f: Fetch): Promise<string | null> 
 }
 const listOf = (v?: string) => (v || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 export function canAudit(email: string, env: Env): boolean { return listOf(env.AUDIT_EMAILS).includes(email.toLowerCase()); }
+export function isAuraOwner(email: string, env: Env): boolean { return listOf(env.AURA_OWNER_EMAILS).includes(email.toLowerCase()); }
 export function staffName(email: string, env: Env): string {
   for (const pair of (env.EDITOR_NAMES || "").split(",")) {
     const i = pair.indexOf("=");
@@ -189,12 +195,23 @@ export async function handle(req: Request, env: Env, f: Fetch = fetch): Promise<
         if (now === undefined) return ghError(res, `Checking ${name}`);
         if (now !== sha) return json({ error: `${name} changed on GitHub since you loaded it: load again, then redo your change`, conflict: name }, 409);
       }
+      // owner-only auras (Gothic Tomes): only AURA_OWNER_EMAILS may give or take them
+      const lib = changes.find((c) => c.path === "aura_library.json");
+      if (lib && !isAuraOwner(email, env)) {
+        const res = await gh(`/contents/aura_library.json?ref=${head}`);
+        let before: unknown = null;
+        if (res.ok) { try { before = JSON.parse(dec.decode(b64decode((await res.json()).content))); } catch { before = null; } }
+        else if (res.status !== 404) return ghError(res, "Reading aura_library.json");
+        if (ownerOnlyChanged(libClean(before), libClean(JSON.parse(lib.text as string)))) {
+          return json({ error: "Only the owner can give or take Gothic Tomes (AURA_OWNER_EMAILS)" }, 403);
+        }
+      }
       return { changes, message };
     });
   }
 
   // me: { action: "me" } -> { canAudit, name }: the page hides the Audit log tab from everyone else
-  if (body.action === "me") return json({ canAudit: canAudit(email, env), name: staffName(email, env) });
+  if (body.action === "me") return json({ canAudit: canAudit(email, env), auraOwner: isAuraOwner(email, env), name: staffName(email, env) });
 
   // moderate: { action: "moderate", op: ban|unban|kick|serverban|unserverban, targets: [{ userId, name }], reason, jobId }
   // jobId (the Roblox server, `jobid` in game) is needed for kick / serverban. moderation.json and audit.json are
