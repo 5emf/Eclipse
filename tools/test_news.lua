@@ -88,5 +88,12 @@ check(d.posts[6].link.label == "Open link" and d.posts[6].date == "", "a link wi
 check(table.concat(results[3].order, ",") == "20260102-2,launch,launch-3,werdid,20240229-9,post-5,post-8", "pinned first, then newest, then file order: " .. table.concat(results[3].order, ","))
 check(not N.isSeen("launch,b", "laun") and N.isSeen("launch,b", "b"), "seen ids match whole ids only")
 check(#results[3].unseen == 6, "everything but the seen post is new")
+do -- a long post scrolls inside its card
+    local h1, s1 = N.bodyBox(120)
+    local h2, s2 = N.bodyBox(900)
+    check(h1 == 120 and not s1 and h2 == N.BODY_MAX and s2, "short text shows whole, long text gets a scroll box of BODY_MAX")
+    check(src:find('Name = "BodyScroll"', 1, true) and src:find('box:SetAttribute("EclipseKeepScroll", true)', 1, true)
+        and src:find('"Scroll the text for more"', 1, true), "the card's text box is kept as its own scroll")
+end
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

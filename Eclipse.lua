@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-229" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-230" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31563,6 +31563,14 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
         for _, p in ipairs(d.posts) do ids[#ids + 1] = p.id end
         return table.concat(ids, ",")
     end
+    -- a long post's text sits in its own scroll box (owner: "When a news post is too long, make it
+    -- scrollable"): text up to BODY_MAX px tall shows whole, longer text scrolls inside the card
+    N.BODY_MAX = 240
+    function N.bodyBox(textH)
+        textH = math.max(0, tonumber(textH) or 0)
+        if textH > N.BODY_MAX then return N.BODY_MAX, true end
+        return textH, false
+    end
     --// NEWS-END
     N.data = N.sanitize(nil)
 
@@ -31620,15 +31628,33 @@ cmdDocs.credits = "credits [reload] - Who made Eclipse, with links (built from c
                 end)
             end
             if p.body ~= "" then
-                label(card, { LayoutOrder = 4, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.body, TextSize = 13,
+                -- the text in its own scroll box, kept as a scroll by the one-scroll rule (EclipseKeepScroll)
+                local box = make("ScrollingFrame", { Name = "BodyScroll", LayoutOrder = 4, Size = UDim2.new(1, 0, 0, 16),
+                    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, ScrollBarImageColor3 = col,
+                    CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = false }, card)
+                pcall(function() box:SetAttribute("EclipseKeepScroll", true) end)
+                local body = label(box, { Size = UDim2.new(1, -10, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.body, TextSize = 13,
                     TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+                local more = label(card, { LayoutOrder = 5, Size = UDim2.new(1, 0, 0, 14), Text = "Scroll the text for more", TextSize = 10,
+                    TextColor3 = col, Font = Enum.Font.GothamBold, Visible = false })
+                local function fitBody()
+                    local textH = body.AbsoluteSize.Y
+                    local h, long = N.bodyBox(textH)
+                    box.Size = UDim2.new(1, 0, 0, math.max(h, 14))
+                    box.CanvasSize = UDim2.fromOffset(0, textH)
+                    box.ScrollingEnabled = long
+                    box.ScrollBarThickness = long and 4 or 0
+                    more.Visible = long
+                end
+                body:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBody)
+                task.defer(fitBody)
             end
             if p.link then
                 local b = uiButton(card, p.link.label, UDim2.fromOffset(160, 26), UDim2.new(), function()
                     local L = UIAPI.Library
                     if L and L.openLink then L.openLink(p.link.url) else note("News", "Open this link: " .. p.link.url, LIGHT) end
                 end)
-                b.LayoutOrder = 5
+                b.LayoutOrder = 6
             end
         end) if not okC then failed = failed or tostring(errC) end end
         if failed then
