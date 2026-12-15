@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-233" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-234" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -30919,15 +30919,20 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         return St ~= nil and St.can ~= nil and St.can(plr, "auras") == true
     end
     -- the auras in MY library: given to me (aura_library.json / auras.json) or rolled by me
+    SETTINGS.OwnerTag = "Owner Tag" -- the tags.json tag whose wearers have the owner-only auras
+    function L.hasOwnerTag()
+        local def = Tags.byUser and Tags.byUser[tostring(plr.UserId)]
+        return def ~= nil and tostring(def.name):lower() == SETTINGS.OwnerTag:lower()
+    end
     function L.rolled(id)
         local d = type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned
         return d and d[id] ~= nil or false
     end
     function L.owned(id)
         if not id then return false end
-        -- owner-only auras: every owner account has them (owner: "Give ALL owners access to the gothic tomes"),
-        -- everyone else once the aura owner gave it to them
-        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or SETTINGS.OwnerIds[plr.UserId] == true or AuraSync.owns(plr.UserId, id) end
+        -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
+        -- owner tag not sharp"), everyone else once the aura owner gave it to them
+        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
     -- the library is only as wide as the libraries file says once both shared files were read:

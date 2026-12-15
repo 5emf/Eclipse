@@ -66,8 +66,9 @@ ok(src:find('SETTINGS.AuraOwner = 11506817656', 1, true) and src:find('SETTINGS.
 ok(src:find('if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end', 1, true),
     "library writes of an owner-only aura are refused for everyone else")
 ok(select(2, src:gsub('if AuraSync.ownerOnly%(name%) and not AuraSync.isAuraOwner%(%) then note', '')) == 3, "aura / giveaura / unaura refuse it too")
-ok(src:find('if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or SETTINGS.OwnerIds[plr.UserId] == true or AuraSync.owns(plr.UserId, id) end', 1, true),
-    "every owner account has it; other staff only once the aura owner gave it")
+ok(src:find('if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) end', 1, true)
+    and src:find('SETTINGS.OwnerTag = "Owner Tag"', 1, true) and not src:find('SETTINGS.OwnerIds[plr.UserId] == true or AuraSync.owns', 1, true),
+    "everyone with the Owner Tag nametag has it (not every owner id); others only once the aura owner gave it")
 ok(src:find('-- "take back all" by anyone else leaves the owner-only auras where they are', 1, true), "take back all keeps owner-only auras for non-owners")
 do
     local g1 = assert(src:find("    --// GOTHIC-BEGIN", 1, true))
