@@ -55,4 +55,14 @@ assert(load("local I = ...\n" .. src:sub(pa, pb - 1), "parse", "t", setmetatable
 local frames, name = I.parseKeyframes(body)
 ok(frames and #frames == 601 and frames[#frames].Time == 20 and name == "Swallowed by a black hole", "601 keyframes over 20 s")
 ok(frames and frames[1].Data.UpperTorso ~= nil, "R15 keyframes (R6 bodies get the conversion)")
+-- second trip (build 222): a failed start rolls back, planet walk's camera is put back first, the camera is
+-- never given back as Scriptable, the root is never left anchored or PlatformStanding, a watchdog ends it
+ok(src:find("local ok, started = pcall(CS.begin)", 1, true) and src:find("if CS.run then pcall(CS.stop) else BH.cutscene = false end", 1, true), "failed start rolled back")
+ok(src:find("if W and W.on then pcall(W.stop) end", 1, true), "planet walk stopped before the camera is saved")
+ok(src:find("if oldType == Enum.CameraType.Scriptable then oldType = Enum.CameraType.Custom end", 1, true), "never saves Scriptable as the camera to give back")
+ok(src:find("if t == Enum.CameraType.Scriptable then t = Enum.CameraType.Custom end", 1, true) and src:find("cam.CameraSubject = hum", 1, true), "camera back to Custom on your humanoid")
+ok(src:find("R.root.Anchored = false", 1, true) and src:find("hum.PlatformStand = false", 1, true), "root unanchored and PlatformStand off at the end")
+ok(src:find("task.delay(CS.LENGTH + CS.HOLD_MAX + 6", 1, true), "watchdog")
+ok(not src:find("wasAnchored", 1, true), "no anchored state carried from before")
+ok(src:find("R.from:Lerp(base, k)", 1, true) and src:find("R.camFrom:Lerp(want", 1, true), "eased into the hold and the first shot")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

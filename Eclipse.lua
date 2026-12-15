@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-221" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-222" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -21275,6 +21275,44 @@ end)()
         if S.pauseMuted and os.clock() > S.pauseQuietUntil and not S.paused() then S.pauseNoteBack() end
     end))
     table.insert(cleanups, function() S.pauseNoteBack() end)
+    -- streaming ahead (owner: "flying too fast in space sends gameplay paused, block this out" / "Exiting earth also
+    -- partially freezes movement"): a game with StreamingIntegrityMode pauses your character whenever the server has
+    -- not streamed the area around you yet; boosting at 1500 studs/s out there (or landing over the space Earth) gets
+    -- ahead of it. While you are in space or flying fast, the area where you will be in S.STREAM.ahead seconds is
+    -- asked for twice a second (one request at a time), and the area where you are while paused; Roblox's pause notice
+    -- stays off the whole time you are in space (S.quietPause). A client cannot switch the server's integrity mode
+    -- off, so a pause can still happen when the server is slow: it then ends by itself once the area arrives.
+    S.STREAM = { every = 0.5, ahead = 1.5, far = 3000, minSpeed = 80 }
+    -- pure: where to ask for, `ahead` seconds along the velocity, at most `far` studs away
+    function S.streamTarget(px, py, pz, vx, vy, vz, ahead, far)
+        local dx, dy, dz = vx * ahead, vy * ahead, vz * ahead
+        local m = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if m ~= m then return px, py, pz end
+        if m > far then local k = far / m; dx, dy, dz = dx * k, dy * k, dz * k end
+        return px + dx, py + dy, pz + dz
+    end
+    S.streamNext, S.streamBusy = 0, false
+    function S.streamStep()
+        if not (S.inSpace or I.flying) then return end
+        if S.inSpace then S.quietPause(2) end
+        local now = os.clock()
+        if S.streamBusy or now < S.streamNext then return end
+        local okOn, on = pcall(function() return workspace.StreamingEnabled end)
+        if not (okOn and on) then return end
+        local root = myRoot()
+        if not root then return end
+        local v, p = root.AssemblyLinearVelocity, root.Position
+        local paused = S.paused()
+        if v.Magnitude < S.STREAM.minSpeed and not paused then return end
+        S.streamNext = now + S.STREAM.every
+        local x, y, z = S.streamTarget(p.X, p.Y, p.Z, v.X, v.Y, v.Z, paused and 0 or S.STREAM.ahead, S.STREAM.far)
+        S.streamBusy = true
+        task.spawn(function()
+            pcall(function() plr:RequestStreamAroundAsync(Vector3.new(x, y, z), 1) end)
+            S.streamBusy = false
+        end)
+    end
+    table.insert(conns, RunService.Heartbeat:Connect(function() pcall(S.streamStep) end))
     function S.leave(quiet, now)
         if not S.inSpace then return end
         S.inSpace, S.entering = false, false
@@ -25228,7 +25266,7 @@ end)()
 ;(function()
     local S, I, BH = UIAPI.Space, UIAPI.IFly, UIAPI.BlackHole
     if not (S and I and BH) then return end
-    local CS = { AT = 400, HOME_AT = 11.9, HOLD = 12.5, HOLD_MAX = 8, LENGTH = 20, SOUND = "",
+    local CS = { AT = 400, HOME_AT = 11.9, HOLD = 12.5, HOLD_MAX = 8, LENGTH = 20, EASE_IN = 0.6, SOUND = "",
         FILE = { "Swallowed_v1.lua", 692746, "Swallowed by a black hole" }, DIR = "Eclipse/blackhole" }
     UIAPI.BlackHoleCutscene = CS
     local V, C, rgb = Vector3.new, CFrame.new, Color3.fromRGB
@@ -25367,29 +25405,51 @@ end)()
         return CS.near((BH.center - p).Magnitude, BH.SIZE / 2)
     end
 
+    -- a start that fails half-way is rolled back at once (it used to leave BH.cutscene on and the root anchored:
+    -- the gravity step then skipped you for good, frozen in place; owner: "going through the blackhole a 2nd time
+    -- seems to break you")
     function CS.start()
         if CS.run then return true end
+        local ok, started = pcall(CS.begin)
+        if ok then return started end
+        warn("[Eclipse] black hole cutscene did not start: " .. tostring(started))
+        if CS.run then pcall(CS.stop) else BH.cutscene = false end
+        return false
+    end
+    function CS.begin()
         local root, hum, char = rootOf()
         local torso = char and (char:FindFirstChild("LowerTorso") or char:FindFirstChild("Torso"))
         local cam = workspace.CurrentCamera
         if not (root and hum and torso and cam and BH.center) then return false end
         if I.flying then pcall(I.stop) end
+        -- planet walk first: its own scripted camera and its saved PlatformStand must be put back BEFORE the cutscene
+        -- saves the camera (it saved "Scriptable" and gave it back at the end: owner: "It also freezes camera and
+        -- doesn't unfreeze")
+        local W = UIAPI.PlanetWalk
+        if W and W.on then pcall(W.stop) end
+        pcall(function() RunService:UnbindFromRenderStep("EclipsePlanetCam") end)
         BH.letGo()
+        BH.lastStep = nil
         BH.cutscene = true
         local rig = char:FindFirstChild("UpperTorso") and "R15" or "R6"
+        local oldType = cam.CameraType
+        if oldType == Enum.CameraType.Scriptable then oldType = Enum.CameraType.Custom end
         local R = {
             t = 0, held = 0, home = false, root = root, hum = hum, char = char, torso = torso, cam = cam,
             drop = CS.floorDrop(rig, hum.HipHeight, root.Size.Y / 2),
-            wasAnchored = root.Anchored, oldType = cam.CameraType, oldFov = cam.FieldOfView,
-            shake = 0, rings = {}, temps = {}, nextEvent = 1, debris = {},
+            oldType = oldType, oldFov = cam.FieldOfView, oldSubject = cam.CameraSubject,
+            shake = 0, rings = {}, temps = {}, nextEvent = 1, debris = {}, started = os.clock(),
         }
         CS.run = R
         R.base = CS.frameAt(root.Position, BH.center - root.Position, root.CFrame.LookVector)
+        -- held still, but eased into place (and the camera eased into the first shot) instead of snapping
+        R.from, R.camFrom = root.CFrame, cam.CFrame
         pcall(function()
             root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
-            root.CFrame = R.base
             root.Anchored = true
         end)
+        -- a watchdog: whatever happens, the cutscene ends and gives you back (CS.stop) in time
+        task.delay(CS.LENGTH + CS.HOLD_MAX + 6, function() if CS.run == R then pcall(CS.stop) end end)
         cam.CameraType = Enum.CameraType.Scriptable
         local folder = new("Folder", { Name = "EclipseBlackHoleCutscene" }, workspace)
         R.folder = folder
@@ -25461,6 +25521,7 @@ end)()
             root.CFrame = CFrame.new(cf.Position) * rot
         end)
         R.base = CFrame.new(cf.Position) * rot
+        R.from = nil
         R.home = true
     end
 
@@ -25488,6 +25549,11 @@ end)()
         end
         local function chunk(pos, size, vel, color, life, at)
             table.insert(R.temps, { p = part(R.folder, color, size, Enum.Material.Slate), pos = pos, vel = vel, t = at, life = life })
+        end
+        if R.from and not R.home then
+            local k = CS.smooth(math.min(1, t / CS.EASE_IN))
+            pcall(function() R.root.CFrame = R.from:Lerp(base, k) end)
+            if k >= 1 then R.from = nil end
         end
         local tp = torso.Position
         local events = CS.EVENTS
@@ -25559,7 +25625,9 @@ end)()
             local n = R.shake + CS.rumble(t)
             local offset = V(math.noise(t * 25, 1), math.noise(t * 25, 2), math.noise(t * 25, 3)) * n * 1.5
             cam.CameraType = Enum.CameraType.Scriptable
-            cam.CFrame = CFrame.lookAt(pos + offset, target + offset * 0.5) * CFrame.Angles(0, 0, CS.roll(t))
+            local want = CFrame.lookAt(pos + offset, target + offset * 0.5) * CFrame.Angles(0, 0, CS.roll(t))
+            if R.camFrom and t < CS.EASE_IN then want = R.camFrom:Lerp(want, CS.smooth(t / CS.EASE_IN)) else R.camFrom = nil end
+            cam.CFrame = want
             cam.FieldOfView = shot[5] + (shot[6] - shot[5]) * u
         end
     end
@@ -25594,6 +25662,30 @@ end)()
         { 18.55, function(R, x) x.kick(0.9) end },
     }
 
+    -- the camera back to Roblox: never Scriptable (a camera saved while something else scripted it stays frozen),
+    -- following your current humanoid (a respawn or reanim swaps it), and checked again a moment later in case
+    -- something put it back
+    function CS.giveCamera(R, hum)
+        local function give()
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local t = R.oldType or Enum.CameraType.Custom
+            if t == Enum.CameraType.Scriptable then t = Enum.CameraType.Custom end
+            cam.CameraType = t
+            if hum and hum.Parent then cam.CameraSubject = hum
+            elseif R.oldSubject and R.oldSubject.Parent then cam.CameraSubject = R.oldSubject end
+            if R.oldFov then cam.FieldOfView = R.oldFov end
+        end
+        pcall(give)
+        task.delay(0.3, function()
+            if CS.run then return end
+            local cam = workspace.CurrentCamera
+            local free = false
+            pcall(function() free = UIAPI.Extra.isOn("freecam") end)
+            if cam and cam.CameraType == Enum.CameraType.Scriptable and not free then pcall(give) end
+        end)
+    end
+
     -- one cleanup for the end, a death, a respawn and shutdown
     function CS.stop()
         local R = CS.run
@@ -25608,15 +25700,24 @@ end)()
             end
         end)
         if I.anim.cur == "BlackHoleCutscene" then pcall(I.animStop) end
+        -- you are given back whole: never anchored, never left PlatformStanding, the camera following you again
         pcall(function()
-            if R.root.Parent then
-                R.root.Anchored = R.wasAnchored
-                R.root.AssemblyLinearVelocity = Vector3.zero
+            if R.root and R.root.Parent then
+                R.root.Anchored = false
+                R.root.AssemblyLinearVelocity, R.root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
             end
         end)
-        pcall(function() R.cam.CameraType, R.cam.FieldOfView = R.oldType, R.oldFov end)
+        local _, hum = rootOf()
+        hum = hum or R.hum
+        pcall(function()
+            if hum and hum.Parent and not I.flying then
+                hum.PlatformStand = false
+                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end)
+        CS.giveCamera(R, hum)
         BH.cutscene = false
-        BH.caught, BH.eating = false, false
+        BH.caught, BH.eating, BH.lastStep, BH.stood = false, false, nil, nil
         pcall(BH.cardHide)
         -- cut short out in space (died / shutdown mid-way): the plain way home
         if not R.home and S.inSpace and genv.EclipseActive == true then pcall(S.wayOut, "The black hole spat you back out") end
