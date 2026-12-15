@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-219" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-220" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -181,7 +181,7 @@ local conns = {}
 local addedT, removedT = {}, {}
 local cleanups = {}                  -- functions run by shutdown, in reverse order
 local shutdown
-local ui, helpFrame, settingsFrame
+local ui, settingsFrame
 local Theme                          -- filled in after the palette (theme section)
 local UIAPI = {}                     -- filled by createUI (showOutput etc.)
 
@@ -450,6 +450,7 @@ local Cfg = {
     barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
     barKeyVer = 0,
     lowEnd = "auto", -- low-end PC mode: "auto" (on when the game runs under 45 FPS), "on" or "off"
+    cmdFavs = "",       -- favourite commands in the command list ("fly,esp"; UIAPI.CmdList)
     newsSeen = "",      -- ids of the news posts already seen ("id1,id2"; UIAPI.News)      -- 1 = the one-time switch of an unset command bar key to Left Alt has run (build 201)
     barHidden = false,  -- command bar hidden (the rest of the UI stays)
     eclipseTime = 0,      -- seconds of active Eclipse use, all sessions (KH menu ECLIPSETIME)
@@ -6222,14 +6223,22 @@ end
 
 -- the command list itself, in either style (the menu's "Command list" entry uses this)
 function UIAPI.showDirectory()
-    if helpFrame then helpFrame.Visible = true end
+    local p = UIAPI.panels.commands
+    if p then p.Visible = true; UIAPI.sync() end
 end
 
 function H.help()
     -- in the Kingdom Hearts and Sword Art Online styles, help is their menu
     if not UIAPI.plainUI and (Cfg.uiStyle == "Kingdom Hearts" or Cfg.uiStyle == "Sword Art Online") and H.menu then H.menu(); return end
-    if helpFrame then helpFrame.Visible = not helpFrame.Visible end
+    UIAPI.togglePanel("commands")
 end
+-- the command list window by its own name (also from the dock), in every style
+function H.commands() UIAPI.togglePanel("commands") end
+table.insert(cmds, "commands")
+cmdDocs.commands = "commands - The command list: every command with what it does, by category; search, favourites, Open / Run / Use (also: cmdlist, cmds)"
+ALIASES.cmdlist = "commands"
+ALIASES.cmds = "commands"
+ALIASES.directory = "commands"
 
 function H.kill() shutdown(false) end
 function H.stop() shutdown(SETTINGS.KillCharacterOnStop) end
@@ -14906,6 +14915,7 @@ local function buildPanels(screenGui)
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
     B.news = function() UIAPI.buildNewsPanel(screenGui) end
+    B.commands = function() UIAPI.buildCommandsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
     B.inspect = function() UIAPI.buildInspectPanel(screenGui) end
@@ -28459,7 +28469,7 @@ ALIASES.elite = "hub"
         return Color3.fromRGB(255, 110, 110)
     end
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
-        { "hub", "📋", "Menu", "menu" },
+        { "hub", "📋", "Menu", "menu" }, { "commands", "⌘", "Command list", "commands" },
         { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
@@ -28468,10 +28478,10 @@ ALIASES.elite = "hub"
     }
     -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
     -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
-    D.ICON_ART = "assets/dock/icons_v2.png"
+    D.ICON_ART = "assets/dock/icons_v3.png"
     D.ICON_CELL, D.ICON_COLS = 128, 4
     D.ICON_ORDER = { "hub", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
-        "move", "esp", "emotes", "vfx", "tools", "finder", "settings" }
+        "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "commands" }
     -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
     function D.iconRect(id)
         for i, name in ipairs(D.ICON_ORDER) do
@@ -31892,7 +31902,7 @@ do
             { "Blacklist", "blacklist", "Everyone banned from the script." },
         } },
         { "Commands", "Every command, grouped in tabs.", {
-            { "Command list", function() UIAPI.showDirectory() end, "Search every command; click one to open it or type it." },
+            { "Command list", function() UIAPI.showDirectory() end, "Every command with what it does: search, favourites, Open / Run / Use." },
         } },
         { "Config", "Change Eclipse's settings.", {
             { "General", function() UIAPI.settingsTab("General") end, "Prefixes, UI key, intro, anti-AFK, nametags." },
@@ -32188,7 +32198,7 @@ do
         Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "kick", "ban", "unban", "bans", "blacklist" },
-        Settings = { "prefix", "uikey", "settings", "theme", "help", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
+        Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
             "barkey", "togglebar", "menusounds", "mobile" },
     }
     local byName = {}
@@ -32225,7 +32235,7 @@ do
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", evade = "evade",
-        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", news = "news", rng = true,
+        ifly = "ifly", space = "ifly", vfx = "vfx", sky = "vfx", hub = "hub", library = "library", credits = "credits", news = "news", rng = true, commands = "commands",
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
@@ -32277,11 +32287,301 @@ do
     end
 end
 
+-- Command list window (`UIAPI.CmdList` = CL, panel key `commands`; owner: "Remake the entire command list with
+-- descriptions to fit the new ui system and make it easily accessible on the dock with a custom icon"). Built with
+-- the same window / buttons / Neu surfaces as the Hub and the dock: categories on the left, search on top, one card
+-- per command (name, aliases, how to type it, what it does, its off command), Open / Run / Use and a favourite star,
+-- 40 cards a page (cards are made once and reused). Opened by `help` / `commands` / `cmdlist`, the dock and the menus.
+;(function()
+    local CL = { PER = 40, DANGER = { kill = true, stop = true, rejoin = true, serverhop = true, shmost = true, shlowest = true, pinghop = true } }
+    UIAPI.CmdList = CL
+    --// CMDLIST-BEGIN
+    -- pure: "name usage - what it does" -> usage, description (inline "(also: ...)" notes come out: aliases have their own line)
+    function CL.split(name, doc)
+        doc = tostring(doc or "")
+        local head, desc = doc:match("^(.-)%s+%-%s+(.*)$")
+        if not head then head, desc = doc, "" end
+        local usage = head
+        if usage:sub(1, #name) == name then usage = usage:sub(#name + 1) end
+        usage = usage:gsub("^%s+", ""):gsub("%s+$", "")
+        desc = desc:gsub("%s*%(also:[^%)]*%)", ""):gsub(";%s*also:[^%)]*%)", ")"):gsub("%s+$", "")
+        if desc ~= "" then desc = desc:sub(1, 1):upper() .. desc:sub(2) end
+        return usage, desc
+    end
+    -- pure: alias -> command map -> command -> sorted aliases
+    function CL.aliasesOf(aliases)
+        local out = {}
+        for al, name in pairs(aliases or {}) do
+            if type(al) == "string" and type(name) == "string" and al ~= name then
+                out[name] = out[name] or {}
+                table.insert(out[name], al)
+            end
+        end
+        for _, l in pairs(out) do table.sort(l) end
+        return out
+    end
+    -- pure: one entry per command (off commands folded into their on command), sorted by category then name
+    function CL.entries(list, docs, aliases, catOf, catOrder, mergeOff)
+        local als = CL.aliasesOf(aliases)
+        local order = {}
+        for i, c in ipairs(catOrder or {}) do order[c] = i end
+        local out = {}
+        for _, r in ipairs(mergeOff(list, docs)) do
+            local usage, desc = CL.split(r.name, docs[r.name])
+            local offs = {}
+            for _, off in ipairs(r.offs or {}) do
+                local u = CL.split(off, docs[off])
+                offs[#offs + 1] = off .. (u ~= "" and (" " .. u) or "")
+            end
+            out[#out + 1] = { name = r.name, usage = usage, desc = desc, offs = offs, aliases = als[r.name] or {}, cat = catOf(r.name) or "Other" }
+        end
+        table.sort(out, function(a, b)
+            if a.cat ~= b.cat then return (order[a.cat] or 99) < (order[b.cat] or 99) end
+            return a.name < b.name
+        end)
+        return out
+    end
+    -- pure: does the entry match the search? (name, aliases, usage, description, off commands)
+    function CL.match(e, q)
+        q = tostring(q or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if q == "" then return true end
+        if e.name:find(q, 1, true) then return true end
+        for _, a in ipairs(e.aliases) do if a:find(q, 1, true) then return true end end
+        for _, o in ipairs(e.offs) do if o:lower():find(q, 1, true) then return true end end
+        return e.usage:lower():find(q, 1, true) ~= nil or e.desc:lower():find(q, 1, true) ~= nil
+    end
+    -- pure: favourites are a comma list of command names
+    function CL.favSet(s)
+        local set = {}
+        for n in tostring(s or ""):gmatch("[^,%s]+") do set[n] = true end
+        return set
+    end
+    function CL.favToggle(s, name)
+        local set, out = CL.favSet(s), {}
+        set[name] = not set[name] or nil
+        for n in pairs(set) do out[#out + 1] = n end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+    -- pure: the entries shown for a category ("All", "Favourites" or a category) and a search; a search
+    -- looks through every category, like the old directory
+    function CL.filter(entries, cat, q, favs)
+        local out, searching = {}, tostring(q or ""):match("%S") ~= nil
+        for _, e in ipairs(entries) do
+            local inCat = searching or cat == "All" or (cat == "Favourites" and favs[e.name]) or e.cat == cat
+            if inCat and CL.match(e, q) then out[#out + 1] = e end
+        end
+        return out
+    end
+    -- pure: commands per category, in the category order, only the ones that have commands
+    function CL.tabs(entries, catOrder, favs)
+        local counts, n = {}, 0
+        for _, e in ipairs(entries) do counts[e.cat] = (counts[e.cat] or 0) + 1 end
+        local fav = 0
+        for _, e in ipairs(entries) do if favs[e.name] then fav = fav + 1 end end
+        local out = { { "All", #entries }, { "Favourites", fav } }
+        for _, c in ipairs(catOrder) do if counts[c] then out[#out + 1] = { c, counts[c] }; n = n + 1 end end
+        if counts.Other and not table.concat(catOrder, ","):find("Other", 1, true) then out[#out + 1] = { "Other", counts.Other } end
+        return out
+    end
+    -- pure: page clamped, number of pages, first and last index shown
+    function CL.slice(total, page, per)
+        per = per or CL.PER
+        local pages = math.max(1, math.ceil(total / per))
+        page = math.max(1, math.min(pages, math.floor(tonumber(page) or 1)))
+        local first = (page - 1) * per + 1
+        return page, pages, first, math.min(total, first + per - 1)
+    end
+    -- pure: which button a card gets: "Open" (opens a window), "Run" (nothing has to be typed after it), else "Use"
+    function CL.action(e, opens)
+        if e.name == "help" or e.name == "commands" or CL.DANGER[e.name] then return "Use" end -- this window / leaves the game
+        if opens then return "Open" end
+        if e.usage == "" or e.usage:sub(1, 1) == "[" then return "Run" end
+        return "Use"
+    end
+    --// CMDLIST-END
+
+    function CL.all()
+        return CL.entries(cmds, cmdDocs, ALIASES, UIAPI.cmdCategory, UIAPI.CMD_CATEGORIES, UIAPI.mergeOffDocs)
+    end
+    function CL.use(name)
+        local box = UIAPI.cmdInput
+        if not box then return end
+        if UIAPI.bar and not UIAPI.bar.Visible then pcall(UIAPI.setBarVisible, true, true) end
+        box.Text = firstPrefix() .. name .. " "
+        pcall(function() box:CaptureFocus() end)
+        task.defer(function() pcall(function() box.CursorPosition = #box.Text + 1 end) end)
+    end
+
+    function UIAPI.buildCommandsPanel(screenGui)
+        local W, HGT = 680, 480
+        local f = uiWindow(screenGui, "commands", "Command list", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
+        local neu = UIAPI.Neu.on()
+        local SIDE = 140
+        local search = make("TextBox", { Position = UDim2.fromOffset(SIDE + 22, 46), Size = UDim2.fromOffset(W - SIDE - 36, 30),
+            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Text = "", PlaceholderText = "Search commands, aliases and descriptions",
+            TextColor3 = PAL.TEXT, PlaceholderColor3 = PAL.DIM, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false,
+            TextXAlignment = Enum.TextXAlignment.Left }, f)
+        corner(search, 10)
+        make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, search)
+        if neu then UIAPI.Neu.edge(search, true) else stroke(search) end
+        local summary = label(f, { Position = UDim2.fromOffset(14, 46), Size = UDim2.fromOffset(SIDE, 30), TextSize = 11,
+            TextColor3 = PAL.DIM, Text = "" })
+        local function well(pos, size)
+            local w = make("Frame", { Position = pos, Size = size, BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0 }, f)
+            corner(w, 14)
+            if neu then UIAPI.Neu.edge(w, true, 2) else stroke(w) end
+            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1,
+                BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, w)
+            make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, s)
+            return s
+        end
+        local side = well(UDim2.fromOffset(14, 84), UDim2.new(0, SIDE, 1, -98))
+        local list = well(UDim2.fromOffset(SIDE + 22, 84), UDim2.new(1, -SIDE - 36, 1, -128))
+        local pager = make("Frame", { Name = "Pager", Position = UDim2.new(0, SIDE + 22, 1, -38), Size = UDim2.new(1, -SIDE - 36, 0, 26),
+            BackgroundTransparency = 1 }, f)
+        local st = { cat = "All", page = 1, entries = nil, built = -1, cards = {}, tabBtns = {} }
+        local prev = uiButton(pager, "<  Prev", UDim2.fromOffset(80, 26), UDim2.fromOffset(0, 0), function() st.page = st.page - 1; CL.render() end)
+        local nxt = uiButton(pager, "Next  >", UDim2.fromOffset(80, 26), UDim2.new(1, -80, 0, 0), function() st.page = st.page + 1; CL.render() end)
+        prev.TextSize, nxt.TextSize = 11, 11
+        local pageLbl = label(pager, { Position = UDim2.fromOffset(84, 0), Size = UDim2.new(1, -168, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
+            TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
+
+        -- one card, made once and refilled
+        local function newCard(i)
+            local c = {}
+            c.frame = make("Frame", { Name = "Command" .. i, Size = UDim2.new(1, -8, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, LayoutOrder = i, Visible = false }, list)
+            corner(c.frame, 10)
+            if neu then UIAPI.Neu.edge(c.frame, false, 1.5) else stroke(c.frame) end
+            make("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 8) }, c.frame)
+            -- the text lines stack in Body; the buttons sit beside it (a list layout would stack them too)
+            local body = make("Frame", { Name = "Body", Size = UDim2.new(1, -100, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1 }, c.frame)
+            make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+            local function line(order, font, size, color)
+                local l = label(body, { LayoutOrder = order, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                    Font = font, TextSize = size, TextColor3 = color, TextWrapped = true, Text = "" })
+                l:SetAttribute("EclipseNoFit", true)
+                return l
+            end
+            c.title = line(1, Enum.Font.GothamBold, 14, PAL.TEXT)
+            c.title.RichText = true
+            c.usage = line(2, Enum.Font.Code, 12, PAL.ACCENT)
+            c.desc = line(3, Enum.Font.Gotham, 12, PAL.TEXT)
+            c.extra = line(4, Enum.Font.Gotham, 11, PAL.DIM)
+            c.btn = uiButton(c.frame, "Use", UDim2.fromOffset(62, 26), UDim2.new(1, -62, 0, 0), function()
+                local e = c.e
+                if not e then return end
+                local how = c.btn.Text
+                if how == "Open" then
+                    f.Visible = false
+                    UIAPI.openForCommand(e.name)
+                elseif how == "Run" then
+                    task.spawn(function() pcall(processCommandString, firstPrefix() .. e.name) end)
+                else
+                    f.Visible = false
+                    CL.use(e.name)
+                end
+            end)
+            c.btn.TextSize = 11
+            c.star = make("TextButton", { Size = UDim2.fromOffset(24, 24), Position = UDim2.new(1, -92, 0, 1), BackgroundTransparency = 1,
+                Text = "☆", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 16, AutoButtonColor = false }, c.frame)
+            c.star:SetAttribute("EclipseNoFit", true)
+            c.star.MouseButton1Click:Connect(function()
+                if not c.e then return end
+                Cfg.cmdFavs = CL.favToggle(Cfg.cmdFavs, c.e.name)
+                cfgSave()
+                CL.render(true)
+            end)
+            st.cards[i] = c
+            return c
+        end
+        local function fillCard(c, e, favs)
+            c.e = e
+            local aka = #e.aliases > 0 and ('  <font size="11" color="#' .. PAL.DIM:ToHex() .. '">also ' .. table.concat(e.aliases, ", ") .. '</font>') or ""
+            c.title.Text = e.name .. aka
+            c.usage.Text = firstPrefix() .. e.name .. (e.usage ~= "" and (" " .. e.usage) or "")
+            c.desc.Text = e.desc ~= "" and e.desc or "No description yet."
+            local extra = {}
+            if #e.offs > 0 then extra[#extra + 1] = "Off: " .. table.concat(e.offs, "  /  ") end
+            if st.cat == "All" or st.cat == "Favourites" or search.Text:match("%S") then extra[#extra + 1] = e.cat end
+            c.extra.Text = table.concat(extra, "   ·   ")
+            c.extra.Visible = #extra > 0
+            c.btn.Text = CL.action(e, UIAPI.cmdOpensWindow(e.name))
+            local fav = favs[e.name] == true
+            c.star.Text = fav and "★" or "☆"
+            c.star.TextColor3 = fav and Color3.fromRGB(255, 200, 80) or PAL.DIM
+            c.frame.Visible = true
+        end
+        local function paintTabs()
+            for name, b in pairs(st.tabBtns) do
+                local on = name == st.cat
+                b.BackgroundColor3 = on and PAL.ELEVATED or (neu and PAL.PANEL or PAL.CARD)
+                b.TextColor3 = on and PAL.TEXT or PAL.DIM
+            end
+        end
+        local function buildTabs(favs)
+            for _, b in pairs(st.tabBtns) do b:Destroy() end
+            st.tabBtns = {}
+            for i, t in ipairs(CL.tabs(st.entries, UIAPI.CMD_CATEGORIES, favs)) do
+                local name = t[1]
+                local b = uiButton(side, name .. "  " .. t[2], UDim2.new(1, -6, 0, 28), UDim2.new(), function()
+                    st.cat, st.page = name, 1
+                    search.Text = ""
+                    CL.render()
+                    list.CanvasPosition = Vector2.new(0, 0)
+                end)
+                b.LayoutOrder, b.TextSize, b.TextXAlignment = i, 11, Enum.TextXAlignment.Left
+                make("UIPadding", { PaddingLeft = UDim.new(0, 10) }, b)
+                st.tabBtns[name] = b
+            end
+            paintTabs()
+        end
+        -- keepPage: a star click redraws the page it is on
+        function CL.render(keepPage)
+            if not f.Parent then return end
+            local favs = CL.favSet(Cfg.cmdFavs)
+            if st.built ~= #cmds or not st.entries then
+                st.built = #cmds
+                st.entries = CL.all()
+                buildTabs(favs)
+            elseif keepPage then
+                buildTabs(favs)
+            end
+            local shown = CL.filter(st.entries, st.cat, search.Text, favs)
+            local page, pages, first, last = CL.slice(#shown, st.page)
+            st.page = page
+            local n = 0
+            for i = first, last do
+                n = n + 1
+                fillCard(st.cards[n] or newCard(n), shown[i], favs)
+            end
+            for i = n + 1, #st.cards do st.cards[i].frame.Visible = false; st.cards[i].e = nil end
+            pageLbl.Text = #shown == 0 and (st.cat == "Favourites" and "No favourites yet: press the star on a command" or "Nothing matches")
+                or ("Page " .. page .. " / " .. pages .. "   (" .. #shown .. ")")
+            prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
+            summary.Text = #st.entries .. " commands"
+            paintTabs()
+            if not keepPage then list.CanvasPosition = Vector2.new(0, 0) end
+        end
+        local waitId = 0
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            waitId = waitId + 1
+            local mine = waitId
+            task.delay(0.2, function() if mine == waitId then st.page = 1; CL.render() end end)
+        end)
+        f:GetPropertyChangedSignal("Visible"):Connect(function() if f.Visible then pcall(CL.render, true) end end)
+        CL.render()
+        return f
+    end
+end)()
+
 ------------------------------------------------------------------------
 -- Interface
 ------------------------------------------------------------------------
 
-local helpEntries = {}
 
 local function createUI()
     if genv.EclipseUI then genv.EclipseUI:Destroy() end
@@ -32381,178 +32681,7 @@ local function createUI()
     }, inputContainer)
     UIAPI.cmdInput = cmdInput
 
-    helpFrame = make("Frame", {
-        Size = (UIAPI.Mobile and UIAPI.Mobile.on()) and UDim2.new(0.92, 0, 0.86, 0) or UDim2.new(0.4, 0, 0.6, 0),
-        Position = UDim2.new(0.5, 0, 0.5, 0),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        BackgroundColor3 = Color3.fromRGB(15, 15, 15),
-        BackgroundTransparency = 0.2,
-        BorderSizePixel = 0,
-        Visible = false,
-        Active = true,
-        Draggable = true,
-    }, screenGui)
-    make("UICorner", { CornerRadius = UDim.new(0, 8) }, helpFrame)
-    make("UIStroke", { Color = Color3.fromRGB(80, 80, 80), Transparency = 0.5, Thickness = 1 }, helpFrame)
-    make("UISizeConstraint", { MaxSize = Vector2.new(450, 500), MinSize = Vector2.new(300, 300) }, helpFrame)
-    Theme.addBackdrop(helpFrame, 8)
-
-    make("TextLabel", {
-        Size = UDim2.new(1, -20, 0, 35),
-        Position = UDim2.new(0, 15, 0, 5),
-        BackgroundTransparency = 1,
-        Text = "COMMAND DIRECTORY",
-        TextColor3 = Color3.new(1, 1, 1),
-        Font = Enum.Font.Code,
-        TextSize = 14,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, helpFrame):SetAttribute("EclipseTitle", true)
-    helpFrame:SetAttribute("EclipseWindow", true)
-
-    local closeBtn = make("TextButton", {
-        Size = UDim2.new(0, 30, 0, 30),
-        Position = UDim2.new(1, -35, 0, 5),
-        BackgroundTransparency = 1,
-        Text = "X",
-        TextColor3 = GREY,
-        Font = Enum.Font.Code,
-        TextSize = 16,
-    }, helpFrame)
-    closeBtn.MouseButton1Click:Connect(function() helpFrame.Visible = false end)
-
-    local searchContainer = make("Frame", {
-        Size = UDim2.new(1, -30, 0, 30),
-        Position = UDim2.new(0, 15, 0, 40),
-        BackgroundColor3 = Color3.fromRGB(5, 5, 5),
-        BackgroundTransparency = 0.5,
-        BorderSizePixel = 0,
-    }, helpFrame)
-    make("UICorner", { CornerRadius = UDim.new(0, 6) }, searchContainer)
-    make("UIStroke", { Color = Color3.fromRGB(100, 100, 100), Transparency = 0.7, Thickness = 1 }, searchContainer)
-
-    local searchBox = make("TextBox", {
-        Size = UDim2.new(1, -20, 1, 0),
-        Position = UDim2.new(0, 10, 0, 0),
-        BackgroundTransparency = 1,
-        TextColor3 = Color3.new(1, 1, 1),
-        PlaceholderText = "Search commands...",
-        PlaceholderColor3 = Color3.fromRGB(100, 100, 100),
-        Font = Enum.Font.Code,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Text = "",
-    }, searchContainer)
-
-    -- Command directory: category tabs, then one row per command. A row that opens a
-    -- window opens it when clicked; any other row puts the command in the command bar
-    -- (so its arguments can be typed). Rebuilt on open, so late commands show up too.
-    local tabBar = make("ScrollingFrame", {
-        Size = UDim2.new(1, -30, 0, 28), Position = UDim2.new(0, 15, 0, 76), BackgroundTransparency = 1,
-        ScrollBarThickness = 2, ScrollBarImageColor3 = Color3.fromRGB(100, 100, 100), ScrollingDirection = Enum.ScrollingDirection.X,
-        CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.X,
-    }, helpFrame)
-    make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, tabBar)
-    local scrollFrame = make("ScrollingFrame", {
-        Size = UDim2.new(1, -20, 1, -120),
-        Position = UDim2.new(0, 10, 0, 112),
-        BackgroundTransparency = 1,
-        ScrollBarThickness = 2,
-        ScrollBarImageColor3 = Color3.fromRGB(100, 100, 100),
-        CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    }, helpFrame)
-    make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, scrollFrame)
-
-    helpEntries.tab = "All"
-    helpEntries.rows = {}
-    helpEntries.tabs = {}
-    local function filterRows()
-        local query = searchBox.Text:lower()
-        for _, r in ipairs(helpEntries.rows) do
-            local inTab = helpEntries.tab == "All" or r.cat == helpEntries.tab
-            local hit = query == "" or r.name:find(query, 1, true) ~= nil or r.doc:lower():find(query, 1, true) ~= nil
-            -- a search looks through every tab
-            r.frame.Visible = hit and (inTab or query ~= "")
-        end
-        for name, b in pairs(helpEntries.tabs) do
-            local on = name == helpEntries.tab
-            b.BackgroundTransparency = on and 0.1 or 0.6
-            b.TextColor3 = on and Color3.new(1, 1, 1) or Color3.fromRGB(170, 170, 170)
-        end
-    end
-
-    function UIAPI.fillHelp()
-        if helpEntries.built == #cmds then filterRows(); return end
-        helpEntries.built = #cmds
-        for _, r in ipairs(helpEntries.rows) do r.frame:Destroy() end
-        for _, b in pairs(helpEntries.tabs) do b:Destroy() end
-        helpEntries.rows, helpEntries.tabs = {}, {}
-        local counts = {}
-        local sorted = UIAPI.mergeOffDocs(cmds, cmdDocs) -- off commands live in their on command's row
-        for _, r in ipairs(sorted) do r.cat = UIAPI.cmdCategory(r.name) end
-        local order = {}
-        for i, cat in ipairs(UIAPI.CMD_CATEGORIES) do order[cat] = i end
-        table.sort(sorted, function(a, b)
-            if a.cat ~= b.cat then return (order[a.cat] or 99) < (order[b.cat] or 99) end
-            return a.name < b.name
-        end)
-        for idx, r in ipairs(sorted) do
-            counts[r.cat] = (counts[r.cat] or 0) + 1
-            local opens = UIAPI.cmdOpensWindow(r.name)
-            local row = make("TextButton", {
-                Size = UDim2.new(1, -10, 0, 30), BackgroundColor3 = Color3.fromRGB(20, 20, 20), BackgroundTransparency = 0.4,
-                BorderSizePixel = 0, LayoutOrder = idx, Text = "", AutoButtonColor = true,
-            }, scrollFrame)
-            make("UICorner", { CornerRadius = UDim.new(0, 6) }, row)
-            make("TextLabel", {
-                Size = UDim2.new(1, opens and -78 or -14, 1, 0), Position = UDim2.new(0, 10, 0, 0), BackgroundTransparency = 1,
-                Text = r.doc, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.Code, TextSize = 12,
-                TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-            }, row)
-            if opens then
-                make("TextLabel", {
-                    Size = UDim2.new(0, 62, 0, 20), Position = UDim2.new(1, -68, 0.5, -10), BackgroundColor3 = PAL.ACCENT or Color3.fromRGB(90, 169, 255),
-                    BackgroundTransparency = 0.55, Text = "Open", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11,
-                }, row)
-            end
-            row.MouseButton1Click:Connect(function()
-                if opens then
-                    if r.name == "help" then return end
-                    UIAPI.openForCommand(r.name)
-                else
-                    cmdInput.Text = firstPrefix() .. r.name .. " "
-                    cmdInput:CaptureFocus()
-                    task.defer(function() cmdInput.CursorPosition = #cmdInput.Text + 1 end)
-                end
-            end)
-            r.frame = row
-            helpEntries.rows[#helpEntries.rows + 1] = r
-        end
-        local tabsList = { "All" }
-        for _, cat in ipairs(UIAPI.CMD_CATEGORIES) do if counts[cat] then tabsList[#tabsList + 1] = cat end end
-        for i, name in ipairs(tabsList) do
-            local b = make("TextButton", {
-                AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.new(0, 0, 0, 24), BackgroundColor3 = Color3.fromRGB(40, 40, 52),
-                BorderSizePixel = 0, LayoutOrder = i, Font = Enum.Font.Code, TextSize = 11,
-                Text = "  " .. name .. (name == "All" and "" or (" " .. counts[name])) .. "  ",
-            }, tabBar)
-            make("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
-            b.MouseButton1Click:Connect(function()
-                helpEntries.tab = name
-                searchBox.Text = ""
-                filterRows()
-                scrollFrame.CanvasPosition = Vector2.new(0, 0)
-            end)
-            helpEntries.tabs[name] = b
-        end
-        if not helpEntries.tabs[helpEntries.tab] then helpEntries.tab = "All" end
-        filterRows()
-    end
-
-    searchBox:GetPropertyChangedSignal("Text"):Connect(filterRows)
-    helpFrame:GetPropertyChangedSignal("Visible"):Connect(function()
-        if helpFrame.Visible then pcall(UIAPI.fillHelp) end
-    end)
+    -- the command list is its own window now (UIAPI.buildCommandsPanel, panel key "commands")
 
     -- Settings window: command prefixes, UI key, kill switch
     local function windowFrame(size, title)
@@ -32992,7 +33121,7 @@ local function createUI()
     fieldLabel(win, "Every window in Eclipse (also: click a command with 'Open' in help)", 4)
     local WINDOWS = {
         { "Menu (KH style)", function() H.menu() end },
-        { "Commands", function() if helpFrame then helpFrame.Visible = true end end },
+        { "Commands", function() UIAPI.showDirectory() end },
         { "Tools", "tools" }, { "Movement", "move" }, { "Superfly", "superfly" }, { "Floor", "floor" },
         { "ESP", "esp" }, { "Reanim", "reanim" }, { "Limbs", "limbs" }, { "Alts", "alts" }, { "Alt commands", "altcmds" },
         { "Performance", "performance" }, { "Finder", "finder" }, { "Anti VC ban", "antivcban" },
