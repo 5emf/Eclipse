@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-232" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-233" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -30925,7 +30925,9 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     function L.owned(id)
         if not id then return false end
-        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId, id) end
+        -- owner-only auras: every owner account has them (owner: "Give ALL owners access to the gothic tomes"),
+        -- everyone else once the aura owner gave it to them
+        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or SETTINGS.OwnerIds[plr.UserId] == true or AuraSync.owns(plr.UserId, id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
     -- the library is only as wide as the libraries file says once both shared files were read:
@@ -31597,7 +31599,8 @@ end)()
         { "VII. The Return\n\nWhen the last star\nleans to listen,\nthe lost will know\nthe road\nby its ache.",
           "This much is written.\nThe ending is not.\nThat page is left\nfor the two of you." },
     }
-    GT.TRACKS = { idle = "assets/gothic/idle_v1.ogg", walk = "assets/gothic/walk_v1.ogg" }
+    -- the owner's own tracks (original, owner: "they are original to me"); the first name that exists is used
+    GT.TRACKS = { idle = { "assets/gothic/idle_v1.ogg", "assets/gothic/idle_v1.mp3" }, walk = { "assets/gothic/walk_v1.ogg", "assets/gothic/walk_v1.mp3" } }
     GT.LOCAL_DIR = "Eclipse/gothic"
     GT.settings = { light = true, mood = true, muted = false, book = true, slowWalk = true }
     local LEATHER, GILT = Color3.fromRGB(88, 96, 119), Color3.fromRGB(176, 186, 188)
@@ -31752,7 +31755,11 @@ end)()
     GT.trackIds = {}
     function GT.track(name)
         if GT.trackIds[name] ~= nil then return GT.trackIds[name] or nil end
-        local id = urlImageAsset("https://raw.githubusercontent.com/5emf/Eclipse/main/" .. GT.TRACKS[name], "gothic")
+        local id
+        for _, path in ipairs(GT.TRACKS[name]) do
+            id = urlImageAsset("https://raw.githubusercontent.com/5emf/Eclipse/main/" .. path, "gothic")
+            if id then break end
+        end
         if not id and getcustomasset and isfile then
             for _, ext in ipairs({ "ogg", "mp3" }) do
                 local path = GT.LOCAL_DIR .. "/" .. name .. "." .. ext
