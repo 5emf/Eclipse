@@ -21,7 +21,7 @@
    "id": "admin",
    "label": "ECLIPSED ADMIN",
    "color": "#FF7A2F",
-   "order": 3,
+   "order": 4,
    "tag": "Eclipsed Admin",
    "perms": []
   },
@@ -29,7 +29,7 @@
    "id": "helper",
    "label": "CONTRIBUTOR",
    "color": "#4D3409",
-   "order": 4,
+   "order": 3,
    "tag": "",
    "perms": []
   },
