@@ -80,7 +80,7 @@
    "role": "Lunar Helper",
    "handle": "",
    "note": "Original Tester",
-   "color": "#FFCD5A",
+   "color": "#FF0000",
    "image": "",
    "profile": true,
    "links": []
@@ -88,12 +88,12 @@
   {
    "kind": "person",
    "hidden": false,
-   "userId": "",
+   "userId": "458665443",
    "name": "Flow",
    "role": "Lunar Helper",
    "handle": "",
-   "note": "",
-   "color": "#FFCD5A",
+   "note": "Secondary Tester",
+   "color": "#7D0000",
    "image": "",
    "profile": false,
    "links": []
