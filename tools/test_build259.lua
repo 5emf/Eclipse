@@ -104,7 +104,7 @@ do
     check(KB.wants(false, false, false, "E") == false, "a normal press is left to the engine (no double play)")
     check(KB.wants(true, true, false, "E") == false and KB.wants(true, false, true, "E") == false, "never while typing or picking a key")
     check(KB.wants(true, false, false, "MouseButton1") == false and KB.wants(true, false, false, "Unknown") == false, "keyboard keys only")
-    local press = slice("    function KB.press(keyName)", "    table.insert(conns, UserInputService.InputBegan")
+    local press = slice("    function KB.press(keyName)", "    -- the hold-to-reverse key (playBinds.rewind)")
     local played, stopped = {}, 0
     local rs = { favKeybinds = { E = { name = "Dance", url = "Eclipse/custom/Dance.lua" } }, reanimCurrentName = nil }
     function rs.playAnim(n, u) played[#played + 1] = n .. "|" .. u; rs.reanimCurrentName = n end
@@ -114,6 +114,15 @@ do
     check(KB2.press("E") and played[1] == "Dance|Eclipse/custom/Dance.lua", "the key plays its animation")
     check(KB2.press("E") and stopped == 1, "pressed again while it plays: stops it (like the engine)")
     check(KB2.press("Q") == false, "a key with no animation does nothing")
+    -- build 267: hold-to-reverse
+    local rk = slice("    function KB.rewindKey()", "    table.insert(conns, UserInputService.InputEnded")
+    local rsx = { playBinds = { rewind = "None" } }
+    local KB3 = load("local KB = {}\n" .. rk .. "\nreturn KB", "rk", "t", setmetatable({ _G = { _pup_reanimState = rsx } }, { __index = _G }))()
+    check(KB3.rewindKey() == nil, "no rewind key set: nil")
+    rsx.playBinds.rewind = "Z"
+    check(KB3.rewindKey() == "Z", "the engine's rewind key")
+    check(src:find('Text = "Hold to reverse (key)"', 1, true) and src:find('"Hold here to play backwards"', 1, true), "Main tab: hold-to-reverse key + hold button")
+    check(src:find("rs.playBinds.rewind = name == \"\" and \"None\" or name", 1, true), "the key is the engine's own playBinds.rewind")
 end
 
 -- build 265: script users stay on the User Tag after leaving / rejoining, until they get a custom tag

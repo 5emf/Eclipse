@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-266" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-267" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -10456,6 +10456,55 @@ local function buildReanimPanel(screenGui)
         table.insert(syncers, function() local rs = RS(); recBtn.Text = (rs and rs.recordActive) and "Stop recording" or "Record motion" end)
         switch(body, add, "Pause", function() return RS().reanimPaused end, function(on) call("setPause", on) end)
         switch(body, add, "Reverse", function() return RS().reanimDir == -1 end, function(on) call("setRewind", on) end)
+        -- (build 267, owner: "have a keybind for reversing animations when held"): the engine's own rewind key
+        -- (playBinds.rewind, the Keys tab's "Rewind"): hold = plays backwards while held, a tap toggles Reverse.
+        -- Set here as well, plus a hold button for touch screens.
+        do
+            local ry = add(34)
+            label(body, { Position = UDim2.fromOffset(12, ry), Size = UDim2.fromOffset(IW - 150, 28), TextSize = 12,
+                Text = "Hold to reverse (key)", TextYAlignment = Enum.TextYAlignment.Center })
+            local keyBtn = uiButton(body, "", UDim2.fromOffset(140, 28), UDim2.fromOffset(12 + IW - 140, ry), function() end)
+            keyBtn.TextSize = 12
+            keyBtn.MouseButton1Click:Connect(function()
+                local L = Pup.pupL
+                if not L then return end
+                L.keybindListening = true
+                task.spawn(function()
+                    task.wait(0.1)
+                    while UIAPI.capturingKey do task.wait(0.1) end
+                    L.keybindListening = false
+                end)
+            end)
+            UIAPI.keyCapture(keyBtn, function()
+                local rs = RS()
+                local v = rs and rs.playBinds and rs.playBinds.rewind
+                return (v == nil or v == "None") and "" or tostring(v)
+            end, function(name)
+                if name ~= "" and name:sub(1, 5) == "Mouse" then note("Reanim", "Reanim keys are keyboard keys", RED); return end
+                local rs = RS()
+                if not (rs and rs.playBinds) then note("Reanim", "The reanimation engine is still loading", RED); return end
+                rs.playBinds.rewind = name == "" and "None" or name
+                if rs.savePlayBinds then pcall(rs.savePlayBinds) end
+                note("Reanim", name == "" and "Hold-to-reverse key cleared" or ("Hold " .. name .. " to play the animation backwards (tap: toggle Reverse)"), LIGHT)
+            end, function(v) return (v == nil or v == "") and "none (click to set)" or tostring(v) end, true)
+            local hold = uiButton(body, "Hold here to play backwards", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), function() end)
+            local held = false
+            hold.InputBegan:Connect(function(input)
+                local t = input.UserInputType
+                if (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch) and ready() and not held then
+                    held = true
+                    call("setRewind", true)
+                    local c
+                    c = input.Changed:Connect(function()
+                        if input.UserInputState == Enum.UserInputState.End then
+                            c:Disconnect()
+                            if held then held = false; call("setRewind", false) end
+                        end
+                    end)
+                end
+            end)
+            hold.MouseLeave:Connect(function() if held then held = false; call("setRewind", false) end end)
+        end
         local speed = uiSlider(body, "Speed", UDim2.fromOffset(12, add(48)), IW, {
             min = 0.1, max = 3, step = 0.1, value = 1, format = function(v) return string.format("%.1fx", v) end,
             onChange = function(v) if ready() then call("setReanimSpeedStep", math.floor(v * 10 + 0.5)) end end,
@@ -33284,13 +33333,35 @@ end)()
         end
         return true
     end
+    -- the hold-to-reverse key (playBinds.rewind) when the game swallowed it: reverse while held (build 267)
+    KB.reversing = nil
+    function KB.rewindKey()
+        local rs = _G._pup_reanimState
+        local v = type(rs) == "table" and type(rs.playBinds) == "table" and rs.playBinds.rewind
+        return (type(v) == "string" and v ~= "" and v ~= "None") and v or nil
+    end
+    table.insert(conns, UserInputService.InputEnded:Connect(function(input)
+        if KB.reversing and input.KeyCode.Name == KB.reversing then
+            KB.reversing = nil
+            local rs = _G._pup_reanimState
+            if type(rs) == "table" and rs.setRewind then pcall(rs.setRewind, false) end
+        end
+    end))
     table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         local typing = UserInputService:GetFocusedTextBox() ~= nil
         pcall(function() typing = typing or game:GetService("GuiService").MenuIsOpen end) -- Roblox's Esc menu
         local L = Pup and Pup.pupL
         local listening = UIAPI.capturingKey or (type(L) == "table" and L.keybindListening == true)
-        if KB.wants(gp, typing, listening, input.KeyCode.Name) then pcall(KB.press, input.KeyCode.Name) end
+        if KB.wants(gp, typing, listening, input.KeyCode.Name) then
+            local name = input.KeyCode.Name
+            if name == KB.rewindKey() then
+                local rs = _G._pup_reanimState
+                if type(rs) == "table" and rs.setRewind then KB.reversing = name; pcall(rs.setRewind, true) end
+            else
+                pcall(KB.press, name)
+            end
+        end
     end))
 end)()
 
