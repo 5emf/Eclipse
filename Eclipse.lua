@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-269" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-270" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -23682,7 +23682,20 @@ end)()
         if speed < 30 then return nil end
         local rp = RaycastParams.new()
         rp.FilterType = Enum.RaycastFilterType.Exclude
-        rp.FilterDescendantsInstances = { ch, workspace.CurrentCamera }
+        -- (build 270, owner: "When reanimated, boost stops extremely short due to apparently colliding despite game
+        -- having no collision"): the ray started inside your REAL body (the reanim engine keeps it on the clone) and
+        -- hit it, or other players' bodies. Every player's character, your real body and the reanim clone are left
+        -- out (the map's own collision rules, RespectCanCollide, stay).
+        local skip = { ch, workspace.CurrentCamera }
+        pcall(function()
+            local api = pupApi and pupApi()
+            local real = api and api.get_real_character and api.get_real_character()
+            local clone = api and api.get_clone and api.get_clone()
+            if real then skip[#skip + 1] = real end
+            if clone then skip[#skip + 1] = clone end
+        end)
+        for _, p in ipairs(Players:GetPlayers()) do if p.Character then skip[#skip + 1] = p.Character end end
+        rp.FilterDescendantsInstances = skip
         pcall(function() rp.RespectCanCollide = true end) -- Earth's ball, way-out rings, effects: not ground
         local hit = workspace:Raycast(root.Position, v.Unit * I.lookAhead(speed, dt), rp)
         if hit and I.landable(hit.Normal.Y, S.inSpace) then return hit end

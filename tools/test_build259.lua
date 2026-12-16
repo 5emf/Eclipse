@@ -164,5 +164,12 @@ check(src:find("row.Visible = true -- (build 268", 1, true), "page bars show eve
 
 check(not src:find("local srcDd = uiDropdown", 1, true), "the Custom tab has no Your animations / Favorites dropdown any more (build 269)")
 
+-- build 270: the boost's landing ray skips every character, your real body and the reanim clone
+do
+    local code = slice("    function I.impactAhead(root, ch, v, dt)", "    -- stops the flight and stands you on the spot you hit")
+    check(code:find("get_real_character", 1, true) and code:find("get_clone", 1, true), "the real body and the clone are skipped")
+    check(code:find("for _, p in ipairs(Players:GetPlayers()) do if p.Character then skip[#skip + 1] = p.Character end end", 1, true), "every player's character is skipped")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
