@@ -277,18 +277,21 @@ do
     check(panel.Visible == false, "emotes again closes it")
 end
 
--- menu sounds: KH style only, toggleable, first of ogg / mp3 / wav that exists
+-- menu sounds (build 255): every style, the script volume instead of a switch, first of ogg / mp3 / wav
 do
     local ma = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", 1, true))
     local mb = assert(src:find('-- Optional "Kingdom Hearts" UI style', ma, true))
     local FS = { ["Eclipse/sounds/Menu_Move.wav"] = true, ["Eclipse/sounds/Menu_Move.mp3"] = true,
-        ["Eclipse/sounds/Menu_Select.wav"] = true }
+        ["Eclipse/sounds/Menu_Select.wav"] = true, ["Eclipse/sounds/Information.wav"] = true,
+        ["Eclipse/sounds/Menu_Open.wav"] = true, ["Eclipse/sounds/Menu_Next.mp3"] = true }
     local played, made = {}, {}
     local clock = 10
-    local Cfg = { uiStyle = "Standard", menuSounds = true }
+    local Cfg = { uiStyle = "Standard", scriptVolume = 100 }
     local mH, mcmds, mdocs, malias, mnotes = {}, {}, {}, {}, {}
+    local mmath = setmetatable({ clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }, { __index = math })
     local menv = setmetatable({
-        UIAPI = {}, H = mH, cmds = mcmds, cmdDocs = mdocs, ALIASES = malias, cleanups = {}, Cfg = Cfg, cfgSave = function() end,
+        UIAPI = {}, H = mH, cmds = mcmds, cmdDocs = mdocs, ALIASES = malias, cleanups = {}, conns = {}, Cfg = Cfg, cfgSave = function() end,
+        math = mmath, Theme = { roots = {}, rootAdded = {} },
         isfile = function(pth) return FS[pth] == true end, getcustomasset = function(pth) return "asset://" .. pth end,
         Instance = { new = function(c)
             local o = { ClassName = c, TimePosition = 5, TimeLength = 0.7 }
@@ -302,38 +305,49 @@ do
         urlImageAsset = function(url) return "cached://" .. url end,
         os = setmetatable({ clock = function() return clock end }, { __index = os }),
         note = function(_, m) mnotes[#mnotes + 1] = m end, LIGHT = "l", RED = "r",
-        parseToggle = function(v, cur) if v == "on" then return true elseif v == "off" then return false end return not cur end,
     }, { __index = _G })
     assert(load(src:sub(ma, mb - 1), "menusounds", "t", menv))()
     local MS = menv.UIAPI.MenuSound
-    check(MS.play("move") == false and #played == 0, "standard style: no menu sounds")
-    Cfg.uiStyle = "Kingdom Hearts"
-    check(MS.play("move") == true and played[1] == "asset://Eclipse/sounds/Menu_Move.mp3", "KH style: plays, mp3 chosen before wav")
+    check(MS.play("move") == true and played[1] == "asset://Eclipse/sounds/Menu_Move.mp3", "standard style plays the Menu_ files too (mp3 before wav)")
     check(MS.play("move") == false, "the same sound right away is skipped")
     clock = clock + 0.2
     check(MS.play("move") == true and #played == 2 and made[1].TimePosition == 0, "plays again from the start")
     check(MS.play("select") == true and played[3] == "asset://Eclipse/sounds/Menu_Select.wav", "select from its .wav")
-    check(MS.USE_BUILTIN == false and MS.play("denied") == false, "no Menu_Denied of your own: silent (built-in sounds are off)")
-    MS.USE_BUILTIN = true
-    MS.reload()
+    check(MS.play("info") == true and played[#played] == "asset://Eclipse/sounds/Information.wav", "notes: Information")
+    check(MS.play("open") == true and played[#played] == "asset://Eclipse/sounds/Menu_Open.wav", "open: Menu_Open")
+    check(MS.play("next") == true and played[#played] == "asset://Eclipse/sounds/Menu_Next.mp3", "next: Menu_Next")
+    check(MS.fileName("prev") == "Menu_Previous" and MS.fileName("close") == "Menu_Close", "prev / close file names")
+    Cfg.uiStyle = "Kingdom Hearts"
     clock = clock + 1
-    check(MS.play("denied") == true and played[#played] == "cached://https://repo/assets/sounds/menu_denied_v1.mp3",
-        "with the switch on, the built-in sound from the repository")
-    MS.USE_BUILTIN = false
-    MS.reload()
-    clock = clock + 1
+    check(MS.play("select") == true and played[#played] == "asset://Eclipse/sounds/Menu_Select.wav", "KH style: the same files")
+    check(MS.USE_BUILTIN == false and MS.play("denied") == false, "no Menu_Denied of your own: silent (built-in sounds are SAO only)")
     check(MS.play("nonsense") == false, "unknown kinds ignored")
-    local st = MS.status()
-    check(st[1]:find("Menu_Move.mp3", 1, true) and st[3]:find("no file", 1, true), "status names your files and what is missing")
-    mH.menusounds({ "off" })
+    -- click kinds (pure)
+    check(MS.clickKind(nil, nil, nil) == "select" and MS.clickKind("none") == nil and MS.clickKind("prev") == "prev", "click: select / none / marked")
+    check(MS.clickKind(nil, 3, 1) == "next" and MS.clickKind(nil, 1, 3) == "prev" and MS.clickKind(nil, 2, 2) == "select", "tabs: right = next, left = prev")
+    check(MS.pageText("<  Prev") == "prev" and MS.pageText("Next  >") == "next" and MS.pageText("Kick") == nil, "page buttons by their text")
+    check(MS.pageText("\226\128\185") == "prev" and MS.pageText("\226\128\186") == "next", "the tab bar's arrows")
+    -- the volume replaces the switch
+    local ok, msg = MS.setVolume(0)
     clock = clock + 1
-    check(Cfg.menuSounds == false and MS.play("select") == false, "menusounds off: silent")
-    mH.menusounds({ "on" })
-    check(Cfg.menuSounds == true and MS.play("select") == true, "menusounds on again")
+    check(ok and Cfg.scriptVolume == 0 and msg:find("muted") and MS.play("select") == false, "volume 0: muted")
+    mH.volume({ "55" })
+    clock = clock + 1
+    check(Cfg.scriptVolume == 55 and MS.play("select") == true, "volume 55: plays")
+    mH.volume({ "300" })
+    check(Cfg.scriptVolume == 100, "volume clamped to 100")
+    mH.volume({ "mute" })
+    check(Cfg.scriptVolume == 0, "volume mute")
+    check(MS.setVolume("loud") == false, "bad volume refused")
+    MS.setVolume(100)
+    check(mcmds[1] == "menusounds" and mcmds[2] == "volume" and malias.khsounds == "menusounds" and malias.vol == "volume" and mdocs.volume, "commands registered")
+    check(not src:sub(ma, mb - 1):find("Cfg.menuSounds", 1, true), "the old menu sounds switch is gone")
+    local st = MS.status()
+    check(#st == 8 and st[1]:find("Menu_Move.mp3", 1, true) and st[3]:find("no file", 1, true), "status names all eight sounds")
     FS["Eclipse/sounds/Menu_Denied.ogg"] = true
     mH.menusounds({ "reload" })
-    check(made[1].gone and MS.play("denied") == true and played[#played] == "asset://Eclipse/sounds/Menu_Denied.ogg", "reload picks up new files (yours over the built-in)")
-    check(mcmds[1] == "menusounds" and malias.khsounds == "menusounds" and mdocs.menusounds, "menusounds command registered")
+    clock = clock + 1
+    check(made[1].gone and MS.play("denied") == true and played[#played] == "asset://Eclipse/sounds/Menu_Denied.ogg", "reload picks up new files")
     menv.UIAPI.plainUI = true
     clock = clock + 1
     check(MS.play("select") == false, "alt account (plain look): no menu sounds")
@@ -347,6 +361,7 @@ do
     clock = clock + 1
     check(MS.play("move") == true and played[#played] == "cached://https://repo/assets/sounds/menu_move_v1.mp3",
         "no SAO_Move: the built-in sound (not the KH files)")
+    check(MS.play("open") == false, "SAO style: no Menu_Open (the new sounds are for the other styles)")
 end
 
 -- shutdown restores without errors

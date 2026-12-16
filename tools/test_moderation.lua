@@ -93,7 +93,7 @@ local sban = { type = "sban", id = "s1", at = 9000, jobId = job, userId = "1" }
 ok(M.sbanApplies(sban, now, job), "server ban: kicked from that server, also after a rejoin")
 ok(not M.sbanApplies(sban, now, "job-2"), "server ban: any other server is fine")
 ok(not M.sbanApplies(sban, 9000 + 24 * 3600 + 1, job), "server ban ends after 24 h")
-ok(src:find('{ "Server ban", function() H.serverban({ p.Name }) end }', 1, true), "player list has a Server ban button")
+ok(src:find('{ "Server ban", UIAPI.confirmed("Server ban "', 1, true) and src:find('function() H.serverban({ p.Name }) end, "Server ban") }', 1, true), "player list has a Server ban button (asks first, build 255)")
 ok(src:find('uiButton(body, "Server ban"', 1, true) and src:find('"Lift server ban"', 1, true), "owner window has Server ban / Lift server ban")
 ok(src:find('e.type == "sban"', 1, true) and src:find('sban = "serverban"', 1, true), "sban entries kept + alias")
 -- staff audit log (build 228): the pure part

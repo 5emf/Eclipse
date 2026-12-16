@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-254" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-255" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -444,7 +444,8 @@ local Cfg = {
     cursorImage = "",   -- Custom cursor: image id or URL
     cursorSize = 40,    -- cursor size in pixels (16 - 128)
     uiStyle = "Standard", -- Settings > Look > UI style: Standard or Kingdom Hearts
-    menuSounds = true,    -- Kingdom Hearts style: move / select / denied sounds from Eclipse/sounds
+    scriptVolume = 100,   -- Settings > General "Script volume": every Eclipse sound, 0 = muted (UIAPI.soundGroup)
+    voiceVols = {},       -- player list voice slider: UserId (string) -> percent 0-200 of how loud they are for you
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
     barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
@@ -628,6 +629,7 @@ end
 local notifGui = Instance.new("ScreenGui")
 notifGui.Name = "FlatNotifGui"
 notifGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+notifGui.DisplayOrder = 45 -- over the windows (each in its own layer, DisplayOrder 6-35)
 parentGui(notifGui)
 
 local notifContainer = make("Frame", {
@@ -645,16 +647,65 @@ make("UIListLayout", {
 local GREY = Color3.fromRGB(150, 150, 150)
 local LIGHT = Color3.fromRGB(200, 200, 200)
 
+-- Script volume (Settings > General "Script volume", `volume`, Cfg.scriptVolume 0-100): every Sound
+-- Eclipse makes joins one SoundGroup in SoundService, so the slider turns all of them up / down / off.
+function UIAPI.soundGroup()
+    local ss = game:GetService("SoundService")
+    local g = UIAPI.sndGroup
+    if not (g and g.Parent) then
+        g = ss:FindFirstChild("EclipseSounds")
+        if not (g and g:IsA("SoundGroup")) then
+            g = Instance.new("SoundGroup")
+            g.Name = "EclipseSounds"
+            g.Parent = ss
+        end
+        UIAPI.sndGroup = g
+    end
+    local v = tonumber(Cfg.scriptVolume) or 100
+    g.Volume = math.clamp(v, 0, 100) / 100
+    return g
+end
+function UIAPI.groupSound(snd)
+    if typeof(snd) == "Instance" and snd:IsA("Sound") then snd.SoundGroup = UIAPI.soundGroup() end
+    return snd
+end
+
+-- how long a note stays (owner: "scale with text length"): 2.5 s for a short note, up to 6 s
+function UIAPI.noteTime(title, text)
+    local n = #tostring(title or "") + #tostring(text or "")
+    return math.clamp(2.5 + math.max(0, n - 30) * 0.05, 2.5, 6)
+end
+UIAPI.NOTE_MAX = 6 -- notes on screen at once: the oldest goes first
+
 local function sendFlatNotification(title, text, color)
-    if color ~= nil and color == UIAPI.DENIED_COLOR and UIAPI.MenuSound then pcall(UIAPI.MenuSound.play, "denied") end
+    title, text = tostring(title or ""), tostring(text or "")
+    local MS = UIAPI.MenuSound
+    if MS then
+        if color ~= nil and color == UIAPI.DENIED_COLOR then pcall(MS.play, "denied") else pcall(MS.play, "info") end
+    end
+    -- the note grows with its text instead of cutting it off
+    local textH = 15
+    pcall(function()
+        textH = math.max(15, game:GetService("TextService"):GetTextSize(text, 11, Enum.Font.Code, Vector2.new(240, 400)).Y)
+    end)
+    local h = math.min(140, 30 + textH + 8)
+    local notes = {}
+    for _, c in ipairs(notifContainer:GetChildren()) do
+        if c:IsA("Frame") and not c:GetAttribute("EclipseNoteGone") then notes[#notes + 1] = c end
+    end
+    table.sort(notes, function(a, b) return (a:GetAttribute("EclipseNoteAt") or 0) < (b:GetAttribute("EclipseNoteAt") or 0) end)
+    for i = 1, #notes - UIAPI.NOTE_MAX + 1 do
+        notes[i]:SetAttribute("EclipseNoteGone", true)
+        notes[i]:Destroy()
+    end
     local nFrame = make("Frame", {
-        Size = UDim2.new(0, 0, 0, 55),
+        Size = UDim2.new(0, 0, 0, h),
         BackgroundColor3 = Color3.fromRGB(10, 10, 10),
         BackgroundTransparency = 0.3,
         BorderSizePixel = 0,
         ClipsDescendants = true,
     }, notifContainer)
-
+    nFrame:SetAttribute("EclipseNoteAt", os.clock())
     make("UIStroke", { Color = Color3.fromRGB(60, 60, 60), Transparency = 0.5, Thickness = 1 }, nFrame)
     make("Frame", {
         Size = UDim2.new(0, 3, 1, 0),
@@ -663,32 +714,36 @@ local function sendFlatNotification(title, text, color)
     }, nFrame)
     make("TextLabel", {
         Text = title:upper(),
-        Position = UDim2.new(0, 12, 0.15, 0),
+        Position = UDim2.new(0, 12, 0, 8),
         Size = UDim2.new(1, -20, 0, 15),
         Font = Enum.Font.Code,
         TextColor3 = Color3.fromRGB(255, 255, 255),
         TextSize = 13,
         BackgroundTransparency = 1,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, nFrame)
-    make("TextLabel", {
+    local body = make("TextLabel", {
         Text = text,
-        Position = UDim2.new(0, 12, 0.5, 0),
-        Size = UDim2.new(1, -20, 0, 15),
+        Position = UDim2.new(0, 12, 0, 27),
+        Size = UDim2.new(1, -20, 0, textH),
         Font = Enum.Font.Code,
         TextColor3 = Color3.fromRGB(170, 170, 170),
         TextSize = 11,
         BackgroundTransparency = 1,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
         TextWrapped = true,
     }, nFrame)
+    pcall(function() body:SetAttribute("EclipseNoFit", true) end)
 
     TweenService:Create(nFrame, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-        { Size = UDim2.new(1, 0, 0, 55) }):Play()
-    task.delay(2.5, function()
+        { Size = UDim2.new(1, 0, 0, h) }):Play()
+    task.delay(UIAPI.noteTime(title, text), function()
         if not nFrame.Parent then return end
+        nFrame:SetAttribute("EclipseNoteGone", true)
         local t = TweenService:Create(nFrame, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.In),
-            { Size = UDim2.new(0, 0, 0, 55) })
+            { Size = UDim2.new(0, 0, 0, h) })
         t:Play()
         t.Completed:Wait()
         nFrame:Destroy()
@@ -1423,6 +1478,7 @@ do
             else
                 local v = d:GetAttribute("EclipseVoiceVol")
                 if v ~= nil then d.Volume = v; d:SetAttribute("EclipseVoiceVol", nil) end
+                if UIAPI.VoiceVol then pcall(UIAPI.VoiceVol.apply, p) end
             end
         end)
     end
@@ -1462,6 +1518,69 @@ do
             if p then quiet(p, false) end
         end
         VH.held = {}
+    end)
+end
+
+-- Voice volume per player (owner, build 255: "add a voice volume slider to leaderboard when you click on a
+-- player"): 0-200 % of how loud someone's voice is for YOU (Roblox's Audio API: their AudioDeviceInput's
+-- Volume, set on this screen only; others hear them as before). Saved per UserId in Cfg.voiceVols and put
+-- back when their voice device appears (they join voice, respawn). A hidden / muted player stays silent.
+do
+    local VV = { EVERY = 2, last = 0 }
+    UIAPI.VoiceVol = VV
+    -- pure: a saved level as a percent (100 = unchanged)
+    function VV.clean(v)
+        v = tonumber(v)
+        if not v or v ~= v then return 100 end
+        return math.clamp(math.floor(v + 0.5), 0, 200)
+    end
+    function VV.get(uid) return VV.clean((Cfg.voiceVols or {})[tostring(uid)]) end
+    local function device(p)
+        local d
+        pcall(function() d = p:FindFirstChildWhichIsA("AudioDeviceInput", true) end)
+        if not d and p.Character then pcall(function() d = p.Character:FindFirstChildWhichIsA("AudioDeviceInput", true) end) end
+        return d
+    end
+    -- returns false when this game has no Audio API voice for that player (old voice chat)
+    function VV.apply(p)
+        local uid = p.UserId
+        if UIAPI.VoiceHold and UIAPI.VoiceHold.held[uid] then return true end -- hidden / muted: stays at 0
+        local d = device(p)
+        if not d then return false end
+        local level = VV.get(uid)
+        pcall(function()
+            local base = d:GetAttribute("EclipseVoiceBase")
+            if base == nil then base = d.Volume; d:SetAttribute("EclipseVoiceBase", base) end
+            d.Volume = base * level / 100
+            if level == 100 then d:SetAttribute("EclipseVoiceBase", nil) end
+        end)
+        return true
+    end
+    function VV.set(p, v, quiet)
+        Cfg.voiceVols = type(Cfg.voiceVols) == "table" and Cfg.voiceVols or {}
+        v = VV.clean(v)
+        Cfg.voiceVols[tostring(p.UserId)] = (v ~= 100) and v or nil
+        if not quiet then cfgSave() end
+        return VV.apply(p)
+    end
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        local now = os.clock()
+        if now - VV.last < VV.EVERY or not next(Cfg.voiceVols or {}) then return end
+        VV.last = now
+        for key in pairs(Cfg.voiceVols) do
+            local p = Players:GetPlayerByUserId(tonumber(key) or 0)
+            if p and p ~= plr then pcall(VV.apply, p) end
+        end
+    end))
+    table.insert(cleanups, function()
+        for key in pairs(Cfg.voiceVols or {}) do
+            local p = Players:GetPlayerByUserId(tonumber(key) or 0)
+            local d = p and device(p)
+            if d then pcall(function()
+                local base = d:GetAttribute("EclipseVoiceBase")
+                if base ~= nil then d.Volume = base; d:SetAttribute("EclipseVoiceBase", nil) end
+            end) end
+        end
     end)
 end
 
@@ -7639,9 +7758,11 @@ do
     end
 
     -- New widgets: built either from PAL (already themed) or from the default literals.
+    Theme.rootAdded = {} -- fn(root) for every GUI attached after start (window layers: menu sounds, the KH / SAO styles)
     function Theme.attach(root)
         UIFont.attach(root)
         table.insert(Theme.roots, root)
+        for _, fn in ipairs(Theme.rootAdded) do pcall(fn, root) end
         table.insert(conns, root.DescendantAdded:Connect(function(d)
             task.defer(function()
                 if d.Parent and Theme.current ~= DEFAULT then recolor(d, DEFAULT, Theme.current) end
@@ -8201,6 +8322,70 @@ end
 -- older build raised it); only a window in a Sibling-ordered ScreenGui is brought forward.
 do
     local focused
+    -- Several windows at once (owner, build 255: "Open several windows at once"): every window lives in
+    -- its own ScreenGui layer (`EclipseWin_<key>`, Global ZIndex order inside, as before), so the one you
+    -- click or open is put in front by its DisplayOrder (UIAPI.LAYER_MIN-MAX, over the bar / dock / self
+    -- HUD, under the player list, tooltips and notes). Under Global order a window's own ZIndex can never
+    -- bring it forward (see above), which is why build 254 and older allowed one window at a time.
+    UIAPI.LAYER_MIN, UIAPI.LAYER_MAX = 6, 35
+    if genv then genv.EclipseLayers = genv.EclipseLayers or {} end
+    function UIAPI.windowLayer(base, key)
+        local g = Instance.new("ScreenGui")
+        g.Name = "EclipseWin_" .. tostring(key)
+        g.ResetOnSpawn = false
+        pcall(function()
+            g.IgnoreGuiInset = base.IgnoreGuiInset
+            g.ZIndexBehavior = base.ZIndexBehavior
+        end)
+        g.DisplayOrder = UIAPI.LAYER_MIN
+        g.Enabled = not Hide.uiHidden
+        g:SetAttribute("EclipseLayer", true)
+        parentGui(g)
+        Theme.attach(g)
+        table.insert(genv.EclipseLayers, g)
+        return g
+    end
+    -- pure: new DisplayOrders that keep the stacking order of `orders` (a list) inside min..max
+    function UIAPI.layerOrders(orders, min)
+        local idx = {}
+        for i = 1, #orders do idx[i] = i end
+        table.sort(idx, function(a, b) return orders[a] < orders[b] end)
+        local out = {}
+        for rank, i in ipairs(idx) do out[i] = min + rank - 1 end
+        return out
+    end
+    local function raiseLayer(f)
+        local g = f.Parent
+        local ok, isLayer = pcall(function() return g and g:GetAttribute("EclipseLayer") end)
+        if not (ok and isLayer) then return false end
+        local top, list, orders = UIAPI.LAYER_MIN - 1, {}, {}
+        for i = #genv.EclipseLayers, 1, -1 do
+            local l = genv.EclipseLayers[i]
+            if not l.Parent then table.remove(genv.EclipseLayers, i)
+            elseif l ~= g then list[#list + 1] = l; orders[#orders + 1] = l.DisplayOrder; top = math.max(top, l.DisplayOrder) end
+        end
+        if g.DisplayOrder > top then return true end
+        if top + 1 > UIAPI.LAYER_MAX then -- squeeze the others back down, keeping their order
+            local new = UIAPI.layerOrders(orders, UIAPI.LAYER_MIN)
+            top = UIAPI.LAYER_MIN - 1
+            for i, l in ipairs(list) do l.DisplayOrder = new[i]; top = math.max(top, new[i]) end
+        end
+        g.DisplayOrder = math.min(UIAPI.LAYER_MAX, top + 1)
+        return true
+    end
+    if Hide then
+        local setUI = Hide.setUI
+        function Hide.setUI(hidden)
+            local was = Hide.uiHidden
+            setUI(hidden)
+            for _, l in ipairs(genv.EclipseLayers) do pcall(function() l.Enabled = not hidden end) end
+            if was ~= hidden and UIAPI.MenuSound then pcall(UIAPI.MenuSound.window, not hidden) end
+        end
+    end
+    if cleanups then table.insert(cleanups, function()
+        for _, l in ipairs(genv.EclipseLayers or {}) do pcall(function() l:Destroy() end) end
+        genv.EclipseLayers = {}
+    end) end
     function UIAPI.windowOrder(f)
         local gui = f and f:FindFirstAncestorWhichIsA("LayerCollector")
         local ok, zb = pcall(function() return gui.ZIndexBehavior end)
@@ -8209,6 +8394,7 @@ do
     end
     function UIAPI.focusWindow(f)
         if not f then return end
+        if raiseLayer(f) then return end
         if UIAPI.windowOrder(f) ~= "sibling" then
             -- a window an older build raised: its panel would hide its own contents
             local base = f:GetAttribute("EclipseBaseZ")
@@ -8231,7 +8417,8 @@ do
                 local p, s = f.AbsolutePosition, f.AbsoluteSize
                 if pos.X >= p.X and pos.X <= p.X + s.X and pos.Y >= p.Y and pos.Y <= p.Y + s.Y then
                     local i = 0
-                    for n, c in ipairs(f.Parent:GetChildren()) do if c == f then i = n; break end end
+                    if f.Parent:GetAttribute("EclipseLayer") then i = f.Parent.DisplayOrder * 1000
+                    else for n, c in ipairs(f.Parent:GetChildren()) do if c == f then i = n; break end end end
                     if not best or f.ZIndex > bestZ or (f.ZIndex == bestZ and i > bestI) then best, bestZ, bestI = f, f.ZIndex, i end
                 end
             end
@@ -8633,6 +8820,7 @@ do
 end
 
 local function uiWindow(screenGui, key, title, size, pos)
+    screenGui = UIAPI.windowLayer(screenGui, key) -- its own layer: several windows open at once
     local f = make("Frame", {
         Name = key, Size = size, Position = pos, BackgroundColor3 = PAL.PANEL,
         BackgroundTransparency = 0.05, BorderSizePixel = 0, Visible = false, Active = true,
@@ -8673,11 +8861,9 @@ local function uiWindow(screenGui, key, title, size, pos)
     UIAPI.markChrome(f)
     UIAPI.panels[key] = f
     f:GetPropertyChangedSignal("Visible"):Connect(function()
+        if UIAPI.MenuSound then pcall(UIAPI.MenuSound.window, f.Visible) end
         if not f.Visible then x.TextColor3 = PAL.DIM; return end
-        for _, other in pairs(UIAPI.panels) do -- one window at a time: they never cover each other
-            if other ~= f and other.Visible and other:GetAttribute("EclipseWindow") then other.Visible = false end
-        end
-        UIAPI.focusWindow(f) -- a window you open comes to the front
+        UIAPI.focusWindow(f) -- a window you open comes to the front (others stay open behind it)
         if UIAPI.Mobile and UIAPI.Mobile.on and UIAPI.Mobile.on() then return end -- the mobile clamp places it
         local want = f.Position
         f.Position = want + UDim2.fromOffset(0, 14)
@@ -8855,6 +9041,64 @@ local function uiSlider(parent, text, pos, width, o)
     obj.isDragging = function() return dragging end
     setValue(value, false)
     return obj
+end
+
+-- Confirm dialog (owner, build 255: "Confirm dialog for moderation"): UIAPI.confirm(title, message, onYes,
+-- onNo, yesText) shows one dark card over everything with Cancel / the action; Esc or a click outside
+-- cancels. UIAPI.confirmed(...) wraps a button's action so it asks first. Only buttons ask: a typed
+-- command (`kick name`) still runs at once.
+do
+    local open
+    function UIAPI.confirm(title, message, onYes, onNo, yesText)
+        if open then pcall(function() open.gui:Destroy() end); open = nil end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "EclipseConfirm"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = true
+        gui.DisplayOrder = 48
+        parentGui(gui)
+        Theme.attach(gui)
+        local me = { gui = gui }
+        open = me
+        local function finish(yes)
+            if open ~= me then return end
+            open = nil
+            pcall(function() gui:Destroy() end)
+            local fn = yes and onYes or onNo
+            if fn then task.spawn(fn) end
+        end
+        local dim = make("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45,
+            BorderSizePixel = 0, AutoButtonColor = false, Text = "", Name = "EclipseDropdownCatcher" }, gui)
+        dim.MouseButton1Click:Connect(function() finish(false) end)
+        local card = make("Frame", { Size = UDim2.fromOffset(340, 150), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true }, gui)
+        corner(card, 12)
+        stroke(card, PAL.STROKE, 1, 0)
+        label(card, { Position = UDim2.fromOffset(16, 12), Size = UDim2.new(1, -32, 0, 20), Text = tostring(title or "Are you sure?"),
+            Font = Enum.Font.GothamBold, TextSize = 14 })
+        local msg = label(card, { Position = UDim2.fromOffset(16, 38), Size = UDim2.new(1, -32, 0, 60), Text = tostring(message or ""),
+            TextSize = 12, TextColor3 = PAL.DIM, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+        pcall(function() msg:SetAttribute("EclipseNoFit", true) end)
+        local cancel = uiButton(card, "Cancel", UDim2.fromOffset(140, 30), UDim2.new(0, 16, 1, -44), function() finish(false) end)
+        local yes = uiButton(card, tostring(yesText or "Confirm"), UDim2.fromOffset(140, 30), UDim2.new(1, -156, 1, -44), function() finish(true) end, true)
+        if UIAPI.soundMark then UIAPI.soundMark(cancel, "close"); UIAPI.soundMark(yes, "select") end
+        local c
+        c = UserInputService.InputBegan:Connect(function(input)
+            if open ~= me then c:Disconnect(); return end
+            if input.KeyCode == Enum.KeyCode.Escape then c:Disconnect(); finish(false) end
+        end)
+        table.insert(conns, c)
+        if UIAPI.MenuSound then pcall(UIAPI.MenuSound.play, "open") end
+        return me
+    end
+    function UIAPI.confirmed(title, message, fn, yesText)
+        return function(...)
+            local args = table.pack(...)
+            local m = type(message) == "function" and message() or message
+            UIAPI.confirm(title, m, function() fn(table.unpack(args, 1, args.n)) end, nil, yesText)
+        end
+    end
+    table.insert(cleanups, function() if open then pcall(function() open.gui:Destroy() end); open = nil end end)
 end
 
 local function uiBox(parent, pos, size, placeholder, text)
@@ -9845,6 +10089,7 @@ local function buildReanimPanel(screenGui)
     task.defer(paintArrows)
     local function showTab(name)
         current = name
+        for k, n in ipairs(TABS) do if n == name then pcall(function() tabRow:SetAttribute("EclipseTabCur", k) end) end end
         if onTab[name] then task.spawn(onTab[name]) end
         for n, pg in pairs(pages) do pg.Visible = n == name end
         for n, b in pairs(tabBtns) do b.BackgroundColor3 = n == name and PAL.ELEVATED or PAL.CARD end
@@ -9857,6 +10102,7 @@ local function buildReanimPanel(screenGui)
     end
     for i, name in ipairs(TABS) do
         tabBtns[name] = uiButton(tabRow, name, UDim2.fromOffset(tabWs[i], 26), UDim2.fromOffset(tabXs[i], 1), function() showTab(name) end)
+        pcall(function() tabBtns[name]:SetAttribute("EclipseTab", i) end) -- menu sounds: next / prev
         tabBtns[name].TextSize = 11
         pcall(function()
             tabBtns[name]:SetAttribute("EclipseNoFit", true)
@@ -11188,19 +11434,20 @@ local function buildOwnerPanel(screenGui)
 
     sectionTitle(body, add, "Moderation")
     local y = add(38)
-    uiButton(body, "Kick", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function()
+    local function whoText() return (who.Text ~= "" and who.Text or "(nobody typed)") .. (reason.Text ~= "" and ("\nReason: " .. reason.Text) or "") end
+    uiButton(body, "Kick", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), UIAPI.confirmed("Kick from this server?", function() return "Kick " .. whoText() end, function()
         H.kick({ who.Text, reason.Text ~= "" and reason.Text or nil })
-    end)
-    uiButton(body, "Ban from script", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
+    end, "Kick"))
+    uiButton(body, "Ban from script", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), UIAPI.confirmed("Ban from Eclipse?", function() return "Ban " .. whoText() end, function()
         H.ban({ who.Text, reason.Text ~= "" and reason.Text or nil })
-    end, true)
+    end, "Ban"), true)
     y = add(38)
-    uiButton(body, "Server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function()
+    uiButton(body, "Server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), UIAPI.confirmed("Server ban?", function() return "Keep " .. whoText() .. "\nout of this server for 24 hours" end, function()
         H.serverban({ who.Text, reason.Text ~= "" and reason.Text or nil })
-    end, true)
-    uiButton(body, "Lift server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.unserverban({ who.Text }) end)
+    end, "Server ban"), true)
+    uiButton(body, "Lift server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), UIAPI.confirmed("Lift server ban?", function() return "Lift the server ban on " .. whoText() end, function() H.unserverban({ who.Text }) end, "Lift"))
     y = add(38)
-    uiButton(body, "Unban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.unban({ who.Text }) end)
+    uiButton(body, "Unban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), UIAPI.confirmed("Unban?", function() return "Unban " .. whoText() end, function() H.unban({ who.Text }) end, "Unban"))
     uiButton(body, "Refresh", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
         task.spawn(function() Moderation.pull(true) end)
     end)
@@ -13561,6 +13808,7 @@ local function buildGamesPanel(screenGui)
                         snd.SoundId = id
                         snd.Volume = 0
                         snd.Parent = service
+                        pcall(UIAPI.groupSound, snd)
                         pool[k] = snd
                         made[#made + 1] = snd
                     end
@@ -13803,6 +14051,7 @@ function UIAPI.buildGameBoyPanel(screenGui)
                             snd.Looped = true
                             snd.Volume = 0
                             snd.Parent = service
+                            pcall(UIAPI.groupSound, snd)
                             SND.sounds[n][name] = snd
                             made[#made + 1] = snd
                         end
@@ -14226,6 +14475,7 @@ function UIAPI.newPcmStream(Pcm, rate, tag)
         snd.SoundId = id
         snd.Volume = S.volume
         snd.Parent = folder
+        pcall(UIAPI.groupSound, snd)
         return snd
     end
     local function dropChunk(c)
@@ -14807,6 +15057,7 @@ function UIAPI.newDoomSound(Doom, wad)
         snd.SoundId = id
         snd.Volume = 0
         snd.Parent = folder
+        pcall(UIAPI.groupSound, snd)
         return snd
     end
     local function readCached(file)
@@ -16059,9 +16310,8 @@ end
                 inst.Text = inst.Text:upper()
             end
         elseif inst:IsA("TextButton") then
-            table.insert(A.conns, inst.MouseEnter:Connect(function() A.hover(inst, true); A.sound("move") end))
+            table.insert(A.conns, inst.MouseEnter:Connect(function() A.hover(inst, true) end)) -- sounds: UIAPI.MenuSound.attach
             table.insert(A.conns, inst.MouseLeave:Connect(function() A.hover(inst, false) end))
-            table.insert(A.conns, inst.MouseButton1Click:Connect(function() A.sound("select") end))
         end
     end
     function A.decorateRoot(root)
@@ -16071,6 +16321,7 @@ end
             task.defer(function() if d.Parent then pcall(A.decorate, d) end end)
         end))
     end
+    if Theme.rootAdded then table.insert(Theme.rootAdded, function(root) if A.on then pcall(A.decorateRoot, root) end end) end
     function A.undecorate()
         for _, c in ipairs(A.conns) do pcall(function() c:Disconnect() end) end
         A.conns = {}
@@ -22817,6 +23068,7 @@ end)()
             s.Name = "EclipseIFly" .. key
             s.SoundId, s.Looped, s.Volume = I.SOUNDS[key], looped, volume
             s.Parent = game:GetService("SoundService")
+            pcall(UIAPI.groupSound, s)
             I.snd[key] = s
         end
         return s
@@ -24500,6 +24752,7 @@ end)()
             s.SoundId, s.Volume, s.Looped = RS.SOUND, 0.15, true
             s.RollOffMaxDistance = math.max(250, diameter * 1.5)
             s.Parent = ball
+            pcall(UIAPI.groupSound, s)
             pcall(function() s:Play() end)
         end
         m.Parent = parent
@@ -26634,6 +26887,7 @@ end)()
         R.smoke = emitter(R.dust, SMOKE, rgb(170, 160, 150), rgb(110, 100, 95), 2.5, 0.9, 7, 0)
         if CS.SOUND ~= "" then
             R.sound = new("Sound", { SoundId = CS.SOUND, Volume = 1 }, game:GetService("SoundService"))
+            pcall(UIAPI.groupSound, R.sound)
             pcall(function() R.sound:Play() end)
         end
         -- the animation (R6 bodies get the usual conversion inside the player)
@@ -27081,34 +27335,45 @@ table.insert(cmds, "station")
 cmdDocs.station = "station [on|off|go|float|textures] - The Aegis Station in space: dock at its airlock, switch it, its float or its textures"
 ALIASES.aegis = "station"
 
--- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > Look): Kingdom Hearts style only, and
--- only with Cfg.menuSounds on. move = the pointer goes onto another button, select = a click,
--- denied = a refusal or an error (red notes). Built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3,
--- made by tools/make_menu_sounds.py) are downloaded once; a player's own files take their place:
--- Eclipse/sounds/Menu_Move, Menu_Select, Menu_Denied as .ogg, .mp3 or .wav (game sounds stay out
--- of this public repository). Puppy Companion uses the same folder and its own built-in copies.
+-- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > General "Script volume"): every style
+-- (owner, build 255: "these audios ... will be for all styles except SAO"). Kinds: move = the pointer goes
+-- onto a button, select = a click on a button that does not open / close a window, open / close = a window
+-- (or the whole UI) shown / hidden, prev / next = a page or tab button going back / forward, info = a note,
+-- denied = a refusal or an error (red notes). Files are the player's own, in Eclipse/sounds as .ogg, .mp3 or
+-- .wav: Menu_Move, Menu_Select, Menu_Denied, Menu_Open, Menu_Close, Menu_Previous, Menu_Next, Information
+-- (game sounds stay out of this public repository). The Sword Art Online style keeps its own SAO_* names and
+-- built-in sounds (original, assets/sounds/menu_<kind>_v1.mp3, tools/make_menu_sounds.py). There is no
+-- on / off switch any more: the script volume (0 = muted) sets how loud every Eclipse sound is.
 ;(function() -- own function scope: the main chunk is at the 200-local limit
-    local MS = { sounds = {}, last = {}, DIR = "Eclipse/sounds" }
+    local MS = { sounds = {}, last = {}, DIR = "Eclipse/sounds", panelAt = -1e9 }
     UIAPI.MenuSound = MS
-    MS.NAMES = { move = "Menu_Move", select = "Menu_Select", denied = "Menu_Denied" }
+    MS.BASE = { move = "Move", select = "Select", denied = "Denied", open = "Open", close = "Close",
+        prev = "Previous", next = "Next", info = "Information" }
+    MS.ORDER = { "move", "select", "denied", "open", "close", "prev", "next", "info" }
+    MS.NAMES = {}
+    for k, v in pairs(MS.BASE) do MS.NAMES[k] = (k == "info") and v or ("Menu_" .. v) end
     MS.EXTS = { "ogg", "mp3", "wav" }
-    MS.GAP = { move = 0.05, select = 0.08, denied = 0.3 }
+    MS.GAP = { move = 0.05, select = 0.08, denied = 0.3, open = 0.15, close = 0.15, prev = 0.08, next = 0.08, info = 0.4 }
     MS.VOLUME = 0.6
-    -- built-in sounds (original): the Sword Art Online style's sounds (owner's request); for the
-    -- Kingdom Hearts style they are switched off (only your own Menu_* files). true turns them on there too.
+    -- built-in sounds (original): the Sword Art Online style's sounds only. true plays them in the other styles too.
     MS.USE_BUILTIN = false
     MS.BUILTIN = { move = "assets/sounds/menu_move_v1.mp3", select = "assets/sounds/menu_select_v1.mp3",
         denied = "assets/sounds/menu_denied_v1.mp3" }
 
-    function MS.enabled()
-        return not UIAPI.plainUI and (Cfg.uiStyle == "Kingdom Hearts" or Cfg.uiStyle == "Sword Art Online") and Cfg.menuSounds ~= false
+    function MS.volume()
+        local v = tonumber(Cfg.scriptVolume) or 100
+        return math.clamp(v, 0, 100)
     end
-    -- each style has its own files: Menu_Move... (Kingdom Hearts), SAO_Move... (Sword Art Online)
-    MS.PREFIX = { ["Kingdom Hearts"] = "Menu_", ["Sword Art Online"] = "SAO_" }
+    function MS.enabled()
+        return not UIAPI.plainUI and MS.volume() > 0
+    end
+    -- the Sword Art Online style has its own files (SAO_Move, SAO_Select ...); every other style the Menu_ ones
+    function MS.sao() return Cfg.uiStyle == "Sword Art Online" end
     function MS.fileName(kind)
-        local base = MS.NAMES[kind]
+        local base = MS.BASE[kind]
         if not base then return nil end
-        return (MS.PREFIX[Cfg.uiStyle] or "Menu_") .. base:sub(6)
+        if MS.sao() then return "SAO_" .. base end
+        return MS.NAMES[kind]
     end
 
     -- pure: may this kind play now (the same sound right after itself is skipped)?
@@ -27134,6 +27399,7 @@ ALIASES.aegis = "station"
             snd.SoundId = id
             snd.Volume = MS.VOLUME
             snd.Parent = game:GetService("SoundService")
+            if UIAPI.groupSound then pcall(UIAPI.groupSound, snd) end
             MS.sounds[key] = { snd = snd, path = path }
             return MS.sounds[key]
         end
@@ -27146,7 +27412,7 @@ ALIASES.aegis = "station"
             end
         end
         -- none of the player's own: the built-in sound from the repository (downloaded once, then cached)
-        local builtinOn = Cfg.uiStyle == "Sword Art Online" or (MS.USE_BUILTIN and Cfg.uiStyle == "Kingdom Hearts")
+        local builtinOn = MS.sao() or MS.USE_BUILTIN
         local url = builtinOn and MS.BUILTIN[kind] and (SETTINGS.Auras.assetBase .. MS.BUILTIN[kind])
         local id = url and urlImageAsset(url, "sound")
         if id then return make(id, "built-in " .. MS.BUILTIN[kind]:match("[^/]+$")) end
@@ -27154,13 +27420,105 @@ ALIASES.aegis = "station"
     end
 
     function MS.play(kind)
-        if not MS.enabled() or not MS.NAMES[kind] or not MS.ready(kind, os.clock()) then return false end
+        if not MS.enabled() or not MS.BASE[kind] or not MS.ready(kind, os.clock()) then return false end
+        if kind == "open" or kind == "close" then MS.panelAt = os.clock() end
         local e = MS.load(kind)
         if not e then return false end
         e.snd.TimePosition = 0
         e.snd:Play()
         return true
     end
+
+    -- pure: which sound a click on a button makes. kind = the button's EclipseSound attribute
+    -- ("prev" / "next" / "open" / "close" / "none"), tab / cur = its EclipseTab number and the
+    -- tab shown in that row before the click.
+    function MS.clickKind(kind, tab, cur)
+        if kind == "none" then return nil end
+        if MS.BASE[kind] then return kind end
+        if type(tab) == "number" and type(cur) == "number" then
+            if tab > cur then return "next" elseif tab < cur then return "prev" end
+        end
+        return "select"
+    end
+    -- pure: page buttons by their text ("<  Prev" / "Next  >", the tab bar's arrows)
+    function MS.pageText(t)
+        t = tostring(t or "")
+        if t == "\226\128\185" or t:find("^<%s*Prev") or t:find("^Prev") then return "prev" end
+        if t == "\226\128\186" or t:find("Next%s*>$") or t:find("^Next") then return "next" end
+        return nil
+    end
+    function MS.pageKind(b)
+        local ok, t = pcall(function() return b.Text end)
+        return ok and MS.pageText(t) or nil
+    end
+    -- a button the player cannot see (a dropdown's click catcher, a slider's hit area): silent
+    function MS.audible(b)
+        if b.Name == "EclipseDropdownCatcher" then return false end
+        if b:GetAttribute("EclipseKHFaceBgT") ~= nil then return true end -- drawn by the Kingdom Hearts face
+        local ok, seen = pcall(function()
+            if b.BackgroundTransparency < 0.95 then return true end
+            if b:IsA("TextButton") then return b.Text ~= "" and b.TextTransparency < 0.95 end
+            return b.Image ~= "" and b.ImageTransparency < 0.95
+        end)
+        return not ok or seen
+    end
+    MS.hooked = setmetatable({}, { __mode = "k" })
+    function MS.hook(b)
+        if MS.hooked[b] or not (b:IsA("TextButton") or b:IsA("ImageButton")) then return end
+        MS.hooked[b] = true
+        b.MouseEnter:Connect(function() if MS.audible(b) then MS.play("move") end end)
+        -- the tab shown before this press (the tab row's own click handler may already have moved it)
+        local before
+        b.InputBegan:Connect(function(input)
+            local t = input.UserInputType
+            if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+                before = b.Parent and b.Parent:GetAttribute("EclipseTabCur")
+            end
+        end)
+        b.MouseButton1Click:Connect(function()
+            if not MS.audible(b) then return end
+            local tab = b:GetAttribute("EclipseTab")
+            local row = b.Parent
+            local cur = before
+            before = nil
+            if type(tab) == "number" and row then pcall(function() row:SetAttribute("EclipseTabCur", tab) end) end
+            local kind = MS.clickKind(b:GetAttribute("EclipseSound") or MS.pageKind(b), tab, cur)
+            if kind ~= "select" then if kind then MS.play(kind) end; return end
+            -- a click that opens or closes a window makes that window's sound instead
+            local at = os.clock()
+            task.delay(0.05, function()
+                if MS.panelAt < at - 0.01 then MS.play("select") end
+            end)
+        end)
+    end
+    -- every button under root, now and later (windows, the bar, the dock, the player list, the HUD)
+    MS.roots = setmetatable({}, { __mode = "k" })
+    function MS.attach(root)
+        if typeof(root) ~= "Instance" or MS.roots[root] then return end
+        MS.roots[root] = true
+        for _, d in ipairs(root:GetDescendants()) do pcall(MS.hook, d) end
+        table.insert(conns, root.DescendantAdded:Connect(function(d)
+            task.defer(function() if d.Parent then pcall(MS.hook, d) end end)
+        end))
+    end
+    UIAPI.soundRoot = MS.attach
+    if Theme and Theme.rootAdded then
+        for _, r in ipairs(Theme.roots) do pcall(MS.attach, r) end
+        table.insert(Theme.rootAdded, function(r) pcall(MS.attach, r) end)
+    end
+    -- a window shown / hidden (uiWindow, Settings) and the whole UI (the UI key)
+    function MS.window(shown) MS.play(shown and "open" or "close") end
+    -- tab buttons: number them so going right sounds "next" and left "prev"
+    function MS.tabs(buttons, chosen)
+        local row
+        for i, b in ipairs(buttons) do
+            pcall(function() b:SetAttribute("EclipseTab", i) end)
+            row = row or b.Parent
+        end
+        if row then pcall(function() row:SetAttribute("EclipseTabCur", chosen or 1) end) end
+    end
+    function MS.mark(b, kind) if b then pcall(function() b:SetAttribute("EclipseSound", kind) end) end; return b end
+    UIAPI.soundMark = MS.mark
 
     -- forget loaded sounds (after new files are put in the folder)
     function MS.reload()
@@ -27171,7 +27529,7 @@ ALIASES.aegis = "station"
     -- one line per sound: which file is used, or what is missing / not loading
     function MS.status()
         local out = {}
-        for _, kind in ipairs({ "move", "select", "denied" }) do
+        for _, kind in ipairs(MS.ORDER) do
             local e = MS.load(kind)
             local text
             if not e then
@@ -27186,29 +27544,40 @@ ALIASES.aegis = "station"
         return out
     end
 
-    function MS.set(on)
-        Cfg.menuSounds = on == true
-        cfgSave()
-        if MS.changed then pcall(MS.changed) end
-        if not on then return true, "Menu sounds off" end
-        if Cfg.uiStyle ~= "Kingdom Hearts" then return true, "Menu sounds on: they play in the Kingdom Hearts UI style" end
-        return true, "Menu sounds on. " .. table.concat(MS.status(), "; ")
+    -- the script volume: 0-100 (0 = every Eclipse sound muted)
+    MS.listeners = {}
+    function MS.setVolume(v, quiet)
+        v = tonumber(v)
+        if not v or v ~= v then return false, "Script volume: a number from 0 to 100" end
+        v = math.clamp(math.floor(v + 0.5), 0, 100)
+        Cfg.scriptVolume = v
+        if not quiet then cfgSave() end
+        if UIAPI.soundGroup then pcall(UIAPI.soundGroup) end
+        for _, fn in ipairs(MS.listeners) do pcall(fn, v) end
+        return true, v == 0 and "Script volume: muted" or ("Script volume: " .. v .. "%")
     end
 
-    -- menusounds [on|off|reload] - no argument: what is loaded
+    -- menusounds [reload] - which sound files are loaded (the volume is `volume`)
     function H.menusounds(a)
         local w = (a[1] or ""):lower()
-        if w == "reload" then MS.reload(); note("Menu sounds", table.concat(MS.status(), "; "), LIGHT); return end
-        if w == "" then
-            note("Menu sounds", (Cfg.menuSounds ~= false and "On" or "Off") .. ". " .. table.concat(MS.status(), "; "), LIGHT)
-            return
-        end
-        local ok, msg = MS.set(parseToggle(w, Cfg.menuSounds ~= false))
-        note("Menu sounds", msg, ok and LIGHT or RED)
+        if w == "reload" then MS.reload() end
+        note("Menu sounds", "Volume " .. MS.volume() .. "%. " .. table.concat(MS.status(), "; "), LIGHT)
     end
     table.insert(cmds, "menusounds")
-    cmdDocs.menusounds = "menusounds [on|off|reload] - Kingdom Hearts style: move / select / denied sounds from Eclipse/sounds (also in Settings > Look)"
+    cmdDocs.menusounds = "menusounds [reload] - which menu sound files from Eclipse/sounds are loaded (volume: `volume`)"
     ALIASES.khsounds = "menusounds"
+    -- volume [0-100|mute] - how loud every Eclipse sound is
+    function H.volume(a)
+        local w = (a[1] or ""):lower()
+        if w == "" then note("Script volume", MS.volume() .. "%", LIGHT); return end
+        if w == "mute" or w == "off" then w = "0" elseif w == "on" or w == "unmute" then w = "100" end
+        local ok, msg = MS.setVolume(w)
+        note("Script volume", msg, ok and LIGHT or RED)
+    end
+    table.insert(cmds, "volume")
+    cmdDocs.volume = "volume [0-100|mute] - how loud every Eclipse sound is (menu sounds, notes, games, music; also Settings > General)"
+    ALIASES.scriptvolume = "volume"
+    ALIASES.vol = "volume"
     table.insert(cleanups, MS.reload)
 end)()
 
@@ -27522,19 +27891,14 @@ do
         if not K.on or skip(inst) then return end
         if inst:FindFirstAncestor("EclipseDropdown") then
             if inst:IsA("TextButton") and inst.Name ~= "EclipseDropdownCatcher" then
-                table.insert(K.conns, inst.MouseEnter:Connect(function() K.target = inst; K.sound("move") end))
+                table.insert(K.conns, inst.MouseEnter:Connect(function() K.target = inst end))
                 table.insert(K.conns, inst.MouseLeave:Connect(function() if K.target == inst then K.target = nil end end))
-                table.insert(K.conns, inst.MouseButton1Click:Connect(function() K.sound("select") end))
             end
             return
         end
         if inst:GetAttribute("EclipseWindow") then pcall(frameWindow, inst) end
         if inst:GetAttribute("EclipseTitle") then pcall(styleTitle, inst); return end
-        if inst:IsA("TextButton") or inst:IsA("ImageButton") then
-            -- menu sounds: moving onto a button, clicking it
-            table.insert(K.conns, inst.MouseEnter:Connect(function() K.sound("move") end))
-            table.insert(K.conns, inst.MouseButton1Click:Connect(function() K.sound("select") end))
-        end
+        -- menu sounds (move / select) are hooked for every style by UIAPI.MenuSound.attach
         if inst:IsA("TextButton") and inst:GetAttribute("EclipseKHSlab") then
             table.insert(K.conns, inst.MouseEnter:Connect(function() K.target = inst end))
             table.insert(K.conns, inst.MouseLeave:Connect(function() if K.target == inst then K.target = nil end end))
@@ -27595,6 +27959,8 @@ do
     local function decorateAll()
         for _, root in ipairs(Theme.roots) do K.decorateRoot(root) end
     end
+    -- a window layer made while the style is on (build 255: every window has its own ScreenGui)
+    if Theme.rootAdded then table.insert(Theme.rootAdded, function(root) if K.on then pcall(K.decorateRoot, root) end end) end
 
     -- theme changes re-tint the panels (windows and the self HUD)
     table.insert(Theme.listeners, function()
@@ -29604,7 +29970,10 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             local holder = make("Frame", { Size = UDim2.new(1, -8, 0, rows * 34 - 6), LayoutOrder = order, BackgroundTransparency = 1 }, list)
             make("UIGridLayout", { CellSize = UDim2.fromOffset(88, 28), CellPadding = UDim2.fromOffset(5, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
             for i, b in ipairs(btns) do
-                local btn = uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), function() Hub.run(b[2] .. " " .. p.Name) end, b[3])
+                local act = function() Hub.run(b[2] .. " " .. p.Name) end
+                if b[3] then act = UIAPI.confirmed(b[1] .. " " .. p.Name .. "?", b[1] .. " " .. p.DisplayName .. " (@" .. p.Name .. ")" ..
+                    (b[2] == "serverban" and " - kept out of this server for 24 hours" or " - removed from this server once"), act, b[1]) end
+                local btn = uiButton(holder, b[1], UDim2.fromOffset(88, 28), UDim2.new(), act, b[3])
                 if btn then btn.LayoutOrder = i end
             end
         end
@@ -29778,6 +30147,8 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             if t ~= tab then page = 1 end
             tab = t
             Hub.curTab = t
+            local side = tabBtns[t] and tabBtns[t].Parent
+            if side then pcall(function() side:SetAttribute("EclipseTabCur", tabBtns[t].LayoutOrder) end) end
             paintTabs()
             fill()
         end
@@ -29788,6 +30159,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                 Hub.setTab(t)
             end)
             tabBtns[t].LayoutOrder = i
+            pcall(function() tabBtns[t]:SetAttribute("EclipseTab", i) end)
         end
         uiButton(f, "Run", UDim2.fromOffset(100, 30), UDim2.fromOffset(W - 114, HGT - 88), function()
             if picked then Hub.run(lineFor(picked, pickedUsage))
@@ -32460,6 +32832,7 @@ end)()
             if not id then return nil end
             local sound = make("Sound", { Name = "EclipseGothicMusic", SoundId = id, Looped = true, Volume = 0,
                 RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)
+            pcall(UIAPI.groupSound, sound)
             sound:Play()
             return sound
         end
@@ -33675,7 +34048,22 @@ end)()
 
     local function actions(row, p)
         -- the options scroll inside the open row (owner: "make the options you see on a player on the leaderboard scrollable")
-        local holder = make("ScrollingFrame", { Name = "Options", Position = UDim2.fromOffset(6, 50), Size = UDim2.new(1, -12, 0, PL.OPTIONS_H),
+        local top = 50
+        if p ~= plr and UIAPI.VoiceVol then
+            local VV = UIAPI.VoiceVol
+            top = 92
+            local had = true
+            uiSlider(row, "Voice volume (only you hear the change)", UDim2.fromOffset(8, 46), 246, {
+                min = 0, max = 200, step = 5, value = VV.get(p.UserId),
+                format = function(v) return v == 0 and "silent" or (math.floor(v) .. "%") end,
+                onChange = function(v)
+                    local ok = VV.set(p, v, true)
+                    cfgSave()
+                    if not ok and had then had = false; note("Voice volume", p.DisplayName .. " has no voice device here yet (not in voice, or this game uses the old voice chat); kept for later", GREY) end
+                end,
+            })
+        end
+        local holder = make("ScrollingFrame", { Name = "Options", Position = UDim2.fromOffset(6, top), Size = UDim2.new(1, -12, 0, PL.OPTIONS_H),
             BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM,
             ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ElasticBehavior = Enum.ElasticBehavior.Never }, row)
@@ -33710,8 +34098,10 @@ end)()
             end }
             list_[#list_ + 1] = { "Tags", function() H.tagui() end }
             if not Moderation.isOwnerId(p.UserId) then
-                list_[#list_ + 1] = { "Kick", function() H.kick({ p.Name }) end }
-                list_[#list_ + 1] = { "Server ban", function() H.serverban({ p.Name }) end }
+                list_[#list_ + 1] = { "Kick", UIAPI.confirmed("Kick " .. p.Name .. "?", "Kick " .. p.DisplayName .. " (@" .. p.Name .. ") from this server once",
+                    function() H.kick({ p.Name }) end, "Kick") }
+                list_[#list_ + 1] = { "Server ban", UIAPI.confirmed("Server ban " .. p.Name .. "?", "Keep " .. p.DisplayName .. " (@" .. p.Name .. ") out of this server for 24 hours",
+                    function() H.serverban({ p.Name }) end, "Server ban") }
             end
         end
         for i, a in ipairs(list_) do
@@ -33732,7 +34122,8 @@ end)()
 
     local function build(p, data)
         local open = PL.open == p.UserId
-        local row = make("TextButton", { Size = UDim2.new(1, -6, 0, open and 118 or 46), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.15,
+        local voiceRow = open and p ~= plr -- another player's open row has a voice slider over the options
+        local row = make("TextButton", { Size = UDim2.new(1, -6, 0, open and (voiceRow and 160 or 118) or 46), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.15,
             BorderSizePixel = 0, AutoButtonColor = false, Text = "", ClipsDescendants = true }, list)
         corner(row, 12)
         local ringColor = data.roleColor or (data.def and colorOfTag(data.def)) or PAL.STROKE
@@ -33916,12 +34307,10 @@ end)()
     local function step()
         local main = UIAPI.bar and UIAPI.bar:FindFirstAncestorOfClass("ScreenGui")
         if not main then return end
-        local window
-        for _, w in pairs(UIAPI.panels) do
-            if w.Visible and w:GetAttribute("EclipseWindow") then window = w end
-        end
         local blockers = {}
-        if window then blockers[1] = rect(window) end
+        for _, w in pairs(UIAPI.panels) do
+            if w.Visible and w:GetAttribute("EclipseWindow") then blockers[#blockers + 1] = rect(w) end
+        end
         local profile = main:FindFirstChild("EclipseProfile")
         local cam = workspace.CurrentCamera
         local panels = { UIAPI.bar, main:FindFirstChild("EclipseDock"), main:FindFirstChild("EclipseStatus"),
@@ -34097,6 +34486,7 @@ end)()
     local function sound(speed, volume)
         local s = make("Sound", { SoundId = "rbxasset://sounds/electronicpingshort.wav", PlaybackSpeed = speed, Volume = volume or 0.4 },
             game:GetService("SoundService"))
+        pcall(UIAPI.groupSound, s)
         s:Play()
         task.delay(2, function() s:Destroy() end)
     end
@@ -34643,7 +35033,7 @@ do
         Performance = { "perf", "performance" },
         Owner = { "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
-            "barkey", "togglebar", "menusounds", "mobile" },
+            "barkey", "togglebar", "menusounds", "volume", "mobile" },
     }
     local byName = {}
     for cat, names in pairs(EXPLICIT) do for _, n in ipairs(names) do byName[n] = cat end end
@@ -34953,6 +35343,8 @@ end)()
 
 local function createUI()
     if genv.EclipseUI then genv.EclipseUI:Destroy() end
+    for _, l in ipairs(genv.EclipseLayers or {}) do pcall(function() l:Destroy() end) end
+    genv.EclipseLayers = {}
 
     local screenGui = Instance.new("ScreenGui")
     screenGui.Name = "EclipseGui"
@@ -35053,6 +35445,7 @@ local function createUI()
 
     -- Settings window: command prefixes, UI key, kill switch
     local function windowFrame(size, title)
+        local layer = UIAPI.windowLayer(screenGui, (title:match("^%S+") or "window"):lower())
         local f = make("Frame", {
             Size = size,
             Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -35063,7 +35456,7 @@ local function createUI()
             Visible = false,
             Active = true,
             Draggable = true,
-        }, screenGui)
+        }, layer)
         make("UICorner", { CornerRadius = UDim.new(0, 8) }, f)
         make("UIStroke", { Color = Color3.fromRGB(80, 80, 80), Transparency = 0.5, Thickness = 1 }, f)
         Theme.addBackdrop(f, 8)
@@ -35089,6 +35482,10 @@ local function createUI()
             TextSize = 16,
         }, f)
         x.MouseButton1Click:Connect(function() f.Visible = false end)
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if UIAPI.MenuSound then pcall(UIAPI.MenuSound.window, f.Visible) end
+            if f.Visible then UIAPI.focusWindow(f) end
+        end)
         UIAPI.makeResizable(f, title:match("^%S+"))
         UIAPI.markChrome(f)
         return f
@@ -35152,6 +35549,7 @@ local function createUI()
     -- size, cursor), Windows (a button for every window). Each page scrolls.
     local pages, tabBtns = {}, {}
     local function showSettingsTab(name)
+        pcall(function() settingsFrame:SetAttribute("EclipseTabCur", table.find({ "General", "Look", "Windows" }, name) or 1) end)
         for k, pg in pairs(pages) do pg.Visible = (k == name) end
         for k, b in pairs(tabBtns) do
             b.BackgroundTransparency = (k == name) and 0.1 or 0.6
@@ -35165,6 +35563,7 @@ local function createUI()
     for i, name in ipairs({ "General", "Look", "Windows" }) do
         local b = actionButton(settingsFrame, name, UDim2.new((i - 1) / 3, i == 1 and 15 or 4, 0, 40), UDim2.new(1 / 3, i == 2 and -8 or -19, 0, 28))
         b.MouseButton1Click:Connect(function() showSettingsTab(name) end)
+        pcall(function() b:SetAttribute("EclipseTab", i) end) -- menu sounds: a tab to the right = next, to the left = prev
         tabBtns[name] = b
         pages[name] = make("ScrollingFrame", {
             Size = UDim2.new(1, -4, 1, -132), Position = UDim2.new(0, 0, 0, 76), BackgroundTransparency = 1,
@@ -35308,7 +35707,14 @@ local function createUI()
         Cfg.allowBring = on
         cfgSave()
     end)
-    gen.CanvasSize = UDim2.new(0, 0, 0, 520)
+    -- every Eclipse sound (menu sounds, notes, games, music); 0 = muted
+    local volSlider = uiSlider(gen, "Script volume (every Eclipse sound, 0 = muted)", UDim2.new(0, 15, 0, 512), 330, {
+        min = 0, max = 100, step = 5, value = UIAPI.MenuSound.volume(),
+        format = function(v) return v == 0 and "muted" or (math.floor(v) .. "%") end,
+        onChange = function(v) UIAPI.MenuSound.setVolume(v, true); cfgSave() end,
+    })
+    table.insert(UIAPI.MenuSound.listeners, function(v) if not volSlider.isDragging() then volSlider.set(v) end end)
+    gen.CanvasSize = UDim2.new(0, 0, 0, 566)
 
     ---------------------------------------------------------------- Look
     local look = pages.Look
@@ -35321,19 +35727,8 @@ local function createUI()
                 note("UI style", msg, ok and LIGHT or RED)
             end)
         end)
-    local hudBtn = actionButton(look, "", UDim2.new(0, 15, 0, 58), UDim2.new(0.5, -19, 0, 28))
-    local sndBtn = actionButton(look, "", UDim2.new(0.5, 4, 0, 58), UDim2.new(0.5, -19, 0, 28))
-    sndBtn.TextSize = 12
-    local function sndText()
-        sndBtn.Text = "Menu sounds: " .. (Cfg.menuSounds ~= false and "on" or "off") .. (Cfg.uiStyle ~= "Standard" and "" or " (KH / SAO style)")
-    end
-    sndText()
-    UIAPI.MenuSound.changed = sndText
-    sndBtn.MouseButton1Click:Connect(function()
-        local ok, msg = UIAPI.MenuSound.set(Cfg.menuSounds == false)
-        sndText()
-        note("Menu sounds", msg, ok and LIGHT or RED)
-    end)
+    -- (the menu sounds switch is gone: Settings > General "Script volume" mutes / sets every Eclipse sound)
+    local hudBtn = actionButton(look, "", UDim2.new(0, 15, 0, 58), UDim2.new(1, -30, 0, 28))
     hudBtn.TextSize = 12
     local function hudText()
         if not UIAPI.SelfHud.allowed() then
@@ -35821,6 +36216,7 @@ local function showBrandIntro()
             snd.SoundId = soundAsset
             snd.Volume = 0.7
             snd.Parent = game:GetService("SoundService")
+            pcall(UIAPI.groupSound, snd)
             snd:Play()
             local function gone() if snd.Parent then snd:Destroy() end end
             snd.Ended:Connect(gone)
@@ -37860,6 +38256,7 @@ function UIAPI.altsSetup()
         local pageTop = 100
         local pages, tabBtns = {}, {}
         local function showTab(nm)
+            pcall(function() f:SetAttribute("EclipseTabCur", table.find({ "Accounts", "Formations", "Commands" }, nm) or 1) end)
             for k, pg in pairs(pages) do pg.Visible = (k == nm) end
             for k, b in pairs(tabBtns) do
                 b.BackgroundTransparency = (k == nm) and 0 or 0.55
@@ -37873,6 +38270,7 @@ function UIAPI.altsSetup()
         for i, nm in ipairs(tabNames) do
             local b = uiButton(f, nm, UDim2.fromOffset(tw, 26), UDim2.fromOffset(16 + (i - 1) * (tw + 6), 66), function() showTab(nm) end)
             b.TextSize = 12
+            pcall(function() b:SetAttribute("EclipseTab", i) end)
             tabBtns[nm] = b
             pages[nm] = make("Frame", { Position = UDim2.fromOffset(16, pageTop), Size = UDim2.fromOffset(IW, HGT - pageTop - 12),
                 BackgroundTransparency = 1, Visible = false }, f)
