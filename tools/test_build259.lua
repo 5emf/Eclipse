@@ -116,5 +116,26 @@ do
     check(KB2.press("Q") == false, "a key with no animation does nothing")
 end
 
+-- build 265: script users stay on the User Tag after leaving / rejoining, until they get a custom tag
+do
+    local code = slice("    Presence.SEEN_MAX = 3000", "    -- the peer signal's view of who runs Eclipse here")
+    local saves = 0
+    local Cfg = { userTagSeen = {} }
+    local Presence = { online = {}, peers = {}, running = true }
+    local env = setmetatable({ Presence = Presence, Cfg = Cfg, cfgSave = function() saves = saves + 1 end, plr = { UserId = 1 } }, { __index = _G })
+    assert(load(code, "presence", "t", env))()
+    Presence.remember(42)
+    check(Presence.isActive(42) and Cfg.userTagSeen["42"] and saves == 1, "seen once: remembered and saved")
+    Presence.peers = {}
+    check(Presence.isActive(42), "signal gone / left and rejoined: still a script user")
+    Presence.remember(42)
+    check(saves == 1, "seeing them again does not save every time")
+    Presence.forget(42)
+    check(not Presence.isActive(42) and saves == 2, "forget (a custom tag) takes them off")
+    local defFor = slice("function Tags.defFor(player)", "function Tags.findDef(name)")
+    check(defFor:find("pcall(Presence.forget, player.UserId)", 1, true), "Tags.defFor forgets a player once they have a custom tag")
+    check(src:find("for id in pairs(set) do\n            Presence.remember(id)", 1, true), "every peer signal is remembered")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

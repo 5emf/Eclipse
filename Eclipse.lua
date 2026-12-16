@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-264" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-265" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -447,6 +447,7 @@ local Cfg = {
     scriptVolume = 100,   -- Settings > General "Master volume": every Eclipse sound, 0 = muted (UIAPI.soundGroup)
     menuVolume = 100,     -- Settings > General "Menu sounds": menu sounds + notes (x master)
     auraVolume = 100,     -- Settings > General "Aura sounds": aura sounds, Gothic Tomes music (x master)
+    userTagSeen = {},     -- UserId -> last time seen running Eclipse: they keep the User Tag (Presence.remember)
     akAnimSig = "",       -- signature of AK Admin's custom_animations.json last imported into Reanim (UIAPI.AKImport)
     voiceVols = {},       -- player list voice slider: UserId (string) -> percent 0-200 of how loud they are for you
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
@@ -2093,7 +2094,11 @@ function Tags.defFor(player)
         return Tags.luablox
     end
     local custom = Tags.byUser[tostring(player.UserId)]
-    if custom then return custom end
+    if custom then
+        -- a custom tag is the only thing that takes someone off the User Tag (build 265)
+        if Presence and Presence.forget then pcall(Presence.forget, player.UserId) end
+        return custom
+    end
     -- the default tag is for Eclipse users only (owner, build 262: "I MEANT MY SCRIPT USERS NOT EVERY ... USER";
     -- build 260 gave it to everyone): you, and players whose Eclipse signal (the mark track) arrives here.
     -- SETTINGS.UserTagForAll = true would give it to every player.
@@ -3219,10 +3224,42 @@ do
     local CFG = SETTINGS.Presence
 
     Presence.peers = {} -- userId -> true: other copies seen through the peer signal (peer auras block)
+    -- (build 265, owner: "User Tag does not persist onto the user and deleted them from the registry. Do not remove
+    -- user from the tag upon leaving or rejoining, only when tag changes to custom"): everyone ever seen running
+    -- Eclipse is remembered in Cfg.userTagSeen (UserId -> os.time of the last sighting), so they keep the User Tag
+    -- after leaving, rejoining or a missed signal. Only a custom tag takes them off it (Tags.defFor).
+    Presence.SEEN_MAX = 3000
+    function Presence.remember(uid)
+        uid = tonumber(uid)
+        if not uid or uid <= 0 then return end
+        Cfg.userTagSeen = type(Cfg.userTagSeen) == "table" and Cfg.userTagSeen or {}
+        local key = tostring(uid)
+        local fresh = Cfg.userTagSeen[key] == nil
+        Cfg.userTagSeen[key] = os.time()
+        if fresh then
+            local n, oldest, oldAt = 0, nil, math.huge
+            for k, at in pairs(Cfg.userTagSeen) do
+                n = n + 1
+                if type(at) == "number" and at < oldAt then oldest, oldAt = k, at end
+            end
+            if n > Presence.SEEN_MAX and oldest then Cfg.userTagSeen[oldest] = nil end
+            cfgSave()
+        end
+    end
+    function Presence.forget(uid)
+        local t = Cfg.userTagSeen
+        local key = tostring(uid)
+        if type(t) == "table" and t[key] ~= nil then t[key] = nil; cfgSave() end
+    end
+    function Presence.known(uid)
+        local t = Cfg.userTagSeen
+        return type(t) == "table" and t[tostring(uid)] ~= nil
+    end
     function Presence.isActive(uid)
         uid = tonumber(uid)
         if uid == plr.UserId then return Presence.running end
-        return Presence.online[uid] == true or Presence.peers[uid] == true
+        if Presence.online[uid] == true or Presence.peers[uid] == true then return true end
+        return Presence.known(uid)
     end
     -- the peer signal's view of who runs Eclipse here; refreshes the tags that change
     function Presence.setPeers(set)
@@ -3233,6 +3270,7 @@ do
             if not set[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
         end
         for id in pairs(set) do
+            Presence.remember(id)
             if not old[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
         end
         if changed and UIAPI.syncFns.taglist then pcall(UIAPI.syncFns.taglist) end
@@ -3271,6 +3309,7 @@ do
         end
         local old = Presence.online
         Presence.online = now
+        for id in pairs(now) do Presence.remember(id) end
         local changed = {}
         for id in pairs(old) do if not now[id] then changed[id] = true end end
         for id in pairs(now) do if not old[id] then changed[id] = true end end
