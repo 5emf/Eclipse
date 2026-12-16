@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-260" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-261" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -33199,6 +33199,46 @@ end)()
     cmdDocs.tomes = "tomes [light|replay|mood|mute|book|walk] - Switch parts of your Gothic Tomes aura (no word: what is on)"
 end)()
 
+
+-- Reanim animation keys the game swallowed (build 261; owner: "My friend tried using a keybind and it didn't
+-- work...until he walked forward"). The engine's key listener drops every key Roblox marks as game-processed
+-- (`if gp then return end`). Besides typing, that is any key the game claims through ContextActionService:
+-- a ProximityPrompt in range (E, and others), a tool or vehicle control. Standing next to one, an animation
+-- key did nothing; walking away from it made the key work. This listener takes over exactly those presses
+-- (game-processed, not typing in a box, not while a key is being picked) and does what the engine would: the
+-- animation on that key plays, or stops when it is already playing. Single keys only (chords are the engine's).
+;(function()
+    local KB = {}
+    UIAPI.ReanimKeys = KB
+    -- pure: should this press be handled here? (the engine handles every press that is NOT game-processed)
+    function KB.wants(gp, typing, listening, keyName)
+        if not gp or typing or listening then return false end
+        return type(keyName) == "string" and keyName ~= "" and keyName ~= "Unknown" and keyName ~= "None" and keyName:sub(1, 5) ~= "Mouse"
+    end
+    function KB.press(keyName)
+        local rs = _G._pup_reanimState
+        if type(rs) ~= "table" or type(rs.favKeybinds) ~= "table" then return false end
+        local b = rs.favKeybinds[keyName]
+        if type(b) ~= "table" or type(b.name) ~= "string" then return false end
+        local api = pupApi and pupApi()
+        local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
+        if not (ok and on) then return false end
+        if rs.reanimCurrentName == b.name then
+            if rs.stopCurrent then pcall(rs.stopCurrent) end
+        elseif rs.playAnim then
+            pcall(rs.playAnim, b.name, b.url)
+        end
+        return true
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
+        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        local typing = UserInputService:GetFocusedTextBox() ~= nil
+        pcall(function() typing = typing or game:GetService("GuiService").MenuIsOpen end) -- Roblox's Esc menu
+        local L = Pup and Pup.pupL
+        local listening = UIAPI.capturingKey or (type(L) == "table" and L.keybindListening == true)
+        if KB.wants(gp, typing, listening, input.KeyCode.Name) then pcall(KB.press, input.KeyCode.Name) end
+    end))
+end)()
 
 -- AK Admin custom animations -> Reanim (build 259; owner: "find how ak tracked their custom animations and have it
 -- port from their file read when a user executes if they have the ak file there"). AK's reanim keeps them in the

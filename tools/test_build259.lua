@@ -85,5 +85,25 @@ do
     check(Tags.defFor({ Name = "a", UserId = 1 }) == nil, "UserTagForAll = false: only Eclipse users")
 end
 
+-- build 261: reanim animation keys the game swallowed (ProximityPrompt / ContextActionService)
+do
+    local code = slice("    function KB.wants(gp, typing, listening, keyName)", "    function KB.press(keyName)")
+    local KB = load("local KB = {}\n" .. code .. "\nreturn KB", "kb", "t", setmetatable({}, { __index = _G }))()
+    check(KB.wants(true, false, false, "E") == true, "a game-processed key (prompt in range) is handled here")
+    check(KB.wants(false, false, false, "E") == false, "a normal press is left to the engine (no double play)")
+    check(KB.wants(true, true, false, "E") == false and KB.wants(true, false, true, "E") == false, "never while typing or picking a key")
+    check(KB.wants(true, false, false, "MouseButton1") == false and KB.wants(true, false, false, "Unknown") == false, "keyboard keys only")
+    local press = slice("    function KB.press(keyName)", "    table.insert(conns, UserInputService.InputBegan")
+    local played, stopped = {}, 0
+    local rs = { favKeybinds = { E = { name = "Dance", url = "Eclipse/custom/Dance.lua" } }, reanimCurrentName = nil }
+    function rs.playAnim(n, u) played[#played + 1] = n .. "|" .. u; rs.reanimCurrentName = n end
+    function rs.stopCurrent() stopped = stopped + 1; rs.reanimCurrentName = nil end
+    local env = setmetatable({ _G = { _pup_reanimState = rs }, pupApi = function() return { is_reanimated = function() return true end } end }, { __index = _G })
+    local KB2 = load("local KB = {}\n" .. press .. "\nreturn KB", "kbp", "t", env)()
+    check(KB2.press("E") and played[1] == "Dance|Eclipse/custom/Dance.lua", "the key plays its animation")
+    check(KB2.press("E") and stopped == 1, "pressed again while it plays: stops it (like the engine)")
+    check(KB2.press("Q") == false, "a key with no animation does nothing")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
