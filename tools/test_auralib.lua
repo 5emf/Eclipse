@@ -75,7 +75,8 @@ do -- build 245: the eight removed RNG auras and every rarity aura are given onl
         all = all and AuraSync.ownerOnly(id)
     end
     ok(all and not AuraSync.ownerOnly("sonar_star") and not AuraSync.ownerOnly(nil), "the eight removed auras, Gothic Tomes and rarity auras are owner-only; others are not")
-    ok(src:find('or (id:sub(1, 2) == "r_" and L.rolled(id)) end', 1, true), "a rolled rarity aura stays in your library")
+    ok(src:find('or AuraSync.owns(plr.UserId, id) or L.rolled(id) end', 1, true), "a rolled aura stays in your library (rarity, and the eight taken out of the roll, build 259)")
+    ok(src:find("if G.list and G.models == #L.models then return G.list end", 1, true), "the roll pool is cached by the model count")
     ok(src:find('if not AuraSync.ownerOnly(m.id) then list[#list + 1]', 1, true), "owner-only auras are left out of the RNG roll")
 end
 ok(src:find('if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end', 1, true),

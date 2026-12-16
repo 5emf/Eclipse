@@ -1,0 +1,75 @@
+-- Build 259: AK Admin custom animations import, the "User Tag" default. lua5.4 tools/test_build259.lua Eclipse.lua
+local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a"):gsub("\r\n", "\n")
+local fails = 0
+local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
+local function slice(from, to)
+    local a = assert(src:find(from, 1, true), from)
+    local b = assert(src:find(to, a + #from, true), to)
+    return src:sub(a, b - 1)
+end
+
+-- AK import
+do
+    local code = slice("-- AK Admin custom animations -> Reanim", "-- Peer auras: every copy of the script")
+    local files, written, notes = {}, {}, {}
+    -- (no double quotes: the test's small JSON reader does not read its own \u escapes)
+    local srcAnim = "return {Wave = {{Time = 0, Data = {Head = CFrame.new(0, 1, 0)}}, {Time = 1, Data = {Head = CFrame.new(0, 2, 0)}}}}"
+    local data = { Wave = srcAnim, Twirl = "123456", ["Server one"] = "Floss.lua", Junk = "hello", ["Bad/Name?"] = "999" }
+    local content = "{the AK file}"
+    files["custom_animations.json"] = content
+    local Cfg = { akAnimSig = "" }
+    local UIAPI = { IFly = {} }
+    local function CF(...) return { ... } end
+    function UIAPI.IFly.parseKeyframes(s)
+        local n = 0
+        for _ in s:gmatch("Time%s*=") do n = n + 1 end
+        if n < 2 then return nil end
+        return { { Time = 0, Data = {} }, { Time = 1, Data = {} } }
+    end
+    local reloaded = false
+    local env = setmetatable({
+        UIAPI = UIAPI, Cfg = Cfg, cfgSave = function() end, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {},
+        LIGHT = "l", RED = "r", genv = { EclipseActive = true }, task = { wait = function() end },
+        note = function(_, m) notes[#notes + 1] = m end,
+        isfile = function(f) return files[f] ~= nil end, readfile = function(f) return files[f] end,
+        writefile = function(f, t) written[f] = t end, isfolder = function() return true end, makefolder = function() end,
+        HttpService = { JSONDecode = function(_, t) if t == content then return data end error("not JSON") end },
+        findKeyframeSequence = function(id) if id == "123456" or id == "999" then return { seq = true } end return nil end,
+        sequenceFrames = function() return { { Time = 0, Data = {} }, { Time = 2, Data = {} } }, 0 end,
+        encodeFrames = function(name) return "-- " .. name end,
+        Pup = { reloadCustom = function() reloaded = true end },
+    }, { __index = _G })
+    assert(load(code, "ak", "t", env))()
+    local AK = UIAPI.AKImport
+    check(AK.kind("123") == "id" and AK.kind("rbxassetid://77") == "id" and select(2, AK.kind("rbxassetid://77")) == "77", "asset ids")
+    check(AK.kind("Floss.lua") == "server" and AK.kind(srcAnim) == "source" and AK.kind("hello") == "unknown", "server names, pasted sources, junk")
+    local used = {}
+    check(AK.fileName("Bad/Name?", used) == "BadName" and AK.fileName("BadName", used) == "BadName 2" and AK.fileName("", used) == "AK animation", "safe, unique file names")
+    local r = AK.run(false)
+    check(#r.done == 3 and written["Eclipse/custom/AK/Wave.lua"] and written["Eclipse/custom/AK/Twirl.lua"] and written["Eclipse/custom/AK/BadName.lua"], "the source and both ids are written into Eclipse/custom/AK")
+    check(#r.server == 1 and r.server[1] == "Server one" and #r.failed == 1 and r.failed[1] == "Junk", "AK-server names skipped, junk reported")
+    check(reloaded and Cfg.akAnimSig ~= "", "Reanim's custom list reloaded, the file remembered")
+    check(AK.run(false).same == true, "unchanged file: not imported again")
+    check(#AK.run(true).done == 3, "akimport forces it")
+    files["custom_animations.json"] = nil
+    files[" custom_animations.json"] = content
+    check(#AK.run(true).done == 3, "AK's leading-space file name is read too")
+    check(not code:find("loadstring(", 1, true) and not code:find("require(", 1, true), "nothing from the file is ever run")
+end
+
+-- default tag by name
+do
+    local code = slice("SETTINGS.DefaultTagName = SETTINGS.DefaultTagName", "function Tags.defFor(player)")
+    local Cfg = { tagDefs = { { name = "Owner Tag", text = "x" }, { name = "User Tag", text = "Eclipse User" } } }
+    local Tags = { builtinDefault = { name = "User Tag", text = "User Tag", isDefault = true } }
+    local env = setmetatable({ SETTINGS = {}, Cfg = Cfg, Tags = Tags, tostring = tostring, ipairs = ipairs }, { __index = _G })
+    assert(load(code, "tags", "t", env))()
+    check(Tags.defaultDef() == Cfg.tagDefs[2], "with no flagged default, the tag named User Tag is the default")
+    check(Tags.isDefaultTag(Cfg.tagDefs[2]) and Tags.isDefaultTag(Tags.builtinDefault) and not Tags.isDefaultTag(Cfg.tagDefs[1]), "isDefaultTag")
+    table.insert(Cfg.tagDefs, { name = "Flagged", isDefault = true })
+    check(Tags.defaultDef() == Cfg.tagDefs[3], "a flagged default still wins")
+    check(src:find("Tags.isDefaultTag(def) then tag = tostring(def.name or tag) end", 1, true), "the leaderboard shows the default tag's name")
+end
+
+print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
+os.exit(fails == 0 and 0 or 1)

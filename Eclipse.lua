@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-258" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-259" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -447,6 +447,7 @@ local Cfg = {
     scriptVolume = 100,   -- Settings > General "Master volume": every Eclipse sound, 0 = muted (UIAPI.soundGroup)
     menuVolume = 100,     -- Settings > General "Menu sounds": menu sounds + notes (x master)
     auraVolume = 100,     -- Settings > General "Aura sounds": aura sounds, Gothic Tomes music (x master)
+    akAnimSig = "",       -- signature of AK Admin's custom_animations.json last imported into Reanim (UIAPI.AKImport)
     voiceVols = {},       -- player list voice slider: UserId (string) -> percent 0-200 of how loud they are for you
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
@@ -2049,11 +2050,23 @@ local BUILTIN_DEFAULT = {
 
 Tags.builtinDefault = Tags.normalize(HttpService:JSONDecode(HttpService:JSONEncode(BUILTIN_DEFAULT)))
 
+-- (build 259, owner: "User Tag is the default tag for all users without a given custom; custom overrides"): the
+-- tag the owner made on the Eclipse control site is an ordinary tag NAMED "User Tag" (no isDefault flag), so it
+-- was never used. With no flagged default, a tag of that name (SETTINGS.DefaultTagName) is the default.
+SETTINGS.DefaultTagName = SETTINGS.DefaultTagName or "User Tag"
 function Tags.defaultDef()
     for _, def in ipairs(Cfg.tagDefs) do
         if def.isDefault then return def end
     end
+    local want = tostring(SETTINGS.DefaultTagName):lower()
+    for _, def in ipairs(Cfg.tagDefs) do
+        if tostring(def.name):lower() == want then return def end
+    end
     return nil
+end
+-- the tag a player wears because they have no custom one (the built-in look, a flagged default or "User Tag")
+function Tags.isDefaultTag(def)
+    return def ~= nil and (def.isDefault == true or def == Tags.builtinDefault or def == Tags.defaultDef())
 end
 
 -- Creates the editable default tag from the built-in look the first time it is edited.
@@ -24894,7 +24907,7 @@ end)()
             pcall(function() sun.att.WorldPosition = camPos + (bp - camPos) * (L / V) end)
         end
         for _, em in ipairs(sun.emitters) do
-            local on = not sun.inside and not sun.dim
+            local on = not sun.inside and not sun.dim and not (sun.lite and em.layer.name ~= "Photosphere")
             if em.e.Enabled ~= on then em.e.Enabled = on end
             if not sun.inside then
                 local want = (sizes[em.layer.name] or 0) * f
@@ -25283,8 +25296,9 @@ end)()
         pcall(RS.spin, dt)
         local c = RS.cfg()
         local inSpace = UIAPI.Space and UIAPI.Space.inSpace
-        -- low-end mode: no sky sun (a particle model moved every frame); the game's own sun comes back
-        if not c.on or inSpace or UIAPI.lowEnd() then
+        -- (build 259, owner: "New users don't get the realistic sun in time of day sky"): low-end mode no longer
+        -- removes the sky sun; it keeps the ball and its photosphere and switches the other layers off (below)
+        if not c.on or inSpace then
             if RS.sky then RS.skyOff() end
             return
         end
@@ -25305,6 +25319,7 @@ end)()
         s.ball.CFrame = CFrame.new(cam.CFrame.Position + dir * (RS.skyDist or RS.DIST)) * rot
         s.ball.Transparency = 1 - show
         s.dim = show <= 0.5
+        s.lite = UIAPI.lowEnd() -- low-end: the photosphere only (the flares and haze are the heavy layers)
         pcall(RS.frame, s, cam.CFrame.Position)
         RS.tint(s, red)
     end
@@ -31817,7 +31832,11 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         if not id then return false end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
         -- owner tag not sharp"), everyone else once the aura owner gave it to them
-        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) or (id:sub(1, 2) == "r_" and L.rolled(id)) end
+        -- (build 259, owner: "When I had you remove some auras from the rng it ruined the peersync"): the eight auras
+        -- taken out of the roll in build 245 were also taken OFF everyone who had rolled them before (L.enforce),
+        -- so those players stopped sending them and nobody saw them any more. An aura you rolled stays yours;
+        -- the roll just no longer gives it.
+        if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) or L.rolled(id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
     -- the library is only as wide as the libraries file says once both shared files were read:
@@ -33178,6 +33197,127 @@ end)()
 end)()
 
 
+-- AK Admin custom animations -> Reanim (build 259; owner: "find how ak tracked their custom animations and have it
+-- port from their file read when a user executes if they have the ak file there"). AK's reanim keeps them in the
+-- executor workspace as custom_animations.json (or " custom_animations.json" with a leading space, its fallback
+-- name) = { [name] = what was typed into its Add box }. That value is one of: an asset id (AK loads the
+-- KeyframeSequence with GetObjects), the name of a .lua file on AK's own server (ib2.dev/absent/animations/ ...)
+-- or pasted Lua source that returns a keyframe table (AK runs it with loadstring). Eclipse: asset ids are loaded
+-- the same way, pasted sources are READ AS TEXT (I.parseKeyframes; nothing in them is run), AK-server names are
+-- skipped (Eclipse never contacts AK's servers). Each one becomes Eclipse/custom/AK/<name>.lua and shows in
+-- Reanim > Library. Runs at start-up when the file is there and has changed since the last import
+-- (Cfg.akAnimSig), and with `akimport`.
+;(function()
+    local AK = { FILES = { "custom_animations.json", " custom_animations.json" }, DIR = "Eclipse/custom/AK" }
+    UIAPI.AKImport = AK
+    -- pure: what an AK value is
+    function AK.kind(v)
+        v = tostring(v or ""):match("^%s*(.-)%s*$")
+        if v:match("^%d+$") then return "id", v end
+        local id = v:match("^rbxassetid://(%d+)$") or v:match("roblox%.com/[%w/%-]*/(%d+)")
+        if id then return "id", id end
+        if v:find("Time", 1, true) and v:find("CFrame", 1, true) then return "source", v end
+        if v:match("%.lua$") and not v:find("\n", 1, true) then return "server", v end
+        return "unknown", v
+    end
+    -- pure: a file name for an animation name (letters, digits, spaces, - _ ( ) kept; 60 at most)
+    function AK.fileName(name, used)
+        local base = tostring(name or ""):gsub("[^%w%s%-_%(%)]", ""):gsub("%s+", " "):match("^%s*(.-)%s*$"):sub(1, 60)
+        if base == "" then base = "AK animation" end
+        local out, n = base, 1
+        while used[out:lower()] do n = n + 1; out = base .. " " .. n end
+        used[out:lower()] = true
+        return out
+    end
+    -- pure: a short signature of the file's text (changed file = import again)
+    function AK.sig(text)
+        local h = 0
+        for i = 1, #text do h = (h * 31 + text:byte(i)) % 2147483647 end
+        return #text .. ":" .. h
+    end
+    function AK.read()
+        if type(isfile) ~= "function" or type(readfile) ~= "function" then return nil end
+        for _, f in ipairs(AK.FILES) do
+            local okF, has = pcall(isfile, f)
+            if okF and has then
+                local okR, text = pcall(readfile, f)
+                if okR and type(text) == "string" and text ~= "" then return text, f end
+            end
+        end
+        return nil
+    end
+    -- yields (asset downloads); returns a report table
+    function AK.run(force)
+        local text, file = AK.read()
+        if not text then return { none = true } end
+        local sig = AK.sig(text)
+        if not force and Cfg.akAnimSig == sig then return { same = true, file = file } end
+        local okJ, data = pcall(function() return HttpService:JSONDecode(text) end)
+        if not okJ or type(data) ~= "table" then return { bad = true, file = file } end
+        pcall(function()
+            if not isfolder("Eclipse") then makefolder("Eclipse") end
+            if not isfolder("Eclipse/custom") then makefolder("Eclipse/custom") end
+            if not isfolder(AK.DIR) then makefolder(AK.DIR) end
+        end)
+        local names = {}
+        for name in pairs(data) do if type(name) == "string" then names[#names + 1] = name end end
+        table.sort(names)
+        local r = { file = file, done = {}, server = {}, failed = {} }
+        local used = {}
+        local IF = UIAPI.IFly
+        for _, name in ipairs(names) do
+            local kind, v = AK.kind(data[name])
+            local frames
+            if kind == "id" then
+                local ks = findKeyframeSequence(v)
+                if ks then frames = select(1, sequenceFrames(ks)) end
+            elseif kind == "source" and IF and IF.parseKeyframes then
+                frames = IF.parseKeyframes(v)
+            end
+            if kind == "server" then
+                r.server[#r.server + 1] = name
+            elseif frames and #frames >= 2 then
+                local fname = AK.fileName(name, used)
+                local ok = pcall(writefile, AK.DIR .. "/" .. fname .. ".lua", encodeFrames(fname, frames))
+                if ok then r.done[#r.done + 1] = fname else r.failed[#r.failed + 1] = name end
+            else
+                r.failed[#r.failed + 1] = name
+            end
+            task.wait()
+        end
+        Cfg.akAnimSig = sig
+        cfgSave()
+        if #r.done > 0 and Pup and Pup.reloadCustom then pcall(Pup.reloadCustom, true) end
+        return r
+    end
+    function AK.text(r)
+        if r.none then return "No AK custom_animations.json in your executor's workspace folder" end
+        if r.same then return "Already imported (" .. tostring(r.file) .. " has not changed): akimport again to redo it" end
+        if r.bad then return tostring(r.file) .. " could not be read as JSON" end
+        local t = "Imported " .. #r.done .. " AK animation(s) into Reanim > Library (Eclipse/custom/AK)"
+        if #r.server > 0 then t = t .. "; " .. #r.server .. " skipped (they live on AK's server, which Eclipse does not contact)" end
+        if #r.failed > 0 then t = t .. "; " .. #r.failed .. " could not be loaded: " .. table.concat(r.failed, ", "):sub(1, 120) end
+        return t
+    end
+    function H.akimport()
+        note("AK animations", "Reading custom_animations.json...", LIGHT)
+        task.spawn(function()
+            local ok, r = pcall(AK.run, true)
+            note("AK animations", ok and AK.text(r) or ("Import failed: " .. tostring(r)), ok and LIGHT or RED)
+        end)
+    end
+    table.insert(cmds, "akimport")
+    cmdDocs.akimport = "akimport - Import AK Admin's custom animations (custom_animations.json) into Reanim > Library"
+    ALIASES.akanims = "akimport"
+    if type(task) == "table" and task.delay then
+        task.delay(8, function()
+            if genv.EclipseActive ~= true then return end
+            local ok, r = pcall(AK.run, false)
+            if ok and r and r.done then note("AK animations", AK.text(r), LIGHT) end
+        end)
+    end
+end)()
+
 -- Peer auras: every copy of the script in a server sees what the others wear, with no server and no
 -- token. Your own character's animation tracks replicate to everyone, so each worn aura plays one
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
@@ -34034,6 +34174,9 @@ end)()
         local def = Tags.defFor(p)
         local sub = "@" .. p.Name
         local tag = def and tostring(def.text or "") or ""
+        -- the default tag reads as its name on the leaderboard (owner: "on the leaderboard User Tag reads as
+        -- Eclipse User"); the nametag over the head keeps its text
+        if def and Tags.byUser[tostring(p.UserId)] ~= def and Tags.isDefaultTag(def) then tag = tostring(def.name or tag) end
         local role, _, roleColor = roleOf(p)
         local aura = auraOf(p)
         local friend = PL.isFriend(p)
@@ -34547,7 +34690,7 @@ end)()
 
     -- the pool, rarest last (built once the model file is in)
     function G.pool()
-        if G.list and G.count == #L.models then return G.list end
+        if G.list and G.models == #L.models then return G.list end
         local list = {}
         -- owner-only auras are not in the roll (build 245, owner: "from the rng remove Accurate Archangel ...")
         for _, m in ipairs(L.models) do
@@ -34562,7 +34705,8 @@ end)()
             e.rarity = math.floor(raw / step + 0.5) * step
         end
         table.sort(list, function(a, b) if a.rarity ~= b.rarity then return a.rarity < b.rarity end return a.id < b.id end)
-        local n = #list        G.list, G.count = list, n
+        local n = #list
+        G.list, G.count, G.models = list, n, #L.models -- (build 259) cached by the model count: the pool is smaller than it
         return list
     end
     function G.data()
@@ -38741,7 +38885,9 @@ end)
 -- Rainbow tags and animated auras run every frame, whether or not the tools
 -- system is on (they used to share the tools loop and froze while it was off).
 -- Low-end mode: auras step 30 times a second instead of every frame; the FPS sample for "auto"
-UIAPI.lowSample = { frames = 0, since = os.clock() + 10, auraAcc = 0 }
+-- (build 259) the first sample starts 45 s in: in the first seconds Eclipse is still downloading its files, and
+-- a sample taken then put new players into low-end mode (and lost them the sky sun) on fast PCs too
+UIAPI.lowSample = { frames = 0, since = os.clock() + 45, auraAcc = 0 }
 function UIAPI.lowSampleStep(now)
     local L = UIAPI.lowSample
     if now < L.since then return end
