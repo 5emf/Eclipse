@@ -158,5 +158,9 @@ do
     check(src:find("(not A.switchAt or math.abs(os.clock() - A.switchAt) >= 0.25)", 1, true), "Evade switches reanim animations at most every 0.25 s")
 end
 
+-- build 268: the reanim Library tab is "Custom"; page bars always show
+check(src:find('local TABS = { "Main", "Preloaded", "Favorites", "Custom", "States"', 1, true), "the Library tab is now Custom")
+check(src:find("row.Visible = true -- (build 268", 1, true), "page bars show even with one page (Preloaded, Favorites, Custom)")
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

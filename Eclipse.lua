@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-267" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-268" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -10111,7 +10111,7 @@ local function buildReanimPanel(screenGui)
     end)
 
     -- tabs ------------------------------------------------------------------
-    local TABS = { "Main", "Preloaded", "Favorites", "Library", "States", "Live", "Tricks", "Copy", "Keys" }
+    local TABS = { "Main", "Preloaded", "Favorites", "Custom", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
     local onTab = {} -- name -> run the first time (and every time) the tab is shown
     -- one row that scrolls sideways, every tab at its full width (owner: "Make the reanim tabs fit on one row without
@@ -10272,7 +10272,7 @@ local function buildReanimPanel(screenGui)
             lbl.Text = "Page " .. page .. " / " .. pages .. "   (" .. total .. ")"
             prev.AutoButtonColor, nxt.AutoButtonColor = page > 1, page < pages
             prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
-            row.Visible = pages > 1
+            row.Visible = true -- (build 268, owner: "Add pages thing to favorites tab and library"): always shown, also with one page
         end
         return b
     end
@@ -10574,7 +10574,7 @@ local function buildReanimPanel(screenGui)
     -- Library -----------------------------------------------------------------
     local refreshLibrary
     do
-        local page = pages.Library
+        local page = pages.Custom
         local source = 1
         local SOURCES = { { "customItems", "Your animations" }, { "favsItems", "Favorites" } }
         local search = uiBox(page, UDim2.fromOffset(16, 0), UDim2.fromOffset(IW - 212, 28), "Search")
@@ -10875,7 +10875,7 @@ local function buildReanimPanel(screenGui)
         end
 
         refreshLibrary = function(force)
-            if not page.Visible then lastSig = nil; return end -- built when the Library tab is opened (onTab.Library)
+            if not page.Visible then lastSig = nil; return end -- built when the Library tab is opened (onTab.Custom)
             local rs = RS()
             local items = type(rs) == "table" and rs[SOURCES[source][1]] or {}
             local q = search.Text:lower()
@@ -10935,7 +10935,7 @@ local function buildReanimPanel(screenGui)
             end
             hint.Text = "Click to play.  Right-click or ... for more."
         end
-        onTab.Library = function() task.defer(function() lastSig = nil; refreshLibrary(true) end) end -- after showTab shows the page
+        onTab.Custom = function() task.defer(function() lastSig = nil; refreshLibrary(true) end) end -- after showTab shows the page
         local libSearchGen = 0
         search:GetPropertyChangedSignal("Text"):Connect(function()
             libSearchGen = libSearchGen + 1
@@ -10960,7 +10960,7 @@ local function buildReanimPanel(screenGui)
             return "Custom"
         end
         local info = label(page, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 16), TextSize = 11, TextColor3 = PAL.DIM,
-            Text = "Right-click an animation in Preloaded or Library > Add to favorites." })
+            Text = "Right-click an animation in Preloaded or Custom > Add to favorites." })
         local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW, 28), "Search favourites")
         local list = make("ScrollingFrame", {
             Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -94), BackgroundColor3 = PAL.CARD,
@@ -11024,7 +11024,7 @@ local function buildReanimPanel(screenGui)
             end
             if #shown == 0 then
                 label(list, { Size = UDim2.new(1, -6, 0, 40), TextWrapped = true, TextSize = 12, LayoutOrder = 1, TextColor3 = PAL.DIM,
-                    Text = #items == 0 and "No favourites yet. Right-click an animation in Preloaded or Library > Add to favorites." or "Nothing matches" })
+                    Text = #items == 0 and "No favourites yet. Right-click an animation in Preloaded or Custom > Add to favorites." or "Nothing matches" })
             end
             info.Text = #items .. " favourite" .. (#items == 1 and "" or "s") .. ". Click to play; right-click or ... for more."
             list.CanvasPosition = cp
@@ -11061,7 +11061,7 @@ local function buildReanimPanel(screenGui)
             end)
         end
         label(body, { Position = UDim2.fromOffset(12, add(40)), Size = UDim2.fromOffset(IW, 36), TextWrapped = true, TextSize = 11,
-            TextColor3 = PAL.DIM, Text = "Pick them in Library: right-click an animation (or ...) > Use for idle / walk / jump. Anything you play yourself takes over until you stop it." })
+            TextColor3 = PAL.DIM, Text = "Pick them in Custom: right-click an animation (or ...) > Use for idle / walk / jump. Anything you play yourself takes over until you stop it." })
     end
 
     -- Tricks (everything the engine's trick cards had) ----------------------------
@@ -11244,7 +11244,7 @@ local function buildReanimPanel(screenGui)
         table.insert(syncers, function()
             local s = Pup.copyRec
             recLbl.Text = (s and s.active) and string.format("Recording %s - %ds", s.player.DisplayName, math.floor(s.elapsed or 0))
-                or "Saved recordings go to Library > Your animations"
+                or "Saved recordings go to Custom > Your animations"
         end)
         label(body, { Position = UDim2.fromOffset(12, add(44)), Size = UDim2.fromOffset(IW, 40), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, Text = "Sync plays their current moves on your reanimated body. Mimic follows their movement and pose." })
@@ -11372,7 +11372,7 @@ local function buildReanimPanel(screenGui)
         -- deletes the key
         sectionTitle(body, add, "Animation keys")
         label(body, { Position = UDim2.fromOffset(12, add(36)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
-            Text = "Set one: right-click an animation (Preloaded, Favorites or Library) > Set key. Right-click a key here (or X) to delete it." })
+            Text = "Set one: right-click an animation (Preloaded, Favorites or Custom) > Set key. Right-click a key here (or X) to delete it." })
         local akY = add(164)
         local akList = make("ScrollingFrame", {
             Position = UDim2.fromOffset(12, akY), Size = UDim2.fromOffset(IW, 156), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.4,

@@ -139,7 +139,7 @@ win.onChanged()
 check(true, "opened and synced without errors")
 
 -- tabs
-for _, t in ipairs({ "Main", "Preloaded", "Library", "States", "Live", "Tricks", "Copy", "Keys" }) do
+for _, t in ipairs({ "Main", "Preloaded", "Custom", "States", "Live", "Tricks", "Copy", "Keys" }) do
     check(find(function(o) return o.Text == t and o.click end) ~= nil, "tab " .. t)
 end
 
@@ -252,7 +252,7 @@ check(#rs.speedBinds == 0, "speed key removed")
 
 -- Preloaded (build 193): second tab, nothing fetched until it is opened
 do
-    check(src:find('local TABS = { "Main", "Preloaded", "Favorites", "Library"', 1, true) ~= nil, "Preloaded is the second tab, Favorites the third")
+    check(src:find('local TABS = { "Main", "Preloaded", "Favorites", "Custom"', 1, true) ~= nil, "Preloaded is the second tab, Favorites the third")
     local gets, files = {}, {}
     local index = '[{"name":"Wave","file":"Wave.lua","bytes":20},{"name":"bad","file":"../x.lua"},{"name":"Dance Fast","file":"Dance Fast.lua"}]'
     env.SETTINGS = { Auras = { assetBase = "https://repo/" } }
