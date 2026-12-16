@@ -18,6 +18,12 @@
  "footer": "Profile buttons open the in-game profile card and copy the link.",
  "entries": [
   {
+   "kind": "header",
+   "hidden": false,
+   "text": "Creators",
+   "color": "#B37100"
+  },
+  {
    "kind": "person",
    "hidden": false,
    "userId": "11506817656",
@@ -54,6 +60,42 @@
    "color": "#FF2D6E",
    "image": "",
    "profile": true,
+   "links": []
+  },
+  {
+   "kind": "divider",
+   "hidden": false
+  },
+  {
+   "kind": "header",
+   "hidden": false,
+   "text": "Testers",
+   "color": "#AD6B00"
+  },
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "5706563188",
+   "name": "Icarus",
+   "role": "Lunar Helper",
+   "handle": "",
+   "note": "Original Tester",
+   "color": "#FFCD5A",
+   "image": "",
+   "profile": true,
+   "links": []
+  },
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "",
+   "name": "Flow",
+   "role": "Lunar Helper",
+   "handle": "",
+   "note": "",
+   "color": "#FFCD5A",
+   "image": "",
+   "profile": false,
    "links": []
   }
  ]
