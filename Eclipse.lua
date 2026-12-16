@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-257" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-258" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -20138,7 +20138,9 @@ end)()
             local rs = reanimState()
             if rs then
                 if A.savedSpeed then rs.reanimSpeed = A.savedSpeed end
-                if A.cur and rs.stopCurrent then pcall(rs.stopCurrent) end
+                -- ifly holds the reanim states while it flies (I.holdStates): stopCurrent would undo that
+                local IF = UIAPI.IFly
+                if A.cur and rs.stopCurrent and not (IF and IF.statesHeld) then pcall(rs.stopCurrent) end
             end
         end
         A.savedSpeed, A.cur, A.mode = nil, nil, nil
@@ -22937,6 +22939,18 @@ end)()
         if not (croot and real) then I.rodWhy = "reanimated, but no reanim body found"; return end
         if UIAPI.Limbs and UIAPI.Limbs.on then I.rodWhy = "the Limbs tool has your limbs (limbs off for flight poses)"; return end
         local puppet = croot:FindFirstChild("PuppetRoot") ~= nil
+        if not puppet then
+            -- (build 258, owner: "if ifly is enabled first theres a delay in character movement even on my screen"):
+            -- anchoring the clone's limbs and placing them before physics made the engine's copy (after physics,
+            -- Heartbeat) put your real limbs one frame behind your moving root: they trailed you, more the faster
+            -- you flew. Now the clone keeps its joints and ifly's pose player sets each joint's Transform before
+            -- physics (I.poseStep, like any Roblox animation), so the copy always sees a whole, current body.
+            pcall(I.holdStates, true)
+            I.rod = { clone = true, transform = true, char = clone, root = croot, joints = {}, motors = {}, live = true, gen = I.flightGen }
+            I.anim.char = nil -- the pose player re-reads the clone's joints
+            I.rodWhy = "reanimated: flight poses on the reanim body's joints, copied onto yours (others see them)"
+            return
+        end
         local body = puppet and real or clone
         local list, off, saved = {}, {}, {}
         for _, d in ipairs(body:GetDescendants()) do
@@ -22974,6 +22988,9 @@ end)()
                 local clone = api and api.get_clone and api.get_clone()
                 local an = clone and clone:FindFirstChild("Animate")
                 if an and an.Enabled then an.Enabled = false; held.animate = an end
+                local hum = clone and clone:FindFirstChildOfClass("Humanoid")
+                local animator = hum and hum:FindFirstChildOfClass("Animator")
+                if animator then for _, t in ipairs(animator:GetPlayingAnimationTracks()) do pcall(function() t:Stop(0.1) end) end end
             end)
             I.statesHeld = held
         elseif I.statesHeld then
@@ -22984,6 +23001,20 @@ end)()
             pcall(function() if held.animate and held.animate.Parent then held.animate.Enabled = true end end)
             pcall(function() if rs.startStateLoop and reanimNow() then rs.startStateLoop() end end)
         end
+    end
+    -- (build 258, owner: "Ifly doesn't override states if reanim is enabled first"): anything that stops a reanim
+    -- animation mid-flight (Evade's pack stepping aside did, through stopCurrent) also turns the engine's state
+    -- loop back on. While ifly holds the states this puts the hold back every frame.
+    function I.keepHeld()
+        local held, rs = I.statesHeld, _G._pup_reanimState
+        if not held or type(rs) ~= "table" or not reanimNow() then return end
+        if rs.reanimCurrentName and rs.stopCurrent then pcall(rs.stopCurrent) end -- something started a reanim animation
+        if rs.manualOverride ~= true then pcall(function() rs.manualOverride = true end) end
+        if rs.stateConn and rs.stopStateLoop then pcall(rs.stopStateLoop) end
+        local api = pupApi and pupApi()
+        local clone = api and api.get_clone and api.get_clone()
+        local an = clone and clone:FindFirstChild("Animate")
+        if an and an.Enabled then pcall(function() an.Enabled = false end); held.animate = an end
     end
     function I.rodLoose(r)
         for _, m in ipairs(r.motors) do
@@ -22998,6 +23029,7 @@ end)()
         local r = I.rod
         if not r then return end
         if not (I.flying and r.char.Parent and r.root.Parent and r.gen == I.flightGen) or reanimNow() ~= (r.clone == true) then I.rodEnd(); return end
+        if r.transform then return end -- I.poseStep poses the clone's joints
         if not r.live then
             if I.rodLoose(r) then
                 r.live, r.collide = true, {}
@@ -23458,6 +23490,7 @@ end)()
     end
     function I.step(dt)
         if not I.flying then return end
+        if I.statesHeld then pcall(I.keepHeld) end
         local root, hum, ch = myRoot()
         if root and hum and ch ~= I.char and hum.Health > 0 and I.swapOk(ch) then
             -- reanim swapped your character for its clone (or back): the flight moves over to it
