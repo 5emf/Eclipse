@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-256" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-257" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -444,7 +444,9 @@ local Cfg = {
     cursorImage = "",   -- Custom cursor: image id or URL
     cursorSize = 40,    -- cursor size in pixels (16 - 128)
     uiStyle = "Standard", -- Settings > Look > UI style: Standard or Kingdom Hearts
-    scriptVolume = 100,   -- Settings > General "Script volume": every Eclipse sound, 0 = muted (UIAPI.soundGroup)
+    scriptVolume = 100,   -- Settings > General "Master volume": every Eclipse sound, 0 = muted (UIAPI.soundGroup)
+    menuVolume = 100,     -- Settings > General "Menu sounds": menu sounds + notes (x master)
+    auraVolume = 100,     -- Settings > General "Aura sounds": aura sounds, Gothic Tomes music (x master)
     voiceVols = {},       -- player list voice slider: UserId (string) -> percent 0-200 of how loud they are for you
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
@@ -647,26 +649,43 @@ make("UIListLayout", {
 local GREY = Color3.fromRGB(150, 150, 150)
 local LIGHT = Color3.fromRGB(200, 200, 200)
 
--- Script volume (Settings > General "Script volume", `volume`, Cfg.scriptVolume 0-100): every Sound
--- Eclipse makes joins one SoundGroup in SoundService, so the slider turns all of them up / down / off.
-function UIAPI.soundGroup()
+-- Volumes (top of Settings > General; owner, build 257: "Move script volume slider to top of settings and name it
+-- master volume / Make a separate one for menu sounds right under / And another under that for aura related stuff
+-- (including Gothic tomes)"). Every Sound Eclipse makes joins one of three SoundGroups in SoundService:
+-- EclipseSounds (everything else), EclipseMenuSounds (menu sounds + notes), EclipseAuraSounds (aura sounds, Gothic
+-- Tomes music). Each group's Volume = master x its own slider (`volume [master|menu|aura] <0-100>`), 0 = muted.
+UIAPI.SOUND_GROUPS = { main = "EclipseSounds", menu = "EclipseMenuSounds", aura = "EclipseAuraSounds" }
+UIAPI.sndGroups = {}
+-- pure: the group volume (0-1) from the master and the kind's own percent
+function UIAPI.groupVolume(master, own)
+    master = tonumber(master) or 100
+    own = tonumber(own) or 100
+    if master ~= master then master = 100 end
+    if own ~= own then own = 100 end
+    return (math.max(0, math.min(100, master)) / 100) * (math.max(0, math.min(100, own)) / 100)
+end
+function UIAPI.soundGroup(kind)
+    kind = UIAPI.SOUND_GROUPS[kind] and kind or "main"
     local ss = game:GetService("SoundService")
-    local g = UIAPI.sndGroup
+    local g = UIAPI.sndGroups[kind]
     if not (g and g.Parent) then
-        g = ss:FindFirstChild("EclipseSounds")
+        g = ss:FindFirstChild(UIAPI.SOUND_GROUPS[kind])
         if not (g and g:IsA("SoundGroup")) then
             g = Instance.new("SoundGroup")
-            g.Name = "EclipseSounds"
+            g.Name = UIAPI.SOUND_GROUPS[kind]
             g.Parent = ss
         end
-        UIAPI.sndGroup = g
+        UIAPI.sndGroups[kind] = g
     end
-    local v = tonumber(Cfg.scriptVolume) or 100
-    g.Volume = math.clamp(v, 0, 100) / 100
+    local own = kind == "menu" and Cfg.menuVolume or kind == "aura" and Cfg.auraVolume or 100
+    g.Volume = UIAPI.groupVolume(Cfg.scriptVolume, own)
     return g
 end
-function UIAPI.groupSound(snd)
-    if typeof(snd) == "Instance" and snd:IsA("Sound") then snd.SoundGroup = UIAPI.soundGroup() end
+function UIAPI.refreshVolumes()
+    for kind in pairs(UIAPI.SOUND_GROUPS) do pcall(UIAPI.soundGroup, kind) end
+end
+function UIAPI.groupSound(snd, kind)
+    if typeof(snd) == "Instance" and snd:IsA("Sound") then snd.SoundGroup = UIAPI.soundGroup(kind) end
     return snd
 end
 
@@ -27360,12 +27379,15 @@ ALIASES.aegis = "station"
     MS.BUILTIN = { move = "assets/sounds/menu_move_v1.mp3", select = "assets/sounds/menu_select_v1.mp3",
         denied = "assets/sounds/menu_denied_v1.mp3" }
 
-    function MS.volume()
-        local v = tonumber(Cfg.scriptVolume) or 100
+    MS.VOL_KEY = { master = "scriptVolume", menu = "menuVolume", aura = "auraVolume" }
+    MS.VOL_NAME = { master = "Master volume", menu = "Menu sounds volume", aura = "Aura sounds volume" }
+    function MS.volume(which)
+        local v = tonumber(Cfg[MS.VOL_KEY[which or "master"] or "scriptVolume"]) or 100
+        if v ~= v then v = 100 end
         return math.clamp(v, 0, 100)
     end
     function MS.enabled()
-        return not UIAPI.plainUI and MS.volume() > 0
+        return not UIAPI.plainUI and MS.volume("master") > 0 and MS.volume("menu") > 0
     end
     -- the Sword Art Online style has its own files (SAO_Move, SAO_Select ...); every other style the Menu_ ones
     function MS.sao() return Cfg.uiStyle == "Sword Art Online" end
@@ -27399,7 +27421,7 @@ ALIASES.aegis = "station"
             snd.SoundId = id
             snd.Volume = MS.VOLUME
             snd.Parent = game:GetService("SoundService")
-            if UIAPI.groupSound then pcall(UIAPI.groupSound, snd) end
+            if UIAPI.groupSound then pcall(UIAPI.groupSound, snd, "menu") end
             MS.sounds[key] = { snd = snd, path = path }
             return MS.sounds[key]
         end
@@ -27579,36 +27601,46 @@ ALIASES.aegis = "station"
 
     -- the script volume: 0-100 (0 = every Eclipse sound muted)
     MS.listeners = {}
-    function MS.setVolume(v, quiet)
+    -- which = "master" (default) / "menu" / "aura"
+    function MS.setVolume(v, quiet, which)
+        which = MS.VOL_KEY[which] and which or "master"
+        local name = MS.VOL_NAME[which]
         v = tonumber(v)
-        if not v or v ~= v then return false, "Script volume: a number from 0 to 100" end
+        if not v or v ~= v then return false, name .. ": a number from 0 to 100" end
         v = math.clamp(math.floor(v + 0.5), 0, 100)
-        Cfg.scriptVolume = v
+        Cfg[MS.VOL_KEY[which]] = v
         if not quiet then cfgSave() end
-        if UIAPI.soundGroup then pcall(UIAPI.soundGroup) end
-        for _, fn in ipairs(MS.listeners) do pcall(fn, v) end
-        return true, v == 0 and "Script volume: muted" or ("Script volume: " .. v .. "%")
+        if UIAPI.refreshVolumes then pcall(UIAPI.refreshVolumes) end
+        for _, fn in ipairs(MS.listeners) do pcall(fn, v, which) end
+        return true, v == 0 and (name .. ": muted") or (name .. ": " .. v .. "%")
     end
 
     -- menusounds [reload] - which sound files are loaded (the volume is `volume`)
     function H.menusounds(a)
         local w = (a[1] or ""):lower()
         if w == "reload" then MS.reload(); pcall(MS.pullPack) end
-        note("Menu sounds", "Volume " .. MS.volume() .. "%. " .. table.concat(MS.status(), "; "), LIGHT)
+        note("Menu sounds", "Volume " .. MS.volume("menu") .. "% (master " .. MS.volume("master") .. "%). " .. table.concat(MS.status(), "; "), LIGHT)
     end
     table.insert(cmds, "menusounds")
     cmdDocs.menusounds = "menusounds [reload] - which menu sounds are loaded (yours in Eclipse/sounds, else the repository's pack; volume: `volume`)"
     ALIASES.khsounds = "menusounds"
-    -- volume [0-100|mute] - how loud every Eclipse sound is
+    -- volume [master|menu|aura] [0-100|mute] - how loud Eclipse's sounds are
     function H.volume(a)
-        local w = (a[1] or ""):lower()
-        if w == "" then note("Script volume", MS.volume() .. "%", LIGHT); return end
+        local which, w = "master", (a[1] or ""):lower()
+        if w == "menu" or w == "menus" or w == "aura" or w == "auras" or w == "master" or w == "all" then
+            which = (w == "menus" and "menu") or (w == "auras" and "aura") or (w == "all" and "master") or w
+            w = (a[2] or ""):lower()
+        end
+        if w == "" then
+            note("Volume", "Master " .. MS.volume("master") .. "%, menu sounds " .. MS.volume("menu") .. "%, aura sounds " .. MS.volume("aura") .. "%", LIGHT)
+            return
+        end
         if w == "mute" or w == "off" then w = "0" elseif w == "on" or w == "unmute" then w = "100" end
-        local ok, msg = MS.setVolume(w)
-        note("Script volume", msg, ok and LIGHT or RED)
+        local ok, msg = MS.setVolume(w, false, which)
+        note("Volume", msg, ok and LIGHT or RED)
     end
     table.insert(cmds, "volume")
-    cmdDocs.volume = "volume [0-100|mute] - how loud every Eclipse sound is (menu sounds, notes, games, music; also Settings > General)"
+    cmdDocs.volume = "volume [master|menu|aura] [0-100|mute] - master volume of every Eclipse sound, or just menu sounds / aura sounds (Gothic Tomes); also the top of Settings > General"
     ALIASES.scriptvolume = "volume"
     ALIASES.vol = "volume"
     table.insert(cleanups, MS.reload)
@@ -31544,6 +31576,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     local function wearTemplate(template, c)
         local copy = template:Clone()
         copy.Name = "EclipseModelAura"
+        for _, d in ipairs(copy:GetDescendants()) do if d:IsA("Sound") then pcall(UIAPI.groupSound, d, "aura") end end
         local parts, targets, offsets, spins, bursts = {}, {}, {}, {}, {}
         for _, p in ipairs(copy:GetDescendants()) do
             if p:IsA("BasePart") then
@@ -32866,7 +32899,7 @@ end)()
             if not id then return nil end
             local sound = make("Sound", { Name = "EclipseGothicMusic", SoundId = id, Looped = true, Volume = 0,
                 RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)
-            pcall(UIAPI.groupSound, sound)
+            pcall(UIAPI.groupSound, sound, "aura")
             sound:Play()
             return sound
         end
@@ -35741,14 +35774,37 @@ local function createUI()
         Cfg.allowBring = on
         cfgSave()
     end)
-    -- every Eclipse sound (menu sounds, notes, games, music); 0 = muted
-    local volSlider = uiSlider(gen, "Script volume (every Eclipse sound, 0 = muted)", UDim2.new(0, 15, 0, 512), 330, {
-        min = 0, max = 100, step = 5, value = UIAPI.MenuSound.volume(),
-        format = function(v) return v == 0 and "muted" or (math.floor(v) .. "%") end,
-        onChange = function(v) UIAPI.MenuSound.setVolume(v, true); cfgSave() end,
-    })
-    table.insert(UIAPI.MenuSound.listeners, function(v) if not volSlider.isDragging() then volSlider.set(v) end end)
-    gen.CanvasSize = UDim2.new(0, 0, 0, 566)
+    -- the three volume sliders sit at the top of General (build 257): everything above moves down to make room
+    UIAPI.VOL_TOP = 158
+    for _, c in ipairs(gen:GetChildren()) do
+        if c:IsA("GuiObject") then
+            local ps = c.Position
+            c.Position = UDim2.new(ps.X.Scale, ps.X.Offset, ps.Y.Scale, ps.Y.Offset + UIAPI.VOL_TOP)
+        end
+    end
+    do
+        local MS = UIAPI.MenuSound
+        local sliders = {}
+        local rows = {
+            { "master", "Master volume (every Eclipse sound, 0 = muted)" },
+            { "menu", "Menu sounds (clicks, hovers, windows, notes)" },
+            { "aura", "Aura sounds (auras, Gothic Tomes music)" },
+        }
+        for i, r in ipairs(rows) do
+            sliders[r[1]] = uiSlider(gen, r[2], UDim2.new(0, 15, 0, 4 + (i - 1) * 48), 330, {
+                min = 0, max = 100, step = 5, value = MS.volume(r[1]),
+                format = function(v) return v == 0 and "muted" or (math.floor(v) .. "%") end,
+                onChange = function(v) MS.setVolume(v, true, r[1]); cfgSave() end,
+            })
+        end
+        make("Frame", { Size = UDim2.new(1, -30, 0, 1), Position = UDim2.new(0, 15, 0, UIAPI.VOL_TOP - 8),
+            BackgroundColor3 = Color3.fromRGB(80, 80, 80), BackgroundTransparency = 0.5, BorderSizePixel = 0 }, gen)
+        table.insert(MS.listeners, function(v, which)
+            local sl = sliders[which or "master"]
+            if sl and not sl.isDragging() then sl.set(v) end
+        end)
+    end
+    gen.CanvasSize = UDim2.new(0, 0, 0, 520 + UIAPI.VOL_TOP)
 
     ---------------------------------------------------------------- Look
     local look = pages.Look

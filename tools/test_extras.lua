@@ -334,6 +334,14 @@ do
     mH.volume({ "55" })
     clock = clock + 1
     check(Cfg.scriptVolume == 55 and MS.play("select") == true, "volume 55: plays")
+    mH.volume({ "menu", "0" })
+    clock = clock + 1
+    check(Cfg.menuVolume == 0 and Cfg.scriptVolume == 55 and MS.play("select") == false, "menu sounds volume 0: menu sounds muted")
+    mH.volume({ "menu", "80" })
+    mH.volume({ "aura", "30" })
+    clock = clock + 1
+    check(Cfg.menuVolume == 80 and Cfg.auraVolume == 30 and MS.play("select") == true, "menu 80 / aura 30")
+    check(MS.setVolume(10, true, "nonsense") and Cfg.scriptVolume == 10, "unknown slider = master")
     mH.volume({ "300" })
     check(Cfg.scriptVolume == 100, "volume clamped to 100")
     mH.volume({ "mute" })

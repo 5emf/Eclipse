@@ -70,7 +70,15 @@ end
 -- script volume
 do
     check(src:find("scriptVolume = 100,", 1, true) and not src:find("menuSounds = true,", 1, true), "Cfg.scriptVolume replaces Cfg.menuSounds")
-    check(src:find('uiSlider(gen, "Script volume', 1, true), "Settings > General has the Script volume slider")
+    check(src:find('{ "master", "Master volume', 1, true) and src:find('{ "menu", "Menu sounds', 1, true) and src:find('{ "aura", "Aura sounds', 1, true),
+        "Settings > General starts with Master / Menu sounds / Aura sounds sliders (build 257)")
+    check(src:find('pcall(UIAPI.groupSound, sound, "aura")', 1, true), "Gothic Tomes music is in the aura group")
+    check(src:find('pcall(UIAPI.groupSound, snd, "menu")', 1, true), "menu sounds are in the menu group")
+    local env = setmetatable({ UIAPI = {} }, { __index = _G })
+    assert(load(slice("function UIAPI.groupVolume", "function UIAPI.soundGroup"), "gv", "t", env))()
+    local gv = env.UIAPI.groupVolume
+    check(gv(100, 100) == 1 and gv(50, 50) == 0.25 and gv(0, 100) == 0 and gv(100, 0) == 0, "group volume = master x own")
+    check(gv(nil, nil) == 1 and gv(200, -5) == 0 and gv(0 / 0, 50) == 0.5, "group volume: unset = 100, clamped, NaN = 100")
     check(not src:find('"Menu sounds: "', 1, true), "the Menu sounds button is gone")
     local n = 0
     for _ in src:gmatch("UIAPI%.groupSound,") do n = n + 1 end
