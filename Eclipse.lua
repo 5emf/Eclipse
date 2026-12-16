@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-262" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-263" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2054,6 +2054,8 @@ Tags.builtinDefault = Tags.normalize(HttpService:JSONDecode(HttpService:JSONEnco
 -- tag the owner made on the Eclipse control site is an ordinary tag NAMED "User Tag" (no isDefault flag), so it
 -- was never used. With no flagged default, a tag of that name (SETTINGS.DefaultTagName) is the default.
 SETTINGS.DefaultTagName = SETTINGS.DefaultTagName or "User Tag"
+-- usernames that wear the default tag ({} = every Eclipse user without a custom tag)
+SETTINGS.UserTagOnly = SETTINGS.UserTagOnly or { "1wos_a" }
 function Tags.defaultDef()
     for _, def in ipairs(Cfg.tagDefs) do
         if def.isDefault then return def end
@@ -2094,6 +2096,15 @@ function Tags.defFor(player)
     -- the default tag is for Eclipse users only (owner, build 262: "I MEANT MY SCRIPT USERS NOT EVERY ... USER";
     -- build 260 gave it to everyone): you, and players whose Eclipse signal (the mark track) arrives here.
     -- SETTINGS.UserTagForAll = true would give it to every player.
+    -- (build 263, owner: "Remove the user tag from everyone EXCEPT 1wos_a"): when SETTINGS.UserTagOnly lists
+    -- usernames, only they wear the default tag (and only while they run Eclipse, unless UserTagForAll)
+    local only = SETTINGS.UserTagOnly
+    if type(only) == "table" and #only > 0 then
+        local me = tostring(player.Name):lower()
+        local listed = false
+        for _, n in ipairs(only) do if tostring(n):lower() == me then listed = true; break end end
+        if not listed then return nil end
+    end
     if SETTINGS.UserTagForAll == true or (Presence and Presence.isActive(player.UserId)) then
         return Tags.defaultDef() or Tags.builtinDefault
     end
@@ -34438,9 +34449,16 @@ end)()
         end
         local nameLbl = label(row, { Position = UDim2.fromOffset(nameX, 5), Size = UDim2.new(1, -(nameX + 8 + (badgeW > 0 and badgeW + 8 or 0)), 0, 18),
             Text = p.DisplayName, Font = Enum.Font.GothamBold, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd })
+        -- (build 263, owner: "on the leaderboard in a subtext under display name add the players username"): the
+        -- line under the display name starts with @username (grey), then the tag (its own colour) and the aura
+        local function esc(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+        local dim = PAL.DIM
+        local hex = string.format("#%02X%02X%02X", math.floor(dim.R * 255 + 0.5), math.floor(dim.G * 255 + 0.5), math.floor(dim.B * 255 + 0.5))
+        local rest = (data.tag ~= "" and ("   " .. esc(data.tag)) or "") .. (data.aura and ("   *  " .. esc(data.aura)) or "")
         local under = label(row, { Position = UDim2.fromOffset(50, 23), Size = UDim2.new(1, -58, 0, 16), TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd,
-            Text = (data.tag ~= "" and data.tag or data.sub) .. (data.aura and ("   *  " .. data.aura) or ""),
+            RichText = true, Text = '<font color="' .. hex .. '">' .. esc(data.sub) .. '</font>' .. rest,
             TextColor3 = data.tag ~= "" and colorOfTag(data.def) or PAL.DIM })
+        pcall(function() under:SetAttribute("EclipseNoContrast", true) end)
         if data.role then
             local badge = make("TextLabel", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 6), Size = UDim2.fromOffset(badgeW, 18),
                 BackgroundColor3 = ringColor, BorderSizePixel = 0, Text = data.role, Font = Enum.Font.GothamBlack, TextSize = 10,
