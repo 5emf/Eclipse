@@ -137,5 +137,17 @@ do
     check(src:find("for id in pairs(set) do\n            Presence.remember(id)", 1, true), "every peer signal is remembered")
 end
 
+-- build 266: reanimated and standing still
+do
+    local ver = src:match('local ENGINE_VERSION = "(%x+)"')
+    local f = io.open((arg[0]:match("^(.*)/tools/") or ".") .. "/engine/engine-" .. ver .. ".lua", "rb")
+    local eng = f and f:read("a") or ""
+    if f then f:close() end
+    check(eng:find("if _eclV.Magnitude<0.5 then _eclV=_eclV+Vector3.new(0,0.5,0)end", 1, true) and eng:find("AssemblyLinearVelocity=_eclV", 1, true),
+        "the pinned engine keeps copied parts awake when you stand still")
+    check(#eng == tonumber(src:match("local ENGINE_BYTES = (%d+)")), "ENGINE_BYTES matches the engine file")
+    check(src:find("(not A.switchAt or math.abs(os.clock() - A.switchAt) >= 0.25)", 1, true), "Evade switches reanim animations at most every 0.25 s")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

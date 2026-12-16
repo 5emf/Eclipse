@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-265" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-266" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4288,8 +4288,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "55fcef6272"
-local ENGINE_BYTES = 732623
+local ENGINE_VERSION = "6c9d5566f2"
+local ENGINE_BYTES = 732827
 local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
@@ -20264,7 +20264,10 @@ end)()
                 V.animWhy = e.name .. " could not be converted for reanim (no keyframes)."
                 return
             end
-            if A.cur ~= e.name then
+            -- (build 266) never more than one reanim switch every 0.25 s: a slot that flickers while standing (idle /
+            -- walk / fall on a jittery clone) restarted the engine's player, which re-reads the whole body, each frame
+            if A.cur ~= e.name and (not A.switchAt or math.abs(os.clock() - A.switchAt) >= 0.25) then
+                A.switchAt = os.clock()
                 if not A.savedSpeed then A.savedSpeed = rs.reanimSpeed or 1 end
                 pcall(rs.playAnim, e.name, e.path)
                 A.cur, A.mode = e.name, "reanim"
