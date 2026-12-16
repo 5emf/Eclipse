@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-255" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-256" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -27411,7 +27411,14 @@ ALIASES.aegis = "station"
                 if okA and id then return make(id, path) end
             end
         end
-        -- none of the player's own: the built-in sound from the repository (downloaded once, then cached)
+        -- none of the player's own: the repository's sound pack (assets/sounds/incoming -> tools/import_sounds.py),
+        -- every style but Sword Art Online, so everyone hears the same menu sounds
+        local packed = not MS.sao() and MS.pack and MS.pack[kind]
+        if packed then
+            local pid = urlImageAsset(SETTINGS.Auras.assetBase .. packed, "sound")
+            if pid then return make(pid, "pack " .. packed:match("[^/]+$")) end
+        end
+        -- else the built-in sound from the repository (downloaded once, then cached)
         local builtinOn = MS.sao() or MS.USE_BUILTIN
         local url = builtinOn and MS.BUILTIN[kind] and (SETTINGS.Auras.assetBase .. MS.BUILTIN[kind])
         local id = url and urlImageAsset(url, "sound")
@@ -27520,6 +27527,32 @@ ALIASES.aegis = "station"
     function MS.mark(b, kind) if b then pcall(function() b:SetAttribute("EclipseSound", kind) end) end; return b end
     UIAPI.soundMark = MS.mark
 
+    -- the repository's sound pack (build 256; owner: "add thing in my github where I can drop a different set of
+    -- audio files ... and they would port into menu sounds for everyone"): assets/sounds/pack_v1.json, written by
+    -- tools/import_sounds.py from what is dropped in assets/sounds/incoming. Pure: kind -> repo path, checked.
+    MS.PACK = "assets/sounds/pack_v1.json"
+    function MS.cleanPack(t)
+        local out = {}
+        local sounds = type(t) == "table" and t.sounds
+        if type(sounds) ~= "table" then return out end
+        for kind, e in pairs(sounds) do
+            local file = type(e) == "table" and e.file
+            if MS.BASE[kind] and type(file) == "string" and file:match("^assets/sounds/pack/[%w_%-]+%.ogg$") then out[kind] = file end
+        end
+        return out
+    end
+    -- read the list once at start-up, download the files in the background, then use them
+    function MS.pullPack()
+        local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. MS.PACK) end)
+        if not ok or type(body) ~= "string" or body == "" then return false end
+        local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+        if not okJ then return false end
+        MS.pack = MS.cleanPack(data)
+        for _, file in pairs(MS.pack) do pcall(urlImageAsset, SETTINGS.Auras.assetBase .. file, "sound") end
+        MS.reload()
+        return true
+    end
+
     -- forget loaded sounds (after new files are put in the folder)
     function MS.reload()
         for _, e in pairs(MS.sounds) do if e then pcall(function() e.snd:Destroy() end) end end
@@ -27560,11 +27593,11 @@ ALIASES.aegis = "station"
     -- menusounds [reload] - which sound files are loaded (the volume is `volume`)
     function H.menusounds(a)
         local w = (a[1] or ""):lower()
-        if w == "reload" then MS.reload() end
+        if w == "reload" then MS.reload(); pcall(MS.pullPack) end
         note("Menu sounds", "Volume " .. MS.volume() .. "%. " .. table.concat(MS.status(), "; "), LIGHT)
     end
     table.insert(cmds, "menusounds")
-    cmdDocs.menusounds = "menusounds [reload] - which menu sound files from Eclipse/sounds are loaded (volume: `volume`)"
+    cmdDocs.menusounds = "menusounds [reload] - which menu sounds are loaded (yours in Eclipse/sounds, else the repository's pack; volume: `volume`)"
     ALIASES.khsounds = "menusounds"
     -- volume [0-100|mute] - how loud every Eclipse sound is
     function H.volume(a)
@@ -27579,6 +27612,7 @@ ALIASES.aegis = "station"
     ALIASES.scriptvolume = "volume"
     ALIASES.vol = "volume"
     table.insert(cleanups, MS.reload)
+    if type(task) == "table" and task.spawn then task.spawn(function() pcall(MS.pullPack) end) end
 end)()
 
 -- Optional "Kingdom Hearts" UI style (Settings > Look > UI style, `uistyle`): an

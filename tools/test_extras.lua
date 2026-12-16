@@ -362,6 +362,25 @@ do
     check(MS.play("move") == true and played[#played] == "cached://https://repo/assets/sounds/menu_move_v1.mp3",
         "no SAO_Move: the built-in sound (not the KH files)")
     check(MS.play("open") == false, "SAO style: no Menu_Open (the new sounds are for the other styles)")
+    -- the repository's sound pack (build 256)
+    local pk = MS.cleanPack({ sounds = { close = { file = "assets/sounds/pack/Menu_Close_0123abcd.ogg" },
+        move = { file = "../../etc/passwd" }, bogus = { file = "assets/sounds/pack/x.ogg" }, open = "nope" } })
+    check(pk.close == "assets/sounds/pack/Menu_Close_0123abcd.ogg" and pk.move == nil and pk.bogus == nil and pk.open == nil,
+        "pack list: only known sounds in assets/sounds/pack")
+    check(next(MS.cleanPack(nil)) == nil and next(MS.cleanPack({ sounds = 5 })) == nil, "pack list: junk = empty")
+    MS.pack = pk
+    MS.reload()
+    clock = clock + 1
+    check(MS.play("close") == false, "SAO style: the pack is not used")
+    Cfg.uiStyle = "Standard"
+    MS.reload()
+    clock = clock + 1
+    check(MS.play("close") == true and played[#played] == "cached://https://repo/assets/sounds/pack/Menu_Close_0123abcd.ogg",
+        "no Menu_Close of your own: the repository's pack plays it (for everyone)")
+    FS["Eclipse/sounds/Menu_Close.ogg"] = true
+    MS.reload()
+    clock = clock + 1
+    check(MS.play("close") == true and played[#played] == "asset://Eclipse/sounds/Menu_Close.ogg", "your own file still wins over the pack")
 end
 
 -- shutdown restores without errors
