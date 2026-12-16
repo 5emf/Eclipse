@@ -1,0 +1,9 @@
+Menu_Close: Menu Close.wav -> assets/sounds/pack/Menu_Close_029f2e92.ogg (28624 bytes)
+Menu_Denied: Menu Denied.mp3 -> assets/sounds/pack/Menu_Denied_8795430b.ogg (30589 bytes)
+Information: Information.wav -> assets/sounds/pack/Information_365454a3.ogg (33357 bytes)
+Menu_Move: Menu Move.mp3 -> assets/sounds/pack/Menu_Move_4d5d2741.ogg (31549 bytes)
+Menu_Next: Menu Next.wav -> assets/sounds/pack/Menu_Next_c3a8e0b5.ogg (28084 bytes)
+Menu_Open: Menu Open.wav -> assets/sounds/pack/Menu_Open_2cdd1d56.ogg (28360 bytes)
+Menu_Previous: Menu Previous.wav -> assets/sounds/pack/Menu_Previous_69375652.ogg (27907 bytes)
+Menu_Select: Menu Select.mp3 -> assets/sounds/pack/Menu_Select_b2263b93.ogg (28525 bytes)
+pack: Menu_Move, Menu_Select, Menu_Denied, Menu_Open, Menu_Close, Menu_Previous, Menu_Next, Information
