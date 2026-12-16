@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.15-253" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.15-254" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4766,13 +4766,23 @@ end
 function Pup.panelState()
     if not Pup.ensure() then return nil end
     pupLoadApi()
+    -- (build 254, owner: '"Not ready yet" what is this bug I ran into? ... Reanim'): the engine finishes setting
+    -- up its panel state a few frames after Pup.ensure returns, so a reanimate asked for right after the first
+    -- load (the window's button, `reanim on`, an alt) was refused. Wait for it (up to Pup.READY_WAIT s).
     local rs = _G._pup_reanimState
+    local untilT = os.clock() + Pup.READY_WAIT
+    while (type(rs) ~= "table" or type(rs.toggleReanim) ~= "function") and os.clock() < untilT do
+        task.wait(0.1)
+        pcall(pupLoadApi)
+        rs = _G._pup_reanimState
+    end
     if type(rs) ~= "table" or type(rs.toggleReanim) ~= "function" then
-        note("Reanim", "Panel is not ready yet", RED)
+        note("Reanim", "The reanimation engine did not finish starting - try again (reanim on)", RED)
         return nil
     end
     return rs
 end
+Pup.READY_WAIT = 6
 
 function Pup.setActive(on)
     local rs = Pup.panelState()
@@ -9748,7 +9758,7 @@ local function buildReanimPanel(screenGui)
     local function call(name, ...)
         local rs = RS()
         local fn = type(rs) == "table" and rs[name]
-        if type(fn) ~= "function" then note("Reanim", "Not ready yet - open again in a moment", RED); return nil end
+        if type(fn) ~= "function" then note("Reanim", "The reanimation engine is still loading (see the line at the top of this window)", RED); return nil end
         local ok, res = pcall(fn, ...)
         if not ok then note("Reanim", tostring(res):sub(1, 80), RED) end
         return res
@@ -9757,8 +9767,15 @@ local function buildReanimPanel(screenGui)
 
     local statusLbl = label(f, { Position = UDim2.fromOffset(16, 44), Size = UDim2.new(1, -160, 0, 18), Text = "Starting...", TextColor3 = PAL.DIM })
     local playingLbl = label(f, { Position = UDim2.fromOffset(16, 62), Size = UDim2.new(1, -160, 0, 16), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
+    local wantOn = false -- Reanimate pressed while the engine was still loading: done once it is up
     local power = uiButton(f, "Reanimate", UDim2.fromOffset(128, 30), UDim2.new(1, -144, 0, 44), function()
-        if not ready() then note("Reanim", "Not ready yet - open again in a moment", RED); return end
+        if not ready() or type(RS().toggleReanim) ~= "function" then
+            if Pup.failed or Pup.panelFailed then note("Reanim", "The reanimation engine failed to start: " .. tostring(Pup.failed or Pup.panelFailed):sub(1, 80), RED); return end
+            wantOn = true
+            note("Reanim", "The reanimation engine is still loading - you will be reanimated as soon as it is ready")
+            task.spawn(function() Pup.setActive(true); wantOn = false end)
+            return
+        end
         local rs = RS()
         Pup.setActive(not rs.reanimActive)
     end)
@@ -11121,7 +11138,13 @@ local function buildReanimPanel(screenGui)
     local function sync()
         local rs = RS()
         if type(rs) ~= "table" then
-            statusLbl.Text = Pup.failed and ("Unavailable: " .. Pup.failed:sub(1, 40)) or "Starting..."
+            -- what the engine is doing instead of a bare "Starting..." (build 254)
+            statusLbl.Text = (Pup.failed and ("Unavailable: " .. Pup.failed:sub(1, 40)))
+                or (Pup.panelFailed and ("Failed: " .. Pup.panelFailed:sub(1, 40)))
+                or (Pup.fetching and "Downloading the reanimation engine (720 KB)...")
+                or (Pup.fetchError and ("Download failed - close and reopen to retry"))
+                or (wantOn and "Starting... (reanimates when ready)")
+                or "Starting the reanimation engine..."
             return
         end
         local active = rs.reanimActive == true
