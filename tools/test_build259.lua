@@ -162,5 +162,7 @@ end
 check(src:find('local TABS = { "Main", "Preloaded", "Favorites", "Custom", "States"', 1, true), "the Library tab is now Custom")
 check(src:find("row.Visible = true -- (build 268", 1, true), "page bars show even with one page (Preloaded, Favorites, Custom)")
 
+check(not src:find("local srcDd = uiDropdown", 1, true), "the Custom tab has no Your animations / Favorites dropdown any more (build 269)")
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

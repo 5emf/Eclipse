@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-268" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-269" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -10577,27 +10577,20 @@ local function buildReanimPanel(screenGui)
         local page = pages.Custom
         local source = 1
         local SOURCES = { { "customItems", "Your animations" }, { "favsItems", "Favorites" } }
-        local search = uiBox(page, UDim2.fromOffset(16, 0), UDim2.fromOffset(IW - 212, 28), "Search")
-        uiButton(page, "Reload files", UDim2.fromOffset(88, 28), UDim2.fromOffset(16 + IW - 204, 0), function()
+        -- (build 269, owner: "remove favorites drop down from the library/custom section as we already have a tab for
+        -- that"): this tab lists only your own animations; favourites live in the Favorites tab
+        local search = uiBox(page, UDim2.fromOffset(16, 0), UDim2.fromOffset(IW - 96, 28), "Search")
+        uiButton(page, "Reload files", UDim2.fromOffset(88, 28), UDim2.fromOffset(16 + IW - 88, 0), function()
             task.spawn(function()
                 local total, added = Pup.reloadCustom(true)
                 note("Reanim", tostring(total or 0) .. " animations in Eclipse/custom" .. ((added or 0) > 0 and (" (" .. added .. " from subfolders)") or ""), LIGHT)
                 if refreshLibrary then refreshLibrary(true) end
             end)
         end).TextSize = 10
-        local srcLabels = {}
-        for i, src in ipairs(SOURCES) do srcLabels[i] = src[2] end
-        local srcDd = uiDropdown(page, "", UDim2.fromOffset(112, 28), UDim2.fromOffset(16 + IW - 112, 0), srcLabels, 1, function(i)
-            source = i
-            libPage = 1
-            refreshLibrary()
-        end)
-        srcDd.button.TextSize = 11
         local importBox = uiBox(page, UDim2.fromOffset(16, 34), UDim2.fromOffset(IW - 142, 28), "Import: animation/emote ID or keyframe link")
         -- after an import: show Your animations, searched to the new entry
         local function showImported(name)
             source = 1
-            srcDd.set(1)
             search.Text = name or ""
             if refreshLibrary then refreshLibrary(true) end
         end
