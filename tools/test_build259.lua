@@ -79,10 +79,13 @@ do
     local SETTINGS = {}
     local env = setmetatable({ Tags = Tags, SETTINGS = SETTINGS, Presence = { isActive = function() return false end } }, { __index = _G })
     assert(load(code, "defFor", "t", env))()
-    check(Tags.defFor({ Name = "a", UserId = 1 }) == def, "no custom tag, no Eclipse signal: User Tag anyway (build 260)")
+    check(Tags.defFor({ Name = "a", UserId = 1 }) == nil, "not an Eclipse user: no User Tag (build 262: script users only)")
     check(Tags.defFor({ Name = "b", UserId = 2 }).name == "Custom", "a custom tag still wins")
-    SETTINGS.UserTagForAll = false
-    check(Tags.defFor({ Name = "a", UserId = 1 }) == nil, "UserTagForAll = false: only Eclipse users")
+    env.Presence.isActive = function(uid) return uid == 1 end
+    check(Tags.defFor({ Name = "a", UserId = 1 }) == def, "an Eclipse user without a custom tag: User Tag")
+    env.Presence.isActive = function() return false end
+    SETTINGS.UserTagForAll = true
+    check(Tags.defFor({ Name = "a", UserId = 1 }) == def, "UserTagForAll = true: everyone")
 end
 
 -- build 261: reanim animation keys the game swallowed (ProximityPrompt / ContextActionService)
