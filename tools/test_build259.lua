@@ -71,5 +71,19 @@ do
     check(src:find("Tags.isDefaultTag(def) then tag = tostring(def.name or tag) end", 1, true), "the leaderboard shows the default tag's name")
 end
 
+-- build 260: everyone without a custom tag wears the default tag
+do
+    local code = slice("function Tags.defFor(player)", "function Tags.findDef(name)")
+    local def = { name = "User Tag" }
+    local Tags = { byUser = { ["2"] = { name = "Custom" } }, defaultDef = function() return def end, builtinDefault = { name = "built-in" } }
+    local SETTINGS = {}
+    local env = setmetatable({ Tags = Tags, SETTINGS = SETTINGS, Presence = { isActive = function() return false end } }, { __index = _G })
+    assert(load(code, "defFor", "t", env))()
+    check(Tags.defFor({ Name = "a", UserId = 1 }) == def, "no custom tag, no Eclipse signal: User Tag anyway (build 260)")
+    check(Tags.defFor({ Name = "b", UserId = 2 }).name == "Custom", "a custom tag still wins")
+    SETTINGS.UserTagForAll = false
+    check(Tags.defFor({ Name = "a", UserId = 1 }) == nil, "UserTagForAll = false: only Eclipse users")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

@@ -18,7 +18,7 @@ Cfg.lowEnd = "off"; U.lowAuto = true; check(U.lowEnd() == false, "off wins over 
 Cfg.lowEnd = "auto"; U.lowAuto = false
 -- 20 s at 30 FPS after the 10 s start-up wait
 local t0 = U.lowSample.since
-for i = 0, 600 do U.lowSampleStep(t0 + i / 30) end
+for i = 0, 620 do U.lowSampleStep(t0 + i / 30) end -- a little past 20 s (float rounding at t0 = clock + 45)
 check(U.lowAuto == true and U.lowEnd() and #notes == 1 and notes[1]:find("30 FPS", 1, true) and changed == 1, "auto turns on under 45 FPS and says so once (" .. tostring(notes[1]) .. ")")
 -- a fast PC stays off
 U.lowAuto = false; notes = {}

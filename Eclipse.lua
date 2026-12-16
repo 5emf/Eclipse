@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-259" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-260" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2091,7 +2091,10 @@ function Tags.defFor(player)
     end
     local custom = Tags.byUser[tostring(player.UserId)]
     if custom then return custom end
-    if Presence and Presence.isActive(player.UserId) then
+    -- (build 260, owner: "If user doesn't have custom tag, give them User Tag"): everyone without a custom tag
+    -- wears the default tag. It used to need the Eclipse presence signal (the mark track), which does not
+    -- arrive in every game, so most players had no tag. SETTINGS.UserTagForAll = false brings back the old rule.
+    if SETTINGS.UserTagForAll ~= false or (Presence and Presence.isActive(player.UserId)) then
         return Tags.defaultDef() or Tags.builtinDefault
     end
     return nil
