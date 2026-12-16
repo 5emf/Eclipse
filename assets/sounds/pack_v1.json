@@ -1,4 +1,45 @@
 {
   "version": 1,
-  "sounds": {}
+  "sounds": {
+    "move": {
+      "file": "assets/sounds/pack/Menu_Move_4d5d2741.ogg",
+      "bytes": 31549,
+      "from": "Menu Move.mp3"
+    },
+    "select": {
+      "file": "assets/sounds/pack/Menu_Select_b2263b93.ogg",
+      "bytes": 28525,
+      "from": "Menu Select.mp3"
+    },
+    "denied": {
+      "file": "assets/sounds/pack/Menu_Denied_8795430b.ogg",
+      "bytes": 30589,
+      "from": "Menu Denied.mp3"
+    },
+    "open": {
+      "file": "assets/sounds/pack/Menu_Open_2cdd1d56.ogg",
+      "bytes": 28360,
+      "from": "Menu Open.wav"
+    },
+    "close": {
+      "file": "assets/sounds/pack/Menu_Close_029f2e92.ogg",
+      "bytes": 28624,
+      "from": "Menu Close.wav"
+    },
+    "prev": {
+      "file": "assets/sounds/pack/Menu_Previous_69375652.ogg",
+      "bytes": 27907,
+      "from": "Menu Previous.wav"
+    },
+    "next": {
+      "file": "assets/sounds/pack/Menu_Next_c3a8e0b5.ogg",
+      "bytes": 28084,
+      "from": "Menu Next.wav"
+    },
+    "info": {
+      "file": "assets/sounds/pack/Information_365454a3.ogg",
+      "bytes": 33357,
+      "from": "Information.wav"
+    }
+  }
 }
