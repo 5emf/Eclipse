@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-263" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.16-264" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2054,8 +2054,9 @@ Tags.builtinDefault = Tags.normalize(HttpService:JSONDecode(HttpService:JSONEnco
 -- tag the owner made on the Eclipse control site is an ordinary tag NAMED "User Tag" (no isDefault flag), so it
 -- was never used. With no flagged default, a tag of that name (SETTINGS.DefaultTagName) is the default.
 SETTINGS.DefaultTagName = SETTINGS.DefaultTagName or "User Tag"
--- usernames that wear the default tag ({} = every Eclipse user without a custom tag)
-SETTINGS.UserTagOnly = SETTINGS.UserTagOnly or { "1wos_a" }
+-- usernames that wear the default tag ({} = every Eclipse user without a custom tag; owner, build 264: "MAKE IT
+-- AUTO ADD TO NEW SCRIPT USERS ... JUST DONT ADD IT TO NON SCRIPTERS": back to {} after build 263's 1wos_a-only)
+SETTINGS.UserTagOnly = SETTINGS.UserTagOnly or {}
 function Tags.defaultDef()
     for _, def in ipairs(Cfg.tagDefs) do
         if def.isDefault then return def end

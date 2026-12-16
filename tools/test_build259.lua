@@ -92,7 +92,7 @@ do
     check(Tags.defFor({ Name = "a", UserId = 1 }) == nil, "UserTagOnly: an Eclipse user not on the list has no User Tag (build 263)")
     check(Tags.defFor({ Name = "1WOS_A", UserId = 3 }) == def, "UserTagOnly: 1wos_a has it (name in any case)")
     check(Tags.defFor({ Name = "b", UserId = 2 }).name == "Custom", "custom tags are not affected")
-    check(src:find('SETTINGS.UserTagOnly = SETTINGS.UserTagOnly or { "1wos_a" }', 1, true), "the list is 1wos_a")
+    check(src:find('SETTINGS.UserTagOnly = SETTINGS.UserTagOnly or {}', 1, true), "by default every Eclipse user gets it (build 264), non-scripters never")
     check(src:find("RichText = true, Text = '<font color=\"' .. hex .. '\">' .. esc(data.sub) .. '</font>' .. rest", 1, true), "leaderboard: @username under the display name, then the tag")
 end
 
