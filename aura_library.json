@@ -1,1 +1,33 @@
-{"version":1,"owners":{"11993586344":["gothic_tomes"],"391865715":["angel","daemon_of_cards","north_star","north_star_2","raiment","star_burst"],"43935740":["r_aurora_deity"],"458665443":["apostolos"],"5706563188":["avatar","r_aurora_deity"],"8108749019":["gothic_tomes"]}}
+{
+ "version": 1,
+ "owners": {
+  "43935740": [
+   "r_aurora_deity"
+  ],
+  "391865715": [
+   "angel",
+   "daemon_of_cards",
+   "north_star",
+   "north_star_2",
+   "raiment",
+   "star_burst"
+  ],
+  "458665443": [
+   "apostolos"
+  ],
+  "11993586344": [
+   "gothic_tomes"
+  ],
+  "5706563188": [
+   "accurate_archangel",
+   "avatar",
+   "chromatic_remedy",
+   "digital",
+   "gothic_tomes",
+   "r_aurora_deity"
+  ],
+  "8108749019": [
+   "gothic_tomes"
+  ]
+ }
+}
