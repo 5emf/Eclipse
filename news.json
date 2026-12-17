@@ -19,7 +19,11 @@
    "tag": "Update",
    "color": "#FF7A2F",
    "pinned": false,
-   "image": ""
+   "image": "",
+   "link": {
+    "label": "THE DISCORD",
+    "url": "https://discord.gg/r4bpsUp8xr"
+   }
   },
   {
    "id": "20261214-2",
