@@ -33,6 +33,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!OwnerAccess.active) { stopSelf(); return }
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotice()
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
@@ -41,7 +42,7 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

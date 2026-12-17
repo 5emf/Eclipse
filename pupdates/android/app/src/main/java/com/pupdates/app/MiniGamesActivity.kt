@@ -67,6 +67,7 @@ class MiniGamesActivity : Activity(), Choreographer.FrameCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!OwnerAccess.protect(this)) return
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val err = try {
             Native.gamesOpen(assets.open("games/minigames.lua").use { it.readBytes() })
@@ -272,6 +273,7 @@ class MiniGamesActivity : Activity(), Choreographer.FrameCallback {
     }
 
     override fun onDestroy() {
+        OwnerAccess.leave(this)
         sounds?.release()
         super.onDestroy()
     }

@@ -14,11 +14,31 @@ import java.io.ByteArrayInputStream
 class ControlActivity : Activity() {
     private lateinit var panel: WebView
     private var pending: ValueCallback<Array<Uri>>? = null
-    private val origin = "https://eclipsedmoments.lovable.app"
+    private val origin = OwnerAccess.ORIGIN
+    private var unlocking = false
+    private inner class OwnerBridge {
+        @JavascriptInterface fun verify(token: String): String {
+            if (!unlocking) return "Already open"
+            val denial = OwnerAccess.verify(token)
+            if (denial.isEmpty()) runOnUiThread {
+                if (!isFinishing && !isDestroyed && unlocking) {
+                    OwnerAccess.begin()
+                    setResult(RESULT_OK)
+                    finish()
+                }
+            }
+            return denial
+        }
+        @JavascriptInterface fun signOut() {
+            runOnUiThread { if (!unlocking && !isDestroyed) OwnerAccess.lock(this@ControlActivity) }
+        }
+    }
     private val filePattern = Regex("index\\.html|chunks/[a-zA-Z0-9_-]+\\.(?:js|css)")
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        unlocking = intent.getBooleanExtra("unlock", false)
+        if (!unlocking && !OwnerAccess.protect(this)) return
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         panel = WebView(this)
         panel.setBackgroundColor(Color.rgb(11,9,18))
@@ -30,6 +50,7 @@ class ControlActivity : Activity() {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
+        panel.addJavascriptInterface(OwnerBridge(), "EclipseOwner")
         panel.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -69,7 +90,7 @@ class ControlActivity : Activity() {
                 return true
             }
         }
-        val tab = if (intent.getBooleanExtra("history", false)) "history" else if (intent.getBooleanExtra("trades", false)) "trades" else "credits"
+        val tab = if (unlocking) "unlock" else if (intent.getBooleanExtra("trades", false)) "trades" else "credits"
         val skin = if (intent.getBooleanExtra("kh",true)) "kh" else "standard"
         panel.loadUrl("$origin/mobile/index.html?skin=$skin#$tab")
     }
@@ -83,12 +104,17 @@ class ControlActivity : Activity() {
     }
     @Deprecated("Keep compatibility with Android 8")
     override fun onBackPressed() {
+        if (unlocking) { finish(); return }
         android.app.AlertDialog.Builder(this).setMessage("Close Eclipse control? Unsaved edits will be lost.")
             .setPositiveButton("Close") { _,_ -> finish() }.setNegativeButton("Stay",null).show()
     }
     override fun onDestroy() {
         pending?.onReceiveValue(null)
-        panel.destroy()
+        OwnerAccess.leave(this)
+        if (::panel.isInitialized) {
+            panel.removeJavascriptInterface("EclipseOwner")
+            panel.destroy()
+        }
         super.onDestroy()
     }
 }

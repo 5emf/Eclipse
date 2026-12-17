@@ -46,6 +46,11 @@ class EmuActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val owner = intent.getBundleExtra("ownerLaunch")?.getBinder("ticket")
+        if (owner == null || !owner.isBinderAlive) { finish(); return }
+        try { owner.linkToDeath({ runOnUiThread { finish() } }, 0) }
+        catch (_: android.os.RemoteException) { finish(); return }
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         kind = intent.getStringExtra(EXTRA_KIND) ?: "gb"
         screen = ScreenView(this)
@@ -126,7 +131,7 @@ class EmuActivity : Activity() {
 
     override fun onDestroy() {
         pauseGame()
-        if (kind != "doom") { writeSave(); Native.luaClose() }
+        if (::kind.isInitialized && kind != "doom") { writeSave(); Native.luaClose() }
         super.onDestroy()
         if (isFinishing) Process.killProcess(Process.myPid())   // this activity's own process: Doom starts clean next time
     }
@@ -146,7 +151,7 @@ class EmuActivity : Activity() {
         track?.run { try { stop() } catch (e: Exception) {}; release() }
         track = null
         if (mask != 0) { mask = 0; if (kind != "doom") Native.luaKeys(0) }
-        pad.releaseAll()
+        if (::pad.isInitialized) pad.releaseAll()
     }
 
     private fun newTrack(rate: Int, stereo: Boolean): AudioTrack {

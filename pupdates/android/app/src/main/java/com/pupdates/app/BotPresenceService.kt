@@ -31,6 +31,7 @@ class BotPresenceService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (!OwnerAccess.active) { stopSelf(); return START_NOT_STICKY }
         val store = Store(this)
         val token = store.secret("bot_token")
         val kind = store.get("bot_activity_type", "Listening")
@@ -48,7 +49,7 @@ class BotPresenceService : Service() {
             running?.stop()
             presence = Gateway.BotPresence(token, kind, text, status, onState = { t, ok -> main.post { report(t, ok) } }).start()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

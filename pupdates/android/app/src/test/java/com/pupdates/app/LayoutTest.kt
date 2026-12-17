@@ -13,6 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class LayoutTest {
+    @org.junit.Before fun signedInOwner() { OwnerAccess.begin() }
     private fun <T> field(a: Any, name: String): T {
         val f = a.javaClass.getDeclaredField(name)
         f.isAccessible = true

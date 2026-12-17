@@ -54,7 +54,7 @@ class MainActivity : Activity() {
     private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "control", "tags", "news", "games", "pet", "whitelist", "moderation", "settings"))
     private val titles = mapOf("control" to "Control", "compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "news" to "News", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
     private val descriptions = mapOf(
-        "control" to "Manage Eclipse and review aura trades. Sign in with an editor account.",
+        "control" to "Manage Eclipse, review trades and investigate scam reports.",
         "compose" to "Write any message, add a picture, and post it to your Discord channel.",
         "updates" to "Fill in an Eclipse or Puppy Companion update from GitHub.",
         "whitelist" to "Choose who may post through your relay (owner only: needs the admin key).",
@@ -206,8 +206,21 @@ class MainActivity : Activity() {
     private lateinit var dotSpin: Spinner
     private lateinit var presenceLbl: TextView
 
+    private var opened = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        if (!OwnerAccess.active) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, ControlActivity::class.java).putExtra("unlock", true), OwnerAccess.REQUEST)
+            return
+        }
+        openOwner()
+    }
+
+    private fun openOwner() {
+        if (opened || !OwnerAccess.protect(this)) return
+        opened = true
         store = Store(this)
         kh = store.get("ui_style").ifEmpty { Looks.KH } == Looks.KH
         applyPalette(Looks.palette(store.get("ui_style").ifEmpty { Looks.KH }))
@@ -225,11 +238,13 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!opened || !OwnerAccess.active) { setIntent(intent); return }
         if (intent.action == Updater.ACTION_STATUS) { installStatus(intent); return }
         handleShare(intent)
     }
 
     override fun onDestroy() {
+        OwnerAccess.leave(this)
         BotPresenceService.listener = null
         main.removeCallbacksAndMessages(null)
         pool.shutdownNow()
@@ -567,8 +582,14 @@ class MainActivity : Activity() {
             button("Open control panel") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh)) },
             label("Aura trading", bold = true, size = 18f),
             label("Track offers and exchanges. Owners can pair players, review imports and approve restricted trades.", dim = true),
-            button("My trade history and scam reports") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("history",true)) },
-            button("Trade log and approvals") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("trades",true)) })
+            button("Trade log and approvals") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("trades",true)) },
+            button("Sign out of Eclipse") {
+                AlertDialog.Builder(this).setMessage("Sign out and stop the bubble and bot?")
+                    .setPositiveButton("Sign out") { _,_ ->
+                        android.webkit.WebStorage.getInstance().deleteOrigin(OwnerAccess.ORIGIN)
+                        OwnerAccess.lock(this)
+                    }.setNegativeButton("Stay",null).show()
+            })
         pages["compose"] = buildCompose()
         pages["updates"] = buildUpdates()
         pages["whitelist"] = buildWhitelist()
@@ -683,6 +704,11 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == OwnerAccess.REQUEST) {
+            if (resultCode == RESULT_OK && OwnerAccess.active) openOwner() else finish()
+            return
+        }
+        if (!opened || !OwnerAccess.active) return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return
         when (requestCode) {
@@ -1557,6 +1583,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!opened) return
+        if (!OwnerAccess.active) { finish(); return }
         refreshPet()
         if (::bubbleChk.isInitialized) {
             val on = store.getBool("overlay", false) && android.provider.Settings.canDrawOverlays(this)
@@ -1568,7 +1596,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ update
     private fun checkUpdate() {
         updateBtn.isEnabled = false
-        say("Checking for a Eclipse update...")
+        say("Checking for an Eclipse update...")
         bg({ Updater.check(http) }) { info, err ->
             if (info == null) { updateBtn.isEnabled = true; say(err ?: "", BAD); return@bg }
             val have = Updater.installed(this)
@@ -1672,7 +1700,7 @@ class MainActivity : Activity() {
     }
 
     private fun play(kind: String, f: java.io.File) {
-        startActivity(Intent(this, EmuActivity::class.java).putExtra(EmuActivity.EXTRA_KIND, kind).putExtra(EmuActivity.EXTRA_PATH, f.absolutePath))
+        startActivity(OwnerAccess.attach(Intent(this, EmuActivity::class.java).putExtra(EmuActivity.EXTRA_KIND, kind).putExtra(EmuActivity.EXTRA_PATH, f.absolutePath)))
     }
 
     private fun playFreedoom() {
