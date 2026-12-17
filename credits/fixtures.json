@@ -1,0 +1,36 @@
+[
+  null,
+  "not a table",
+  {"title": "Team Eclipse", "width": 560, "layout": "grid", "columns": 3, "accent": "#8a5cff", "intro": "pop", "stagger": 0.1,
+   "ring": {"style": "pulse", "speed": 240, "width": 4}, "hover": "glow", "avatar": "rounded", "titleFont": "FredokaOne",
+   "footer": "Thanks to everyone\nwho tested builds.",
+   "entries": [
+     {"kind": "header", "text": "Owners"},
+     {"kind": "person", "userId": 11506817656, "name": "INTERNETPUPPY", "role": "Owner", "handle": "@InternetPuppyboy", "color": "ffcd5a"},
+     {"kind": "person", "userId": "8108749019", "name": "SHARP", "role": "Co-owner", "handle": "@ByePkSharp", "note": "TikTok edits", "color": "#FF2D6E",
+      "links": [{"label": "TikTok", "url": "http://tiktok.com/qtsharp"}, {"label": "YouTube", "url": "https://youtube.com/@x"}, {"label": "Bad", "url": "javascript:alert(1)"}, {"label": "Discord", "url": "https://discord.gg/eDC7V9bnAX"}, {"label": "Fourth", "url": "https://a.b"}]},
+     {"kind": "person", "userId": "abc", "name": "No id", "profile": true},
+     {"kind": "divider"},
+     {"kind": "header", "text": "Helpers", "color": "#00A2FF"},
+     {"kind": "person", "userId": "19137174", "name": "LuaBlox", "role": "Helper", "note": "helped with the script", "profile": false},
+     {"kind": "person", "userId": "1", "name": "Hidden one", "hidden": true},
+     {"kind": "text", "text": "A long thank-you line that keeps going so that it has to wrap over more than one line in the window, with é and 漢字 letters too."},
+     {"kind": "person", "name": "", "userId": ""},
+     {"kind": "mystery", "text": "dropped"},
+     {"kind": "header", "text": ""}
+   ]},
+  {"layout": "compact", "width": 9999, "columns": 7, "stagger": -3, "ring": {"style": "spin", "speed": -900, "width": 0}, "hover": "none", "avatar": "square",
+   "titleFont": "Comic Sans", "footer": "", "accent": "red", "intro": "rise", "title": "  ",
+   "entries": [
+     {"kind": "person", "userId": "123", "name": "Ünïcødé ñame that is far too long to fit in forty bytes of text", "role": "Role\twith\ttabs", "links": [{"label": "A", "url": "https://a.com"}, {"label": "B", "url": "https://b.com"}]},
+     {"kind": "person", "userId": "456", "name": "Second", "handle": "@two"},
+     {"kind": "text", "text": "line one\nline two\n\nline four"}
+   ]},
+  {"layout": "grid", "columns": 2, "width": 320, "intro": "fade", "ring": {"style": "solid"}, "entries": [
+     {"kind": "person", "userId": "1", "name": "A", "links": [{"label": "L1", "url": "https://x.io"}]},
+     {"kind": "person", "userId": "2", "name": "B", "profile": false},
+     {"kind": "person", "userId": "3", "name": "C"}
+  ]},
+  {"entries": []},
+  {"intro": "none", "ring": {"style": "none"}, "entries": "nope", "width": "480", "stagger": "0.12"}
+]

@@ -1,0 +1,22 @@
+[
+ {"kind": "mod", "data": [
+  {"type": "ban", "userId": 123, "name": "bob", "reason": "cheating"},
+  {"type": "kick", "userId": "456", "reason": "spam", "id": "456-100-1234", "at": 100, "jobId": "abc-123-def"},
+  {"type": "sban", "userId": "789", "reason": "", "name": "carl", "id": "s789-90", "at": "90", "jobId": "abc-123-def"},
+  {"type": "bring", "userId": "5", "to": 11506817656, "id": "b5", "at": 50, "jobId": "j"},
+  {"type": "troll", "userId": "1"},
+  {"type": "ban", "userId": "12a"},
+  {"type": "ban", "userId": "123456789012345678901"},
+  {"type": "kick", "userId": "7", "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "to": "x9"},
+  "junk", 5, null
+ ]},
+ {"kind": "mod", "data": {"type": "ban"}},
+ {"kind": "audit", "data": [
+  {"at": 1765800000, "by": "11506817656", "byName": "InternetPuppyboy", "action": "kick", "targets": [{"userId": "5", "name": "bob"}, {"userId": 6}, {"userId": "x"}], "reason": "spam", "result": "Kick sent to 1", "jobId": "abc", "placeId": 123},
+  {"at": 1765800001.7, "by": "", "byName": "Owner (site)", "action": "serverban", "targets": [], "reason": "", "jobId": "abc"},
+  {"at": 1765800002, "action": "explode"},
+  {"action": "ban"},
+  {"at": 3, "by": "abc", "action": "unban", "targets": {"userId": "5"}, "placeId": "p1"}
+ ]},
+ {"kind": "audit", "data": "nope"}
+]

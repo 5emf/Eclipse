@@ -1,0 +1,7 @@
+[
+ {"data": {"version": 1, "owners": {"123": ["Chain_God", "chain_god", "bad id!", "lightning", 5], "abc": ["x"], "456": [], "789": "nope", "999999999999999999999": ["a"]}}, "change": [["123", 7], "gothic_tomes", true]},
+ {"data": {"owners": {"5": ["b", "a"], "6": ["a"]}}, "change": [["5", "6"], "a", false]},
+ {"data": {"owners": {"5": ["b", "a"]}}, "change": [["5"], null, false]},
+ {"data": "nope", "change": [["1"], "x", true]},
+ {"data": {"owners": []}, "change": [["2"], "y", true]}
+]

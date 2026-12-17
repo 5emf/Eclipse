@@ -1,0 +1,76 @@
+-- lua5.4 tools/test_reanimpages.lua Eclipse.lua : Reanim lists in pages of 40, a cheaper folder scan, and other
+-- features' animations (Evade) kept out of Your animations (build 219)
+local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a")
+local fails = 0
+local function ok(c, m) if not c then fails = fails + 1; print("FAIL " .. m) end end
+-- the page maths
+local a = assert(src:find("    function Pg.slice(total, page, per)", 1, true))
+local b = assert(src:find("    -- the Prev / \"Page x / y\" / Next row", a, true))
+local Pg = { PER = 40 }
+assert(load("local Pg = ...\n" .. src:sub(a, b - 1), "pages", "t", _G))(Pg)
+local p, n, f, l = Pg.slice(1006, 1)
+ok(p == 1 and n == 26 and f == 1 and l == 40, "1006 animations: 26 pages of 40")
+p, n, f, l = Pg.slice(1006, 26)
+ok(f == 1001 and l == 1006, "the last page holds the rest")
+p = Pg.slice(1006, 99); ok(p == 26, "a page past the end shows the last")
+p, n, f, l = Pg.slice(0, 3); ok(p == 1 and n == 1 and l == 0, "no animations: one empty page")
+ok(src:find("for mi = first, last do", 1, true) and src:find("for i = first, last do", 1, true), "Library and Preloaded draw one page")
+ok(not src:find("MAX_ROWS", 1, true) and not src:find("if i > 300 then break end", 1, true), "the old 150 / 300 row lists are gone")
+ok(src:find("if not page.Visible then lastSig = nil; return end", 1, true), "the Library is built only while its tab shows")
+-- the folder scan
+local s1 = assert(src:find("Pup.NOT_CUSTOM = { evade = true }", 1, true))
+local s2 = assert(src:find("-- Recordings: the engine keeps", s1, true))
+local folderCalls = 0
+local FS = {
+    ["Eclipse/custom"] = { "Eclipse/custom/Wave.lua", "Eclipse/custom/Dance.json", "Eclipse/custom/Recorded", "Eclipse/custom/Evade" },
+    ["Eclipse/custom/Recorded"] = { "Eclipse/custom/Recorded/Take1.json" },
+    ["Eclipse/custom/Evade"] = { "Eclipse/custom/Evade/Idle.lua", "Eclipse/custom/Evade/Walk.lua" },
+}
+local RS = { customItems = { { name = "Old", url = "Eclipse/custom/Evade/Run.lua" } } }
+function RS.reanimAddItem(name, url, list) list[#list + 1] = { name = name, url = url } end
+local env = setmetatable({
+    Pup = {}, _G = { _pup_reanimState = RS }, Perf = { since = function() end },
+    listfiles = function(d) return FS[d] or {} end,
+    isfolder = function(p) folderCalls = folderCalls + 1; return FS[p] ~= nil end,
+    migrateLegacyData = function() end, os = os,
+}, { __index = _G })
+assert(load(src:sub(s1, s2 - 1) .. "\nreturn Pup", "scan", "t", env))()
+local Pup = env.Pup
+local total = Pup.reloadCustom(true)
+local urls = {}
+for _, it in ipairs(RS.customItems) do urls[#urls + 1] = it.url end
+table.sort(urls)
+ok(total == 3 and table.concat(urls, ",") == "Eclipse/custom/Dance.json,Eclipse/custom/Recorded/Take1.json,Eclipse/custom/Wave.lua",
+    "Your animations: top level + Recorded, nothing from Evade (" .. table.concat(urls, ",") .. ")")
+ok(folderCalls <= 6, "isfolder only for folders, not every file (" .. folderCalls .. " calls)")
+ok(Pup.looksLikeFile("A.lua") and Pup.looksLikeFile("B.JSON") and not Pup.looksLikeFile("Recorded"), "file vs folder by name")
+-- Evade saves elsewhere
+ok(src:find('V.DIR = "Eclipse/evade"', 1, true) and src:find('local path = V.DIR .. "/" .. name .. ".lua"', 1, true), "Evade's pack saves to Eclipse/evade")
+ok(src:find("function V.clearOldDir()", 1, true), "the old Eclipse/custom/Evade is cleared once")
+-- build 224: Preloaded rows get the Library's menu, a Favorites tab for both, animation keys deletable by right-click
+ok(src:find("Pg.menu, Pg.favSlotOf = openMenu, favSlotOf", 1, true) and src:find("if Pg.menu then Pg.menu({ name = e.name, url = path }, anchor) end", 1, true), "Preloaded rows open the Library's menu (after the file is downloaded)")
+ok(src:find("local page = pages.Favorites", 1, true) and src:find("local items = type(rs) == \"table\" and rs.favsItems or {}", 1, true), "Favorites tab lists the engine's favourites")
+local fa = assert(src:find("        function FV.kind(url)", 1, true))
+local fb = assert(src:find("        local info = label(page", fa, true))
+local FV = {}
+assert(load("local FV = ...\n" .. src:sub(fa, fb - 1), "fv", "t", _G))(FV)
+ok(FV.kind("Eclipse/preloaded/Wave.lua") == "Preloaded" and FV.kind("Eclipse/custom/A.lua") == "Custom" and FV.kind("https://x/y") == "Link" and FV.kind("1234") == "Link", "favourite kinds")
+ok(src:find("row.MouseButton2Click:Connect(function() unbind(k) end)", 1, true), "animation keys: right-click deletes")
+ok(src:find("button.MouseButton2Click:Connect(function()", 1, true) and src:find("if listening or os.clock() - (UIAPI.keySetAt or -10) < 0.6 then return end", 1, true), "every clearable key button: right-click deletes (not the right click just bound)")
+-- build 225: tabs in one sideways-scrolling row with arrows; a second click stops the animation / emote
+local ta = assert(src:find("    function TabBar.layout(widths, gap, pad, min)", 1, true))
+local tb = assert(src:find("    local barW = W - 32", ta, true))
+local TabBar = {}
+assert(load("local TabBar = ...\n" .. src:sub(ta, tb - 1), "tabs", "t", _G))(TabBar)
+local xs, ws, total = TabBar.layout({ 20, 60, 50 }, 4, 22, 58)
+ok(ws[1] == 58 and ws[2] == 82 and ws[3] == 72 and xs[2] == 62 and xs[3] == 148 and total == 220, "tab widths from their text, never shrunk")
+local l, r = TabBar.arrows(0, 400, 600)
+ok(not l and r, "at the start: only the right arrow")
+l, r = TabBar.arrows(200, 400, 600)
+ok(l and not r, "at the end: only the left arrow")
+l, r = TabBar.arrows(0, 400, 380)
+ok(not l and not r, "everything fits: no arrows")
+ok(src:find('local W, HGT = 440, 600', 1, true) and not src:find("local tabW = math.floor((W - 32", 1, true), "window back to 440, no shared tab width")
+ok(src:find('if type(now) == "table" and now.reanimCurrentName == e.name then call("stopCurrent"); return end', 1, true), "Preloaded: a second click stops")
+ok(src:find("if E.track and E.trackId == id then E.stop(); return true end", 1, true), "Emotes: a second click stops")
+print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)
