@@ -122,12 +122,7 @@ do
     assert(load("local L = ...\n" .. src:sub(a1, b1 + 8), "nice", "t", _G))(L)
     ok(L.niceName("gothic_tomes") == "Gothic Tomes", "gothic_tomes reads as Gothic Tomes")
 end
--- build 239: the peer signal survives a carrier animation that does not load
-ok(src:find('local GRACE = 8', 1, true) and src:find('if missed >= GRACE then', 1, true), "an aura is only taken off after 8 missed polls (was 3)")
-ok(src:find('local function checkCarrier(track, id)', 1, true) and select(2, src:gsub('checkCarrier%(track, id%)', '')) == 3
-    and src:find('or (s.id and badCarrier[s.id]) then stop(name) end', 1, true),
-    "carriers whose track never loads are dropped and the signal re-sent on another one")
-ok(src:find('if anim and anim.AnimationId ~= "" and okL and (len or 0) > 0 and math.abs(track.Speed) < BASE - 1 then', 1, true),
-    "an animation the Animator is already playing (loaded) is preferred as the carrier")
+-- The two-client test exercises both kinds of carrier and their expiration.
+dofile(((arg[1] or ""):match("^(.*)/") or ".") .. "/tools/test_peer.lua")
 ok(src:find('function H.peeraura()', 1, true) and src:find('auradebug = "peeraura"', 1, true), "peeraura shows what is sent and read")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

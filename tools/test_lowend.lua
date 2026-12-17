@@ -28,7 +28,7 @@ check(U.lowAuto == false and #notes == 0, "60 FPS: stays off")
 check(src:find("if not c.on or inSpace then", 1, true) ~= nil and src:find('not (sun.lite and em.layer.name ~= "Photosphere")', 1, true) ~= nil,
     "low-end mode keeps the sky sun with its photosphere only (build 259)")
 check(src:find("since = os.clock() + 45", 1, true) ~= nil, "the first FPS sample waits 45 s (downloads at start-up)")
-check(src:find("task.wait(UIAPI.lowEnd() and 3 or 1)", 1, true) ~= nil, "peer auras poll every 3 s in low-end mode")
+check(src:find("task.wait(UIAPI.lowEnd() and 1 or 0.5)", 1, true) ~= nil, "peer auras poll every second in low-end mode")
 check(src:find("Aura.step(t, L.auraAcc)", 1, true) ~= nil, "auras step 30 times a second in low-end mode")
 check(src:find("(low and 0.25 or 0.1)", 1, true) ~= nil and src:find("Tags.rainbowAt", 1, true) ~= nil, "nametag view / rainbow slowed in low-end mode")
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

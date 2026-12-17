@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-287" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-288" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1770,7 +1770,7 @@ Aura.register("ring", "Spinning ring at your feet", function(c)
         objs = { ring },
         step = function(t)
             ring.CFrame = CFrame.new(c.hrp.Position - Vector3.new(0, 2.8, 0))
-                * CFrame.Angles(0, t * 2, 0) * CFrame.Angles(0, 0, math.pi / 2)
+                * CFrame.Angles(0, (t * 2) % (2 * math.pi), 0) * CFrame.Angles(0, 0, math.pi / 2)
         end,
     }
 end)
@@ -1824,7 +1824,7 @@ Aura.register("lightning", "Pink lightning charge at your feet (animated)", func
     local em = fxNew("ParticleEmitter", {
         Texture = tex, Color = ColorSequence.new(c.color or Color3.new(1, 1, 1)),
         Size = NumberSequence.new(size), Transparency = NumberSequence.new(0), LightEmission = 0.6,
-        Lifetime = NumberRange.new(loop), Rate = 1 / loop, Speed = NumberRange.new(0),
+        Lifetime = NumberRange.new(loop), Rate = 0, Speed = NumberRange.new(0),
         Rotation = NumberRange.new(0), RotSpeed = NumberRange.new(0), LockedToPart = true,
         Orientation = Enum.ParticleOrientation.FacingCamera, ZOffset = 1,
     }, att)
@@ -1833,8 +1833,15 @@ Aura.register("lightning", "Pink lightning charge at your feet (animated)", func
         em.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
         em.FlipbookStartRandom = false
     end)
-    em:Emit(1)
-    return { objs = { att } }
+    local cycle
+    return { objs = { att }, step = function(t)
+        local current = math.floor(t / loop)
+        if cycle == current then return end
+        em:Clear()
+        em:Emit(1)
+        if not cycle then pcall(function() em:FastForward(math.floor((t % loop) * 60)) end) end
+        cycle = current
+    end }
 end, { ownColors = true })
 
 local function auraDestroyObjs(entry)
@@ -1851,7 +1858,7 @@ function Aura.build(player, char, name)
     local def = Aura.lookup(name)
     if not entry or not def then return end
     auraDestroyObjs(entry)
-    if name=="reaper" and UIAPI.visibleChar then char = UIAPI.visibleChar(player) or char end
+    if UIAPI.visibleChar then char = UIAPI.visibleChar(player) or char end
     local root = char:FindFirstChild("HumanoidRootPart")
     if not root then return end
     local ok, h = pcall(def.build, { player = player, char = char, hrp = root, head = char:FindFirstChild("Head") or root, color = entry.color })
@@ -1869,6 +1876,7 @@ function Aura.apply(player, name, color)
     local fallback = Aura.defaultColor
     if Aura.defs[name].ownColors then fallback = nil end
     st[name] = { color = color or fallback }
+    if player == plr and Aura.changed then Aura.changed() end
     if player.Character then Aura.build(player, player.Character, name) end
     return true
 end
@@ -1885,10 +1893,13 @@ function Aura.remove(player, name)
             n = n + 1
         end
     end
+    if n > 0 and player == plr and Aura.changed then Aura.changed() end
     return n
 end
 
+-- All repeating aura effects use the same timeline, even when a peer joins mid-cycle.
 function Aura.step(t, dt)
+    t = workspace:GetServerTimeNow()
     for _, st in pairs(Aura.state) do
         for _, entry in pairs(st) do
             local h = entry.h
@@ -26065,14 +26076,14 @@ end)()
                 if lp then parent = h.hrp.CFrame:ToObjectSpace(lp.CFrame) end
             end
             parent = parent or J.base or CFrame.new()
-            local rel = parent * J.c0 * X.jointAt(J.keys, t, J.len, J.loop) * J.c1i
+            local rel = parent * J.c0 * X.jointAt(J.keys, (J.loop and h.peerTime) or t, J.len, J.loop) * J.c1i
             rels[i] = rel
             if J.m then J.m.rel = (h.scale ~= 1) and scaledCF(rel, h.scale) or rel end
         end
     end
     -- pure: where a moved part goes (base * its offset * its spin so far)
     function X.partCF(base, rel, spin, t)
-        if spin and spin ~= 0 then return base * rel * CFrame.Angles(0, spin * t, 0) end
+        if spin and spin ~= 0 then return base * rel * CFrame.Angles(0, (spin * t) % (math.pi * 2), 0) end
         return base * rel
     end
     -- grows / shrinks a built effect (sizes, speeds, offsets, beam widths, light ranges) to s x its own size
@@ -26201,9 +26212,14 @@ end)()
     end
     function X.stepOne(h, now)
         if h.joints then X.animate(h, now - h.t0) end
-        X.place(h, now - h.t0)
+        X.place(h, h.peerTime or (now - h.t0))
         for _, r in ipairs(h.emitters) do
             local fire, nxt = X.due(r, now, h.once, h.endAt or math.huge)
+            if h.peerTime and (r.loop or (r.n or 0) > 0) then
+                local period = math.max(0.01, r.loop and r.loop[2] or X.BURST_EVERY)
+                local cycle = math.floor((h.peerTime - r.delay) / period)
+                fire, r.cycle = r.cycle ~= cycle, cycle
+            end
             if fire == "on" then pcall(function() r.e.Enabled = true end)
             elseif fire then pcall(function() r.e:Emit(r.loop and r.loop[1] or r.n) end) end
             r.next = nxt
@@ -26219,13 +26235,17 @@ end)()
         for _, o in ipairs(h.objs) do pcall(function() o:Destroy() end) end
     end
     function X.step()
-        local now = os.clock()
+        local now, peerTime = os.clock(), nil
         for i = #X.live, 1, -1 do
             local h = X.live[i]
             if h.dead or not h.folder.Parent or (h.char and not (h.hrp and h.hrp.Parent)) or (h.follow and not h.follow.Parent) then
                 if not h.dead then X.destroy(h) end
                 table.remove(X.live, i)
             else
+                if h.sharedAura then
+                    peerTime = peerTime or workspace:GetServerTimeNow()
+                    h.peerTime = peerTime
+                end
                 pcall(X.stepOne, h, now)
             end
         end
@@ -26378,6 +26398,7 @@ end)()
                 return nil
             end
             local h = X.build(eff, { char = ctx.char })
+            h.sharedAura = true
             X.start(h, false)
             return { objs = h.objs }
         end, { ownColors = true })
@@ -35022,10 +35043,10 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
             list[i] = new(ctx, l.shape, size, i % 2 == 0 and c1 or c2)
         end
         return function(t, base)
-            local frame = base * CFrame.new(0, l.y, 0) * CFrame.Angles(l.tilt, t * 0.3, 0)
+            local frame = base * CFrame.new(0, l.y, 0) * CFrame.Angles(l.tilt, (t * 0.3) % TAU, 0)
             for i, p in ipairs(list) do
                 local a = i / l.n * TAU + t * l.speed
-                put(ctx, p, frame * CFrame.new(math.cos(a) * l.r, math.sin(t * 2 + i) * 0.1, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+                put(ctx, p, frame * CFrame.new(math.cos(a) * l.r, math.sin(t * 2 + i) * 0.1, math.sin(a) * l.r) * CFrame.Angles(0, (-a) % TAU, 0))
             end
         end
     end
@@ -35040,7 +35061,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
                 local a = i / l.n * TAU + t * l.speed
                 local r = l.r + math.sin(t * 1.3 + i * 2) * 0.5
                 local pos = base * V(math.cos(a) * r, l.y + math.sin(t * 2 + i * 1.7) * 1.1, math.sin(a) * r)
-                put(ctx, p, CFrame.new(pos) * CFrame.Angles(t + i, t * 1.7 + i, 0))
+                put(ctx, p, CFrame.new(pos) * CFrame.Angles((t + i) % TAU, (t * 1.7 + i) % TAU, 0))
             end
         end
     end
@@ -35074,12 +35095,12 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
             local turn = t * l.speed
             for i, p in ipairs(outer) do
                 local a = i / 36 * TAU + turn
-                put(ctx, p, floor * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+                put(ctx, p, floor * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, (-a) % TAU, 0))
             end
             local function point(i, r, off) local a = i / l.n * TAU + off; return floor * V(math.cos(a) * r, 0, math.sin(a) * r) end
             local skip = math.max(2, math.floor(l.n / 2) - (l.n % 2 == 0 and 1 or 0))
             for i, p in ipairs(inner) do seg(ctx, p, point(i, l.r * 0.92, -turn), point(i + skip, l.r * 0.92, -turn), 0.09) end
-            for i, p in ipairs(spokes) do put(ctx, p, CFrame.new(point(i, l.r * 1.12, turn * 0.5)) * CFrame.Angles(0, turn * 2, 0)) end
+            for i, p in ipairs(spokes) do put(ctx, p, CFrame.new(point(i, l.r * 1.12, turn * 0.5)) * CFrame.Angles(0, (turn * 2) % TAU, 0)) end
         end
     end
     function BUILD.pillar(ctx, l, c1, c2)
@@ -35097,18 +35118,20 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
     function BUILD.bolts(ctx, l, c1, c2)
         local list = {}
         for i = 1, l.n * 4 do list[i] = new(ctx, "bar", V(0.1, 0.1, 1), i % 2 == 0 and c1 or c2) end
-        local paths, nextAt = {}, 0
+        local paths, lastTick = {}, nil
         return function(t, base)
-            if t >= nextAt then
-                nextAt = t + 0.09
+            local tickId = math.floor(t / 0.09)
+            if tickId ~= lastTick then
+                lastTick = tickId
+                local rng = Random.new((tickId + ctx.seed) % 2147483647)
                 for b = 1, l.n do
-                    local a = math.random() * TAU
-                    local r = l.r * (0.5 + math.random() * 0.5)
+                    local a = rng:NextNumber() * TAU
+                    local r = l.r * (0.5 + rng:NextNumber() * 0.5)
                     local pts = {}
                     for k = 0, 4 do
-                        pts[k + 1] = V(math.cos(a) * r + math.random() - 0.5, l.h * (1 - k / 4) - 3, math.sin(a) * r + math.random() - 0.5)
+                        pts[k + 1] = V(math.cos(a) * r + rng:NextNumber() - 0.5, l.h * (1 - k / 4) - 3, math.sin(a) * r + rng:NextNumber() - 0.5)
                     end
-                    paths[b] = math.random() < 0.7 and pts or nil
+                    paths[b] = rng:NextNumber() < 0.7 and pts or nil
                 end
             end
             for b = 1, l.n do
@@ -35122,11 +35145,11 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         end
     end
     function BUILD.rain(ctx, l, c1, c2)
-        local list, seed = {}, {}
+        local list, seed, rng = {}, {}, Random.new(ctx.seed)
         for i = 1, l.n do
             local size = l.shape == "bar" and V(l.size * 0.5, l.size * 7, l.size * 0.5) or V(l.size, l.size, l.size)
             list[i] = new(ctx, l.shape, size, i % 3 == 0 and c2 or c1, 0.1)
-            seed[i] = { math.random() * TAU, math.sqrt(math.random()) * l.r, math.random() }
+            seed[i] = { rng:NextNumber() * TAU, math.sqrt(rng:NextNumber()) * l.r, rng:NextNumber() }
         end
         return function(t, base)
             for i, p in ipairs(list) do
@@ -35134,7 +35157,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
                 local ph = (s[3] + t * l.fall / l.h) % 1
                 local sway = math.sin(t * 1.5 + i) * 0.4
                 put(ctx, p, CFrame.new(base.Position + V(math.cos(s[1]) * s[2] + sway, l.h - 3 - ph * l.h, math.sin(s[1]) * s[2]))
-                    * (l.shape == "cube" and CFrame.Angles(t + i, t * 0.7, i) or CFrame.identity))
+                    * (l.shape == "cube" and CFrame.Angles((t + i) % TAU, (t * 0.7) % TAU, i) or CFrame.identity))
             end
         end
     end
@@ -35142,10 +35165,10 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         local list = {}
         for i = 1, 28 do list[i] = new(ctx, "bar", V(0.18, 0.12, TAU * l.r / 28 * 1.05), c1) end
         return function(t, base)
-            local at = base * CFrame.new(0, l.y + math.sin(t * 1.6) * 0.15, 0) * CFrame.Angles(math.sin(t * 0.8) * 0.12, t * 0.6, 0)
+            local at = base * CFrame.new(0, l.y + math.sin(t * 1.6) * 0.15, 0) * CFrame.Angles(math.sin(t * 0.8) * 0.12, (t * 0.6) % TAU, 0)
             for i, p in ipairs(list) do
                 local a = i / 28 * TAU
-                put(ctx, p, at * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, -a, 0))
+                put(ctx, p, at * CFrame.new(math.cos(a) * l.r, 0, math.sin(a) * l.r) * CFrame.Angles(0, (-a) % TAU, 0))
             end
         end
     end
@@ -35161,7 +35184,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
                 local rise = 0.55 + 0.45 * math.sin(t * 2 + i * 2.3)
                 local h = l.h * rise
                 p.Size = V(0.35, h, 0.8)
-                put(ctx, p, base * CFrame.new(math.cos(a) * l.r, -3 + h / 2, math.sin(a) * l.r) * CFrame.Angles(0, -a + PI / 2, 0))
+                put(ctx, p, base * CFrame.new(math.cos(a) * l.r, -3 + h / 2, math.sin(a) * l.r) * CFrame.Angles(0, (-a + PI / 2) % TAU, 0))
             end
         end
     end
@@ -35273,7 +35296,7 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
     -- builds the aura around whatever getRoot() returns; call step() every frame
     function A.spawn(a, getRoot, parent)
         local folder = make("Folder", { Name = "EclipseSpaceRarityAura" }, parent)
-        local ctx = { folder = folder, parts = {}, cfs = {}, n = 0 }
+        local ctx = { folder = folder, parts = {}, cfs = {}, n = 0, seed = a[2] % 2147483647 }
         local steps = {}
         for _, l in ipairs(a[5]) do steps[#steps + 1] = BUILD[l[1]](ctx, l, a[3], a[4]) end
         local anchor = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1, Size = V(0.2, 0.2, 0.2) }, folder)
@@ -35287,10 +35310,10 @@ cmdDocs.profile = "profile - The profile flyout on the right edge, on or off"
         local recolor = {}
         if rainbow then for _, d in ipairs(folder:GetChildren()) do if d:IsA("BasePart") and d ~= anchor then recolor[#recolor + 1] = d end end end
         local t0 = os.clock()
-        local function step()
+        local function step(sharedTime)
             local root = getRoot()
             if not root or not root.Parent then return end
-            local t = os.clock() - t0
+            local t = sharedTime or (os.clock() - t0)
             local _, yaw = root.CFrame:ToOrientation()
             local base = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0)
             ctx.n = 0
@@ -35795,13 +35818,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             elseif p:IsA("BillboardGui") then
                 p.Enabled = false -- the file's floating labels would cover the name tag
             elseif p:IsA("ParticleEmitter") and p:GetAttribute("EclipseBurst") then
-                bursts[#bursts + 1] = { p, p:GetAttribute("EclipseBurst"), p:GetAttribute("EclipseEvery"), os.clock() + 0.2 }
+                bursts[#bursts + 1] = { p, p:GetAttribute("EclipseBurst"), p:GetAttribute("EclipseEvery") }
             end
         end
         copy.Parent = Aura.getFolder()
         local cfs = table.create and table.create(#parts) or {}
-        return { objs = { copy }, step = function()
-            local now = os.clock()
+        return { objs = { copy }, step = function(now)
+            now = now or workspace:GetServerTimeNow()
             for _, s2 in ipairs(spins) do offsets[s2[1]] = s2[2] * CFrame.Angles(0, (now * s2[4]) % (math.pi * 2), 0) * s2[3] end
             local n = 0
             for i = 1, #parts do
@@ -35812,7 +35835,8 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 pcall(function() workspace:BulkMoveTo(parts, cfs, Enum.BulkMoveMode.FireCFrameChanged) end)
             end
             for _, b in ipairs(bursts) do
-                if now >= b[4] then b[1]:Emit(b[2]); b[4] = now + b[3] end
+                local cycle = math.floor(now / math.max(0.01, b[3] or 1))
+                if cycle ~= b[4] then b[1]:Emit(b[2]); b[4] = cycle end
             end
         end }
     end
@@ -36003,10 +36027,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end)
     function L.wearSelf(id)
         if id and not L.owned(id) then return false, "not in your aura library" end
-        Aura.remove(plr)
+        -- A personal selection only replaces that layer. Keep every shared assignment.
+        local previous = Cfg.myAura
+        local shared = AuraSync.shared[tostring(plr.UserId)] or {}
+        if previous and previous ~= id and shared[previous] == nil then Aura.remove(plr, previous) end
         Cfg.myAura = id
         cfgSave()
-        if id then return Aura.apply(plr, id) end
+        if id and not (Aura.state[plr.UserId] or {})[id] then return Aura.apply(plr, id) end
         return true
     end
 
@@ -36695,6 +36722,13 @@ end)()
     local GLOW = Color3.fromRGB(184, 206, 255)
 
     --// GOTHIC-BEGIN (pure)
+    function GT.pageAt(now, phase, first, interval, seconds, count)
+        local elapsed = now - phase
+        local spread = (first - 1 + math.floor(elapsed / interval)) % count + 1
+        local offset = elapsed % interval
+        local flip = offset >= interval - seconds
+        return spread, flip, flip and (offset - interval + seconds) or offset
+    end
     -- the page-turn timing of one book: reach (hand out, 0..1) and sweep (right page to left, 0..1)
     function GT.turnState(clock, flipping, turned, interval, seconds)
         local lead = 1.3
@@ -36810,11 +36844,13 @@ end)()
     ------------------------------------------------------------ one wearer's scene
     function GT.build(c)
         local char, root = c.char, c.hrp
-        local wearer = Players:GetPlayerFromCharacter(char)
+        local wearer = c.player or Players:GetPlayerFromCharacter(char)
         local isSelf = wearer == plr or char == plr.Character
         local low = UIAPI.lowEnd and UIAPI.lowEnd() or false
         local CONFIG = GT.configFor(isSelf, low)
-        local rng = Random.new()
+        local rng = Random.new(wearer and wearer.UserId or 0)
+        local visual = isSelf and GT.settings or {book=true, light=true}
+        if isSelf then GT.replayAt = workspace:GetServerTimeNow() end
         local folder = make("Folder", { Name = "EclipseGothicTomes" }, Aura.getFolder())
         local conns = {}
         local function part(props, parent)
@@ -36900,28 +36936,22 @@ end)()
             end
             showStatic(book.spread, book.spread)
             function book.turnState() return GT.turnState(book.clock, book.flipping, book.turned, CONFIG.flipInterval, CONFIG.flipSeconds) end
-            function book.update(cf, dt)
+            function book.update(cf, now)
                 for _, piece in ipairs(book.pieces) do piece.part.CFrame = cf * piece.offset end
-                book.clock = book.clock + dt
-                local nextSpread = book.spread % #GT.SPREADS + 1
-                if not book.flipping and book.clock >= CONFIG.flipInterval - CONFIG.flipSeconds then
-                    book.flipping, book.clock = true, 0
-                    front.Text = GT.SPREADS[book.spread][2]
+                local spread, flip, clock = GT.pageAt(now, phase, first, CONFIG.flipInterval, CONFIG.flipSeconds, #GT.SPREADS)
+                if book.spread ~= spread or book.flipping ~= flip then
+                    local nextSpread = spread % #GT.SPREADS + 1
+                    front.Text = GT.SPREADS[spread][2]
                     back.Text = GT.SPREADS[nextSpread][1]
-                    showLeaf(true)
-                    showStatic(book.spread, nextSpread)
+                    showLeaf(flip)
+                    showStatic(spread, flip and nextSpread or spread)
                 end
-                if book.flipping then
-                    local t = math.min(1, math.max(0, book.clock / CONFIG.flipSeconds))
+                book.spread, book.flipping, book.clock, book.turned = spread, flip, clock, true
+                if flip then
+                    local t = clock / CONFIG.flipSeconds
                     local alpha = open + (math.pi - 2 * open) * (t * t * (3 - 2 * t))
                     local hinge = cf * CFrame.new(0, 0, (-0.03 - 0.08 * math.sin(alpha)) * scale) * CFrame.Angles(0, -alpha, 0)
                     leaf.CFrame = hinge * CFrame.new(-textX * scale, 0, 0)
-                    if t >= 1 then
-                        book.flipping, book.clock, book.turned = false, 0, true
-                        book.spread = nextSpread
-                        showStatic(nextSpread, nextSpread)
-                        showLeaf(false)
-                    end
                 end
             end
             function book.setVisible(visible)
@@ -36970,7 +37000,7 @@ end)()
                 tufts[#tufts + 1] = { spoke = spoke, tuft = tuft, dir = dir }
             end
             model.Parent = folder
-            dandelions[#dandelions + 1] = { model = model, tufts = tufts, born = os.clock(), nextRelease = 0 }
+            dandelions[#dandelions + 1] = { model = model, tufts = tufts, born = workspace:GetServerTimeNow(), nextRelease = 0 }
             if #dandelions > CONFIG.maxDandelions then table.remove(dandelions, 1).model:Destroy() end
         end
         local function updateParticles(dt, now, wind, walking)
@@ -37042,16 +37072,22 @@ end)()
             for i, seg in ipairs(ring) do
                 local a = i / n * math.pi * 2 + spin
                 seg.Size = Vector3.new(math.max(length, 0.05), 0.06, 0.1)
-                seg.CFrame = CFrame.new(center + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)) * CFrame.Angles(0, -a + math.pi / 2, 0)
+                seg.CFrame = CFrame.new(center + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)) * CFrame.Angles(0, (-a + math.pi / 2) % (math.pi * 2), 0)
                 seg.Transparency = transparency
             end
         end
         local lightRing, shockRing = makeRing(CONFIG.ring), makeRing(math.floor(CONFIG.ring * 0.8))
-        local st = { revealTime = 0, flash = 0, shock = 1, burst = 0, burstVel = 0, lightWas = true, replay = GT.replayAt }
+        local st = { revealTime = 0, flash = 0, shock = 1, burst = 0, burstVel = 0, lightWas = true }
         local function updateLight(dt, center, floorY, time)
-            local lightOn = GT.settings.light
-            if lightOn ~= st.lightWas or st.replay ~= GT.replayAt then st.lightWas, st.replay, st.revealTime = lightOn, GT.replayAt, 0 end
-            st.revealTime = st.revealTime + dt
+            local lightOn = visual.light
+            local replay = isSelf and GT.replayAt or visual.replay
+            if replay then
+                st.revealTime = math.max(0, time - replay)
+            else
+                if lightOn ~= st.lightWas then st.revealTime = 0 end
+                st.revealTime = st.revealTime + dt
+            end
+            st.lightWas = lightOn
             st.flash = st.flash * math.exp(-3.5 * dt)
             local top = center + Vector3.new(0, CONFIG.lightHeight, 0)
             local drop = GT.easeOut((st.revealTime - 0.25) / 1.1)
@@ -37100,7 +37136,13 @@ end)()
             local sound = make("Sound", { Name = "EclipseGothicMusic", SoundId = id, Looped = true, Volume = 0,
                 RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)
             pcall(UIAPI.groupSound, sound, "aura")
+            local function align()
+                if sound.Parent and sound.TimeLength > 0 then
+                    sound.TimePosition = workspace:GetServerTimeNow() % sound.TimeLength
+                end
+            end
             sound:Play()
+            if sound.IsLoaded then align() else conns[#conns + 1] = sound.Loaded:Once(align) end
             return sound
         end
         local tracks = {}
@@ -37208,10 +37250,12 @@ end)()
         rayParams.FilterType = Enum.RaycastFilterType.Exclude
         local lastStepPos, travelled, sideSign, wind, airborne = nil, 0, 1, Vector3.zero, false
         local bookShown = true
-        local function step(_, dt)
+        local function step(now, dt)
             dt = math.min(dt or 0.016, 0.1)
             if not root.Parent then return end
-            local now = os.clock()
+            if not isSelf and UIAPI.peerAuras then
+                visual = UIAPI.peerAuras.tomes(char) or visual
+            end
             local hum = char:FindFirstChildOfClass("Humanoid")
             if not hum or hum.Health <= 0 then return end
             -- jumps from the body's own motion (another player's humanoid states do not reach this client)
@@ -37235,7 +37279,15 @@ end)()
             local ground = hit and hit.Position or (root.Position - Vector3.new(0, 3, 0))
             local flat = Vector3.new(vel.X, 0, vel.Z)
             local walking = flat.Magnitude > 1 and not airborne
-            if isSelf then walking = walking and hum.MoveDirection.Magnitude > 0.1 end
+            if isSelf then
+                walking = walking and hum.MoveDirection.Magnitude > 0.1
+                if GT.walking ~= walking then
+                    GT.walking = walking
+                    if Aura.changed then Aura.changed() end
+                end
+            elseif visual.walking ~= nil then
+                walking = visual.walking
+            end
             walk.on = walking
             if walking then walk.phase = walk.phase + dt * flat.Magnitude * CONFIG.gaitRate end
             if isSelf then
@@ -37249,9 +37301,9 @@ end)()
                 local inSpace = UIAPI.Space and UIAPI.Space.inSpace
                 GT.setMood(GT.settings.mood and not inSpace)
             end
-            if GT.settings.book ~= bookShown then bookShown = GT.settings.book; heldBook.setVisible(bookShown) end
+            if visual.book ~= bookShown then bookShown = visual.book; heldBook.setVisible(bookShown) end
             local gust = 0.75 + 0.25 * math.sin(now * 1.7)
-            local targetWind = walking and (-flat.Unit * CONFIG.windStrength * gust) or Vector3.new(0.5, 0, 0.2)
+            local targetWind = walking and flat.Magnitude > 0.01 and (-flat.Unit * CONFIG.windStrength * gust) or Vector3.new(0.5, 0, 0.2)
             wind = wind:Lerp(targetWind, math.min(1, dt * 2))
             if walking and lastStepPos then
                 local delta = (root.Position - lastStepPos) * Vector3.new(1, 0, 1)
@@ -37285,7 +37337,7 @@ end)()
                     local r15 = arm.Name == "LeftHand"
                     local hand = r15 and arm.Position or (arm.CFrame * CFrame.new(0, -1, 0)).Position
                     local lift = 0.72 + (r15 and arm.Size.Y * 0.5 or 0.15)
-                    heldBook.update(CFrame.new(hand) * root.CFrame.Rotation * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.rad(48), 0, 0) * CFrame.new(0, lift, -0.1), dt)
+                    heldBook.update(CFrame.new(hand) * root.CFrame.Rotation * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.rad(48), 0, 0) * CFrame.new(0, lift, -0.1), now)
                 end
             end
             for i, book in ipairs(orbit) do
@@ -37293,7 +37345,7 @@ end)()
                 local pos = root.Position + Vector3.new(math.cos(angle) * CONFIG.orbitRadius * (1 + air * 0.45),
                     CONFIG.orbitHeight + math.sin(now * 1.3 + i * 1.7) * 0.6 + (i % 2) * 0.9 + air * (1.6 + math.sin(i * 1.7) * 0.6),
                     math.sin(angle) * CONFIG.orbitRadius * (1 + air * 0.45))
-                book.update(CFrame.lookAt(pos, Vector3.new(root.Position.X, pos.Y, root.Position.Z)) * CFrame.Angles(math.rad(22) + air * 0.5, 0, math.sin(now + i) * 0.1), dt)
+                book.update(CFrame.lookAt(pos, Vector3.new(root.Position.X, pos.Y, root.Position.Z)) * CFrame.Angles(math.rad(22) + air * 0.5, 0, math.sin(now + i) * 0.1), now)
             end
             updateParticles(dt, now, wind, walking)
             updateLight(dt, root.Position, ground.Y, now)
@@ -37324,8 +37376,8 @@ end)()
     function H.tomes(a)
         local what = a[1] and a[1]:lower() or ""
         local S2 = GT.settings
-        if what == "light" then S2.light = not S2.light
-        elseif what == "replay" then S2.light = true; GT.replayAt = os.clock()
+        if what == "light" then S2.light = not S2.light; GT.replayAt = workspace:GetServerTimeNow()
+        elseif what == "replay" then S2.light = true; GT.replayAt = workspace:GetServerTimeNow()
         elseif what == "mood" then S2.mood = not S2.mood
         elseif what == "mute" then S2.muted = not S2.muted
         elseif what == "book" then S2.book = not S2.book
@@ -37338,6 +37390,7 @@ end)()
                 .. " | book art " .. (GT.art.cover and "loaded" or "still loading (or the download failed)") .. " | tomes light|replay|mood|mute|book|walk", LIGHT)
             return
         end
+        if Aura.changed then Aura.changed() end
         note("Gothic Tomes", what .. " switched", LIGHT)
     end
     table.insert(cmds, "tomes")
@@ -38030,14 +38083,14 @@ end)()
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
 ;(function()
     local BASE, SPAN, LIMIT = 1000000, 1000003, 8 -- speeds BASE .. BASE+SPAN are ours (exact in a float32)
-    -- polls a signal may be missing before the aura is taken off (a carrier being swapped, a respawn): was 3
+    -- LIMIT bounds new tracks per pass, never the number of worn auras. GRACE is seconds without a peer.
     local GRACE = 8
     -- one more track, always on, says "this player runs Eclipse" (the User Tag for everyone with the
     -- script, no presence server needed); its speed is outside the aura range
     local MARK = 999983
     local markSent -- { track, animator }
     local sent = {}    -- aura name -> { track, animator, speed }
-    local applied = {} -- userId -> name -> polls since last seen (only auras this block put on them)
+    local applied = {} -- userId -> name -> owned entry and last confirmed times
     local byHash = {}
     local real = plr.Character -- reanimation shows you a local clone: tracks must go on the server's character
 
@@ -38074,6 +38127,26 @@ end)()
         local track = reaperTracks[char]
         if track and track.IsPlaying then return reaperModes[math.floor(track.Speed+.5)] end
     end
+    -- Secondary Tomes signal also keeps the scene alive if the primary animation drops.
+    -- All codes fit exactly in a float32. Store the lamp start at 20 Hz modulo 3276.8s.
+    local TOMES, DETAIL = 2100000, "@tomes"
+    local tomesByChar = setmetatable({}, {__mode="k"})
+    local function tomes(char) return tomesByChar[char] end
+    local function tomesCode(g)
+        local flags = (g.settings.book and 1 or 0) + (g.settings.light and 2 or 0) + (g.walking and 4 or 0)
+        return TOMES + (math.floor((g.replayAt or 0)*20) % 65536)*8 + flags
+    end
+    local function readTomes(char, code)
+        local stamp = math.floor((code - TOMES)/8)
+        local v = tomesByChar[char] or {}
+        if v.stamp ~= stamp then
+            local now = workspace:GetServerTimeNow()
+            v.replay = now - ((now*20 - stamp + 4) % 65536 - 4)/20
+            v.stamp = stamp
+        end
+        v.book, v.light, v.walking = code%2 == 1, code%4 >= 2, code%8 >= 4
+        tomesByChar[char] = v
+    end
     local function animatorOf(char)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         return hum and hum:FindFirstChildOfClass("Animator"), hum
@@ -38084,13 +38157,13 @@ end)()
     -- stops, so others lose the signal: prefer an animation the Animator is ALREADY playing (it loaded), never
     -- reuse an id whose track stayed empty (badCarrier), and keep the same carrier while it works.
     local badCarrier, goodCarrier = {}, nil
-    local function carrier(char, animator)
-        if goodCarrier and not badCarrier[goodCarrier] then return goodCarrier end
+    local function carrier(char, animator, avoid)
+        if goodCarrier and not avoid and not badCarrier[goodCarrier] then return goodCarrier end
         local ids = {}
         for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
             local anim = track.Animation
             local okL, len = pcall(function() return track.Length end)
-            if anim and anim.AnimationId ~= "" and okL and (len or 0) > 0 and math.abs(track.Speed) < BASE - 1 then
+            if anim and anim.AnimationId ~= "" and okL and (len or 0) > 0 and math.abs(track.Speed) < MARK - 1 then
                 ids[#ids + 1] = anim.AnimationId
             end
         end
@@ -38103,16 +38176,22 @@ end)()
             end
         end
         for _, id in ipairs(ids) do
-            if not badCarrier[id] then goodCarrier = id; return id end
+            if badCarrier[id] and os.clock() >= badCarrier[id] then badCarrier[id] = nil end
+            if id ~= avoid and not badCarrier[id] then
+                if not avoid then goodCarrier = id end
+                return id
+            end
         end
-        return ids[1]
+        if avoid and not badCarrier[avoid] then return avoid end
     end
-    -- a carrier whose track never got a length (the asset did not load) is not used again
+    -- Temporarily skip unloaded carriers. Ignore late checks after swaps and respawns.
     local function checkCarrier(track, id)
         task.delay(2, function()
             local okL, len = pcall(function() return track.Length end)
-            if okL and (len or 0) <= 0 then
-                badCarrier[id] = true
+            local current = markSent and markSent.track == track
+            for _, item in pairs(sent) do if item.track == track then current = true; break end end
+            if current and okL and (len or 0) <= 0 then
+                badCarrier[id] = os.clock() + 15
                 if goodCarrier == id then goodCarrier = nil end
             end
         end)
@@ -38123,142 +38202,163 @@ end)()
         sent[name] = nil
         if s then pcall(function() s.track:Stop(0); s.track:Destroy() end) end
     end
-
-    local status = "starting"
+    local function start(animator, id, speed)
+        local anim = Instance.new("Animation")
+        anim.AnimationId = id
+        local track = animator:LoadAnimation(anim)
+        track.Priority, track.Looped = Enum.AnimationPriority.Core, true
+        track:Play(0, 0.001, speed)
+        checkCarrier(track, id)
+        return {track=track, animator=animator, speed=speed, id=id}
+    end
+    local function alive(s, animator)
+        return s.animator == animator and s.track.IsPlaying and not badCarrier[s.id]
+            and math.abs(s.track.Speed - s.speed) <= 0.5
+    end
+    local function clearMark()
+        if markSent then
+            pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end)
+            markSent = nil
+        end
+    end
+    local status, lastAnimator = "starting", nil
     local function send()
         local current = plr.Character
         local original = Reanim.active and Reanim.real
         if original and original.Parent then real = original
         elseif current and current~=real and not Reanim.isClone(current) then real = current end
-        local animator, hum = animatorOf(real)
+        local animator, hum = animatorOf(real and real.Parent and real)
+        if lastAnimator ~= animator then
+            lastAnimator, goodCarrier, badCarrier = animator, nil, {}
+            clearMark()
+            for name in pairs(sent) do stop(name) end
+        end
         if not animator then status = "no animator on your character"; return end
-        if markSent and (markSent.animator ~= animator or not markSent.track.IsPlaying or math.abs(markSent.track.Speed - MARK) > 0.5) then
-            pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end)
-            markSent = nil
-        end
-        if not markSent then
-            local id = carrier(real, animator)
-            if id then
-                pcall(function()
-                    local anim = Instance.new("Animation")
-                    anim.AnimationId = id
-                    local track = animator:LoadAnimation(anim)
-                    track.Priority = Enum.AnimationPriority.Core
-                    track.Looped = true
-                    track:Play(0, 0.001, MARK)
-                    markSent = { track = track, animator = animator }
-                    checkCarrier(track, id)
-                end)
-            end
-        end
-        local worn, names = {}, {}
-        for name in pairs(Aura.state[plr.UserId] or {}) do names[#names + 1] = name end
-        table.sort(names,function(a,b)
-            if a=="reaper" or b=="reaper" then return a=="reaper" and a~=b end
-            return a<b
+        if markSent and not alive(markSent, animator) then clearMark() end
+        local worn = Aura.state[plr.UserId] or {}
+        local names = {}
+        for name in pairs(worn) do names[#names+1] = name end
+        local rank = {reaper=1, gothic_tomes=2, [DETAIL]=3}
+        local detail = worn.gothic_tomes and UIAPI.Gothic and tomesCode(UIAPI.Gothic)
+        local total = #names
+        if detail then names[#names+1] = DETAIL end
+        table.sort(names, function(a,b)
+            local x,y = rank[a] or 4, rank[b] or 4
+            if x ~= y then return x < y end
+            return a < b
         end)
-        for i = 1, math.min(#names, LIMIT) do worn[names[i]] = true end
-        for name, s in pairs(sent) do
-            if not worn[name] or s.animator ~= animator or not s.track.IsPlaying or math.abs(s.track.Speed - s.speed) > 0.5
-                or (s.id and badCarrier[s.id]) then stop(name) end
+        for name,s in pairs(sent) do
+            if not (worn[name] or (name==DETAIL and detail)) or not alive(s, animator) then stop(name) end
         end
-        local count = 0
-        for name in pairs(worn) do
-            if not sent[name] then
-                local id = carrier(real, animator)
-                if not id then status = "no animation to carry the signal"; return end
-                pcall(function()
-                    local anim = Instance.new("Animation")
-                    anim.AnimationId = id
-                    local track = animator:LoadAnimation(anim)
-                    local speed = name=="reaper" and reaperSpeed or BASE + hash(name)
-                    track.Priority = Enum.AnimationPriority.Core
-                    track.Looped = true
-                    track:Play(0, 0.001, speed)
-                    sent[name] = { track = track, animator = animator, speed = speed, id = id }
-                    checkCarrier(track, id)
-                end)
+        local id = carrier(real, animator)
+        if not id then status = "waiting for a loaded animation"; return end
+        if not markSent then
+            local ok, m = pcall(start, animator, id, MARK)
+            if ok then markSent = m end
+        end
+        local count, starts = 0, 0
+        for _,name in ipairs(names) do
+            local speed = name==DETAIL and detail or name=="reaper" and reaperSpeed or BASE+hash(name)
+            local s = sent[name]
+            if s and s.speed ~= speed then
+                if pcall(s.track.AdjustSpeed,s.track,speed) then s.speed = speed else stop(name) end
             end
-            if sent[name] then count = count + (1) end
+            if not sent[name] and starts < LIMIT then
+                local asset = name==DETAIL and carrier(real,animator,id) or id
+                local ok, item = pcall(start, animator, asset, speed)
+                if ok then sent[name] = item; starts = starts + 1 end
+            end
+            if sent[name] and name~=DETAIL then count = count + 1 end
         end
-        status = "sending " .. count .. (hum.Health <= 0 and " (your character is dead: others cannot see it)" or "")
+        status = "sending " .. count .. "/" .. total .. (hum.Health <= 0 and " (waiting for respawn)" or "")
     end
 
-    -- the aura names another player's character is signalling
+    -- Read the marker and every aura from the same Animator snapshot.
     local function read(char)
         local animator = animatorOf(char)
-        local out, unknown = {}, false
-        if not animator then return out end
+        local out, unknown, mark = {}, false, false
+        if not animator then return out, unknown, mark end
         for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
             local speed = track.Speed
-            if reaperModes[math.floor(speed+.5)] then
-                out.reaper = true
-                reaperTracks[char] = track
-            elseif speed >= BASE - 0.5 and speed < BASE + SPAN then
-                local name = byHash[math.floor(speed - BASE + 0.5)]
-                if name then out[name] = true else unknown = true end
+            if type(speed) == "number" and track.IsPlaying ~= false then
+                local code = math.floor(speed + 0.5)
+                if code == MARK then mark = true
+                elseif reaperModes[code] then
+                    out.reaper, reaperTracks[char] = true, track
+                elseif code >= TOMES and code < TOMES + 65536*8 then
+                    out.gothic_tomes = true
+                    readTomes(char, code)
+                elseif code >= BASE and code < BASE + SPAN then
+                    local name = byHash[code - BASE]
+                    if name then out[name] = true else unknown = true end
+                end
             end
         end
-        return out, unknown
+        return out, unknown, mark
     end
-
     local function marked(char)
-        local animator = animatorOf(char)
-        if not animator then return false end
-        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-            if math.abs(track.Speed - MARK) < 0.5 then return true end
-        end
-        return false
+        local _,_,mark = read(char)
+        return mark
     end
-    local seenAt = {} -- userId -> os.clock() of the last poll that saw the signal (a respawn gap keeps the tag)
+    local seenAt = {}
     local LIBRARY_RETRY = 30
-    local libraryTry, unknownSince = -math.huge, nil
+    local libraryTry, unknownSince, lastLearn = -math.huge, nil, -math.huge
+    local function reconcile(p, now)
+        local uid, char = p.UserId, p.Character
+        local found, unknown, mark = read(char)
+        if mark then seenAt[uid] = now end
+        local mine = applied[uid] or {}
+        local shared = AuraSync.shared[tostring(uid)]
+        local st = Aura.state[uid] or {}
+        for name, item in pairs(mine) do
+            if st[name] ~= item.entry or (shared and shared[name] ~= nil) then
+                mine[name] = nil -- another source owns the current entry
+            elseif found[name] then
+                item.last, item.missing = now, nil
+            else
+                -- A healthy marker and two consistent snapshots indicate an unequip.
+                -- Give a missing animator, respawn or marker a longer recovery window.
+                if mark and char == item.char and not unknown then
+                    item.missing = item.missing or now
+                else item.missing = nil end
+                if now - item.last >= GRACE or (item.missing and now - item.missing >= 1) then
+                    Aura.remove(p, name)
+                    mine[name] = nil
+                    if name == "gothic_tomes" and char then tomesByChar[char] = nil end
+                end
+            end
+        end
+        for name in pairs(found) do
+            local item = mine[name]
+            if item then
+                item.char = char
+            elseif not st[name] and not (shared and shared[name] ~= nil) and Aura.apply(p,name) then
+                mine[name] = {entry=Aura.state[uid][name], last=now, char=char}
+            end
+        end
+        applied[uid] = next(mine) and mine or nil
+        return unknown
+    end
     local function receive()
         local relearn = false
         local now, users = os.clock(), {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= plr and p.Character and marked(p.Character) then seenAt[p.UserId] = now end
-            if p ~= plr and seenAt[p.UserId] and now - seenAt[p.UserId] < 8 then users[p.UserId] = true end
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p ~= plr then
+                local ok, unknown = pcall(reconcile, p, now)
+                if ok and unknown then relearn = true end
+                if seenAt[p.UserId] and now - seenAt[p.UserId] < GRACE then users[p.UserId] = true end
+            end
         end
         for id in pairs(seenAt) do if not users[id] then seenAt[id] = nil end end
         if Presence and Presence.setPeers then pcall(Presence.setPeers, users) end
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= plr and p.Character then
-                local found, unknown = read(p.Character)
-                relearn = relearn or unknown
-                local mine = applied[p.UserId] or {}
-                for name in pairs(found) do
-                    local st = Aura.state[p.UserId]
-                    if mine[name] and st and st[name] then
-                        mine[name] = 0
-                    elseif not (st and st[name]) and Aura.apply(p, name) then
-                        mine[name] = 0
-                    end
-                end
-                for name, missed in pairs(mine) do
-                    if not found[name] then
-                        if missed >= GRACE then
-                            local shared = AuraSync.shared[tostring(p.UserId)]
-                            if not (shared and shared[name]~=nil) then Aura.remove(p, name) end
-                            mine[name] = nil
-                        else
-                            mine[name] = missed + 1
-                        end
-                    end
-                end
-                applied[p.UserId] = mine
-            end
-        end
         if relearn then
-            -- someone wears an aura this copy does not know yet: usually a model aura from AURAS.rbxm
-            -- (registered only once the library file is loaded here) or a VFX effect (needs the pack index)
             unknownSince = unknownSince or now
             local L = UIAPI.Library
             if L and L.load and #L.models == 0 and not L.loading and now - libraryTry > LIBRARY_RETRY then
                 libraryTry = now
                 task.spawn(function() pcall(L.load); learn() end)
             end
-            learn()
+            if now - lastLearn >= 2 then lastLearn = now; learn() end
         else
             unknownSince = nil
         end
@@ -38302,7 +38402,7 @@ end)()
                 for name in pairs(found) do names[#names + 1] = name end
                 local mine = applied[p.UserId] or {}
                 local shown = {}
-                for name, missed in pairs(mine) do shown[#shown + 1] = name .. (missed > 0 and (" (missed " .. missed .. ")") or "") end
+                for name, item in pairs(mine) do shown[#shown + 1] = name .. (item.missing and " (confirming)" or "") end
                 lines[#lines + 1] = p.Name .. ": Eclipse " .. tostring(p.Character and marked(p.Character) or false) .. " | reads: "
                     .. (#names > 0 and table.concat(names, ", ") or "-") .. " | drawn from signal: " .. (#shown > 0 and table.concat(shown, ", ") or "-")
                     .. " | " .. (p.Character and rawTracks(p.Character) or "no character")
@@ -38311,7 +38411,7 @@ end)()
         pcall(function() writefile("Eclipse/peer_auras_log.txt", table.concat(lines, "\n")) end)
         return lines
     end
-    UIAPI.peerAuras = { setReaper = setReaper, reaperMode = reaperMode, read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
+    UIAPI.peerAuras = { tomes = tomes, setReaper = setReaper, reaperMode = reaperMode, read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
         status = function()
             if unknownSince then
                 local L = UIAPI.Library
@@ -38322,21 +38422,34 @@ end)()
     genv.EclipsePeerAuras = UIAPI.peerAuras
 
     table.insert(conns, Players.PlayerRemoving:Connect(function(p)
-        applied[p.UserId] = nil
+        applied[p.UserId], seenAt[p.UserId] = nil, nil
         local st = Aura.state[p.UserId]
-        if st then for name in pairs(st) do Aura.remove(p, name) end end
+        local shared = AuraSync.shared[tostring(p.UserId)]
+        for name, entry in pairs(st or {}) do
+            if shared and shared[name] ~= nil then auraDestroyObjs(entry); entry.hrp = nil
+            else Aura.remove(p,name) end
+        end
     end))
     table.insert(cleanups, function()
         for name in pairs(sent) do stop(name) end
-        if markSent then pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end); markSent = nil end
-        genv.EclipsePeerAuras = nil
+        clearMark()
+        Aura.changed, genv.EclipsePeerAuras = nil, nil
     end)
+    local queued = false
+    function Aura.changed()
+        if queued then return end
+        queued = true
+        task.defer(function()
+            queued = false
+            if genv.EclipseActive then pcall(send) end
+        end)
+    end
     task.spawn(function()
-        learn()
+        pcall(learn)
         while genv.EclipseActive == true do
             pcall(send)
             pcall(receive)
-            task.wait(UIAPI.lowEnd() and 3 or 1) -- low-end mode: every 3 s
+            task.wait(UIAPI.lowEnd() and 1 or 0.5) -- one animator scan per player
         end
         for name in pairs(sent) do stop(name) end
     end)

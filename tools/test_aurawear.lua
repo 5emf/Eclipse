@@ -73,14 +73,14 @@ check(w.Anchored == true and r.Anchored == true and w.CanCollide == false, "aura
 check(copy.Parent == folder, "the aura lives in the auras folder, not inside the body")
 check(math.abs(w.CFrame.y - 4) < 1e-9 and math.abs(w.CFrame.z - 2) < 1e-9, "placed on its limb at once")
 torso.CFrame = cf(10, 3, 0)
-h.step()
+h.step(env.os.clock())
 check(moves == 1 and math.abs(w.CFrame.x - 10) < 1e-9, "each frame one BulkMoveTo follows the limb")
 env.os.clock = function() return math.pi / 2 end
-h.step()
+h.step(env.os.clock())
 check(math.abs(r.CFrame.yaw - math.pi / 2) < 1e-9 and math.abs(r.CFrame.z + 1) < 1e-6, "spinning parts turn around their pivot")
 torso.Parent = nil
 local before = moves
-h.step()
+h.step(env.os.clock())
 check(moves == before, "a limb that is gone stops the moves (no error)")
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
