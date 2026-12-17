@@ -130,7 +130,7 @@ function methods:GetPivot()
 end
 function methods:PivotTo(c)
     if self.ClassName ~= "Model" then self.CFrame = c return end
-    local old = rawget(self, "_pivot") or CFrame.identity
+    local old = rawget(self, "_pivot") or self.WorldPivot or CFrame.identity
     local delta = c * inverse(old)
     for _, d in ipairs(self:GetDescendants()) do if d.ClassName == "Part" then d.CFrame = delta * d.CFrame end end
     rawset(self, "_pivot", c)
@@ -174,7 +174,10 @@ function S.keepRoots() return {} end
 local beat = signal()
 function S.sceneReady() return S.inSpace end
 function S.myRoot() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") end
-local genv = {EclipseBuild="test",EclipseSpace={anchor=function() return v3(0,53410,0) end}}
+local genv = {EclipseBuild="test"}
+local sun = v3(0,53100,0)
+local earth = sun + v3(math.cos(1.9),0,math.sin(1.9))*3100
+S.viewOf = {Earth={body={center=earth}}, Sun={body={center=sun}}}
 local mathMock = setmetatable({clamp=function(x,a,b) return math.min(b,math.max(x,a)) end},{__index=math})
 local images = {}
 local env2 = setmetatable({
@@ -198,6 +201,7 @@ S.inSpace = true
 beat:Fire(0.25)
 local api = assert(ST.api,notes[1])
 local base = CFrame.new(api.centre())
+check((api.centre()-(earth+sun)*0.5).Magnitude<0.01,"Falcon sits midway between Earth and the Sun")
 LocalPlayer.Character=nil
 beat:Fire(0.25)
 check(not api.dock() and ST.api==api,"no character during respawn leaves the ship intact")
@@ -302,6 +306,14 @@ env2.getcustomasset=nil
 env2.H.station({"on"})
 beat:Fire(0.25)
 check(ST.api and ST.api~=api and #ST.api.maps==0,"rebuild with material fallback without file assets")
+root.CFrame=CFrame.identity
+ST.setKey("stationFloat",true)
+beat:Fire(0.5)
+local delta=ST.api.centre()-base.Position
+check(delta.X==0 and delta.Z==0 and delta.Y>0 and delta.Y<=2,"idle bob stays over the midpoint")
+ST.dock()
+beat:Fire(0.5)
+check((ST.api.airlock()-root.Position).Magnitude<0.01,"floating pauses while boarding")
 S.inSpace = false
 beat:Fire(0.25)
 check(not ST.api and not ST.mark,"leaving space tears down Falcon")
