@@ -35,7 +35,7 @@ object Updater {
 
     fun check(http: Core.Http): Info {
         val r = http.request("GET", BASE + "pupdates-android.json", emptyMap(), null)
-        if (r.code == 404) throw Core.PupError("No Pupdates update is published yet")
+        if (r.code == 404) throw Core.PupError("No Eclipse update is published yet")
         if (r.code != 200) throw Core.PupError("GitHub answered HTTP ${r.code}")
         return parse(r.body)
     }

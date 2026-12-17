@@ -20,8 +20,8 @@ import android.widget.ImageView
 import kotlin.math.abs
 
 /**
- * The optional overlay: a round Pupdates bubble drawn over every other app (needs "Display over
- * other apps"). Tap it to open Pupdates on top of whatever is on screen (its window has no
+ * The optional overlay: a round Eclipse bubble drawn over every other app (needs "Display over
+ * other apps"). Tap it to open Eclipse on top of whatever is on screen (its window has no
  * backdrop, so the app underneath stays visible); drag it anywhere; long-press to remove it.
  * A foreground service with a small notification, so Android does not stop it.
  */
@@ -52,13 +52,13 @@ class OverlayService : Service() {
 
     private fun startForegroundNotice() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Pupdates bubble", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Eclipse bubble", NotificationManager.IMPORTANCE_MIN))
         val stop = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Pupdates bubble is on")
-            .setContentText("Tap the bubble to open Pupdates over any app.")
+            .setContentTitle("Eclipse bubble is on")
+            .setContentText("Tap the bubble to open Eclipse over any app.")
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Remove bubble", stop).build())
             .setOngoing(true)
@@ -79,7 +79,7 @@ class OverlayService : Service() {
         }
         val view = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
-            contentDescription = "Pupdates"
+            contentDescription = "Eclipse"
         }
         var downX = 0f
         var downY = 0f

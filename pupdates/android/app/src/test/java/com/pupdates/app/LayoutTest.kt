@@ -21,10 +21,12 @@ class LayoutTest {
     }
 
     @Test fun everySectionShowsItsPage() {
+        val ctx: android.content.Context = org.robolectric.RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("pupdates", android.content.Context.MODE_PRIVATE).edit().putString("ui_style", "Sword Art Online").commit()
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val root = activity.window.decorView
         val show = MainActivity::class.java.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }
-        for (name in listOf("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings")) {
+        for (name in listOf("compose", "bot", "status", "updates", "control", "tags", "news", "games", "pet", "whitelist", "moderation", "settings")) {
             show.invoke(activity, name)
             root.measure(View.MeasureSpec.makeMeasureSpec(1233, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2673, View.MeasureSpec.EXACTLY))
             root.layout(0, 0, 1233, 2673)
@@ -45,8 +47,8 @@ class LayoutTest {
             val root = activity.window.decorView
             val show = MainActivity::class.java.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }
             val slabs: HashMap<String, android.widget.TextView> = field(activity, "slabs")
-            assertTrue("one slab per section", slabs.size == 11)
-            for (name in listOf("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings")) {
+            assertTrue("one slab per section", slabs.size == 12)
+            for (name in listOf("compose", "bot", "status", "updates", "control", "tags", "news", "games", "pet", "whitelist", "moderation", "settings")) {
                 show.invoke(activity, name)
                 root.measure(View.MeasureSpec.makeMeasureSpec(1233, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2673, View.MeasureSpec.EXACTLY))
                 root.layout(0, 0, 1233, 2673)

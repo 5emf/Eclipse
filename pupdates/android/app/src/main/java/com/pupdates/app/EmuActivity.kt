@@ -93,7 +93,7 @@ class EmuActivity : Activity() {
         running = false
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
-            AlertDialog.Builder(this).setTitle("Pupdates").setMessage(msg).setCancelable(false)
+            AlertDialog.Builder(this).setTitle("Eclipse").setMessage(msg).setCancelable(false)
                 .setPositiveButton("OK") { _, _ -> finish() }.show()
         }
     }

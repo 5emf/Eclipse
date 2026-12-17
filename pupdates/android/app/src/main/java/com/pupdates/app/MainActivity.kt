@@ -41,7 +41,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Pupdates, laid out like the Sword Art Online-style menu (original, shapes only): the window is
+ * Eclipse, laid out like the Sword Art Online-style menu (original, shapes only): the window is
  * see-through (no backdrop), with a column of round icons (Compose, Updates, Whitelist, Settings)
  * beside a white card and a grey description strip under it.
  */
@@ -51,9 +51,10 @@ class MainActivity : Activity() {
     private val pool = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "tags", "news", "games", "pet", "whitelist", "moderation", "settings"))
-    private val titles = mapOf("compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "news" to "News", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
+    private val sections = Looks.ordered(listOf("compose", "bot", "status", "updates", "control", "tags", "news", "games", "pet", "whitelist", "moderation", "settings"))
+    private val titles = mapOf("control" to "Control", "compose" to "Compose", "bot" to "Bot", "status" to "Status", "updates" to "Updates", "tags" to "Tags", "news" to "News", "games" to "Games", "pet" to "Pet", "whitelist" to "Whitelist", "moderation" to "Moderation", "settings" to "Settings")
     private val descriptions = mapOf(
+        "control" to "Manage Eclipse and review aura trades. Sign in with an editor account.",
         "compose" to "Write any message, add a picture, and post it to your Discord channel.",
         "updates" to "Fill in an Eclipse or Puppy Companion update from GitHub.",
         "whitelist" to "Choose who may post through your relay (owner only: needs the admin key).",
@@ -208,8 +209,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        kh = store.get("ui_style") == Looks.KH
-        applyPalette(Looks.palette(store.get("ui_style")))
+        kh = store.get("ui_style").ifEmpty { Looks.KH } == Looks.KH
+        applyPalette(Looks.palette(store.get("ui_style").ifEmpty { Looks.KH }))
         if (kh) {
             menuFace = try { Typeface.createFromAsset(assets, "khfonts/KHMenu.ttf") } catch (e: Exception) { null }
             titleFace = try { Typeface.createFromAsset(assets, "khfonts/KHGummi.ttf") } catch (e: Exception) { null }
@@ -458,7 +459,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(12), dp(10), dp(10)) }
         root.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // MENU capsule, "Pupdates" in orange with an orange line fading to the left, x to close
+        // MENU capsule, "Eclipse" in orange with an orange line fading to the left, x to close
         val menuCap = TextView(this).apply {
             text = "MENU"; textSize = 16f; setTextColor(Color.WHITE); titleFace?.let { typeface = it }
             setPadding(dp(26), dp(5), dp(26), dp(5))
@@ -466,7 +467,7 @@ class MainActivity : Activity() {
                 cornerRadius = dp(20).toFloat(); setStroke(dp(1), 0xFFC8DCFF.toInt())
             }
         }
-        val name = TextView(this).apply { text = "Pupdates"; textSize = 19f; setTextColor(Looks.KH_TITLE); titleFace?.let { typeface = it }; gravity = Gravity.END }
+        val name = TextView(this).apply { text = "Eclipse"; textSize = 19f; setTextColor(Looks.KH_TITLE); titleFace?.let { typeface = it }; gravity = Gravity.END }
         val nameLine = View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x00FF8C28, Looks.KH_TITLE))
             layoutParams = LinearLayout.LayoutParams(dp(150), dp(3)).also { it.gravity = Gravity.END }
@@ -560,6 +561,13 @@ class MainActivity : Activity() {
     }
 
     private fun buildPages() {
+        pages["control"] = page(
+            label("Eclipse control", bold = true, size = 18f),
+            label("Credits, tags, staff, news, aura libraries, RNG, previews, moderation, audit, scripts and front page.", dim = true),
+            button("Open control panel") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh)) },
+            label("Aura trading", bold = true, size = 18f),
+            label("Track offers and exchanges. Owners can pair players, review imports and approve restricted trades.", dim = true),
+            button("Trade log and approvals") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("trades",true)) })
         pages["compose"] = buildCompose()
         pages["updates"] = buildUpdates()
         pages["whitelist"] = buildWhitelist()
@@ -762,7 +770,7 @@ class MainActivity : Activity() {
         val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         if (uri != null) loadPicture(uri)
         show("compose")
-        say("Shared into Pupdates: check it, then post.")
+        say("Shared into Eclipse: check it, then post.")
     }
 
     private fun clear() {
@@ -865,7 +873,7 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ status (the bot online with an activity)
     private fun buildStatus(): View {
-        onlineChk = check("Keep the bot online (also while Pupdates is closed; shows a notification)", store.getBool("bot_online", false))
+        onlineChk = check("Keep the bot online (also while Eclipse is closed; shows a notification)", store.getBool("bot_online", false))
         activitySpin = spinner(Gateway.TYPES.keys.toList(), store.get("bot_activity_type", "Listening"))
         activityIn = field("What it shows").apply { inputType = InputType.TYPE_CLASS_TEXT; setText(store.get("bot_activity_text", BotPresenceService.DEFAULT_TEXT)) }
         dotSpin = spinner(Gateway.STATUSES, store.get("bot_status", "online"))
@@ -1381,13 +1389,13 @@ class MainActivity : Activity() {
     private fun copyKey() {
         val key = newKeyLbl.text.toString()
         if (key.isEmpty()) return
-        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Pupdates key", key))
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Eclipse key", key))
         say("Key copied.", GOOD)
     }
 
     // ------------------------------------------------------------------ settings
     private fun buildSettings(): View {
-        bubbleChk = check("Show the Pupdates bubble over other apps", store.getBool("overlay", false)).apply {
+        bubbleChk = check("Show the Eclipse bubble over other apps", store.getBool("overlay", false)).apply {
             setOnCheckedChangeListener { _, on -> if (on) startBubble(quiet = false) else stopBubble() }
         }
         updateBtn = button("Check for updates") { checkUpdate() }
@@ -1415,7 +1423,7 @@ class MainActivity : Activity() {
         relayLbl = label("", dim = true, size = 13f)
         webhookLabel()
         relayLabel(null)
-        val look = store.get("ui_style").ifEmpty { Looks.STYLES[0] }
+        val look = store.get("ui_style").ifEmpty { Looks.KH }
         val lookSpin = spinner(Looks.STYLES, look)
         lookSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -1427,7 +1435,7 @@ class MainActivity : Activity() {
         return page(
             label("Look", bold = true),
             lookSpin,
-            label("Sword Art Online: white card and round icons. Kingdom Hearts: dark menu slabs, the glove and the KH fonts.", dim = true, size = 13f),
+            label("Sword Art Online: white card and round icons. Kingdom Hearts II uses dark blue panels, gold titles and the glove pointer.", dim = true, size = 13f),
             label("Post through", bold = true).apply { setPadding(0, dp(10), 0, 0) }, modeGroup,
             label("Webhook (owner)", bold = true, size = 16f).apply { setPadding(0, dp(10), 0, 0) },
             row(grow(webhookIn), gap(button("Save") { saveWebhook() })),
@@ -1442,7 +1450,7 @@ class MainActivity : Activity() {
             label("Each post: an https link to an image shown instead of the webhook's picture (empty = the webhook's own). Own picture: a PNG / JPG / GIF saved on the webhook for good (needs your webhook, or the relay's admin key).", dim = true, size = 13f),
             label("Overlay", bold = true, size = 16f).apply { setPadding(0, dp(10), 0, 0) },
             bubbleChk,
-            label("A round Pupdates bubble stays over every app: tap it to open Pupdates on top of what you are doing, drag it anywhere, long-press to remove it.", dim = true, size = 13f),
+            label("A round Eclipse bubble stays over every app: tap it to open Eclipse on top of what you are doing, drag it anywhere, long-press to remove it.", dim = true, size = 13f),
             label("Updates", bold = true, size = 16f).apply { setPadding(0, dp(10), 0, 0) },
             row(updateBtn, gap(grow(updateLbl), 8)),
             label("The webhook, keys, admin key and tag token are encrypted with this phone's key store and never shown again.", dim = true, size = 13f))
@@ -1530,7 +1538,7 @@ class MainActivity : Activity() {
     private fun startBubble(quiet: Boolean) {
         if (!android.provider.Settings.canDrawOverlays(this)) {
             if (quiet) return
-            say("Allow \"Display over other apps\" for Pupdates, then come back.", DIM)
+            say("Allow \"Display over other apps\" for Eclipse, then come back.", DIM)
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), REQ_OVERLAY)
             return
@@ -1559,25 +1567,25 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ update
     private fun checkUpdate() {
         updateBtn.isEnabled = false
-        say("Checking for a Pupdates update...")
+        say("Checking for a Eclipse update...")
         bg({ Updater.check(http) }) { info, err ->
             if (info == null) { updateBtn.isEnabled = true; say(err ?: "", BAD); return@bg }
             val have = Updater.installed(this)
-            if (info.versionCode <= have) { updateBtn.isEnabled = true; say("Pupdates is up to date (version ${info.versionName}).", GOOD); return@bg }
+            if (info.versionCode <= have) { updateBtn.isEnabled = true; say("Eclipse is up to date (version ${info.versionName}).", GOOD); return@bg }
             if (!packageManager.canRequestPackageInstalls()) {
                 updateBtn.isEnabled = true
-                say("Allow Pupdates to install apps (Install unknown apps), then press Check for updates again.", DIM)
+                say("Allow Eclipse to install apps (Install unknown apps), then press Check for updates again.", DIM)
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
                 return@bg
             }
-            AlertDialog.Builder(this).setMessage("Pupdates ${info.versionName} is out. Download and install it?")
+            AlertDialog.Builder(this).setMessage("Eclipse ${info.versionName} is out. Download and install it?")
                 .setPositiveButton("Update") { _, _ -> downloadUpdate(info) }
                 .setNegativeButton("Later") { _, _ -> updateBtn.isEnabled = true }.show()
         }
     }
 
     private fun downloadUpdate(info: Updater.Info) {
-        say("Downloading Pupdates ${info.versionName}...")
+        say("Downloading Eclipse ${info.versionName}...")
         bg({
             val f = Updater.download(this, info) { done, total ->
                 if (total > 0) main.post { updateLbl.text = "${done * 100 / total}%" }
@@ -1599,7 +1607,7 @@ class MainActivity : Activity() {
             else -> {
                 val msg = i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason"
                 say("The update was not installed: $msg" + if (msg.contains("signature", true) || msg.contains("conflict", true))
-                    " (the new APK is signed with a different key: uninstall Pupdates once, then install the new one)" else "", BAD)
+                    " (the new APK is signed with a different key: uninstall Eclipse once, then install the new one)" else "", BAD)
             }
         }
     }
@@ -1806,7 +1814,7 @@ class MainActivity : Activity() {
     private fun restorePet(uri: Uri) {
         bg({ contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: "" }) { text, err ->
             if (text == null) { say(err ?: "Could not read the file", BAD); return@bg }
-            if (!Pet.isSave(text)) { say("That is not a Pupdates pet save file.", BAD); return@bg }
+            if (!Pet.isSave(text)) { say("That is not a Eclipse pet save file.", BAD); return@bg }
             val now = System.currentTimeMillis()
             pet = Pet.fromJson(text, now)
             pet.advance(now)

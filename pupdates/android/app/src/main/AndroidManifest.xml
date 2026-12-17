@@ -13,7 +13,7 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Pupdates"
+        android:label="Eclipse"
         android:supportsRtl="true"
         android:theme="@style/Pupdates.Floating">
         <activity
@@ -43,6 +43,10 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity android:name=".ControlActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
         <!-- the games run in their own process: Doom can only start once per process -->
         <activity
             android:name=".EmuActivity"
@@ -61,7 +65,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="A floating button over other apps that opens Pupdates" />
+                android:value="A floating button over other apps that opens Eclipse" />
         </service>
         <service
             android:name=".BotPresenceService"

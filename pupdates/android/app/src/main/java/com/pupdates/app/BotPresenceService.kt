@@ -15,7 +15,7 @@ import android.os.Looper
 
 /**
  * Keeps the bot online with its status ("Listening to Jae but mainly Claude") while the switch in
- * Status is on, also when Pupdates' window is closed: a foreground service with a small notification
+ * Status is on, also when Eclipse' window is closed: a foreground service with a small notification
  * (Android stops background network work otherwise). Settings: bot_online, bot_activity_type,
  * bot_activity_text, bot_status; the token is the saved bot token.
  */
@@ -73,7 +73,7 @@ class BotPresenceService : Service() {
         val open = PendingIntent.getActivity(this, 5, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_audio_online)
-            .setContentTitle("Pupdates keeps the bot online")
+            .setContentTitle("Eclipse keeps the bot online")
             .setContentText(text)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Go offline", stop).build())

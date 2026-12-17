@@ -10,7 +10,7 @@ import java.util.UUID
 
 /** Everything Pupdates does that is not the screen (the same rules as the desktop app's core.py). */
 object Core {
-    const val APP = "Pupdates"
+    const val APP = "Eclipse"
     const val REPO = "5emf/Eclipse"
     const val BRANCH = "ccr-3b4dfcff-nyfy0w"
     // what the bot posts (owner's own loader link, which keeps the GitHub repository out of the post)
