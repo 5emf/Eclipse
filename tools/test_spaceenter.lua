@@ -5,7 +5,7 @@ local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a")
 local fails = 0
 local function ok(c, m) if not c then fails = fails + 1; print("FAIL " .. m) end end
 local a = assert(src:find("    function S.floorY()", 1, true))
-local b = assert(src:find("    function S.spawnPlanets()", a, true))
+local _, b = assert(src:find("\n    end\n", assert(src:find("    function S.fellOut(root)", a, true)), true))
 local S = { EXIT = { floor = 3000 } }
 assert(load("local S = ...\n" .. src:sub(a, b - 1), "fell", "t", _G))(S)
 local root = { Position = { Y = 1500 } } -- still over the map

@@ -23,7 +23,11 @@ local V3mt = {}
 local function V3(x, y, z) return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, V3mt) end
 V3mt.__add = function(p, q) return V3(p.X + q.X, p.Y + q.Y, p.Z + q.Z) end
 V3mt.__sub = function(p, q) return V3(p.X - q.X, p.Y - q.Y, p.Z - q.Z) end
-V3mt.__mul = function(p, q) if type(p) == "number" then p, q = q, p end return V3(p.X * q, p.Y * q, p.Z * q) end
+V3mt.__mul = function(p, q)
+    if type(p) == "number" then p, q = q, p end
+    if getmetatable(q) == V3mt then return V3(p.X * q.X, p.Y * q.Y, p.Z * q.Z) end
+    return V3(p.X * q, p.Y * q, p.Z * q)
+end
 V3mt.__unm = function(p) return V3(-p.X, -p.Y, -p.Z) end
 V3mt.__index = function(v, k)
     if k == "Cross" then return function(a, c) return V3(a.Y * c.Z - a.Z * c.Y, a.Z * c.X - a.X * c.Z, a.X * c.Y - a.Y * c.X) end end
@@ -129,6 +133,7 @@ local function colourRGB(r, g, b) return colour((r or 0) / 255, (g or 0) / 255, 
 local Cfg = {}
 local H, cmds, cmdDocs, ALIASES, cleanups, conns = {}, {}, {}, {}, {}, {}
 local env = setmetatable({ warn = function(m) print("WARN " .. m) end,
+    UDim = { new = function() return {} end },
     UDim2 = { fromOffset = function() return {} end, fromScale = function() return {} end, new = function() return {} end },
     UIAPI = { togglePanel = function(k) TOGGLED = k end, Retarget = { buildSequence = function(fr, n) return new("KeyframeSequence", n) end } },
     H = H, cmds = cmds, cmdDocs = cmdDocs, ALIASES = ALIASES, cleanups = cleanups, conns = conns, Cfg = Cfg, cfgSave = function() end,
@@ -175,6 +180,51 @@ env.urlImageAsset = function(url, tag)
 end
 assert(load(block, "space", "t", env))()
 local S, I = env.UIAPI.Space, env.UIAPI.IFly
+
+-- lua5.4 tools/test_space.lua Eclipse.lua --art
+-- Exercise the shared system directly, independently of the legacy travel modes below.
+if arg[2] == "--art" then
+    local provider, seen, missing = {}, {}, nil
+    function provider:PreloadAsync(objects, callback)
+        local mesh = objects[1]
+        seen[mesh.TextureId] = mesh.MeshId
+        callback(mesh.MeshId, env.Enum.AssetFetchStatus.Success)
+        callback(mesh.TextureId, mesh.TextureId == missing and env.Enum.AssetFetchStatus.Failure or env.Enum.AssetFetchStatus.Success)
+    end
+    local service = env.game.GetService
+    env.game.GetService = function(g, n)
+        if n == "ContentProvider" then return provider end
+        return service(g, n)
+    end
+    env.math.noise = function() return 0 end
+    S.enter()
+    local sky = Lighting:FindFirstChild("EclipseSpaceSky")
+    for face, id in pairs({ Bk = 168387023, Dn = 168387089, Ft = 168387054, Lf = 168534432, Rt = 168387190, Up = 168387135 }) do
+        check(sky and sky["Skybox" .. face]:match("%d+$") == tostring(id), "original Space Sky face " .. face)
+    end
+    check(sky.StarCount == 3000 and sky.CelestialBodiesShown and sky.SunTextureId == "rbxassetid://0"
+        and sky.MoonTextureId == "rbxassetid://0", "original star field without duplicate Sun and Moon sprites")
+    check(S.folder and not S.folder:FindFirstChild("EclipseSpaceGalaxy"), "no geometry blocking the sky")
+    check(#S.BODIES == 9, "all eight planets and the Moon")
+    for _, body in ipairs(S.BODIES) do
+        local look = S.folder:FindFirstChild("EclipseSpace" .. body.name .. "Look")
+        local mesh = look:FindFirstChildOfClass("SpecialMesh")
+        check(mesh and mesh.TextureId == "rbxassetid://" .. body.tex and mesh.MeshId == "rbxassetid://" .. body.mesh
+            and seen[mesh.TextureId] == mesh.MeshId and look.Transparency ~= 1 and not look.CanCollide
+            and near(mesh.Scale.X / look.Size.X, 1 / body.native), body.name .. " keeps its visible textured mesh")
+    end
+    missing = "rbxassetid://481781385"
+    S.spawnPlanets()
+    local earth = S.folder:FindFirstChild("EclipseSpaceEarthLook")
+    check(not earth:FindFirstChildOfClass("SpecialMesh") and earth.Transparency ~= 1 and earth.Color.R ~= 1
+        and not S.viewOf.Earth.items[1].mesh, "missing Earth texture with no EditableMesh budget leaves a colored sphere")
+    check(S.folder:FindFirstChild("EclipseSpaceMarsLook"):FindFirstChildOfClass("SpecialMesh"), "Mars stays textured")
+    S.leave(true, true)
+    check(not S.folder and not S.sky and gameSky.Parent == Lighting and gameAtmo.Parent == Lighting,
+        "leaving restores the game sky and atmosphere")
+    print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
+    os.exit(fails == 0 and 0 or 1)
+end
 
 -- pure rules
 check(S.cfg().height == 1500 and S.cfg().on == true and I.cfg().key == "F" and I.cfg().floatSpeed == 100 and I.cfg().flySpeed == 500,
