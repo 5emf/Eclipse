@@ -6,7 +6,7 @@ import { createAuraViewer, type AuraViewer } from "./auraview";
 import * as C from "./auraview_core";
 
 // where the script itself downloads its assets (SETTINGS.Auras.assetBase in Eclipse.lua): the preview data
-// (assets/auras/previews_v1.json, made by tools/make_aura_previews.py) and the VFX packs (assets/vfx) live there
+// (assets/auras/previews_v2.json, made by tools/make_aura_previews.py) and the VFX packs (assets/vfx) live there
 export const ASSET_BASE = "https://raw.githubusercontent.com/5emf/Eclipse/ccr-3b4dfcff-nyfy0w/";
 const KINDS: [string, string][] = [["all", "All"], ["special", "Special"], ["model", "Auras"], ["rarity", "Rarity"], ["builtin", "Built-in"], ["vfx", "VFX packs"]];
 const KIND_NAME: Record<string, string> = { special: "Special (owner only)", model: "From AURAS.rbxm", rarity: "Rarity aura", builtin: "Built-in", vfx: "VFX pack effect" };
@@ -31,12 +31,12 @@ function pictureLoader(invoke: (body: unknown) => Promise<any>) {
   };
 }
 
-export default function AuraPreviews({ invoke }: { invoke: (body: unknown) => Promise<any> }) {
+export default function AuraPreviews({ rules, invoke }: { rules?: Record<string, { enabled: boolean; odds?: number }>; invoke: (body: unknown) => Promise<any> }) {
   const [list, setList] = useState<C.CatalogEntry[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState(""), [kind, setKind] = useState("all");
   const [sel, setSel] = useState<C.CatalogEntry | null>(null);
-  const [rig, setRig] = useState<"R6" | "R15">("R6"), [walk, setWalk] = useState(false), [color, setColor] = useState("#ff7a2f");
+  const [rig, setRig] = useState<"Original" | "R6" | "R15">("Original"), [walk, setWalk] = useState(false), [color, setColor] = useState("#ff7a2f");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [stats, setStats] = useState({ particles: 0, prims: 0, missingTextures: 0 });
   const viewHost = useRef<HTMLDivElement>(null), thumbHost = useRef<HTMLDivElement>(null);
@@ -44,7 +44,11 @@ export default function AuraPreviews({ invoke }: { invoke: (body: unknown) => Pr
   const textureUrl = useMemo(() => pictureLoader(invoke), [invoke]);
 
   useEffect(() => {
-    Promise.all([fetch(ASSET_BASE + "assets/auras/previews_v1.json").then((r) => r.json()), fetch(ASSET_BASE + "assets/vfx/index_v2.json").then((r) => r.json())])
+    Promise.all([fetch(ASSET_BASE + "assets/auras/previews_v2.json").then(async (r) => {
+      if (r.status === 404) r = await fetch(ASSET_BASE + "assets/auras/previews_v1.json");
+      if (!r.ok) throw new Error("Catalogue unavailable");
+      return r.json();
+    }), fetch(ASSET_BASE + "assets/vfx/index_v2.json").then((r) => r.json())])
       .then(([prev, idx]) => { const l = C.catalog(prev, idx); setList(l); setSel(l[0]); })
       .catch((e) => setError("Could not load the aura data: " + e));
   }, []);
@@ -78,6 +82,8 @@ export default function AuraPreviews({ invoke }: { invoke: (body: unknown) => Pr
     return () => { stop = true; };
   }, [page, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const rule = sel?.kind === "model" ? rules?.[sel.id] : undefined;
+  const odds = rule?.odds ?? sel?.odds;
   const chip = (on: boolean) => ({ padding: "4px 10px", borderRadius: 999, border: `1px solid ${on ? UI.accent : UI.border}`, background: on ? UI.accent : "transparent", color: on ? "#000" : UI.text, cursor: "pointer", fontSize: 12 });
   const hidden = sel?.fx ? C.meshesHidden(sel.fx) : 0;
   return (
@@ -108,7 +114,8 @@ export default function AuraPreviews({ invoke }: { invoke: (body: unknown) => Pr
         <div ref={viewHost} style={{ height: 460, borderRadius: 10, overflow: "hidden", position: "relative" }} />
         <div ref={thumbHost} style={{ position: "absolute", left: -10000, top: 0, width: 192, height: 144 }} />
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 10 }}>
-          {(["R6", "R15"] as const).map((r) => <button key={r} style={chip(rig === r)} onClick={() => setRig(r)} disabled={sel?.kind === "model"}>{r}</button>)}
+          {(["Original", "R6", "R15"] as const).map((r) => r === "Original" && sel?.kind !== "model" ? null :
+            <button key={r} style={chip(rig === r || (r === "R6" && rig === "Original" && sel?.kind !== "model"))} onClick={() => setRig(r)}>{r}</button>)}
           <button style={chip(walk)} onClick={() => setWalk(!walk)}>Walk in a circle</button>
           {sel?.kind === "builtin" && sel.id !== "lightning" && <label style={{ fontSize: 12 }}>Colour <input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>}
           <span style={{ fontSize: 11, color: UI.dim, marginLeft: "auto" }}>{stats.particles} particles, {stats.prims} parts</span>
@@ -116,12 +123,12 @@ export default function AuraPreviews({ invoke }: { invoke: (body: unknown) => Pr
         {sel && <div style={{ marginTop: 10 }}>
           <div style={{ fontSize: 20, fontWeight: 800 }}>{sel.name} {sel.ownerOnly && <span style={{ fontSize: 11, color: UI.on, border: `1px solid ${UI.on}`, borderRadius: 999, padding: "1px 8px" }}>owner only</span>}</div>
           <div style={{ fontSize: 12, color: UI.dim }}>
-            {KIND_NAME[sel.kind]}{sel.pack ? " · " + sel.pack : ""}{sel.odds ? " · 1 in " + C.commas(sel.odds) : ""} · id <code style={{ color: UI.accent }}>{sel.id}</code>
+            {KIND_NAME[sel.kind]}{sel.pack ? " · " + sel.pack : ""}{sel.kind === "model" ? sel.ownerOnly ? "" : rule?.enabled === false ? " · Excluded from RNG" : odds ? " · Rarity " + C.commas(odds) : "" : odds ? " · 1 in " + C.commas(odds) : ""} · id <code style={{ color: UI.accent }}>{sel.id}</code>
             <button style={{ ...chip(false), marginLeft: 6, padding: "1px 8px" }} onClick={() => navigator.clipboard?.writeText(sel.id)}>Copy id</button>
           </div>
           {sel.desc && <div style={{ fontSize: 13, marginTop: 6 }}>{sel.desc}</div>}
           <div style={{ fontSize: 11, color: UI.dim, marginTop: 8, lineHeight: 1.5 }}>
-            {sel.kind === "model" && "Shown on the dummy saved with it in AURAS.rbxm; in game it goes on the wearer's own body. "}
+            {sel.kind === "model" && (rig === "Original" ? "Showing the original AURAS.rbxm dummy. " : "Showing the aura on a standard " + rig + " avatar. ")}
             {sel.kind === "special" && "A simplified stand-in: in game Gothic Tomes builds the owner's book model, turns its pages and plays its music. "}
             {sel.kind === "builtin" && ["fire", "sparkles", "smoke"].includes(sel.id) && "Roblox's own Fire / Sparkles / Smoke, drawn here as particles that look like them. "}
             {hidden > 0 && `${hidden} uploaded mesh part(s) are not drawn (their effects still play). `}

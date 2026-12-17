@@ -16,7 +16,7 @@ export interface ViewerOptions {
 }
 export interface AuraViewer {
   show(e: C.CatalogEntry): Promise<void>;
-  setRig(r: "R6" | "R15"): void;
+  setRig(r: "Original" | "R6" | "R15"): void;
   setWalk(on: boolean): void;
   setColor(c: C.RGB): void;
   snapshot(e: C.CatalogEntry, w: number, h: number, seconds?: number): Promise<string>;
@@ -192,7 +192,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 
   // ---- state
   let current: C.Aura | null = null, entry: C.CatalogEntry | null = null;
-  let rigChoice: "R6" | "R15" = "R6", walk = false, tint: C.RGB = opts.color || [255, 122, 47];
+  let rigChoice: "Original" | "R6" | "R15" = "Original", walk = false, tint: C.RGB = opts.color || [255, 122, 47];
   let t = 0, last = performance.now(), raf = 0, info = { particles: 0, prims: 0, missingTextures: 0 };
   let yaw = 0.6, pitch = 0.18, dist = 16, target = new THREE.Vector3(0, 3, 0);
 
@@ -215,7 +215,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
   ro?.observe(host); resize();
 
   const rootAt = (time: number): C.CF => {
-    const base = entry ? C.floorRoot(entry) : C.cf(0, C.ROOT_HEIGHT, 0);
+    const base = entry && rigChoice === "Original" ? C.floorRoot(entry) : C.cf(0, C.ROOT_HEIGHT, 0);
     if (!walk) return base;
     const a = time * 0.6, r = 5; // a slow circle, facing the way it walks
     return C.mul(C.cf(Math.cos(a) * r, base[1], Math.sin(a) * r), C.angles(0, -a, 0));
@@ -224,7 +224,19 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
   function draw(dt: number) {
     if (!entry || !current) return;
     const root = rootAt(t);
-    const { body, boxes } = C.rigFor(entry, rigChoice, root);
+    const { body, boxes } = C.rigFor(entry, rigChoice === "R15" ? "R15" : "R6", root, rigChoice === "Original");
+    if (walk && (rigChoice !== "Original" || entry.kind !== "model")) {
+      // Swing whole limbs at the shoulder/hip, including R15 hands and feet.
+      const phase = Math.sin(t * 5) * 0.42;
+      for (const b of boxes) {
+        if (!/^(Left|Right)/.test(b.n)) continue;
+        const leg = /Leg|Foot/.test(b.n), pivot = leg ? -1 : 1;
+        const angle = phase * (leg ? 1 : -1) * (b.n.startsWith("Left") ? 1 : -1);
+        const local = (body.rig === "R15" ? C.R15_BODY : C.R6_BODY)[b.n].p;
+        const joint = C.mul(C.cf(local[0], pivot, 0), C.angles(angle, 0, 0));
+        b.cf = body.parts[b.n].cf = C.mul(root, C.mul(joint, C.cf(0, local[1] - pivot, local[2])));
+      }
+    }
     const frame = current.step(t, dt, body, [camera.position.x, camera.position.y, camera.position.z]);
     // rig
     boxes.forEach((b, i) => {

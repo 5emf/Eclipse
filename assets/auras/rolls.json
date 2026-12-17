@@ -1,0 +1,584 @@
+[
+  {
+    "id": "sonar_star",
+    "name": "Sonar Star",
+    "odds": 14000
+  },
+  {
+    "id": "accurate_archangel",
+    "name": "Accurate Archangel",
+    "odds": 250000000.0,
+    "ownerOnly": true
+  },
+  {
+    "id": "apostolos",
+    "name": "Apostolos",
+    "odds": 125000000.0,
+    "ownerOnly": true
+  },
+  {
+    "id": "digital",
+    "name": "Digital",
+    "odds": 3400000.0
+  },
+  {
+    "id": "chromantic_remedy",
+    "name": "Chromantic Remedy",
+    "odds": 20000000000.0
+  },
+  {
+    "id": "chain_god",
+    "name": "Chain God",
+    "odds": 21000
+  },
+  {
+    "id": "devil_s_beam",
+    "name": "Devil S Beam",
+    "odds": 27000
+  },
+  {
+    "id": "green_power",
+    "name": "Green Power",
+    "odds": 7600
+  },
+  {
+    "id": "crystal_determination",
+    "name": "Crystal Determination",
+    "odds": 5300
+  },
+  {
+    "id": "bass",
+    "name": "Bass",
+    "odds": 35
+  },
+  {
+    "id": "pure_vessel",
+    "name": "Pure Vessel",
+    "odds": 470000
+  },
+  {
+    "id": "aurora_borealis",
+    "name": "Aurora Borealis",
+    "odds": 5
+  },
+  {
+    "id": "battleship",
+    "name": "Battleship",
+    "odds": 140
+  },
+  {
+    "id": "corruption_revised",
+    "name": "Corruption Revised",
+    "odds": 40
+  },
+  {
+    "id": "red_ring_of_death",
+    "name": "Red Ring Of Death",
+    "odds": 85
+  },
+  {
+    "id": "dark_oracle",
+    "name": "Dark Oracle",
+    "odds": 56000
+  },
+  {
+    "id": "deadly_orbital_strike",
+    "name": "Deadly Orbital Strike",
+    "odds": 3
+  },
+  {
+    "id": "summer_lovin",
+    "name": "Summer Lovin",
+    "odds": 4
+  },
+  {
+    "id": "poison",
+    "name": "Poison",
+    "odds": 7
+  },
+  {
+    "id": "celestial_body",
+    "name": "Celestial Body",
+    "odds": 120000
+  },
+  {
+    "id": "omega",
+    "name": "Omega",
+    "odds": 630
+  },
+  {
+    "id": "coin_rain",
+    "name": "Coin Rain",
+    "odds": 110
+  },
+  {
+    "id": "cool_vapor",
+    "name": "Cool Vapor",
+    "odds": 430
+  },
+  {
+    "id": "plague_fumes",
+    "name": "Plague Fumes",
+    "odds": 5
+  },
+  {
+    "id": "cinder",
+    "name": "Cinder",
+    "odds": 180
+  },
+  {
+    "id": "speed_state",
+    "name": "Speed State",
+    "odds": 3
+  },
+  {
+    "id": "bee_swarm",
+    "name": "Bee Swarm",
+    "odds": 2
+  },
+  {
+    "id": "red_king",
+    "name": "Red King",
+    "odds": 13
+  },
+  {
+    "id": "zodiac",
+    "name": "Zodiac",
+    "odds": 3200
+  },
+  {
+    "id": "dutchman",
+    "name": "Dutchman",
+    "odds": 30000
+  },
+  {
+    "id": "malware",
+    "name": "Malware",
+    "odds": 2
+  },
+  {
+    "id": "sweetwave",
+    "name": "Sweetwave",
+    "odds": 6
+  },
+  {
+    "id": "psychic",
+    "name": "Psychic",
+    "odds": 540000
+  },
+  {
+    "id": "mui",
+    "name": "Mui",
+    "odds": 220000
+  },
+  {
+    "id": "fiery_ritual_of_hallownest",
+    "name": "Fiery Ritual Of Hallownest",
+    "odds": 4600
+  },
+  {
+    "id": "unnamed_1",
+    "name": "Unnamed 1",
+    "odds": 2800
+  },
+  {
+    "id": "awakening",
+    "name": "Awakening",
+    "odds": 39000
+  },
+  {
+    "id": "ssjb",
+    "name": "Ssjb",
+    "odds": 34000
+  },
+  {
+    "id": "gravity_god",
+    "name": "Gravity God",
+    "odds": 1000
+  },
+  {
+    "id": "star_burst",
+    "name": "Star Burst",
+    "odds": 6000
+  },
+  {
+    "id": "electrical_charge",
+    "name": "Electrical Charge",
+    "odds": 8
+  },
+  {
+    "id": "flame_barrage",
+    "name": "Flame Barrage",
+    "odds": 230
+  },
+  {
+    "id": "infinite_reality",
+    "name": "Infinite Reality",
+    "ownerOnly": true
+  },
+  {
+    "id": "beast",
+    "name": "Beast",
+    "odds": 170000
+  },
+  {
+    "id": "revamp_blackhole",
+    "name": "Revamp Blackhole",
+    "odds": 690000
+  },
+  {
+    "id": "ssjg_by_zironthederg",
+    "name": "Ssjg By Zironthederg",
+    "odds": 320000
+  },
+  {
+    "id": "north_star",
+    "name": "North Star",
+    "odds": 1700
+  },
+  {
+    "id": "mutants_rage",
+    "name": "Mutants Rage",
+    "odds": 420000
+  },
+  {
+    "id": "heaven",
+    "name": "Heaven",
+    "odds": 18000
+  },
+  {
+    "id": "blue_heat",
+    "name": "Blue Heat",
+    "odds": 250000
+  },
+  {
+    "id": "beam",
+    "name": "Beam",
+    "odds": 380
+  },
+  {
+    "id": "pure_darkness_revamp",
+    "name": "Pure Darkness Revamp",
+    "odds": 2200
+  },
+  {
+    "id": "hanma",
+    "name": "Hanma",
+    "odds": 93000
+  },
+  {
+    "id": "armageddon",
+    "name": "Armageddon",
+    "odds": 110000
+  },
+  {
+    "id": "cryogen",
+    "name": "Cryogen",
+    "odds": 880000
+  },
+  {
+    "id": "ultimate_evil",
+    "name": "Ultimate Evil",
+    "odds": 1000000
+  },
+  {
+    "id": "sandevistan_of_santo",
+    "name": "Sandevistan Of Santo",
+    "odds": 19
+  },
+  {
+    "id": "psychic_orbs",
+    "name": "Psychic Orbs",
+    "odds": 780000
+  },
+  {
+    "id": "cloak_of_lightning",
+    "name": "Cloak Of Lightning",
+    "odds": 24000
+  },
+  {
+    "id": "fire_eyes",
+    "name": "Fire Eyes",
+    "odds": 120
+  },
+  {
+    "id": "street_demon",
+    "name": "Street Demon",
+    "odds": 11000
+  },
+  {
+    "id": "incognito",
+    "name": "Incognito",
+    "ownerOnly": true
+  },
+  {
+    "id": "lunar_eclipse",
+    "name": "Lunar Eclipse",
+    "ownerOnly": true
+  },
+  {
+    "id": "high_gravity",
+    "name": "High Gravity",
+    "odds": 82000
+  },
+  {
+    "id": "solar_eclipse",
+    "name": "Solar Eclipse",
+    "ownerOnly": true
+  },
+  {
+    "id": "roar_of_the_jungle_dragon",
+    "name": "Roar Of The Jungle Dragon",
+    "odds": 710
+  },
+  {
+    "id": "sun_necromancer",
+    "name": "Sun Necromancer",
+    "ownerOnly": true
+  },
+  {
+    "id": "universal_keys",
+    "name": "Universal Keys",
+    "ownerOnly": true
+  },
+  {
+    "id": "midnight_blues",
+    "name": "Midnight Blues",
+    "odds": 8700
+  },
+  {
+    "id": "blue_lock",
+    "name": "Blue Lock",
+    "odds": 550
+  },
+  {
+    "id": "infinite_vortex",
+    "name": "Infinite Vortex",
+    "odds": 4
+  },
+  {
+    "id": "nano",
+    "name": "Nano",
+    "odds": 1500
+  },
+  {
+    "id": "crimson_moon",
+    "name": "Crimson Moon",
+    "odds": 200
+  },
+  {
+    "id": "demonic_drive",
+    "name": "Demonic Drive",
+    "odds": 58
+  },
+  {
+    "id": "heaven_rings",
+    "name": "Heaven Rings",
+    "odds": 31
+  },
+  {
+    "id": "hellish_orb",
+    "name": "Hellish Orb",
+    "odds": 1300
+  },
+  {
+    "id": "wano",
+    "name": "Wano",
+    "odds": 50000
+  },
+  {
+    "id": "shadow_s_wrath",
+    "name": "Shadow S Wrath",
+    "odds": 9
+  },
+  {
+    "id": "hellzone_champion",
+    "name": "Hellzone Champion",
+    "odds": 290000
+  },
+  {
+    "id": "super_sonic",
+    "name": "Super Sonic",
+    "odds": 13000
+  },
+  {
+    "id": "obsidian_heart",
+    "name": "Obsidian Heart",
+    "odds": 10
+  },
+  {
+    "id": "radiance",
+    "name": "Radiance",
+    "odds": 52
+  },
+  {
+    "id": "honoring_flame",
+    "name": "Honoring Flame",
+    "odds": 66
+  },
+  {
+    "id": "stardust_fragment",
+    "name": "Stardust Fragment",
+    "odds": 9800
+  },
+  {
+    "id": "wormhole",
+    "name": "Wormhole",
+    "odds": 17
+  },
+  {
+    "id": "luipislipophobia_revamp",
+    "name": "Luipislipophobia Revamp",
+    "odds": 260
+  },
+  {
+    "id": "angel",
+    "name": "Angel",
+    "odds": 21
+  },
+  {
+    "id": "heavenly",
+    "name": "Heavenly",
+    "odds": 16000
+  },
+  {
+    "id": "solar_flare",
+    "name": "Solar Flare",
+    "odds": 96
+  },
+  {
+    "id": "manifestation_of_chaos",
+    "name": "Manifestation Of Chaos",
+    "odds": 300
+  },
+  {
+    "id": "fart",
+    "name": "Fart",
+    "odds": 12
+  },
+  {
+    "id": "fart_2",
+    "name": "Fart 2",
+    "odds": 200000
+  },
+  {
+    "id": "fart_3",
+    "name": "Fart 3",
+    "odds": 45
+  },
+  {
+    "id": "ultra_ego",
+    "name": "Ultra Ego",
+    "odds": 4100
+  },
+  {
+    "id": "omega_2",
+    "name": "Omega 2",
+    "odds": 75
+  },
+  {
+    "id": "avatar",
+    "name": "Avatar",
+    "odds": 150000
+  },
+  {
+    "id": "one_winged_angel",
+    "name": "One Winged Angel",
+    "odds": 3
+  },
+  {
+    "id": "insanity",
+    "name": "Insanity",
+    "odds": 1200
+  },
+  {
+    "id": "wisp",
+    "name": "Wisp",
+    "odds": 15
+  },
+  {
+    "id": "corvus",
+    "name": "Corvus",
+    "odds": 610000
+  },
+  {
+    "id": "north_star_2",
+    "name": "North Star 2",
+    "odds": 1900
+  },
+  {
+    "id": "daemon_of_cards",
+    "name": "Daemon Of Cards",
+    "odds": 64000
+  },
+  {
+    "id": "five_stars",
+    "name": "Five Stars",
+    "odds": 28
+  },
+  {
+    "id": "whirl_blade",
+    "name": "Whirl Blade",
+    "odds": 910
+  },
+  {
+    "id": "raiment",
+    "name": "Raiment",
+    "odds": 2500
+  },
+  {
+    "id": "magic_circle",
+    "name": "Magic Circle",
+    "odds": 340
+  },
+  {
+    "id": "rainfall",
+    "name": "Rainfall",
+    "odds": 810
+  },
+  {
+    "id": "z_energy",
+    "name": "Z Energy",
+    "odds": 44000
+  },
+  {
+    "id": "clockwork",
+    "name": "Clockwork",
+    "odds": 24
+  },
+  {
+    "id": "sakura",
+    "name": "Sakura",
+    "odds": 160
+  },
+  {
+    "id": "cloud_hand",
+    "name": "Cloud Hand",
+    "odds": 6700
+  },
+  {
+    "id": "unnamed_2",
+    "name": "Unnamed 2",
+    "odds": 490
+  },
+  {
+    "id": "dark",
+    "name": "Dark",
+    "odds": 140000
+  },
+  {
+    "id": "dark_slashes",
+    "name": "Dark Slashes",
+    "odds": 72000
+  },
+  {
+    "id": "fireworks",
+    "name": "Fireworks",
+    "odds": 3600
+  },
+  {
+    "id": "frontal_flame",
+    "name": "Frontal Flame",
+    "odds": 370000
+  }
+]

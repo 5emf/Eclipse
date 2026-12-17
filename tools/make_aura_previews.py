@@ -1,6 +1,6 @@
 """Every aura Eclipse can wear, as data the Eclipse control site draws on a rig (credits/web/auraview*.ts).
 
-Usage: python3 tools/make_aura_previews.py [AURAS.rbxm] [out, default assets/auras/previews_v1.json]
+Usage: python3 tools/make_aura_previews.py [AURAS.rbxm] [out, default assets/auras/previews_v2.json]
        (AURAS.rbxm defaults to `git show origin/main:AURAS.rbxm`)
 Needs: pip install lz4 zstandard, and lua5.4 (the rarity list is read from Eclipse.lua by Lua itself).
 
@@ -14,6 +14,7 @@ What goes in:
 - builtin / special: ids and descriptions; the site draws them from recipes (auraview_core.ts).
 Bump the _v name when the output changes (the site caches by URL).
 """
+import math
 import json
 import os
 import re
@@ -300,7 +301,7 @@ io.write(enc(A.LIST))
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else None
-    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "assets", "auras", "previews_v1.json")
+    out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "assets", "auras", "previews_v2.json")
     if not src:
         import tempfile
         blob = subprocess.run(["git", "-C", ROOT, "show", "origin/main:AURAS.rbxm"], capture_output=True, check=True).stdout
@@ -311,6 +312,11 @@ def main():
     rarity = rarity_list()
     taken = {b[0] for b in BUILTIN} | {r["id"] for r in rarity} | {s[0] for s in SPECIAL}
     models, seen, unnamed, skipped = [], set(), 0, 0
+
+    # Mirror Eclipse's model score and automatic odds before applying panel overrides.
+    owner_list = re.search(r"SETTINGS.OwnerOnlyAuras = \{([^}]+)", open(os.path.join(ROOT, "Eclipse.lua")).read())[1]
+    locked = set(re.findall(r"(\w+) = true", owner_list))
+    scores = {}
 
     def add(rig):
         nonlocal unnamed, skipped
@@ -335,6 +341,8 @@ def main():
         taken.add(rid)
         m = model_entry(pk, rig, rid, shown)
         if m:
+            weights = {"ParticleEmitter": 1, "Beam": 1, "Trail": 1, "PointLight": 3, "BillboardGui": 3}
+            scores[rid] = sum(weights.get(pk.cls(x), 0.25 if pk.cls(x) in vi.PARTS else 0) for x in pk.desc(rig))
             models.append(m)
         else:
             skipped += 1
@@ -348,8 +356,19 @@ def main():
                 walk(c)
     for top in pk.kids.get(-1, []):
         walk(top)
+    ranked = sorted((scores[m["id"]], m["id"]) for m in models if "odds" not in m and m["id"] not in locked)
+    defaults = {}
+    for i, (_, rid) in enumerate(ranked):
+        raw = 2 * 500000 ** (i / max(1, len(ranked) - 1))
+        step = 10 ** max(0, math.floor(math.log10(raw)) - 1)
+        defaults[rid] = math.floor(raw / step + 0.5) * step
+    for m in models:
+        if m["id"] in locked:
+            m["ownerOnly"] = True
+        else:
+            m.setdefault("odds", defaults.get(m["id"]))
     data = {
-        "version": 1,
+        "version": 2,
         "note": "Made by tools/make_aura_previews.py from AURAS.rbxm and Eclipse.lua. Ids match the script's.",
         "builtin": [{"id": i, "name": i.capitalize(), "kind": "builtin", "desc": d} for i, d in BUILTIN],
         "special": [{"id": i, "name": n, "kind": "special", "desc": d, "ownerOnly": True} for i, n, d in SPECIAL],
@@ -359,6 +378,9 @@ def main():
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
+    with open(os.path.join(os.path.dirname(out_path), "rolls.json"), "w", encoding="utf-8") as f:
+        json.dump([{k: m[k] for k in ("id", "name", "odds", "ownerOnly") if k in m} for m in models], f, indent=2)
+        f.write("\n")
     print("%d models (%d skipped), %d rarity, %d built-in, %d special -> %s (%d bytes)" % (
         len(models), skipped, len(rarity), len(BUILTIN), len(SPECIAL), out_path, os.path.getsize(out_path)))
 

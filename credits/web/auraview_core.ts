@@ -631,8 +631,8 @@ export function fxFromPack(pack: { effects: (FxData & { id?: string })[] }, vfxI
   return pack.effects.find((e) => e.id === id) || null;
 }
 /** the rig a preview stands on: a model aura's own dummy from the file, else the standard body */
-export function rigFor(e: CatalogEntry, choice: "R6" | "R15", root: CF): { body: Body; boxes: { n: string; cf: CF; size: V3; color: RGB }[] } {
-  if (e.kind === "model" && e.rig && e.rig.length >= 4) {
+export function rigFor(e: CatalogEntry, choice: "R6" | "R15", root: CF, original = true): { body: Body; boxes: { n: string; cf: CF; size: V3; color: RGB }[] } {
+  if (original && e.kind === "model" && e.rig && e.rig.length >= 4) {
     const parts: Body["parts"] = {};
     const boxes = e.rig.map((p) => { const w = mul(root, p.cf); parts[p.n] = { cf: w, size: p.size }; return { n: p.n, cf: w, size: p.size, color: p.color }; });
     return { body: { root, rig: e.r15 ? "R15" : "R6", parts }, boxes };
