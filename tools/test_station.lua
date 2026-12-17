@@ -173,9 +173,15 @@ function S.commas(n2) local s2 = tostring(n2):reverse():gsub("(%d%d%d)", "%1,"):
 function S.keepRoots() return {} end
 local beat = signal()
 function S.sceneReady() return S.inSpace end
-local genv = {EclipseSpace={anchor=function() return v3(0,53410,0) end}}
+local genv = {EclipseBuild="test",EclipseSpace={anchor=function() return v3(0,53410,0) end}}
 local mathMock = setmetatable({clamp=function(x,a,b) return math.min(b,math.max(x,a)) end},{__index=math})
+local images = {}
 local env2 = setmetatable({
+    writefile=function(path,data)
+        assert(data:sub(2,4)=="PNG")
+        images[path]=data
+    end,
+    getcustomasset=function(path) return images[path] and "asset://"..path end,
     UIAPI = { Space = S, IFly = { flying = false } }, Cfg = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, conns = {}, cleanups = {},
     math = mathMock, genv = genv, note = function(_, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     RunService = { Heartbeat = beat }, workspace = workspace, plr = LocalPlayer, getRootPart = function(ch) return ch and ch:FindFirstChild("HumanoidRootPart") end,
@@ -192,7 +198,7 @@ beat:Fire(0.25)
 local api = assert(ST.api,notes[1])
 local base = CFrame.new(api.centre())
 check(ST.mark.Parent == workspace and ST.markText.Text:find("Millennium Falcon",1,true),"Falcon marker appears in space")
-local solids, buttons, doors = {}, {}, {}
+local solids, buttons, doors, textures, parts = {}, {}, {}, {}, 0
 local function name(key) return type(key) == "table" and key.Name or "Block" end
 local function geometry(path)
     local f = assert(io.open(path,"w"))
@@ -208,11 +214,18 @@ local function geometry(path)
     f:close()
 end
 for _, p in ipairs(api.root:GetDescendants()) do
-    if p:IsA("Part") and p.CanCollide then solids[#solids+1] = p end
+    if p:IsA("Part") then
+        parts=parts+1
+    elseif p.ClassName=="Texture" then textures[#textures+1]=p end
     if p.Name=="Blast door" then doors[#doors+1] = p end
     if p.ClassName=="ProximityPrompt" then buttons[#buttons+1] = p end
 end
-local function opened() return math.abs(doors[1].Position.Z-base.Z)>9 end
+local imageCount=0
+for _ in pairs(images) do imageCount=imageCount+1 end
+check(imageCount==7 and #textures>1000,"embedded PNG tiles registered and applied to ship surfaces")
+check(parts==3354 and api.root:FindFirstChild("Galley") and api.root:FindFirstChild("Crew quarters"),
+    "complete model and cabin groups decoded from Base64")
+local function opened() return math.abs(doors[1].Position.Z-base.Z)>12 end
 check(#doors==2 and not opened() and #buttons==1,"two closed leaves and one prompt")
 buttons[1].Triggered:Fire(LocalPlayer)
 beat:Fire(0.6)
@@ -224,45 +237,64 @@ check((root.Position-api.airlock()).Magnitude<0.1 and api.contains(root.Position
 beat:Fire(0.65)
 check(opened(),"ramp approach opens both leaves")
 if arg[2] then geometry(arg[2]) end
-root.CFrame=base*CFrame.new(59,3,0)
+root.CFrame=base*CFrame.new(95,3,0)
 for _=1,12 do beat:Fire(0.5) end
 check(opened(),"hatch stays open while occupied")
 -- Sample the route, checking a three-stud avatar width at shin, waist and head level.
+-- Re-sample transforms after the doors move.
+solids={}
+for _,p in ipairs(api.root:GetDescendants()) do
+    if p:IsA("Part") and p.CanCollide then
+        solids[#solids+1]={inv=inverse(p.CFrame),r=p.Size/2,Name=p.Name,cylinder=p.Shape==Enum.PartType.Cylinder}
+    end
+end
 local function walk(x,y,z)
     assert(api.contains(base*v3(x,y+3,z)), "gravity gap at "..x..","..z)
-    for _, part in ipairs(solids) do
-        for _,dy in ipairs({0.6,3,5.7}) do
-            local q = part.CFrame:PointToObjectSpace(base*v3(x,y+dy,z))
-            local r = part.Size/2
-            if math.abs(q.X)<r.X and math.abs(q.Y)<r.Y and math.abs(q.Z)<r.Z then
+    local support = false
+    for _,dy in ipairs({-0.45,0.6,3,6.3}) do
+        local point=base*v3(x,y+dy,z)
+        for _,part in ipairs(solids) do
+            local q = part.inv*point
+            local r = part.r
+            if math.abs(q.X)<r.X and math.abs(q.Y)<r.Y and math.abs(q.Z)<r.Z and
+                (not part.cylinder or q.Y*q.Y+q.Z*q.Z<r.Y*r.Y) then
+                if dy<0 then support=true; break end
                 error("path blocked by "..part.Name.." at "..x..","..y+dy..","..z)
             end
         end
     end
+    assert(support,"missing deck at "..x..","..z)
 end
-for _,side in ipairs({-1.5,0,1.5}) do
-    for x=89,18,-1 do walk(x,math.max(-5.92,math.min(0,(63-x)*0.268)),side) end
-    for i=0,45 do walk(18*math.cos(math.rad(i))+side,0,-18*math.sin(math.rad(i))) end
-    for i=13,54 do walk(i+side,0,-i) end
-    for z=-54,-76,-1 do walk(54+side,0,z) end
+for _,side in ipairs({-2,0,2}) do
+    for x=140,27,-1 do walk(x,math.max(-8,math.min(0,(100-x)*.25)),side) end
+    for i=0,359,3 do walk((27+side)*math.cos(math.rad(i)),0,(27+side)*math.sin(math.rad(i))) end
+    for i=19,86 do walk(i+side,0,-i) end
+    for z=-86,-124,-1 do walk(86+side,0,z) end
+    for i,dist in ipairs({79,53,65,65,80,65,68,69}) do
+        for r=27,dist,2 do
+            local a=math.rad(45*(i-1))
+            walk(side*math.cos(a)-r*math.sin(a),0,-side*math.sin(a)-r*math.cos(a))
+        end
+    end
 end
 print("ok   clear route from pad through corridor to pilot controls")
-root.CFrame=base*CFrame.new(39,3,0)
+root.CFrame=base*CFrame.new(65,3,0)
 beat:Fire(5)
 check(not opened(),"hatch closes behind the player")
-root.CFrame=base*CFrame.new(46,3,0)
+root.CFrame=base*CFrame.new(75,3,0)
 beat:Fire(0.6)
 check(opened(),"approaching from inside reopens the doors")
 local panels = api.root:FindFirstChild("Panel details"):GetChildren()
 env2.H.station({"textures"})
-check(ST.api==api and panels[1].Transparency==1 and opened(),"changing details does not remove the floor or reset the door")
+check(ST.api==api and panels[1].Transparency==1 and textures[1].Transparency==1 and opened(),"changing details does not remove the floor or reset the door")
 env2.H.station({"textures"})
-check(panels[1].Transparency==0,"details can be restored")
+check(textures[1].Transparency==0 and panels[1].Transparency==0,"details can be restored")
 env2.H.station({"off"})
 check(not api.alive and not ST.api and not ST.mark,"off removes model and marker")
+env2.getcustomasset=nil
 env2.H.station({"on"})
 beat:Fire(0.25)
-check(ST.api and ST.api~=api,"rebuild after enabling")
+check(ST.api and ST.api~=api and #ST.api.maps==0,"rebuild with material fallback without file assets")
 S.inSpace = false
 beat:Fire(0.25)
 check(not ST.api and not ST.mark,"leaving space tears down Falcon")
