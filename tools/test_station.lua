@@ -177,7 +177,8 @@ function S.myRoot() return LocalPlayer.Character and LocalPlayer.Character:FindF
 local genv = {EclipseBuild="test"}
 local sun = v3(0,53100,0)
 local earth = sun + v3(math.cos(1.9),0,math.sin(1.9))*3100
-S.viewOf = {Earth={body={center=earth}}, Sun={body={center=sun}}}
+local mars = sun + v3(math.cos(2.7),math.sin(math.rad(1.85))*math.sin(2.7-math.rad(49.56)),math.sin(2.7))*3800
+S.viewOf = {Earth={body={center=earth}}, Sun={body={center=sun}}, Mars={body={center=mars}}}
 local mathMock = setmetatable({clamp=function(x,a,b) return math.min(b,math.max(x,a)) end},{__index=math})
 local images = {}
 local env2 = setmetatable({
@@ -201,7 +202,8 @@ S.inSpace = true
 beat:Fire(0.25)
 local api = assert(ST.api,notes[1])
 local base = CFrame.new(api.centre())
-check((api.centre()-(earth+sun)*0.5).Magnitude<0.01,"Falcon sits midway between Earth and the Sun")
+check((api.centre()-(earth+mars)*0.5).Magnitude<0.01,"Falcon sits midway between Earth and Mars")
+check((api.centre()-earth).Magnitude>280+api.half.Magnitude+2 and (api.centre()-mars).Magnitude>225+api.half.Magnitude+2,"hull clears both planets throughout idle bob")
 LocalPlayer.Character=nil
 beat:Fire(0.25)
 check(not api.dock() and ST.api==api,"no character during respawn leaves the ship intact")

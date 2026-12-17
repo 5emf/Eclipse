@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-280" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-281" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -31272,9 +31272,9 @@ u3H9gSe++R3rLw7zO9zqPvujb/ienz+TSy5//oVX08SDtPr4fMlPN/5DcqG96uvvpx/8P/K6gezdqAbd
     function ST.start()
         if ST.api or ST.pending or (ST.retryAt and os.clock()<ST.retryAt) then return end
         -- Use world centers, since the visible planet copies move with the camera.
-        local earth, sun = S.viewOf.Earth, S.viewOf.Sun
-        if not (earth and sun) then return end
-        local base = C((earth.body.center + sun.body.center) * 0.5)
+        local earth, mars = S.viewOf.Earth, S.viewOf.Mars
+        if not (earth and mars) then return end
+        local base = C((earth.body.center + mars.body.center) * 0.5)
         local ship = Instance.new("Model")
         ship.Name, ship.WorldPivot = "Millennium Falcon", base
         ST.pending, ST.lastError, ST.built = ship, nil, 0
