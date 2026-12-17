@@ -12,6 +12,16 @@
    "image": ""
   },
   {
+   "id": "20261217-1",
+   "title": "Eclipse Update | 12/17/2026",
+   "body": "The Millennium Falcon has replaced Aegis Station! Find it halfway between Earth and Mars.\n\nBOARD THE FALCON\nFly up with Invincible Fly and approach the ship, or use these optional shortcuts for easier access. Run space load to enter Space, then falcon to dock. Walk up the ramp and the hatch opens automatically. Follow the ring corridor to the cockpit, visit the holo table, or explore the crew quarters, galley and cargo bay.\n\nSPACE\nExplore 540 asteroids between Mars and Jupiter and 216 more along Jupiter's orbit. The original skybox is back, with fixes for missing planet textures, stalled loading and the white screen on reentry.\n\nREANIM\nCustom and Preloaded animations load faster. Save either kind to Favorites, browse by page and scroll without moving the whole window. Hold Rewind to play backward, or click a playing animation again to stop it. You can also import custom animations from AK Admin.\n\nINVINCIBLE FLY\nNew Hero Fly animations cover hovering, directional flight and boosting. Flight now works with Reanim in either activation order. We fixed boosts cutting short when they hit your own clone.\n\nAURAS\nThe owner-exclusive Gothic Tomes aura brings textured books and separate idle and walking music. Previously rolled auras stay in your library even if they leave the roll pool.\n\nHUB & SETTINGS\nFavorite commands from the new Hub cards, keep multiple windows open and adjust Master, Menu and Aura volume separately.\n\nFound a bug? Join our Discord to report it.",
+   "date": "2026-12-17",
+   "tag": "Update",
+   "color": "#FF7A2F",
+   "pinned": false,
+   "image": ""
+  },
+  {
    "id": "20261214-2",
    "title": "Upcoming Updates",
    "body": "- Adding animations to preloaded\n\n- Overhauling space station\n\n- And more!",
