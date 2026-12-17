@@ -221,6 +221,34 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     return C.mul(C.cf(Math.cos(a) * r, base[1], Math.sin(a) * r), C.angles(0, -a, 0));
   };
 
+  const reaperURL = opts.assetBase + "assets/auras/reaper_v1.png";
+  let reaperLoad: Promise<void> | undefined;
+  const panels: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+  function drawReaper(frame: C.Frame) {
+    const texture = loaded.get(reaperURL);
+    if (!frame.reaper || !texture) {
+      for (const panel of panels) panel.visible = false;
+      return;
+    }
+    frame.reaper.forEach((p, i) => {
+      let panel = panels[i];
+      if (!panel) {
+        const [x, y, w, h] = [[0, 0, 156, 688], [156, 0, 158, 688], [314, 0, 182, 688], [0, 688, 316, 334]][p.section];
+        const plane = new THREE.PlaneGeometry();
+        const uv = plane.attributes.uv;
+        for (let v = 0; v < uv.count; v++) {
+          uv.setXY(v, (x + w * uv.getX(v)) / 1024, 1 - (y + h * (1 - uv.getY(v))) / 1024);
+        }
+        panel = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.35, side: THREE.DoubleSide }));
+        panels.push(panel);
+        group.add(panel);
+      }
+      panel.material.map = texture;
+      panel.visible = true;
+      setCF(panel, p.cf, p.size);
+    });
+  }
+
   function draw(dt: number) {
     if (!entry || !current) return;
     const root = rootAt(t);
@@ -238,6 +266,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
       }
     }
     const frame = current.step(t, dt, body, [camera.position.x, camera.position.y, camera.position.z]);
+    drawReaper(frame);
     // rig
     boxes.forEach((b, i) => {
       let m = rigPool[i];
@@ -347,7 +376,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
       const c = frame.label.color;
       label.innerHTML = `<div style="color:rgb(${c.map(Math.round).join(",")})">${escapeHtml(frame.label.text)}</div><div style="font-size:11px;color:#fff;font-weight:700">${escapeHtml(frame.label.sub)}</div>`;
     } else label.style.display = "none";
-    info = { particles: count, prims: frame.prims.length, missingTextures: missing };
+    info = { particles: count, prims: frame.prims.length + (frame.reaper?.length || 0), missingTextures: missing };
   }
 
   function ribbonBeam(m: THREE.Mesh, b: C.BeamDraw, eye: THREE.Vector3) {
@@ -406,6 +435,13 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 
   const packs = new Map<string, Promise<any>>();
   async function ready(e: C.CatalogEntry): Promise<C.Aura | null> {
+    if (e.id === "reaper") {
+      reaperLoad ||= loader.loadAsync(reaperURL).then((texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        loaded.set(reaperURL, texture);
+      }).catch(() => { missing++; reaperLoad = undefined; });
+      await reaperLoad;
+    }
     if (e.kind === "vfx" && !e.fx && e.file) {
       if (!packs.has(e.file)) packs.set(e.file, fetch(opts.assetBase + "assets/vfx/" + e.file).then((r) => r.json()));
       const pack = await packs.get(e.file)!.catch(() => null);
@@ -447,6 +483,8 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     },
     dispose() {
       cancelAnimationFrame(raf); ro?.disconnect(); clear();
+      for (const panel of panels) { panel.geometry.dispose(); panel.material.dispose(); }
+      loaded.get(reaperURL)?.dispose();
       renderer.dispose(); el.remove(); label.remove();
     },
     get info() { return info; },
@@ -454,6 +492,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 }
 /** how far the camera stands: rarer rarity auras are bigger */
 function frameDist(e: C.CatalogEntry) {
+  if (e.id === "reaper") return 18;
   return e.kind === "rarity" ? 15 + Math.min(20, Math.log10((e.odds || 1) + 1) * 1.8) : e.kind === "special" ? 24 : 16;
 }
 function escapeHtml(s: string) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!)); }

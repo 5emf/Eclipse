@@ -4,7 +4,7 @@
 //   rarity   - UIAPI.Rarity.LIST, each layer rebuilt like A.spawn's BUILD (ring, orbit, wings, rune, ...)
 //   model    - AURAS.rbxm rigs (tools/make_aura_previews.py): parts, attachments, emitters, beams, trails, lights
 //   vfx      - the VFX packs' effects (assets/vfx/*.json, worn as vfx_<id>), same format as model
-//   special  - Gothic Tomes, drawn as a simplified stand-in (its book is a model players keep locally)
+//   special  - Gothic Tomes and Reaper
 // Coordinates are Roblox's: studs, Y up, -Z forward, right-handed (three.js uses the same). A CFrame is 12 numbers
 // (x, y, z, R00 .. R22, row major), like the exported data. Angles in radians unless a name says degrees.
 // What is approximate is said where it is done; nothing here is checked against a live Roblox client.
@@ -190,7 +190,7 @@ export interface BeamDraw { a: CF; b: CF; props: Record<string, any> }
 export interface TrailDraw { key: string; a: V3; b: V3; props: Record<string, any> }
 export interface LightDraw { p: V3; color: RGB; range: number; brightness: number }
 export interface EmitterDraw { sim: EmitterSim; frame: CF; texture: string }
-export interface Frame { prims: Prim[]; emitters: EmitterDraw[]; beams: BeamDraw[]; trails: TrailDraw[]; lights: LightDraw[]; label?: { text: string; sub: string; color: RGB; p: V3 }; highlight?: { color: RGB } }
+export interface Frame { reaper?: { cf: CF; size: V3; section: number }[]; prims: Prim[]; emitters: EmitterDraw[]; beams: BeamDraw[]; trails: TrailDraw[]; lights: LightDraw[]; label?: { text: string; sub: string; color: RGB; p: V3 }; highlight?: { color: RGB } }
 export interface Body { root: CF; rig: "R6" | "R15"; parts: Record<string, { cf: CF; size: V3 }> }
 
 // built-in picture names for Roblox's own particle textures (rbxasset://, not downloadable): the renderer draws them
@@ -600,6 +600,42 @@ export function gothic(seed = 7): Aura {
   };
 }
 
+// The same three wing hinges and cropped fallback art as the Roblox rig.
+function reaper(): Aura {
+  const flames = new EmitterSim({ Texture: "fire", Rate: 42, Lifetime: [0.46, 0.9], Speed: [1.6, 3.7],
+    SpreadAngle: [13, 12], Size: [[0, 0.6, 0], [0.3, 1.95, 0], [1, 0, 0]],
+    Transparency: [[0, 0.7, 0], [1, 1, 0]], Color: col2([190, 55, 255], [107, 15, 233]), LightEmission: 0.65 }, [1.8, 1.95, 0.09], 31);
+  const cuts = [0, 78, 157, 248];
+  return {
+    ownColors: true,
+    step(t, dt, body) {
+      const frame = blank(), back = mul(body.root, cf(0, 0.12, 1.19)), b = t * Math.PI;
+      const pulse = (0.5 + 0.5 * Math.sin(b + 0.78)) ** 3, scale = 0.934 + 0.158 * pulse;
+      const panels: { cf: CF; size: V3; section: number }[] = [];
+      for (const side of [-1, 1]) {
+        let hinge = mul(back, mul(cf(side * 1.44, 0, 0), angles(0, side === 1 ? 0 : Math.PI, 0)));
+        hinge = mul(hinge, angles(0, 0, 0.249 + 0.157 * Math.sin(b)));
+        hinge = mul(hinge, angles(0, side * (-0.235 - 0.29 * Math.cos(b)), 0));
+        for (let i = 0; i < 3; i++) {
+          if (i) {
+            const x = cuts[i] * 0.021;
+            const turn = angles(0, -side * 0.26 * Math.cos(b - 0.53 * (i + 1)), 0.11 * Math.sin(b - 0.71 * (i + 1)));
+            hinge = mul(hinge, mul(cf(x, 0, 0), mul(turn, cf(-x, 0, 0))));
+          }
+          panels.push({ section: i, cf: mul(hinge, cf((cuts[i] + cuts[i + 1]) * 0.0105, 0.588, 0)),
+            size: [(cuts[i + 1] - cuts[i]) * 0.021, 7.224, 1] });
+        }
+      }
+      panels.push({ section: 3, cf: mul(back, cf(0, 0, 0.45)), size: [3.336 * scale, 3.526 * scale, 1] });
+      frame.reaper = panels;
+      flames.step(dt, back);
+      frame.emitters.push({ sim: flames, frame: back, texture: "fire" });
+      frame.lights.push({ p: pos(back), color: [157, 46, 255], range: 6, brightness: 1.3 + 2 * pulse });
+      return frame;
+    },
+  };
+}
+
 // ------------------------------------------------------------------ the catalogue
 export interface CatalogEntry { id: string; name: string; kind: "builtin" | "rarity" | "model" | "vfx" | "special"; desc?: string; odds?: number;
   pack?: string; file?: string; r15?: boolean; rig?: { n: string; cf: CF; size: V3; color: RGB }[]; fx?: FxData; ownerOnly?: boolean; data?: any }
@@ -608,6 +644,9 @@ export interface Previews { builtin: CatalogEntry[]; special: CatalogEntry[]; ra
 export function catalog(p: Previews, vfxIndex: { id: string; name: string; pack: string; file: string }[] = []): CatalogEntry[] {
   const out: CatalogEntry[] = [];
   for (const s of p.special) out.push({ ...s, kind: "special" });
+  // Older preview manifests predate the procedural Reaper rig.
+  if (!out.some((s) => s.id === "reaper")) out.push({ id: "reaper", name: "Reaper", kind: "special", ownerOnly: true,
+    desc: "Articulated wings and a pulsing voidfire seal. In game, Reaper also animates idle, walk and jump." });
   for (const m of p.models) out.push({ ...m, kind: "model" });
   for (const r of p.rarity) out.push({ id: r.id, name: r.name, kind: "rarity", odds: r.odds, data: r });
   for (const b of p.builtin) out.push({ ...b, kind: "builtin" });
@@ -622,7 +661,7 @@ export function filterCatalog(list: CatalogEntry[], query: string, kind: string)
 export function auraFor(e: CatalogEntry, color: RGB, assetBase: string): Aura | null {
   if (e.kind === "builtin") return builtin(e.id, color, assetBase);
   if (e.kind === "rarity") return rarity(e.data as RarityEntry);
-  if (e.kind === "special") return gothic();
+  if (e.kind === "special") return e.id === "reaper" ? reaper() : gothic();
   if ((e.kind === "model" || e.kind === "vfx") && e.fx) return effect(e.fx);
   return null;
 }

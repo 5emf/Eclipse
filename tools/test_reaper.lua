@@ -1,0 +1,153 @@
+-- lua5.4 tools/test_reaper.lua Eclipse.lua
+-- Run the aura and its sender/receiver with a clone, an original rig and a remote viewer.
+local src = assert(io.open(arg[1] or "Eclipse.lua","rb")):read("a")
+local function block(first,last)
+    local a = assert(src:find(first,1,true))
+    return src:sub(a,assert(src:find(last,a,true))-1)
+end
+local function noop() end
+local function named() return setmetatable({},{__index=function(_,k) return k end}) end
+local mt = {}
+local function cf(...) return setmetatable({args={...}},mt) end
+mt.__mul = cf
+mt.__index = {Lerp=cf,Inverse=cf}
+mt.__index.Rotation = cf()
+local function event()
+    local e = {}
+    function e:Connect(f)
+        self[f]=true
+        return {Disconnect=function() self[f]=nil end}
+    end
+    function e:fire()
+        for k in pairs(self) do if type(k)=="function" then k(1/60) end end
+    end
+    return e
+end
+local pre = event()
+local function rig(name)
+    local m = {Name=name,Parent=true}
+    local torso = {CFrame=cf(),Size={Z=1}}
+    local root = {Parent=m,AssemblyLinearVelocity={X=0,Z=0}}
+    local anim = {tracks={}}
+    function anim:GetPlayingAnimationTracks() return self.tracks end
+    function anim:LoadAnimation(a)
+        local track = {Animation=a,Length=1,Destroy=noop}
+        function track:Play(_,_,speed) self.Speed=speed; self.IsPlaying=true end
+        function track:AdjustSpeed(speed) self.Speed=speed end
+        function track:Stop() self.IsPlaying=false end
+        table.insert(self.tracks,track)
+        return track
+    end
+    local hum = {Parent=m,Health=100,MoveDirection={Magnitude=0},state="Running",GetState=function(self) return self.state end,
+        FindFirstChildOfClass=function() return anim end}
+    function m:FindFirstChildOfClass() return hum end
+    function m:FindFirstChild(id) if id=="Torso" then return torso end end
+    local motor = {Part0=root,Part1={Name=name,Parent=m},Parent=m,C0=cf(),Enabled=true,
+        IsA=function(_,class) return class=="Motor6D" end}
+    function m:GetDescendants() return {motor} end
+    return m,motor,root,hum,anim
+end
+local clone,j,root,hum,cloneAnimator = rig("Torso")
+local real,j2,_,_,sender = rig("UpperTorso")
+local remote,rj,rr,_,observer = rig("UpperTorso")
+local plr, other = {UserId=1,Character=clone},{UserId=2,Character=remote}
+local rs = {stateAnims={idle={name="Quiet"}},reanimCurrentName="Quiet",stateLastState="idle",stateConn=true}
+local stops, starts = 0,0
+function rs.stopCurrent() stops=stops+1; rs.reanimCurrentName=nil end
+function rs.stopStateLoop() rs.stateConn=nil;rs.stateLastState=nil end
+function rs.startStateLoop() starts=starts+1;rs.stateConn=true end
+local function make(_,o,parent) o.Parent=parent; return o end
+local service = {}
+function service:CreateEditableMesh()
+    local count=0
+    return {AddVertex=function() count=count+1;return count end,
+        AddTriangle=function(_,a,b,c) assert(a and b and c and a~=b and b~=c and c~=a);return 1 end,
+        AddColor=cf,SetFaceColors=noop,Destroy=noop}
+end
+function service:CreateMeshPartAsync()
+    return {Clone=function() return {Size=cf()} end,Destroy=noop}
+end
+local env = setmetatable({
+    plr=plr,Players={GetPlayers=function()return {} end}, _G={_pup_reanimState=rs},
+    Reanim={active=true,real=real},pupApi=function() return {get_anim_body=function()return real end} end,
+    workspace={GetServerTimeNow=function() return 42 end},RunService={PreSimulation=pre},
+    Color3={fromRGB=cf,new=cf},NumberRange={new=cf},NumberSequence={new=cf},NumberSequenceKeypoint={new=cf},
+    Vector2={new=cf},Vector3={new=cf},CFrame={new=cf,Angles=cf,identity=cf()},ColorSequence={new=cf},
+    game={GetService=function()return service end},Content={fromObject=cf},Instance={new=function()return {}end},
+    Enum={Material=named(),AnimationPriority=named(),HumanoidStateType=named(),NormalId=named(),SurfaceGuiSizingMode=named()},
+    UIAPI={},AuraSync={shared={}},Aura={order={"reaper"},state={{reaper={}}},getFolder=cf},
+    cleanups={},make=make,task={spawn=function(fn)fn()end,delay=noop},UDim2={fromScale=cf},
+    urlImageAsset=function()return "atlas" end,SETTINGS={Auras={assetBase=""}},note=error,
+},{__index=_G})
+local function run(code) return assert(load(code,"reaper","t",env))() end
+-- General library access or an RNG record must not unlock Reaper.
+env.L = {whitelisted=function() return true end,rolled=function() return true end}
+local owner,granted=false,false
+env.AuraSync.isAuraOwner=function() return owner end
+env.AuraSync.owns=function() return granted end
+run(block("    function L.owned(id)","    -- the library is only as wide"))
+assert(not env.L.owned("reaper"))
+owner=true
+assert(env.L.owned("reaper"))
+owner,granted=false,true
+assert(env.L.owned("reaper"))
+local build
+function env.Aura.register(id,_,fn) assert(id=="reaper");build=fn end
+local code=block("-- Reaper. Each wearer","-- Peer auras:")
+run(code)
+env.UIAPI.peerAuras=run(block("    local BASE, SPAN, LIMIT","    local function marked(char)")..
+    "return {setReaper=setReaper,reaperMode=reaperMode,send=send,read=read,learn=learn}")
+local peer=env.UIAPI.peerAuras
+sender.tracks[1]={Speed=1,Length=1,Animation={AnimationId="loaded"}}
+peer.learn()
+peer.send()
+assert(#sender.tracks==3,"mark and aura should both use the original rig")
+observer.tracks={sender.tracks[3]}
+assert(peer.read(remote).reaper)
+local mine = build({player=plr,char=clone,hrp=root})
+local theirs = build({player=other,char=remote,hrp=rr})
+pre:fire()
+assert(stops==1 and not rs.stateConn and rs.stateAnims.idle.name=="Quiet")
+assert(j.Transform and j2.Transform and rj.Transform,"pose both local rigs and the remote rig")
+mine.step()
+assert(mine.rig.seal.part.CFrame and mine.rig[-1][3].part.CFrame and mine.rig[1][3].part.CFrame)
+for _,mode in ipairs({"walk","jump","idle","manual","walk"}) do
+    hum.state=mode=="jump" and "Freefall" or "Running"
+    hum.MoveDirection.Magnitude=mode=="walk" and 1 or 0
+    rs.manualOverride=mode=="manual"
+    rs.reanimCurrentName=rs.manualOverride and "Keybind" or nil
+    local custom=cf()
+    if rs.manualOverride then j.Transform=custom end
+    pre:fire();pre:fire()
+    assert(mine.mode==mode and theirs.mode==mode and peer.reaperMode(remote)==mode,mode)
+    if rs.manualOverride then
+        assert(j.Transform==custom and rj.Transform==env.CFrame.identity,"manual control")
+    end
+    assert(stops==1 and #sender.tracks==3,"no interrupted playback or duplicate carrier")
+end
+for _,field in ipairs({"syncOn","liveActive"}) do
+    rs[field]=true
+    pre:fire()
+    assert(mine.mode=="manual")
+    rs[field]=false
+end
+local action={Value=2}
+env.Enum.AnimationPriority.Action=action
+cloneAnimator.tracks={{Priority=action,WeightTarget=1,IsPlaying=true}}
+pre:fire()
+assert(mine.mode=="manual","other action tracks have priority")
+cloneAnimator.tracks={}
+pre:fire()
+assert(mine.mode=="walk","resume the movement that was active before the action")
+mine.destroy();theirs.destroy()
+assert(starts==1 and rs.stateConn and j.Transform==env.CFrame.identity)
+for k in pairs(pre) do assert(type(k)~="function") end
+-- A wearer already playing a manual clip on equip must keep it even if its name matches a state.
+rs.stateLastState="idle";rs.reanimCurrentName="Quiet";rs.manualOverride=true
+service.CreateEditableMesh=error
+run(code)
+local flat=build({player=plr,char=clone,hrp=root})
+pre:fire();flat.step()
+assert(flat.mode=="manual" and stops==1 and rs.stateConn and flat.rig[1][1].part.Transparency==1)
+flat.destroy()
+print("Reaper mesh, fallback, manual priority, state restoration, peer sync and cleanup passed")

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-282" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-283" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1845,9 +1845,10 @@ function Aura.build(player, char, name)
     local def = Aura.lookup(name)
     if not entry or not def then return end
     auraDestroyObjs(entry)
+    if name=="reaper" and UIAPI.visibleChar then char = UIAPI.visibleChar(player) or char end
     local root = char:FindFirstChild("HumanoidRootPart")
     if not root then return end
-    local ok, h = pcall(def.build, { char = char, hrp = root, head = char:FindFirstChild("Head") or root, color = entry.color })
+    local ok, h = pcall(def.build, { player = player, char = char, hrp = root, head = char:FindFirstChild("Head") or root, color = entry.color })
     if ok and h then
         entry.h, entry.hrp = h, root
     end
@@ -1855,6 +1856,7 @@ end
 
 function Aura.apply(player, name, color)
     if not Aura.lookup(name) then return false end
+    if name=="reaper" and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -2743,7 +2745,7 @@ SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
 SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
 -- build 245 (owner): eight AURAS.rbxm auras left the RNG and are owner-given only, like Gothic Tomes
-SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
+SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, reaper = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
 SETTINGS.OwnerTag = "Owner Tag" -- tags.json tag: its wearers have the owner-only auras and may give / take them
 
 local function canEditTags()
@@ -35966,6 +35968,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         -- taken out of the roll in build 245 were also taken OFF everyone who had rolled them before (L.enforce),
         -- so those players stopped sending them and nobody saw them any more. An aura you rolled stays yours;
         -- the roll just no longer gives it.
+        if id=="reaper" then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId,id) end
         if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) or L.rolled(id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
@@ -37510,6 +37513,429 @@ end)()
     end
 end)()
 
+-- Reaper. Each wearer has independent joints and effects. Only the templates are shared.
+;(function()
+    local R = {}
+    local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
+    local sin, cos, pi = math.sin, math.cos, math.pi
+    local violet, white = Color3.fromRGB(157,46,255), Color3.fromRGB(255,217,255)
+    local cuts = {0,78,157,248}
+    -- Indexed contours from the preview, in tenths of a drawing unit. Three hinged sections and the seal.
+    local shapes = {
+    {xy = {406,502,780,586,780,591,780,520,352,382,266,282,460,330,560,10,550,80,534,148,514,212,490,272,
+        148,202,0,140,44,97,160,50,209,80,253,114,291,152,323,194,350,240,240,-40,128,-71,140,-140,
+        470,-110,422,-376,370,-330,448,-582,520,-1200,490,-1360,562,-1168,616,-970,654,-764,676,-550,680,-330,560,-100,
+        638,-91,714,-79,780,-66,780,-65,686,1056,740,1110,682,1170,382,1680,240,1960,305,1768,413,1198,420,1010,
+        500,947,506,725,430,640,780,502,670,470,80,47,108,-9,458,-376,524,-1018,780,-62,662,998,502,1454,
+        391,1388,544,805,780,501,478,-332,500,-812,634,-378,780,-57,602,1284,355,1578,780,666,724,465,780,490,
+        666,936,542,879,780,686,774,425,780,432,470,-10,482,-244,598,-380,780,724,780,417,384,201,780,743,
+        780,416,412,157,574,-334,698,870,780,751,436,107,760,800,456,51,780,786,562,-240,780,795,780,53,
+        764,47,780,52,780,-54,628,17,780,-47,696,29,780,-6,780,-8},
+     faces = {1,2,3,2,1,4,5,6,7,8,9,10,10,11,12,12,7,6,13,14,15,15,16,17,
+        17,18,19,19,20,21,22,16,15,23,24,25,26,27,28,29,30,31,31,32,33,33,34,35,
+        36,37,38,38,39,40,41,42,43,44,45,46,47,48,49,50,51,1,4,1,5,4,5,52,
+        5,7,53,8,10,12,12,6,13,13,15,17,17,19,21,22,15,54,55,23,25,56,26,28,
+        57,29,31,31,33,35,36,38,40,36,40,58,59,41,43,60,44,46,61,47,49,62,50,1,
+        52,5,53,52,53,63,13,17,21,22,54,55,64,56,28,65,57,31,31,35,66,36,58,67,
+        59,43,68,68,60,46,69,61,49,62,1,3,62,3,70,63,53,71,63,71,72,12,13,21,
+        22,55,25,64,28,65,65,31,66,73,59,68,68,46,69,69,49,74,74,62,70,74,70,75,
+        72,71,76,72,76,77,8,12,21,78,22,25,79,64,65,65,66,80,73,68,69,74,75,81,
+        77,76,82,8,21,83,78,25,79,79,65,80,73,69,74,74,81,84,82,76,85,8,83,86,
+        79,80,87,88,73,74,74,84,89,8,86,90,78,79,87,91,88,74,8,90,92,92,78,87,
+        91,74,89,91,89,93,92,87,94,95,91,93,92,94,36,96,97,98,8,92,36,36,67,99,
+        100,8,36,36,99,101,102,100,36,97,102,36,98,97,36,98,36,103,103,36,104,104,36,101}},
+    {xy = {780,586,800,590,871,613,780,591,1000,120,976,241,944,349,904,443,856,523,780,520,780,-66,786,-65,
+        854,-49,780,-65,955,-270,920,-230,1010,-515,1166,-1145,1180,-1280,1209,-1026,1223,-790,1223,-574,1209,-378,1180,-200,
+        1570,209,1558,224,1570,206,1216,638,980,1030,965,922,780,502,780,-62,973,-270,1134,-973,1570,147,935,844,
+        780,501,920,-30,780,-57,973,-230,1082,-763,1155,-266,1570,53,780,666,780,490,780,686,780,432,1129,-278,
+        933,625,780,724,780,417,985,627,780,743,780,416,820,351,955,-150,1470,120,1570,0,1570,3,1027,619,
+        780,751,862,243,900,100,1101,-238,780,786,1082,135,1071,-146,833,784,780,795,832,71,1040,0,891,798,
+        780,53,780,52,780,-54,1158,155,780,-47,1060,600,1107,564,1161,510,780,-6,1221,440,1230,181,780,-8,
+        1287,354,1298,213,1360,250},
+     faces = {1,2,3,1,3,4,5,6,7,7,8,9,9,2,1,9,1,10,11,12,13,11,13,14,
+        15,16,17,18,19,20,20,21,22,22,23,24,25,26,27,28,29,30,5,7,9,9,10,31,
+        14,13,32,33,15,17,34,18,20,20,22,24,27,26,28,27,28,35,28,30,36,9,31,37,
+        32,13,38,32,38,39,40,33,17,41,34,20,20,24,42,35,28,36,35,36,43,4,3,44,
+        9,37,45,40,17,41,41,20,42,44,3,46,9,45,47,41,42,48,46,3,49,46,49,50,
+        5,9,47,5,47,51,40,41,48,50,49,52,50,52,53,5,51,54,5,54,55,56,40,48,
+        57,58,59,53,52,60,53,60,61,5,55,62,38,56,48,57,59,43,57,43,36,5,62,63,
+        38,48,64,61,60,65,66,5,63,38,64,67,68,69,65,68,65,60,66,63,70,38,67,71,
+        72,68,60,66,70,73,66,73,74,39,38,71,39,71,75,36,72,60,76,66,74,75,71,57,
+        75,57,77,36,60,78,36,78,79,36,79,80,76,74,81,36,80,82,83,76,81,83,81,84,
+        57,36,82,83,84,77,83,77,57,57,82,85,86,83,57,57,85,87,87,86,57}},
+    {xy = {1822,-501,1620,-390,1866,-636,2340,-1254,2410,-1420,2236,-778,1925,-239,1570,209,1570,206,1908,-505,2226,-1068,1570,147,
+        2068,-862,1570,53,1878,-403,1732,-195,1570,0,1570,3},
+     faces = {1,2,3,4,5,6,6,7,8,6,8,9,10,1,3,11,4,6,6,9,12,10,3,13,
+        13,11,6,6,12,14,15,10,13,15,13,6,16,15,6,17,16,6,17,6,18,18,6,14}},
+    {xy = {-372,-123,-110,-130,-80,-112,-54,-88,-32,-60,-14,-28,0,10,14,-28,32,-60,54,-88,80,-112,110,-130,
+        80,-152,54,-178,32,-208,14,-242,0,-280,-14,-242,-32,-208,-54,-178,-80,-152,-310,-320,-450,-330,-350,-440,
+        -180,-360,-300,-470,-230,-530,-87,-502,-130,-580,-93,-607,-15,-775,0,-860,15,-775,93,-607,130,-580,87,-502,
+        206,-474,230,-530,300,-470,180,-360,350,-440,450,-330,459,-145,510,-230,544,-188,718,-92,800,-70,699,-32,
+        531,100,520,150,500,88,227,167,280,110,292,217,483,231,510,160,512,409,447,612,336,765,197,862,
+        50,900,92,548,0,620,-92,548,-197,862,-336,765,-447,612,-512,409,-510,160,-292,217,-280,110,-227,167,
+        -500,88,-520,150,-531,100,-699,-32,-800,-70,-718,-92,-544,-188,-510,-230,-459,-145,-255,-222,-206,-474,-61,-649,
+        -35,-705,61,-649,154,-450,310,-320,590,-152,648,-120,565,52,166,176,420,269,-483,231,-348,267,-451,39,
+        -621,8,-590,-152,-290,-153,-154,-450,35,-705,255,-222,372,-123,621,8,348,267,146,770,-166,176,-565,52,
+        -648,-120,-105,-459,105,-459,290,-153,451,39,176,650,-420,269,-375,8,375,8,117,148,154,567,271,0,
+        -271,0,102,93,-140,20,-102,93,-154,567,-117,148,140,20,-176,650,-146,770,-50,900},
+     faces = {1,2,3,3,4,5,5,6,7,7,8,9,9,10,11,12,13,14,14,15,16,17,18,19,
+        19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,
+        43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,57,58,59,59,60,61,62,63,64,
+        65,66,67,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,1,3,5,7,9,11,
+        12,14,16,17,19,21,82,22,24,25,27,83,28,30,84,85,31,33,86,34,36,87,37,39,
+        40,42,88,43,45,89,90,46,48,91,49,51,92,52,54,93,55,57,57,59,61,67,69,94,
+        95,70,72,96,73,75,97,76,78,98,79,81,1,5,7,7,11,12,12,16,17,17,21,2,
+        2,1,99,82,24,25,25,83,100,28,84,85,85,33,101,101,86,36,87,39,40,40,88,102,
+        103,43,89,89,90,48,104,91,51,92,54,105,105,93,57,57,61,106,65,67,94,95,72,107,
+        96,75,108,108,97,78,109,98,81,81,1,7,17,2,99,99,82,25,25,100,110,28,85,101,
+        111,87,40,40,102,112,103,89,48,104,51,113,92,105,57,57,106,114,65,94,115,116,96,108,
+        108,78,109,109,81,7,17,99,25,110,28,101,111,40,112,103,48,104,104,113,117,118,92,57,
+        57,114,119,65,115,95,116,108,109,17,25,110,110,101,36,112,103,104,104,117,120,118,57,119,
+        65,95,107,121,116,109,12,17,110,110,36,111,112,104,120,122,118,119,123,121,109,12,110,111,
+        111,112,120,122,119,62,123,109,7,12,111,120,122,62,64,124,123,7,7,12,120,122,64,125,
+        126,124,7,7,120,127,127,122,125,126,7,127,107,126,127,107,127,125,107,125,128,65,107,128,
+        65,128,129,65,129,130}},
+    }
+
+    local function solid(shape, scale, depth)
+        local service = game:GetService("AssetService")
+        local mesh = service:CreateEditableMesh()
+        if not mesh then error("No mesh memory") end
+        local ok, result = pcall(function()
+            local front, back, edges = {}, {}, {}
+            local lowX, highX, lowY, highY = math.huge, -math.huge, math.huge, -math.huge
+            for i = 1, #shape.xy, 2 do
+                local x,y = shape.xy[i]*scale/10, shape.xy[i+1]*scale/10
+                lowX, highX = math.min(x,lowX), math.max(x,highX)
+                lowY, highY = math.min(y,lowY), math.max(y,highY)
+                front[#front+1] = mesh:AddVertex(V(x,y,depth))
+                back[#back+1] = mesh:AddVertex(V(x,y,-depth))
+            end
+            local dark = mesh:AddColor(Color3.fromRGB(13,6,24),1)
+            local rim = mesh:AddColor(Color3.fromRGB(191,133,255),1)
+            local function face(a,b,c,color)
+                mesh:SetFaceColors(mesh:AddTriangle(a,b,c),{color,color,color})
+            end
+            local function edge(i,j)
+                local k = math.min(i,j)*1024 + math.max(i,j)
+                if edges[k] then edges[k] = nil else edges[k] = {i,j} end
+            end
+            for n = 1,#shape.faces,3 do
+                local i,j,k = shape.faces[n],shape.faces[n+1],shape.faces[n+2]
+                face(front[i],front[j],front[k],dark)
+                face(back[k],back[j],back[i],dark)
+                edge(i,j); edge(j,k); edge(k,i)
+            end
+            for _, pair in pairs(edges) do
+                local i,j = pair[1],pair[2]
+                face(front[i],back[i],back[j],rim)
+                face(front[i],back[j],front[j],rim)
+            end
+            local part = service:CreateMeshPartAsync(Content.fromObject(mesh))
+            return {part=part, source=mesh, offset=C((lowX+highX)/2,(lowY+highY)/2,0)}
+        end)
+        if not ok then mesh:Destroy(); error(result) end
+        return result
+    end
+    local function discard(list)
+        for _, item in ipairs(list) do item.part:Destroy(); item.source:Destroy() end
+    end
+    local started, closed, templates, atlas
+    table.insert(cleanups, function()
+        closed = true
+        if templates then discard(templates) end
+    end)
+    local function prepare()
+        if started then return end
+        started = true
+        task.spawn(function()
+            local built = {}
+            local ok = pcall(function()
+                for i, shape in ipairs(shapes) do
+                    if closed then break end
+                    built[i] = solid(shape,i==4 and .019 or .021,i==4 and .09 or .06)
+                end
+            end)
+            if ok and not closed then templates = built; return end
+            discard(built)
+            if closed then return end
+            atlas = urlImageAsset(SETTINGS.Auras.assetBase.."assets/auras/reaper_v1.png","reaper")
+            if not atlas then note("Reaper","Wing meshes and fallback artwork unavailable on this client",RED) end
+        end)
+    end
+
+    -- The fallback follows the same hinges. The front of a SurfaceGui reads in reverse on the opposite face.
+    local function panel(parent,i)
+        local obj, offset
+        if templates then
+            obj, offset = templates[i].part:Clone(), templates[i].offset
+            obj.Material = Enum.Material.Neon
+            obj.Color = Color3.new(1,1,1)
+        else
+            local x,w,h = 0,316,334
+            obj = Instance.new("Part")
+            obj.Transparency = 1
+            if i==4 then
+                obj.Size = V(w*.019/1.8,h*.019/1.8,.04)
+                offset = C()
+            else
+                x,w,h = cuts[i]*2,(cuts[i+1]-cuts[i])*2,688
+                obj.Size = V(w*.0105,h*.0105,.025)
+                offset = C((cuts[i]+cuts[i+1])*.0105,.588,0)
+            end
+            for _, side in ipairs({Enum.NormalId.Front,Enum.NormalId.Back}) do
+                local gui = make("SurfaceGui",{Face=side,CanvasSize=Vector2.new(w,h),LightInfluence=0,
+                    SizingMode=Enum.SurfaceGuiSizingMode.FixedSize},obj)
+                local left = side==Enum.NormalId.Back and x or 992-x-w
+                make("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Image=atlas,
+                    ImageRectOffset=i==4 and Vector2.new(0,688) or Vector2.new(left,0),
+                    ImageRectSize=Vector2.new(w,h)},gui)
+            end
+        end
+        obj.Anchored, obj.CanCollide, obj.CanTouch, obj.CanQuery, obj.CastShadow = true,false,false,false,false
+        obj.Name = i==4 and "Seal" or "Wing"..i
+        obj.Parent = parent
+        return {part=obj,offset=offset,size=obj.Size}
+    end
+    local function visuals(parent)
+        local rig = {seal=panel(parent,4)}
+        for _, side in ipairs({-1,1}) do
+            rig[side] = {panel(parent,1),panel(parent,2),panel(parent,3)}
+        end
+        return rig
+    end
+    local function fire(parent)
+        local anchor = make("Part",{Name="Voidfire",Anchored=true,CanCollide=false,CanTouch=false,
+            CanQuery=false,CastShadow=false,Transparency=1,Size=V(1.8,1.95,.09)},parent)
+        local light = make("PointLight",{Color=violet,Range=6,Brightness=1.5},anchor)
+        local flames = make("ParticleEmitter",{
+            Texture="rbxasset://textures/particles/fire_main.dds",LightEmission=.77,LightInfluence=0,
+            LockedToPart=true,Rate=42,Lifetime=NumberRange.new(.46,.9),Speed=NumberRange.new(1.6,3.7),
+            SpreadAngle=Vector2.new(13,12),RotSpeed=NumberRange.new(-27,27),
+            Color=ColorSequence.new(white,violet),Size=NumberSequence.new({
+                NumberSequenceKeypoint.new(0,.6),NumberSequenceKeypoint.new(.3,1.95),NumberSequenceKeypoint.new(1,0)}),
+            Transparency=NumberSequence.new(.05,1),
+        },anchor)
+        make("ParticleEmitter",{Texture="rbxasset://textures/particles/sparkles_main.dds",
+            Color=ColorSequence.new(white,violet),LightEmission=1,Rate=19,LockedToPart=true,
+            Lifetime=NumberRange.new(.55,1.13),SpreadAngle=Vector2.new(33,14),
+            Speed=NumberRange.new(1.8,4),Size=NumberSequence.new(.21,0)},anchor)
+        return anchor, light, flames
+    end
+    function R.draw(h,t)
+        local back = h.torso.CFrame*C(0,.12,h.torso.Size.Z*.5+.69)
+        local beat = t*pi*(h.mode=="walk" and 1.5 or 1)
+        local pulse = (.5+.5*sin(beat+.78))^3
+        h.anchor.CFrame = back*C(0,.08,.08)
+        h.light.Brightness = 1.3+2*pulse
+        h.flames.Rate = 36+22*pulse
+        if not h.rig and (templates or atlas) then h.rig = visuals(h.folder) end
+        local rig = h.rig
+        if not rig then return end
+        local size = .934+.158*pulse
+        rig.seal.part.Size = rig.seal.size*size
+        rig.seal.part.CFrame = back*C(0,0,.45)*rig.seal.offset
+        local lift = h.mode=="jump" and (.23+.56*cos(math.min(h.age*9,pi*2))*math.exp(-h.age*2)) or 0
+        for _, s in ipairs({-1,1}) do
+            local hinge = back*C(s*1.44,0,0)*A(0,s==1 and 0 or pi,0)
+                *A(0,0,math.min(.43,.249+.157*sin(beat)+lift*(lift>0 and .225 or .62)))
+                *A(0,s*(-.235-.29*cos(beat)+.27*lift),0)
+            for i, section in ipairs(rig[s]) do
+                if i>1 then
+                    local at = cuts[i]*.021
+                    hinge = hinge*C(at,0,0)*A(0,-s*.26*cos(beat-.53*i),.11*sin(beat-.71*i))*C(-at,0,0)
+                end
+                section.part.CFrame = hinge*section.offset
+            end
+        end
+    end
+
+    -- Never claim manualOverride. The engine sets that flag for keybinds, library playback,
+    -- live recordings and mimic. Stop only the automatic state that actually owns the player.
+    function R.manual(rs)
+        if not rs then return false end
+        if rs.manualOverride or rs.liveActive or rs.syncOn then return true end
+        if not rs.reanimCurrentName then return false end
+        local state = rs.stateAnims and rs.stateAnims[rs.stateLastState]
+        return not state or state.name~=rs.reanimCurrentName
+    end
+    function R.hold(h,rs)
+        if not rs or R.manual(rs) or not rs.stopStateLoop then return end
+        if rs.stateConn or rs.stateLastState then
+            if rs.reanimCurrentName and rs.stopCurrent then rs.stopCurrent() end
+            rs.stopStateLoop()
+            h.held = rs
+        end
+    end
+    function R.release(h)
+        local rs = h.held
+        h.held = nil
+        if rs and rs==_G._pup_reanimState and rs.startStateLoop and not rs.stateConn
+            and not R.manual(rs) and Reanim.active then pcall(rs.startStateLoop) end
+    end
+
+    local function jointMap(char,rest)
+        local out = {}
+        for _, m in ipairs(char:GetDescendants()) do
+            local p,orient
+            if m:IsA("Motor6D") and m.Part0 and m.Part1 then
+                p,orient = m.Part1,((rest and rest[m]) or m.C0).Rotation
+            elseif m:IsA("AnimationConstraint") and m.Attachment0 and m.Attachment1 then
+                p,orient = m.Attachment1.Parent,m.Attachment0.CFrame.Rotation
+            end
+            if p and p.Parent==char then
+                out[p.Name] = {motor=m, rot=orient, inv=orient:Inverse()}
+            end
+        end
+        return out
+    end
+    local function clearPose(h)
+        for _, map in ipairs(h.maps) do
+            for _, j in pairs(map) do
+                if j.last and j.motor.Parent and j.motor.Transform==j.last then
+                    j.motor.Transform = CFrame.identity
+                end
+                j.last = nil
+            end
+        end
+    end
+    local function pose(h,t,dt)
+        local jump, walk = h.mode=="jump", h.mode=="walk"
+        local b = t*pi
+        local phase = walk and b*1.5 or b
+        local air = jump and (1-.24*math.min(h.age,1)) or 0
+        local idle = (not jump and not walk) and 1 or 0
+        local blend = 1-math.exp(-dt*18)
+        local function put(name,value)
+            for _, map in ipairs(h.maps) do
+                local j = map[name]
+                if j and j.motor.Parent and j.motor.Enabled then
+                    local dest = j.inv*value*j.rot
+                    j.last = (j.last or CFrame.identity):Lerp(dest,blend)
+                    j.motor.Transform = j.last
+                end
+            end
+        end
+        local lift = idle*(.38+.13*sin(b)) + (walk and .055*(1-cos(phase*2)) or 0)
+        local turn = walk and .18*cos(phase) or .1*sin(b*.5)+.43*air
+        local spine = A(walk and -.07 or .03+.04*air,turn,walk and .04*sin(phase) or -.04*sin(b))
+        put("LowerTorso",C(0,lift,0))
+        put("UpperTorso",spine)
+        put("Torso",C(0,lift,0)*spine)
+        put("Head",A(.11+sin(b)*.04-.14*air,-turn*.85+.19*idle,.034))
+        for _, s in ipairs({-1,1}) do
+            local side = s==1 and "Right" or "Left"
+            local ph = phase+(s==1 and 0 or pi)
+            local stride, bend = cos(ph), math.max(0,-sin(ph))
+            local leg = walk and .445*stride+.32*bend or (s==1 and 1.39 or -.23)*air+(s==1 and .16 or -.13)*idle
+            local knee = walk and -.095-.63*bend*bend or -(s==1 and 1.35 or .635)*air-(s==1 and .22 or .17)*idle
+            local spread = s*(.045+.14*air)
+            put(side.."UpperLeg",A(leg,0,spread))
+            put(side.."LowerLeg",A(knee,0,0))
+            put(side.."Foot",A(-(leg+knee)*(1-.85*air-.66*idle)+.245*idle+.17*air,0,0))
+            put(side.." Leg",A(leg+knee*.42,0,spread))
+            local swing = walk and -.15-.43*stride or -.35+.48*air
+            local arm = idle==1 and A(-.78+.04*cos(b),0,-s*.045)
+                or A(swing,-s*.24,s*(.135+air*(s==1 and .83 or 1.12)))
+            put(side.."UpperArm",arm)
+            put(side.."LowerArm",A(.235+.12*(walk and 1 or 0)+.25*air+.11*sin(phase+s)+.26*idle,0,-s*(.11+1.115*idle)))
+            put(side.."Hand",C())
+            put(side.." Arm",idle==1 and A(-.54+.04*cos(b),0,-s*.34) or arm)
+        end
+    end
+
+    function R.movement(hum,root,localPlayer)
+        local state = hum:GetState()
+        local kinds = Enum.HumanoidStateType
+        if hum.Health<=0 or hum.Sit or state==kinds.Swimming or state==kinds.Climbing then return "manual" end
+        if state==kinds.Jumping or state==kinds.Freefall then return "jump" end
+        if hum.MoveDirection.Magnitude>.05 then return "walk" end
+        if not localPlayer then
+            local v = root.AssemblyLinearVelocity
+            if v.X*v.X+v.Z*v.Z>1 then return "walk" end
+        end
+        return "idle"
+    end
+    local function actionPlaying(hum)
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if animator then
+            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                local p = track.Priority
+                if p~=Enum.AnimationPriority.Core and p.Value>=Enum.AnimationPriority.Action.Value
+                    and track.WeightTarget>.01 and track.IsPlaying then return true end
+            end
+        end
+        return false
+    end
+    local function simulate(h,dt)
+        local mine = h.player==plr
+        local localRig = mine and Reanim.active
+        local rs = localRig and _G._pup_reanimState
+        local mode = R.movement(h.hum,h.root,mine)
+        local peer = UIAPI.peerAuras
+        if mine then
+            if (UIAPI.IFly and UIAPI.IFly.flying) or (UIAPI.Limbs and UIAPI.Limbs.on)
+                or R.manual(rs) then
+                mode = "manual"
+            else
+                if localRig then R.hold(h,rs) end
+                if actionPlaying(h.hum) then mode = "manual" end
+            end
+            if peer and peer.setReaper then peer.setReaper(mode) end
+        else
+            local signal = peer and peer.reaperMode and peer.reaperMode(h.player.Character)
+            if signal then mode = signal elseif actionPlaying(h.hum) then mode = "manual" end
+        end
+        if h.mode~=mode then
+            if mode=="manual" then clearPose(h) end
+            h.mode,h.age = mode,0
+        end
+        h.age = h.age+dt
+        if mode~="manual" then
+            -- CharacterAdded can precede the final joints on a streamed-in avatar.
+            if not next(h.maps[1]) and os.clock() >= (h.retryJoints or 0) then
+                h.retryJoints = os.clock()+1
+                h.maps[1] = jointMap(h.root.Parent)
+            end
+            pose(h,workspace:GetServerTimeNow(),dt)
+        end
+    end
+
+    Aura.register("reaper","Reaper: articulated wings, a pulsing voidfire seal and movement poses (owner grants only)",function(c)
+        local torso = c.char:FindFirstChild("UpperTorso") or c.char:FindFirstChild("Torso")
+        local hum = c.char:FindFirstChildOfClass("Humanoid")
+        if not (hum and torso) then return end
+        local h = {player=c.player,root=c.hrp,torso=torso,hum=hum,mode="idle",age=0,maps={}}
+        local body,rest
+        if c.player==plr and Reanim.active then
+            local api = pupApi()
+            body = api and api.get_anim_body and api.get_anim_body(plr)
+            rest = api and api.get_original_c0s and api.get_original_c0s()
+        end
+        h.maps[1] = jointMap(c.char,rest)
+        if body and body~=c.char then h.maps[2] = jointMap(body,rest) end
+        prepare()
+        h.folder = make("Folder",{Name="Reaper_"..c.player.UserId},Aura.getFolder())
+        h.objs = {h.folder}
+        h.anchor,h.light,h.flames = fire(h.folder)
+        local conn = RunService.PreSimulation:Connect(function(dt)
+            if h.root.Parent and hum.Parent then simulate(h,dt) end
+        end)
+        h.step = function() R.draw(h,workspace:GetServerTimeNow()) end
+        h.destroy = function()
+            conn:Disconnect()
+            clearPose(h)
+            R.release(h)
+        end
+        return h
+    end,{ownColors=true})
+    -- Shared assignments may have arrived before this registration.
+    for _, p in ipairs(Players:GetPlayers()) do
+        local set = AuraSync.shared[tostring(p.UserId)]
+        if set and set.reaper~=nil then Aura.apply(p,"reaper") end
+    end
+end)()
+
 -- Peer auras: every copy of the script in a server sees what the others wear, with no server and no
 -- token. Your own character's animation tracks replicate to everyone, so each worn aura plays one
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
@@ -37536,6 +37962,28 @@ end)()
         if UIAPI.vfxIds then
             for _, id in ipairs(UIAPI.vfxIds()) do byHash[hash("vfx_" .. id)] = "vfx_" .. id end
         end
+    end
+    -- Reaper uses one existing aura slot. Reserve four exact float32 values just beyond the
+    -- hash range so changing movement doesn't create new tracks or collide with an aura id.
+    local reaperCodes = {idle=BASE+SPAN+1,walk=BASE+SPAN+2,jump=BASE+SPAN+3,manual=BASE+SPAN+4}
+    local reaperModes, reaperTracks = {}, setmetatable({}, {__mode="k"})
+    local reaperSpeed = reaperCodes.idle
+    for mode, speed in pairs(reaperCodes) do reaperModes[speed]=mode end
+    local function setReaper(mode)
+        reaperSpeed = reaperCodes[mode]
+        local s = sent.reaper
+        if s and s.speed~=reaperSpeed then
+            if pcall(s.track.AdjustSpeed,s.track,reaperSpeed) then
+                s.speed = reaperSpeed
+            else
+                -- The normal carrier poll will replace the stopped track.
+                pcall(function() s.track:Stop(0) end)
+            end
+        end
+    end
+    local function reaperMode(char)
+        local track = reaperTracks[char]
+        if track and track.IsPlaying then return reaperModes[math.floor(track.Speed+.5)] end
     end
     local function animatorOf(char)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -37590,7 +38038,9 @@ end)()
     local status = "starting"
     local function send()
         local current = plr.Character
-        if current ~= real and (not real or not real.Parent) then real = current end
+        local original = Reanim.active and Reanim.real
+        if original and original.Parent then real = original
+        elseif current and current~=real and not Reanim.isClone(current) then real = current end
         local animator, hum = animatorOf(real)
         if not animator then status = "no animator on your character"; return end
         if markSent and (markSent.animator ~= animator or not markSent.track.IsPlaying or math.abs(markSent.track.Speed - MARK) > 0.5) then
@@ -37614,7 +38064,10 @@ end)()
         end
         local worn, names = {}, {}
         for name in pairs(Aura.state[plr.UserId] or {}) do names[#names + 1] = name end
-        table.sort(names)
+        table.sort(names,function(a,b)
+            if a=="reaper" or b=="reaper" then return a=="reaper" and a~=b end
+            return a<b
+        end)
         for i = 1, math.min(#names, LIMIT) do worn[names[i]] = true end
         for name, s in pairs(sent) do
             if not worn[name] or s.animator ~= animator or not s.track.IsPlaying or math.abs(s.track.Speed - s.speed) > 0.5
@@ -37629,7 +38082,7 @@ end)()
                     local anim = Instance.new("Animation")
                     anim.AnimationId = id
                     local track = animator:LoadAnimation(anim)
-                    local speed = BASE + hash(name)
+                    local speed = name=="reaper" and reaperSpeed or BASE + hash(name)
                     track.Priority = Enum.AnimationPriority.Core
                     track.Looped = true
                     track:Play(0, 0.001, speed)
@@ -37649,7 +38102,10 @@ end)()
         if not animator then return out end
         for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
             local speed = track.Speed
-            if speed >= BASE - 0.5 and speed < BASE + SPAN then
+            if reaperModes[math.floor(speed+.5)] then
+                out.reaper = true
+                reaperTracks[char] = track
+            elseif speed >= BASE - 0.5 and speed < BASE + SPAN then
                 local name = byHash[math.floor(speed - BASE + 0.5)]
                 if name then out[name] = true else unknown = true end
             end
@@ -37684,7 +38140,7 @@ end)()
                 local mine = applied[p.UserId] or {}
                 for name in pairs(found) do
                     local st = Aura.state[p.UserId]
-                    if mine[name] then
+                    if mine[name] and st and st[name] then
                         mine[name] = 0
                     elseif not (st and st[name]) and Aura.apply(p, name) then
                         mine[name] = 0
@@ -37693,7 +38149,8 @@ end)()
                 for name, missed in pairs(mine) do
                     if not found[name] then
                         if missed >= GRACE then
-                            Aura.remove(p, name)
+                            local shared = AuraSync.shared[tostring(p.UserId)]
+                            if not (shared and shared[name]~=nil) then Aura.remove(p, name) end
                             mine[name] = nil
                         else
                             mine[name] = missed + 1
@@ -37765,7 +38222,7 @@ end)()
         pcall(function() writefile("Eclipse/peer_auras_log.txt", table.concat(lines, "\n")) end)
         return lines
     end
-    UIAPI.peerAuras = { read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
+    UIAPI.peerAuras = { setReaper = setReaper, reaperMode = reaperMode, read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
         status = function()
             if unknownSince then
                 local L = UIAPI.Library

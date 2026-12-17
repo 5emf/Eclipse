@@ -51,6 +51,14 @@ const list = C.catalog(data, index);
 const ids = new Set(list.map((e) => e.id));
 check(ids.size === list.length, `every aura id is different (${list.length} auras)`);
 check(data.builtin.length === 10 && data.special.length === 1 && data.rarity.length === 36 && data.models.length > 100, "builtin 10, Gothic Tomes, 36 rarity, the AURAS.rbxm models");
+const reaper = list.find((e) => e.id === "reaper");
+check(reaper?.ownerOnly && reaper.kind === "special" && !reaper.odds, "Reaper is an Owner special outside the roll");
+const view = C.auraFor(reaper, [255, 255, 255], "");
+const rig = C.rigFor(reaper, "R15", C.ID);
+const at = (t) => view.step(t, 1 / 30, rig.body, [0, 3, 14]).reaper;
+const rest = at(0), flap = at(0.5);
+check(flap.length === 7 && flap.every(p => finite(p.cf) && finite(p.size))
+  && flap[2].cf[1] !== rest[2].cf[1] && flap[6].size[0] !== rest[6].size[0], "Reaper hinges move and the seal pulses");
 // the rarity list in the data is the one in Eclipse.lua (names + odds)
 const src = readFileSync(join(root, "Eclipse.lua"), "utf8");
 const luaRarity = [...src.slice(src.indexOf("    A.LIST = {"), src.indexOf("    function A.find(q)")).matchAll(/\{ "([^"]+)", (\d+), rgb/g)].map((m) => m[1] + "|" + m[2]);

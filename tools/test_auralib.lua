@@ -71,7 +71,7 @@ do -- build 245: the eight removed RNG auras and every rarity aura are given onl
     local AuraSync = {}
     assert(load("local AuraSync, SETTINGS = ...\n" .. src:sub(a, b + 8), "oo", "t", { type = type }))(AuraSync, SETTINGS)
     local all = true
-    for _, id in ipairs({ "accurate_archangel", "infinite_reality", "universal_keys", "solar_eclipse", "lunar_eclipse", "sun_necromancer", "apostolos", "incognito", "gothic_tomes", "r_voltage" }) do
+    for _, id in ipairs({ "accurate_archangel", "infinite_reality", "universal_keys", "solar_eclipse", "lunar_eclipse", "sun_necromancer", "apostolos", "incognito", "gothic_tomes", "reaper", "r_voltage" }) do
         all = all and AuraSync.ownerOnly(id)
     end
     ok(all and not AuraSync.ownerOnly("sonar_star") and not AuraSync.ownerOnly(nil), "the eight removed auras, Gothic Tomes and rarity auras are owner-only; others are not")
@@ -105,7 +105,8 @@ do
 end
 ok(src:find('GT.face(board, Enum.NormalId.Back, side == 1 and "cover" or "back")', 1, true) and src:find('GT.face(spine, Enum.NormalId.Back, "spine")', 1, true)
     and src:find('        GT.loadArt()', 1, true), "the books wear cover, spine, endpaper and page pictures")
-ok(not src:find('parseBookData', 1, true) and not src:find('CreateEditableMesh', 1, true) and not src:find('GT.fileArt', 1, true),
+local gothic = src:sub(assert(src:find("-- GOTHIC TOMES (build", 1, true)), assert(src:find("function H.tomes(", 1, true)))
+ok(not src:find('parseBookData', 1, true) and not gothic:find('CreateEditableMesh', 1, true) and not src:find('GT.fileArt', 1, true),
     "build 248: the owner's ripped book model and its textures are not read any more (Eclipse's art for everyone)")
 ok(src:find('RollOffMode = Enum.RollOffMode.InverseTapered, RollOffMinDistance = GT.ROLLOFF_MIN, RollOffMaxDistance = GT.ROLLOFF }, root)', 1, true),
     "the music plays from the wearer with a rolloff distance")

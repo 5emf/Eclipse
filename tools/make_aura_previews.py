@@ -42,7 +42,8 @@ BUILTIN = [  # Aura.register calls at the top of Eclipse.lua, in order
     ("orbs", "Four glowing orbs circling you"), ("ring", "Spinning ring at your feet"), ("halo", "Ring floating above the head"),
     ("pulse", "Breathing force-field bubble"), ("lightning", "Pink lightning charge at your feet (animated)"),
 ]
-SPECIAL = [("gothic_tomes", "Gothic Tomes", "A book of prophecies, orbiting tomes, a lamp's light, dandelions and music (owner grants only)")]
+SPECIAL = [("gothic_tomes", "Gothic Tomes", "A book of prophecies, orbiting tomes, a lamp's light, dandelions and music (owner grants only)"),
+           ("reaper", "Reaper", "Articulated wings and a pulsing voidfire seal. In game, Reaper also animates idle, walk and jump.")]
 
 
 def l_clean(raw):

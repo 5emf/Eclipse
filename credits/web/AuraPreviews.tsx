@@ -129,7 +129,7 @@ export default function AuraPreviews({ rules, invoke }: { rules?: Record<string,
           {sel.desc && <div style={{ fontSize: 13, marginTop: 6 }}>{sel.desc}</div>}
           <div style={{ fontSize: 11, color: UI.dim, marginTop: 8, lineHeight: 1.5 }}>
             {sel.kind === "model" && (rig === "Original" ? "Showing the original AURAS.rbxm dummy. " : "Showing the aura on a standard " + rig + " avatar. ")}
-            {sel.kind === "special" && "A simplified stand-in: in game Gothic Tomes builds the owner's book model, turns its pages and plays its music. "}
+            {sel.id === "gothic_tomes" && "A simplified stand-in: in game Gothic Tomes builds the owner's book model, turns its pages and plays its music. "}
             {sel.kind === "builtin" && ["fire", "sparkles", "smoke"].includes(sel.id) && "Roblox's own Fire / Sparkles / Smoke, drawn here as particles that look like them. "}
             {hidden > 0 && `${hidden} uploaded mesh part(s) are not drawn (their effects still play). `}
             {stats.missingTextures > 0 && `${stats.missingTextures} particle picture(s) could not be fetched from Roblox and show as faint dots. `}

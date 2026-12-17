@@ -4,7 +4,7 @@
 // Eclipse.lua --dump`. Owner-only auras (OWNER_ONLY, the script's SETTINGS.OwnerOnlyAuras) may only be
 // given or taken by the owner: the edge function checks AURA_OWNER_EMAILS before saving such a change.
 export const LIB_USERS = 1000, LIB_PER = 200;
-export const OWNER_ONLY = ["gothic_tomes", "accurate_archangel", "apostolos", "incognito", "infinite_reality", "lunar_eclipse", "solar_eclipse", "sun_necromancer", "universal_keys"];
+export const OWNER_ONLY = ["gothic_tomes", "reaper", "accurate_archangel", "apostolos", "incognito", "infinite_reality", "lunar_eclipse", "solar_eclipse", "sun_necromancer", "universal_keys"];
 // AuraSync.ownerOnly: the list above and every rarity aura (r_<name>)
 export function isOwnerOnly(id: string): boolean { return OWNER_ONLY.includes(id) || id.startsWith("r_"); }
 export type Owners = Record<string, string[]>;
