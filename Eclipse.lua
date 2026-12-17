@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-275" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-276" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -21216,7 +21216,7 @@ end)()
 
     -- Station access
     function S.station()
-        local st = genv.AegisStation
+        local st = UIAPI.Station and UIAPI.Station.api
         if type(st) == "table" and st.alive then return st end
         return nil
     end
@@ -21234,7 +21234,7 @@ end)()
         return S.folder ~= nil and S.folder.Parent == workspace and S.bodies ~= nil
             and #S.bodies == #S.BODIES + 1 and S.viewOf ~= nil and S.viewOf.Earth ~= nil
     end
-    -- what the Aegis Station script reads: whether space is up, and where you came out / where the Sun is
+    -- what the Millennium Falcon script reads: whether space is up, and where you came out / where the Sun is
     genv.EclipseSpace = {
         active = function() return S.inSpace and S.sceneReady() end,
         anchor = function()
@@ -21364,9 +21364,11 @@ end)()
     function S.isCrash(prevVy, vy, grounded) return prevVy < -120 and vy > prevVy * 0.4 and grounded end
 
     function S.clearPlanets()
+        if UIAPI.Station then UIAPI.Station.stop() end
         if S.renderConn then S.renderConn:Disconnect(); S.renderConn = nil end
         pcall(function() RunService:UnbindFromRenderStep("EclipseSpaceView") end)
         if S.folder then pcall(function() S.folder:Destroy() end); S.folder = nil end
+        S.belt = nil
         S.bodies, S.portals, S.labels, S.view, S.viewOf = nil, nil, nil, nil, nil
     end
     local function part(props, parent)
@@ -21605,6 +21607,134 @@ end)()
         for _, p in pairs(templates) do p:Destroy() end
     end)
     end
+    -- Static orbital snapshot, like the planets. Stratify the main belt by
+    -- longitude and taper the two Trojan swarms toward the ends of their arcs.
+    function S.asteroidLayout(origin)
+        local mars, jupiter
+        for _, b in ipairs(S.BODIES) do
+            if b.name == "Mars" then mars = b elseif b.name == "Jupiter" then jupiter = b end
+        end
+        local seed, rocks = 27183, {}
+        local function rand()
+            seed = (seed*48271)%2147483647
+            return seed/2147483647
+        end
+        local function spread() return rand()+rand()-1 end
+        local function add(band, angle, radius, height)
+            local size = 8+rand()^3*29
+            local center = origin+Vector3.new(radius*math.cos(angle),height,radius*math.sin(angle))
+            rocks[#rocks+1] = {band=band, center=center, size=size, tint=rand(),
+                rotation=CFrame.Angles(rand()*6.28,rand()*6.28,rand()*6.28)}
+        end
+        local inner = mars.dist+mars.size/2+110
+        local outer = jupiter.dist-jupiter.size/2-90
+        -- This compressed system puts the Moon on the inner edge of the belt.
+        -- Bend the inner edge around it, including space above the landing ring.
+        local moon
+        for _,b in ipairs(S.layout(0,0,0)) do
+            if b.name=="Moon" then moon=b end
+        end
+        for i=1,540 do
+            local angle = (i-1+rand())*2*math.pi/540
+            local low = inner
+            if moon then
+                local along = moon.x*math.cos(angle)+moon.z*math.sin(angle)
+                local across = moon.x*math.sin(angle)-moon.z*math.cos(angle)
+                local square = (moon.size/2+105)^2-across*across
+                if square>0 then low=math.max(low,along+math.sqrt(square)) end
+            end
+            local radius = low+(outer-low)*(0.5+spread()*0.5)
+            add("Main belt",angle,radius,spread()*116)
+        end
+        for _, sign in ipairs({-1,1}) do
+            for _=1,108 do
+                local angle = jupiter.angle+sign*math.pi/3+spread()*0.38
+                local radius = jupiter.dist+spread()*162
+                local y = S.orbitHeight(radius,angle,jupiter.incl,jupiter.node)
+                add(sign>0 and "L4" or "L5",angle,radius,y+spread()*102)
+            end
+        end
+        return rocks
+    end
+
+    -- Rocks have no gravity or collisions. Keep them out of the planet overlap
+    -- solver, which compares every pair. Only nearby rocks need extra facets.
+    function S.buildBelt(folder, origin)
+        local rocks = S.asteroidLayout(origin)
+        local f = Instance.new("Folder")
+        f.Name = "Asteroids"
+        f.Parent = folder
+        for i,r in ipairs(rocks) do
+            if i%96==0 then
+                task.wait()
+                if S.folder~=folder or not folder.Parent then return end
+            end
+            local shade = math.floor(107+r.tint*93)
+            local color = Color3.fromRGB(shade,shade-6,shade-12)
+            local d = r.size
+            r.full = Vector3.new(d,d,d)
+            r.core = part({Name=r.band, Shape=Enum.PartType.Ball, Size=r.full,
+                CFrame=CFrame.new(r.center), Color=color, Material=Enum.Material.Rock,
+                CanCollide=false, CanQuery=false},f)
+        end
+        if S.folder==folder then S.belt = {rocks=rocks, folder=f, parts={}, poses={}} end
+    end
+    function S.rockDetail(r, folder)
+        if r.facets then return end
+        r.facets = {}
+        for i=1,3 do
+            local d = r.size
+            local cf = CFrame.new(r.center)*r.rotation*CFrame.Angles(i*1.7,i*2.1,0.6*i)
+            local chip = part({Name="Crag", Size=Vector3.new(d*0.61,d*0.49,d*(0.69+r.tint*0.45)),
+                CFrame=cf*CFrame.new(d*0.19,0,d*0.07), Material=Enum.Material.Slate, Color=r.core.Color,
+                CanCollide=false, CanQuery=false},folder)
+            r.facets[i] = chip
+        end
+    end
+    function S.drawBelt(P, near)
+        local belt = S.belt
+        if not belt or belt.last == P then return end
+        belt.last = P
+        local parts, poses = belt.parts, belt.poses
+        local count = 0
+        for _,r in ipairs(belt.rocks) do
+            local offset = r.center-P
+            local d = offset.Magnitude
+            local push = 0
+            if d > S.VIEW.near then
+                for _,v in ipairs(near) do
+                    local c = v.body.center
+                    push = math.max(push,S.behind(P.X,P.Y,P.Z,offset.X/d,offset.Y/d,offset.Z/d,c.X,c.Y,c.Z,v.body.size/2))
+                end
+            end
+            local surface = d-r.size/2
+            local scale = surface<=S.VIEW.near and 1 or math.min(1,math.max(push,S.viewDist(surface))/surface)
+            if not r.scale or math.abs(scale-r.scale)>r.scale*0.035 or (scale==1 and r.scale~=1) then
+                r.core.Size = r.full*scale
+                r.scale = scale
+            end
+            if scale<1 or r.far then
+                count = count+1
+                parts[count],poses[count] = r.core,CFrame.new(P+offset*scale)*r.rotation
+            end
+            r.far = scale<1
+            if d<210 then
+                S.rockDetail(r,belt.folder)
+            elseif r.facets then
+                for _,chip in ipairs(r.facets) do chip:Destroy() end
+                r.facets = nil
+            end
+        end
+        for i=#parts,count+1,-1 do parts[i],poses[i] = nil,nil end
+        if count>0 then
+            if workspace.BulkMoveTo then
+                workspace:BulkMoveTo(parts,poses,Enum.BulkMoveMode.FireCFrameChanged)
+            else
+                for i,p in ipairs(parts) do p.CFrame=poses[i] end
+            end
+        end
+    end
+
     function S.spawnPlanets(simple)
         S.clearPlanets()
         local root = myRoot()
@@ -21704,6 +21834,12 @@ end)()
             S.labels[#S.labels + 1] = { text = t, body = b }
         end
         folder.Parent = workspace
+        if not simple then
+            task.spawn(function()
+                local ok, err = pcall(S.buildBelt,folder,o)
+                if not ok and S.folder==folder then S.lastErr = "asteroids: "..tostring(err) end
+            end)
+        end
         local function render()
             if S.folder ~= folder then return end
             local ok, err = pcall(S.viewStep)
@@ -21867,6 +22003,7 @@ end)()
                 if v.sun.prom and cam.ViewportSize then pcall(RSun.frameDetail, v.sun, P, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
             end
         end
+        S.drawBelt(P,near)
     end
     -- name + distance + gravity over every body
     function S.updateLabels()
@@ -22380,14 +22517,13 @@ end)()
         b.MouseButton1Click:Connect(function() S.wayOut() end)
         do -- shown while the station is up there (it loads after the HUD: S.hudUpdate keeps this in step)
             local sb = make("TextButton", { Size = UDim2.fromOffset(86, 30), Position = UDim2.new(1, 8, 0, 11), BackgroundColor3 = Color3.fromRGB(46, 52, 68),
-                Text = "STATION", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true,
+                Text = "FALCON", TextColor3 = Color3.new(1, 1, 1), TextSize = 12, Font = Enum.Font.GothamBold, AutoButtonColor = true,
                 Visible = S.station() ~= nil }, box)
             corner(sb, 8)
             S.hudStation = sb
             sb.MouseButton1Click:Connect(function()
                 local st = S.station()
                 if st and st.dock then
-                    if I.flying then pcall(I.stop, true) end -- arrive on your feet
                     pcall(st.dock)
                 end
             end)
@@ -22403,7 +22539,7 @@ end)()
         local s
         local W = UIAPI.PlanetWalk
         if S.aboardNow then
-            s = "Aboard Aegis Station"
+            s = "Aboard Millennium Falcon"
         elseif S.well and W and W.on then
             s = string.format("Walking on %s (%.2fg): go all the way round", S.well.name, S.well.g)
         elseif S.well then
@@ -23830,19 +23966,19 @@ end)()
         uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
             S.setKey("cinematic", v and true or false)
         end)
-        do -- the Aegis Station (UIAPI.Station)
+        do -- the Millennium Falcon (UIAPI.Station)
             local ST = UIAPI.Station
             if ST then
-                uiSwitch(body, "Aegis Station in space (with a label like the planets)", UDim2.fromOffset(12, add(32)), IW, sc.station ~= false, function(v)
+                uiSwitch(body, "Millennium Falcon in space (with a label like the planets)", UDim2.fromOffset(12, add(32)), IW, sc.station ~= false, function(v)
                     ST.setKey("station", v and true or false)
                 end)
-                uiSwitch(body, "Station surface textures", UDim2.fromOffset(12, add(32)), IW, sc.stationTextures ~= false, function(v)
+                uiSwitch(body, "Falcon panel details", UDim2.fromOffset(12, add(32)), IW, sc.stationTextures ~= false, function(v)
                     ST.setKey("stationTextures", v and true or false)
                 end)
-                uiSwitch(body, "Station floats (drifts and bobs; moves every part, heavier)", UDim2.fromOffset(12, add(32)), IW, sc.stationFloat == true, function(v)
+                uiSwitch(body, "Falcon floats while unoccupied", UDim2.fromOffset(12, add(32)), IW, sc.stationFloat == true, function(v)
                     ST.setKey("stationFloat", v and true or false)
                 end)
-                uiButton(body, "Dock at the station (airlock)", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() ST.dock() end)
+                uiButton(body, "Board the Falcon (starboard ramp)", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() ST.dock() end)
             end
         end
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
@@ -27278,119 +27414,467 @@ end)()
 end)()
 
 ------------------------------------------------------------------------
--- AEGIS STATION in space (`UIAPI.Station` = ST; owner: "incorporate these fully into the space area fully
--- textured, with a positioning indicator like the planets", with the station script and AegisStation.blend).
--- The station is the owner's (6714 parts + 185 moving ones: doors, lift, reactor, dish, drones...), kept as
--- a downloaded module (space/station-<version>.lua, cached in Eclipse/engine) that runs the first time you
--- are up in space. It floats ahead of where you come out of the space Earth (the module's own placing, from
--- genv.EclipseSpace). Its surfaces are picture files (assets/space/station, tools/make_station_textures.py),
--- because a live game normally refuses the runtime drawing the script used (that stays as a fallback).
--- The label over it works like the planets': name and studs to its hull, always on top.
+-- Millennium Falcon in space (`UIAPI.Station`). Hull coordinates are in studs, bow -Z,
+-- starboard +X, deck Y=0. Everything shares one frame, including the ramp and door sensors.
 ------------------------------------------------------------------------
 ;(function()
     local S, I = UIAPI.Space, UIAPI.IFly
     if not S then return end
-    local ST = {}
+    local ST = { COLOR = Color3.fromRGB(120, 220, 255) }
     UIAPI.Station = ST
-    ST.MODULE = { version = "1895a18a0e", bytes = 418481 }
-    ST.CACHE = "Eclipse/engine"
-    ST.TEX_VER = "v1"
-    ST.TEX = { "hull", "interior", "floor", "metal", "fabric", "wood", "solar", "radiator", "hazard", "leaf", "screen" }
-    ST.RETRY = 30 -- seconds before a failed download is tried again
-    ST.tex = {}
-    ST.COLOR = Color3.fromRGB(120, 220, 255)
+    local V, C, R = Vector3.new, CFrame.new, CFrame.Angles
+    local pi, rad = math.pi, math.rad
+    local function yaw(a) return R(0, rad(a), 0) end
+    local function roll(a) return R(0, 0, rad(a)) end
+    local function pitch(a) return R(rad(a), 0, 0) end
+    local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 
-    function ST.fileName() return "station-" .. ST.MODULE.version .. ".lua" end
-    function ST.valid(src)
-        local head = "-- Eclipse station " .. ST.MODULE.version
-        return type(src) == "string" and #src == ST.MODULE.bytes and src:sub(1, #head) == head
-    end
-    -- pure: the label over the station (distance to its hull; 0 = you are at it)
-    function ST.labelText(dist, aboard)
-        if aboard then return "Aegis Station\naboard" end
-        return string.format("Aegis Station\n%s studs  |  STATION docks you", S.commas(math.max(0, math.floor((tonumber(dist) or 0) + 0.5))))
-    end
-
-    function ST.source()
-        local path = ST.CACHE .. "/" .. ST.fileName()
-        local src
-        pcall(function() if isfile and isfile(path) then src = readfile(path) end end)
-        if ST.valid(src) then return src end
-        local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "space/" .. ST.fileName()) end)
-        if not (ok and ST.valid(body)) then error("station download failed or was incomplete", 0) end
-        pcall(function()
-            if makefolder and isfolder and not isfolder(ST.CACHE) then makefolder(ST.CACHE) end
-            writefile(path, body)
-        end)
-        return body
-    end
-    -- every surface picture, once (cached on the device by urlImageAsset); a missing one falls back to the
-    -- module's own runtime drawing for that surface
-    function ST.loadTextures()
-        for _, kind in ipairs(ST.TEX) do
-            if ST.tex[kind] == nil then
-                local ok, id = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. "assets/space/station/" .. kind .. "_" .. ST.TEX_VER .. ".png", "station")
-                ST.tex[kind] = ok and id or false
+    function ST.build(ship, frame, yieldBatch)
+        local shell, pearl, gray, ash = rgb(187,181,166), rgb(215,211,197), rgb(147,144,137), rgb(106,106,102)
+        local iron, joint, black = rgb(76,76,74), rgb(46,48,50), rgb(21,27,32)
+        local red, brass, hide = rgb(145,62,48), rgb(181,131,61), rgb(116,75,52)
+        local ice, warm, blue = rgb(116,222,255), rgb(255,194,105), rgb(28,59,78)
+        local metal, light = Enum.Material.Metal, Enum.Material.Neon
+        local function group(name)
+            local f = Instance.new("Folder")
+            f.Name, f.Parent = name, ship
+            return f
+        end
+        local hull, skin, cabin, deck, hatch = group("Hull"), group("Armor"), group("Cockpit"), group("Interior"), group("Boarding")
+        local accents = group("Panel details")
+        local count = 0
+        local function part(parent, name, cf, w, h, d, color, solid, mat)
+            count = count+1
+            if yieldBatch and count%180==0 then yieldBatch() end
+            local p = Instance.new("Part")
+            p.Name, p.Size, p.CFrame = name, V(w,h,d), frame * cf
+            p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, solid == true, solid == true, false
+            p.Material, p.Color = mat or metal, color
+            p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+            p.CastShadow = solid == true
+            p.Parent = parent
+            return p
+        end
+        -- Cylinders use the local Y axis.
+        local function disc(parent, name, cf, diameter, height, color, solid, mat)
+            local p = part(parent, name, cf * roll(90), height, diameter, diameter, color, solid, mat)
+            p.Shape = Enum.PartType.Cylinder
+            return p
+        end
+        local function lamp(parent, cf, color, range)
+            local p = part(parent,"Strip light",cf,3.5,0.22,0.55,color,false,light)
+            local l = Instance.new("PointLight")
+            l.Color, l.Range, l.Brightness, l.Parent = color, range, 1.25, p
+        end
+        local function console(parent, cf, width)
+            part(parent,"Console",cf * C(0,1.4,0),width,2.8,2,iron,true)
+            local panel = cf * C(0,3,0) * pitch(22)
+            part(parent,"Instruments",panel,width,0.35,2.4,black)
+            for i = -1,1 do
+                part(parent,"Readout",panel * C(i*width*0.3,0.2,-0.3),width*0.22,0.08,0.8,blue)
+                for j = -1,1 do
+                    part(parent,"Switch",panel * C(i*width*0.3+j*width*0.068,0.23,0.55),width*0.04,0.14,0.21,
+                        j == 0 and warm or ice,false,light)
+                end
             end
         end
+
+        -- Circular pressure hull. Leave actual gaps through the rim for the two passages.
+        disc(hull,"Main deck",C(0,-0.85,0),120,1.7,iron,true)
+        disc(hull,"Keel",C(0,-2.5,0),103,2,gray,true)
+        disc(hull,"Ceiling",C(0,10,0),120,1.5,ash,true)
+        disc(skin,"Upper hull",C(0,11.5,0),97,2.4,gray)
+        disc(skin,"Upper hull",C(0,13.35,0),65,2.2,ash)
+        local plates = { shell, pearl, shell, gray, shell, shell, pearl, shell, gray, shell, ash }
+        for i = 0,47 do
+            local polar = yaw(-7.5*i)
+            local entry = i >= 11 and i <= 13
+            local bridge = i >= 5 and i <= 7
+            if not entry and not bridge then
+                part(hull,"Pressure wall",polar*C(0,4.6,-59),8.1,9.4,2.1,joint,true)
+                part(skin,"Rim",polar*C(0,4.65,-60.3),7.9,7.6,1.1,iron)
+                if i >= 17 and i <= 31 then
+                    part(skin,"Ion drive",polar*C(0,4.5,-61),8,4,0.45,ice,false,light)
+                    part(skin,"Baffle",polar*C(3.7,4.5,-61.4),0.4,5,1,ash)
+                else
+                    for j = -1,1 do
+                        part(skin,"Rim machinery",polar*C(j*2.4,4.5,-61),1.7,3+(i+j)%4,1.2,(i+j)%2==0 and gray or ash)
+                    end
+                end
+            end
+            for _, y in ipairs({-1,9.9}) do
+                part(skin,"Armor lip",polar*C(0,y,-60),8,1.65,3.5,plates[i%11+1])
+            end
+            -- Overlapping courses taper toward the gun well. Alternating patches break up the radial seams.
+            for j = 0,3 do
+                local radius = 55-j*12
+                local tile = polar*C(0,11.4+j*1.74,-radius)*pitch(-8.25)
+                local tint = (i+11*j)%29 == 4 and red or plates[(i*7+j*13)%11+1]
+                part(skin,"Hull plate",tile, (radius+6)*0.131,1.3,12.2,tint)
+                do
+                    part(accents,"Panel seam",tile*C(0,0.68,5.78),radius*0.117,0.08,0.16,iron)
+                    if (i+j)%3 ~= 0 then
+                        part(accents,"Patch",tile*C(0,0.74,(i*j)%7-3),radius*0.064,0.18,2+i%3,plates[(i+j)%11+1])
+                    end
+                    if (i+j)%4 == 0 then
+                        for k = 1,3 do part(accents,"Louver",tile*C(0,0.92,k*0.54-3),radius*0.067,0.16,0.29,joint) end
+                    end
+                end
+            end
+        end
+        -- Forward forks. Both inner edges stay parallel, outer edges taper to the headlamps.
+        for _, sign in ipairs({-1,1}) do
+            for i = 2,12 do
+                local w, z = 26-1.47*i, -49-5*i
+                local at = C(sign*(11+w/2),4,z)
+                part(hull,"Mandible",at,w,8.5,5.1,iron,true)
+                part(skin,"Fork armor",at*C(0,5,0),w+0.5,2,4.92,plates[(i+sign+2)%11+1])
+                part(skin,"Chin",at*C(0,-4.6,0),w+0.5,1.3,5,gray)
+                do
+                    part(accents,"Fork inset",at*C(-sign*w*0.21,6.1,0),w*0.29,0.25,4.58,i==5 and red or ash)
+                    part(accents,"Fork spine",at*C(sign*w*0.31,6.24,0),1,0.5,4.95,shell)
+                    part(accents,"Coupling",at*C(-sign*w/2,0,0),1,5,3,gray)
+                end
+            end
+            for _, z in ipairs({-72,-95}) do
+                local well = C(sign*(z==-72 and 23 or 18),10.55,z)
+                disc(skin,"Service recess",well,9,0.75,ash)
+                disc(skin,"Service recess",well*C(0,0.45,0),7.6,0.3,black)
+                for k=-1,1 do part(skin,"Feed line",well*C(k*1.5,0.7,0),0.65,0.55,6,iron) end
+            end
+            part(skin,"Headlamp",C(sign*15,4,-111.7),5,1.1,0.65,warm,false,light)
+            part(skin,"Forward rail",C(sign*7,13,-45)*pitch(-6),2,3,56,gray)
+        end
+        part(hull,"Forward hold",C(0,7,-65.5),19,8,15,ash,true)
+        part(skin,"Forward armor",C(0,13.9,-45)*pitch(-6),12,2.6,56,shell)
+        for i=1,9 do part(skin,"Hold hatch",C(0,18.08-i*0.63,-14-i*6)*pitch(-6),9.6,0.56,5.6,plates[i]) end
+        for _, sign in ipairs({-1,1}) do
+            part(skin,"Service trench",C(sign*5.7,15.95,-45)*pitch(-6),1.6,0.3,55,joint)
+            part(skin,"Power line",C(sign*5.7,16.14,-45)*pitch(-6),0.55,0.4,54,gray)
+            local edge = C(sign*27.85,4.5,-82)*yaw(sign*16.4)
+            part(skin,"Fork edge",edge,2.3,10,59,gray)
+            part(skin,"Side channel",edge*C(sign*1.2,0,0),0.45,6.8,58,joint)
+            for n=-9,9 do
+                part(accents,"Side rib",edge*C(sign*1.55,0,n*3),0.75,5.5+n%2,1.6,plates[n%11+1])
+            end
+            for j=1,8 do
+                local brace = C(sign*5.7,18.74-j*0.64,-19-j*6)*pitch(-6)
+                part(skin,"Cable clamp",brace,1.9,0.45,0.8,ash)
+            end
+        end
+        part(skin,"Tow port",C(0,6,-73.1),13,3,0.5,black)
+
+        -- The six aft heat exchangers, armored drive housing, dorsal quad turret and offset dish.
+        for i = -2,2 do
+            part(skin,"Drive shield",C(i*7,14.7,32)*pitch(6),6.84,3.2,40,plates[i+5])
+        end
+        for _, z in ipairs({25,40}) do
+            for i=-1,1 do
+                local at = C(i*11,17.65-(z-25)*0.105,z)*pitch(6)
+                disc(skin,"Exhaust lip",at,10.2,1,gray)
+                disc(skin,"Exhaust",at*C(0,0.55,0),8.8,0.35,black)
+                for j=-3,3 do part(skin,"Grille",at*C(j,0.8,0),0.35,0.4,8-j*j*0.32,iron) end
+                disc(skin,"Fan hub",at*C(0,1,0),2,0.5,ash)
+            end
+        end
+        disc(skin,"Gun platform",C(0,17,0),29,3.6,shell)
+        disc(skin,"Turret ring",C(0,19,0),17,1.5,iron)
+        disc(skin,"Gun well",C(0,20,0),12,2,gray)
+        disc(skin,"Gunner glass",C(0,21,0),7,0.6,blue)
+        for i=1,8 do part(skin,"Canopy rib",yaw(i*45)*C(0,21.45,-2),0.3,0.24,4,shell) end
+        for _, x in ipairs({-2,2}) do
+            for _, y in ipairs({20,21.6}) do
+                disc(skin,"Barrel",C(x,y,-10)*pitch(90),0.86,12,joint)
+                disc(skin,"Muzzle",C(x,y,-16)*pitch(90),1.22,2.4,ash)
+            end
+        end
+        disc(skin,"Radar mount",C(-34,16,-16),10,6,ash)
+        local dish = C(-34,24,-16)*yaw(30)*pitch(-53)
+        disc(skin,"Receiver",dish,18,1.3,gray)
+        for k = 0,19 do
+            local rib = dish*yaw(k*18)
+            part(skin,"Reflector",rib*C(0,1,-6)*pitch(13),3,0.7,7.5,plates[k%11+1])
+            part(skin,"Spoke",rib*C(0,1.37,-5)*pitch(13),0.19,0.35,8,ash)
+        end
+        disc(skin,"Antenna",dish*C(0,3,0),1,6,iron)
+        disc(skin,"Feed",dish*C(0,6,0),2.2,1,gray)
+
+        -- Angled passage to the starboard cockpit. Flat floors inside the tubular shell.
+        local neck = yaw(-45)*C(0,0,-62)
+        part(cabin,"Passage deck",neck*C(0,-0.55,0),16,1.2,38,iron,true)
+        part(cabin,"Passage roof",neck*C(0,10.4,0),16,1.6,36,gray,true)
+        for _, s in ipairs({-1,1}) do
+            part(cabin,"Passage wall",neck*C(s*7.5,4.5,s<0 and 3 or 0),1,10,s<0 and 25 or 31,ash,true)
+            part(cabin,"Pressure seal",neck*C(s*9.5,4.5,3),5,10,3,gray,true)
+            part(cabin,"Guide",neck*C(s*6.94,1,s<0 and 3 or 0),0.12,0.22,s<0 and 25 or 31,ice,false,light)
+        end
+        for i = 0,15 do
+            local ring = neck*C(0,4.6,0)*roll(i*22.5)
+            local inner = i>=2 and i<=6
+            part(cabin,"Tunnel shell",ring*C(0,9,inner and 6 or 0),3.75,1,inner and 24 or 36,plates[i%11+1])
+            for j=inner and 0 or -1,1 do part(cabin,"Cuff",ring*C(0,9.6,j*11),3.95,0.45,1,ash) end
+        end
+        local helm = C(54,0,-64)
+        part(cabin,"Cockpit floor",helm*C(0,-0.5,-1),16,1.2,35,iron,true)
+        part(cabin,"Canopy ceiling",helm*C(0,10,0),15,1,30,gray,true)
+        disc(cabin,"Elbow cap",helm*C(0,13.6,11),16,1.2,shell)
+        part(cabin,"Elbow brace",helm*C(0,14.4,12),8,0.35,4,gray)
+        part(cabin,"Aft seal",helm*C(4,4.6,15.8),8,10,1,ash,true)
+        part(cabin,"Outer lining",helm*C(8,4.6,0),1,10,32,ash,true)
+        part(cabin,"Port lining",helm*C(-8,4.6,-5),1,10,22,ash,true)
+        part(cabin,"Elbow seal",helm*C(-9,4.5,6)*yaw(-45),1.5,11,6,gray,true)
+        for i=0,19 do
+            local ring = helm*C(0,4.5,0)*roll(i*18)
+            local cut = i>=3 and i<=7
+            part(cabin,"Cockpit shell",ring*C(0,9.1,cut and -7 or 0),3,1,cut and 18 or 32,plates[i%11+1])
+            for j=0,2 do part(cabin,"Canopy band",ring*C(0,9.7,-15+j*3),3.2,0.5,0.8,j==1 and iron or pearl) end
+            local pane = ring*C(0,6.5,-22)*pitch(-23)
+            local glass = part(cabin,"Windshield",pane,2.4,0.35,13.6,blue,true,Enum.Material.Glass)
+            glass.Transparency = 0.48
+            if i%2==0 then part(cabin,"Window rib",pane*C(0,0.14,0),0.45,0.72,14,shell) end
+            part(cabin,"Window rim",ring*C(0,6.3,-22.5),2.1,0.65,0.44,gray)
+        end
+        disc(cabin,"Nose ring",helm*C(0,4.5,-28)*pitch(90),9.6,1.6,ash)
+        local nose = disc(cabin,"Nose glass",helm*C(0,4.5,-29)*pitch(90),8,0.7,blue,true,Enum.Material.Glass)
+        nose.Transparency = 0.42
+        console(cabin,helm*C(0,0,-15),13)
+        for _, s in ipairs({-1,1}) do
+            for _, z in ipairs({-10,-3}) do
+                local chair = helm*C(s*3.7,0,z)
+                disc(cabin,"Pedestal",chair*C(0,0.7,0),2,1.4,ash,true)
+                part(cabin,"Pilot chair",chair*C(0,1.6,0),3.5,0.8,3.4,hide,true)
+                part(cabin,"Backrest",chair*C(0,3,1.5)*pitch(8),3.5,4,0.8,hide,true)
+            end
+        end
+        lamp(cabin,helm*C(0,8.8,-4),ice,18)
+        lamp(cabin,neck*C(0,8.6,0),warm,18)
+
+        -- A ring corridor links the lounge, bunks, engineering and cargo hold.
+        disc(deck,"Gun ladder housing",C(0,4.6,0),15,9.2,joint,true)
+        for i=0,7 do
+            local at = yaw(i*45)
+            part(deck,"Core panel",at*C(0,4.6,-7.4),5.8,9,1,ash,true)
+            part(deck,"Core indicator",at*C(0,6.6,-8),3.4,0.3,0.14,ice,false,light)
+            lamp(deck,at*C(0,8.85,-20),warm,24)
+            for _,s in ipairs({-1,1}) do
+                part(deck,"Bulkhead",at*C(s*9.8,4.5,-28),7,9,2,gray,true)
+                part(deck,"Door trim",at*C(s*6.25,4,-28),0.48,8,2.2,joint,true)
+                part(deck,"Sconce",at*C(s*6,4.3,-28),0.2,4,0.45,warm,false,light)
+            end
+            part(deck,"Lintel",at*C(0,8.5,-28),13,1.5,2,iron,true)
+            for j=0,3 do
+                local radial = at*yaw(j*11.25)
+                for _, r in ipairs({12,24,45}) do
+                    part(deck,"Deck inlay",radial*C(0,0.03,-r),r*0.19,0.05,0.28,r==24 and brass or gray)
+                end
+            end
+        end
+        for i=0,7 do
+            local at = yaw(i*45+22.5)
+            part(deck,"Divider",at*C(0,4.6,-35),1.3,9.3,17,ash,true)
+            part(deck,"Cable run",at*C(0,8,-35),1.7,1.1,17,iron)
+            lamp(deck,at*C(0,8.7,-47),ice,22)
+        end
+        -- Wall bays and bundled conduits follow the outer pressure hull.
+        for i=0,47 do
+            if (i<5 or i>7) and (i<11 or i>13) then
+                local bay = yaw(-7.5*i)
+                part(deck,"Wall pad",bay*C(0,4.6,-57.7),7.1,7.7,0.7,i%5==0 and iron or ash)
+                for _,h in ipairs({1,7.8}) do
+                    part(deck,"Conduit",bay*C(0,h,-57),7.55,0.42,0.54,h==1 and iron or gray)
+                end
+                if i%3==0 then
+                    part(deck,"Breaker box",bay*C(0,4,-57),3.8,4.4,0.9,joint)
+                    for j=-1,1 do
+                        part(deck,"Fuse",bay*C(j,4,-56.45),0.4,2,0.26,j==0 and brass or gray)
+                    end
+                    part(deck,"Status",bay*C(0,5.6,-56.45),2.5,0.18,0.2,ice,false,light)
+                end
+            end
+        end
+        for i=0,7 do
+            local at=yaw(i*45)
+            for _, sign in ipairs({-1,1}) do
+                part(deck,"Safety line",at*C(sign*4,0.04,-36),0.24,0.06,13,brass)
+                for j=1,6 do
+                    part(deck,"Walkway grate",at*C(sign*4.6,0.05,-30-2*j),0.7,0.07,1.7,joint)
+                end
+            end
+        end
+        -- Dejarik table and curved banquette on the port side.
+        local lounge = C(-30,0,-30)
+        disc(deck,"Pedestal",lounge*C(0,1.1,0),3,2.2,iron,true)
+        disc(deck,"Holo table",lounge*C(0,2.4,0),9,0.6,brass,true)
+        disc(deck,"Board",lounge*C(0,2.75,0),8.3,0.18,black)
+        for i=0,15 do
+            local spoke = lounge*yaw(i*22.5)
+            part(deck,"Game tile",spoke*C(0,2.88,-(i%2==0 and 3.2 or 1.7)),0.76,0.1,1.3,pearl)
+        end
+        for i=-2,2 do
+            local seat = lounge*yaw(45+i*27)
+            part(deck,"Lounge seat",seat*C(0,1,-8.4),4.2,2,3.8,hide,true)
+            part(deck,"Cushion",seat*C(0,2.2,-10),4.9,4.4,1.1,hide,true)
+        end
+        for _, x in ipairs({-1,1}) do
+            for j=0,2 do
+                part(deck,"Bunk",C(x*8,0.8+3*j,-46),6,0.6,13,iron,true)
+                part(deck,"Mattress",C(x*8,1.35+3*j,-46),5.6,0.6,12,gray,true,Enum.Material.Fabric)
+            end
+            console(deck,C(x*31,0,33)*yaw(x>0 and -135 or 135),13)
+            for j=0,2 do
+                local crate = C(x*10,0,34+j*8)
+                part(deck,"Cargo",crate*C(0,2.7,0),7,5.4,7,j==0 and brass or ash,true)
+                for k=-1,1,2 do part(deck,"Strap",crate*C(k*2,2.7,0),0.52,5.6,7.1,joint) end
+            end
+        end
+        console(deck,C(-52,0,0)*yaw(90),15)
+
+        -- Sliding pressure doors sit behind a fixed, walkable ramp. The leaves
+        -- park inside the jambs, clear of the passage even at deck level.
+        local leaves = {}
+        part(hatch,"Threshold",C(61,-0.45,0),6,1,15,gray,true)
+        local ramp = C(74,-3.5,0)*roll(-15)
+        part(hatch,"Boarding ramp",ramp,23,1,14,iron,true)
+        part(hatch,"Dock",C(89,-6.42,0),12,1,16,gray,true)
+        for j=-5,5 do part(hatch,"Tread",ramp*C(j*1.9,0.55,0),0.45,0.12,12,gray) end
+        for _,s in ipairs({-1,1}) do
+            part(hatch,"Jamb",C(59,4.7,s*9.4),5,9.4,6.8,ash,true)
+            part(hatch,"Ramp beacon",ramp*C(0,0.6,s*6.5),22,0.2,0.32,ice,false,light)
+            part(hatch,"Coaming",ramp*C(0,1,s*7),23,1.6,0.55,gray,true)
+            local cf = C(59,4.48,3*s)
+            local function moving(name, offset, w, h, d, color, solid, mat)
+                local pose = cf*offset
+                local p = part(hatch,name,pose,w,h,d,color,solid,mat)
+                leaves[#leaves+1] = {part=p, closed=pose, sign=s}
+                return p
+            end
+            moving("Blast door",C(0,0,0),1,9,6,iron,true)
+            for _,f in ipairs({-1,1}) do
+                moving("Door panel",C(f*0.54,0,0),0.14,7.6,5,gray)
+                moving("Door stripe",C(f*0.65,1,0),0.15,0.8,5,red)
+                moving("Door light",C(f*0.67,0,-2.5*s),0.14,5,0.18,ice,false,light)
+            end
+        end
+        lamp(hatch,C(61,8.9,0),ice,22)
+        local button = part(hatch,"Open switch",C(61.6,4,7),0.5,1.6,1.3,warm,false,light)
+        local prompt = Instance.new("ProximityPrompt")
+        prompt.ActionText, prompt.ObjectText = "Open hatch", "Millennium Falcon"
+        prompt.KeyboardKeyCode, prompt.MaxActivationDistance = Enum.KeyCode.E, 24
+        prompt.RequiresLineOfSight, prompt.HoldDuration, prompt.Parent = false, 0, button
+        return leaves, prompt, accents
     end
 
-    function ST.start()
-        if ST.api or ST.loading then return end
-        if ST.failedAt and os.clock() - ST.failedAt < ST.RETRY then return end
-        ST.loading = true
-        task.spawn(function()
-            local ok, err = pcall(function()
-                local c = S.cfg()
-                if c.stationTextures ~= false then ST.loadTextures() end
-                local fn, cerr = (loadstring or load)(ST.source(), "=EclipseStation")
-                if not fn then error("station did not compile: " .. tostring(cerr), 0) end
-                local api = fn({
-                    genv = genv,
-                    float = c.stationFloat == true,
-                    textures = c.stationTextures ~= false,
-                    texture = function(kind) return ST.tex[kind] or nil end,
-                    log = function() end,
-                })
-                if type(api) ~= "table" then error("station module gave nothing back", 0) end
-                if genv.EclipseActive == false then pcall(api.destroy) return end -- Eclipse stopped meanwhile
-                ST.api = api
-            end)
-            ST.loading = false
-            if not ok then
-                ST.failedAt = os.clock()
-                note("Aegis Station", tostring(err):sub(1, 120), RED)
-            else
-                ST.failedAt = nil
-            end
+    function ST.labelText(dist, aboard)
+        if aboard then return "Millennium Falcon\naboard" end
+        return "Millennium Falcon\n" .. S.commas(math.floor(dist+0.5)) .. " studs  |  FALCON to dock"
+    end
+    function ST.mount(ship, base, leaves, prompt, accents)
+        local frame, phase, fraction, hold = base, 0, 0, 0
+        local api = { root=ship, alive=true, half=V(95,24,112), floating=S.cfg().stationFloat == true }
+        function api.showDetails(on)
+            for _,panel in ipairs(accents:GetChildren()) do panel.Transparency = on and 0 or 1 end
+        end
+        if S.cfg().stationTextures==false then api.showDetails(false) end
+        function api.shown() return api.alive and ship.Parent == workspace and S.inSpace end
+        function api.centre() return frame.Position end
+        function api.airlock() return frame * V(89,-2.6,0) end
+        function api.distance(pos) return (api.airlock()-pos).Magnitude end
+        function api.contains(pos)
+            if not api.shown() then return false end
+            local p = frame:PointToObjectSpace(pos)
+            local x,y,z = p.X,p.Y,p.Z
+            if x>55 and x<96 and math.abs(z)<9 and y>=-7 and y<=10 then return true end
+            if y < -1 or y > 10 then return false end
+            return x*x+z*z < 61*61 or (x>=45 and x<=63 and z>=-92 and z<=-48)
+                or (x>=32 and x<=61 and math.abs(x+z)<11)
+        end
+        local function open() hold = 4 end
+        local trigger = prompt.Triggered:Connect(function(player)
+            if player == plr and api.shown() then open() end
         end)
+        function api.dock()
+            local root = getRootPart(plr.Character)
+            if not (root and api.shown()) then return false end
+            if I and I.flying then I.stop(true) end
+            S.crashArmed = false
+            root.CFrame = frame*C(89,-2.6,0)*yaw(90)
+            root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+            open()
+            return true
+        end
+        function api.step(dt, root)
+            local pos = root and root.Position
+            if api.floating and not (pos and (api.contains(pos) or api.distance(pos)<48)) then
+                phase = phase + dt
+                frame = base*C(0,2*math.sin(phase*0.45),0)
+                ship:PivotTo(frame)
+            end
+            hold = math.max(0,hold-dt)
+            if pos then
+                local p = frame:PointToObjectSpace(pos)
+                if p.X>=43 and p.X<=94 and math.abs(p.Z)<10 and p.Y>=-6 and p.Y<10 then
+                    hold = math.max(hold,1.25)
+                end
+            end
+            local nextF = math.clamp(fraction + (hold>0 and 1 or -1)*dt/0.55,0,1)
+            if nextF == fraction then return end
+            fraction = nextF
+            local offset = 6.25*fraction*fraction*(3-2*fraction)
+            for _, leaf in ipairs(leaves) do
+                leaf.part.CFrame = frame*leaf.closed*C(0,0,leaf.sign*offset)
+            end
+        end
+        function api.destroy()
+            api.alive = false
+            trigger:Disconnect()
+            ship:Destroy()
+        end
+        return api
     end
     function ST.stop()
-        local api = ST.api
-        ST.api = nil
-        if api and api.destroy then pcall(api.destroy) end
-        if ST.mark then ST.mark.Parent = nil end
+        if ST.pending then ST.pending:Destroy(); ST.pending = nil end
+        if ST.api then ST.api.destroy(); ST.api = nil end
+        if ST.mark then ST.mark:Destroy(); ST.mark = nil end
     end
-    function ST.setKey(k, v)
-        S.setKey(k, v)
-        if k == "station" and not v then ST.stop() end
-        if k == "stationFloat" and ST.api and ST.api.setFloat then ST.api.setFloat(v == true) end
-        if k == "stationTextures" and ST.api then ST.stop() end -- built again (with or without) on the next tick in space
+    function ST.start()
+        if ST.api or ST.pending or (ST.retryAt and os.clock()<ST.retryAt) then return end
+        local top = genv.EclipseSpace.anchor()
+        if not top then return end
+        local base = C(top + V(-760,215,0))
+        local ship = Instance.new("Model")
+        ship.Name, ship.WorldPivot = "Millennium Falcon", base
+        ST.pending = ship
+        task.spawn(function()
+            local ok, err = pcall(function()
+                local leaves, prompt, accents = ST.build(ship,base,function()
+                    task.wait()
+                    if ST.pending ~= ship then error("Build cancelled",0) end
+                end)
+                if ST.pending ~= ship or not S.inSpace then return end
+                ST.api = ST.mount(ship,base,leaves,prompt,accents)
+                ship.Parent = workspace
+            end)
+            if ST.pending ~= ship then return end
+            ST.pending = nil
+            if not ST.api or not ok then ship:Destroy() end
+            if not ok then
+                ST.stop()
+                ST.retryAt = os.clock()+10
+                note("Millennium Falcon",tostring(err):sub(1,140),RED)
+            end
+        end)
     end
-    function ST.shown()
-        local api = ST.api
-        return api ~= nil and api.alive ~= false and (api.shown == nil or api.shown() == true)
+    function ST.setKey(k,v)
+        S.setKey(k,v)
+        if k=="stationFloat" and ST.api then ST.api.floating = v end
+        if k=="stationTextures" and ST.api then ST.api.showDetails(v) end
+        if k=="station" and not v then ST.stop() end
     end
     function ST.dock()
-        if not ST.shown() then
-            note("Aegis Station", S.inSpace and "It is still being built, give it a moment" or "It is up in space: fly up there first (ifly, then tospace)", RED)
-            return false
-        end
-        if I and I.flying then pcall(I.stop, true) end
-        pcall(ST.api.dock)
-        return true
+        if ST.api and ST.api.dock() then return true end
+        note("Millennium Falcon",not S.inSpace and "Enter space first" or S.cfg().station==false and "Use falcon on" or "Ship is assembling",RED)
+        return false
     end
-
     -- the marker over it, like the planets' labels: an invisible point at its middle with a label on top
     function ST.marker()
         if ST.mark and ST.mark.Parent then return ST.mark end
@@ -27407,24 +27891,21 @@ end)()
         bg.Size = UDim2.fromOffset(240, 46)
         local t = Instance.new("TextLabel")
         t.BackgroundTransparency, t.Size, t.Font, t.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.GothamBold, 16
-        t.TextColor3, t.TextStrokeTransparency, t.Text = ST.COLOR, 0.4, "Aegis Station"
+        t.TextColor3, t.TextStrokeTransparency, t.Text = ST.COLOR, 0.4, "Millennium Falcon"
         t.Parent = bg
         bg.Parent = f
         ST.mark, ST.markPart, ST.markText, ST.markGui = f, p, t, bg
         return f
     end
     function ST.tick()
-        local c = S.cfg()
-        if c.station == false then
-            if ST.api then ST.stop() end
+        if not S.inSpace or not S.sceneReady() or S.cfg().station == false then
+            if ST.api or ST.pending then ST.stop() end
             return
         end
-        if S.inSpace and S.folder and not ST.api then ST.start() end
+        if ST.api and not ST.api.shown() then ST.stop() end
+        if not ST.api then ST.start() end
         local root = getRootPart(plr.Character)
-        if not (ST.shown() and root) then
-            if ST.mark then ST.mark.Parent = nil end
-            return
-        end
+        if not (ST.api and root) then return end
         local api = ST.api
         local okC, centre = pcall(api.centre)
         local okD, dist = pcall(api.distance, root.Position)
@@ -27435,27 +27916,17 @@ end)()
         ST.markText.Text = ST.labelText(dist, S.aboardNow)
         if m.Parent ~= workspace then m.Parent = workspace end
     end
-    -- the hide-the-map way keeps it on your screen
-    local keepRoots = S.keepRoots
-    function S.keepRoots()
-        local list = keepRoots()
-        if ST.mark then list[#list + 1] = ST.mark end
-        return list
-    end
+
     local acc = 0
     table.insert(conns, RunService.Heartbeat:Connect(function(dt)
         acc = acc + dt
-        if acc < 0.2 then return end
-        acc = 0
-        pcall(ST.tick)
+        if acc >= 0.2 then acc = 0; ST.tick() end
+        if ST.api and ST.api.shown() then ST.api.step(dt,getRootPart(plr.Character)) end
     end))
-    table.insert(cleanups, function()
-        ST.stop()
-        if ST.mark then pcall(function() ST.mark:Destroy() end) end
-    end)
+    table.insert(cleanups, ST.stop)
 end)()
 
--- station [on|off|go|float|textures] - the Aegis Station in space
+-- station [on|off|go|float|textures] - the Millennium Falcon in space
 function H.station(a)
     local ST, S = UIAPI.Station, UIAPI.Space
     if not (ST and S) then return end
@@ -27463,20 +27934,21 @@ function H.station(a)
     local c = S.cfg()
     if w == "on" or w == "off" then
         ST.setKey("station", w == "on")
-        note("Aegis Station", w == "on" and "On: it appears in space" or "Off", LIGHT)
+        note("Millennium Falcon", w == "on" and "On: it appears in space" or "Off", LIGHT)
     elseif w == "float" then
         ST.setKey("stationFloat", not c.stationFloat)
-        note("Aegis Station", c.stationFloat and "Holds still" or "Floats (drifts and bobs; heavier)", LIGHT)
+        note("Millennium Falcon", c.stationFloat and "Holds still" or "Floats while unoccupied", LIGHT)
     elseif w == "textures" then
         ST.setKey("stationTextures", c.stationTextures == false)
-        note("Aegis Station", c.stationTextures == false and "Surface textures on" or "Surface textures off (plain colours)", LIGHT)
+        note("Millennium Falcon", c.stationTextures == false and "Panel details on" or "Panel details off", LIGHT)
     else
-        if ST.dock() then note("Aegis Station", "At the airlock: press E to go in", LIGHT) end
+        if ST.dock() then note("Millennium Falcon", "Walk up the ramp. The hatch opens automatically.", LIGHT) end
     end
 end
 table.insert(cmds, "station")
-cmdDocs.station = "station [on|off|go|float|textures] - The Aegis Station in space: dock at its airlock, switch it, its float or its textures"
+cmdDocs.station = "station [on|off|go|float|textures] - The Millennium Falcon in space: dock at the ramp, toggle the ship, float or panel details"
 ALIASES.aegis = "station"
+ALIASES.falcon = "station"
 
 -- Menu sounds (`UIAPI.MenuSound`, `menusounds`, Settings > General "Script volume"): every style
 -- (owner, build 255: "these audios ... will be for all styles except SAO"). Kinds: move = the pointer goes

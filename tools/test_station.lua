@@ -1,17 +1,8 @@
--- Aegis Station (build 191): runs the real station module (space/station-<version>.lua) against Roblox
--- stand-ins with working vector / rotation maths, then Eclipse's station block (UIAPI.Station).
---   lua5.4 tools/test_station.lua Eclipse.lua
+-- lua5.4 tools/test_station.lua Eclipse.lua [optional-geometry.csv]
 local src = io.open(arg[1]):read("a")
-local repo = arg[1]:match("^(.*)[/\\]") or "."
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
 
-local ver = assert(src:match('ST%.MODULE = { version = "(%x+)"'), "ST.MODULE in Eclipse.lua")
-local bytes = tonumber(src:match('ST%.MODULE = { version = "%x+", bytes = (%d+) }'))
-local mf = assert(io.open(repo .. "/space/station-" .. ver .. ".lua", "rb"), "space/station-" .. ver .. ".lua is in the repository")
-local mod = mf:read("a"); mf:close()
-check(#mod == bytes, "the module's size matches ST.MODULE.bytes (" .. #mod .. ")")
-check(mod:sub(1, #("-- Eclipse station " .. ver) + 1) == "-- Eclipse station " .. ver .. "\n", "the module's header names its version")
 
 ------------------------------------------------------------------ maths
 local V3 = {}
@@ -108,10 +99,10 @@ local function signal()
     return s
 end
 local Inst = {}
-local all = {}
+
 local function new(class)
     local o = { ClassName = class, Name = class, _kids = {}, _attr = {}, Parent = nil }
-    all[#all + 1] = o
+    if class=="ProximityPrompt" then o.Triggered = signal() end
     if class == "Part" then o.Size, o.CFrame, o.Transparency, o.Anchored = v3(4, 1, 2), CFrame.identity, 0, false end
     return setmetatable(o, Inst)
 end
@@ -164,130 +155,14 @@ Inst.__index = function(t, k)
 end
 
 local workspace = new("Workspace")
-local bulk = 0
-function workspace.BulkMoveTo(_, parts, cfs) bulk = bulk + 1 for i, p in ipairs(parts) do p.CFrame = cfs[i] end end
-function workspace.Raycast() return nil end
 local root = new("Part"); root.Name = "HumanoidRootPart"; root.CFrame = CFrame.new(0, 0, 0)
 local char = new("Model"); root.Parent = char
 local LocalPlayer = { Character = char, Name = "me" }
-local Heartbeat = signal()
-local services = {
-    Players = { LocalPlayer = LocalPlayer },
-    RunService = { Heartbeat = Heartbeat },
-    ProximityPromptService = { PromptTriggered = signal() },
-    UserInputService = { JumpRequest = signal() },
-    AssetService = { CreateEditableImage = function() error("EditableImage is not available here") end },
-}
-local game = { GetService = function(_, n) return assert(services[n], n) end }
 local enumMT = { __index = function(t, k) local v = setmetatable({ Name = k }, { __index = function(_, kk) return kk end }); rawset(t, k, v) return v end }
 local Enum = setmetatable({}, { __index = function(t, k) local e = setmetatable({}, enumMT); rawset(t, k, e) return e end })
 local function color(r, g, b) return setmetatable({ R = r, G = g, B = b }, { __index = { Lerp = function(a, c, f) return color(a.R + (c.R - a.R) * f, a.G + (c.G - a.G) * f, a.B + (c.B - a.B) * f) end } }) end
 local Color3 = { new = color, fromRGB = function(r, g, b) return color(r / 255, g / 255, b / 255) end }
-local function rnd(seed)
-    local x = seed
-    local function nxt() x = (x * 1103515245 + 12345) % 2147483648 return x / 2147483648 end
-    return { NextNumber = function(_, a, b) local u = nxt() if a then return a + (b - a) * u end return u end,
-        NextInteger = function(_, a, b) return a + math.floor(nxt() * (b - a + 1)) end }
-end
-local B = {}
-local buffer = {
-    fromstring = function(s) return { s = s } end,
-    readu8 = function(b, o) return b.s:byte(o + 1) end,
-    readu16 = function(b, o) return (string.unpack("<I2", b.s, o + 1)) end,
-    readu32 = function(b, o) return (string.unpack("<I4", b.s, o + 1)) end,
-    readi16 = function(b, o) return (string.unpack("<i2", b.s, o + 1)) end,
-    readf32 = function(b, o) return (string.unpack("<f", b.s, o + 1)) end,
-    readstring = function(b, o, n) return b.s:sub(o + 1, o + n) end,
-}
-local bit32 = {
-    bor = function(...) local r = 0 for _, v in ipairs({ ... }) do r = r | v end return r end,
-    band = function(a, b) return a & b end, lshift = function(a, n) return a << n end, rshift = function(a, n) return a >> n end,
-}
-local texAsked = {}
-local genv = {}
-local env = setmetatable({
-    game = game, workspace = workspace, Instance = { new = new }, Vector3 = Vector3, CFrame = CFrame, Enum = Enum, Color3 = Color3,
-    Vector2 = { new = function(x, y) return { X = x, Y = y } end, zero = { X = 0, Y = 0 } },
-    UDim2 = { new = function() return {} end, fromScale = function() return {} end, fromOffset = function() return {} end },
-    UDim = { new = function() return {} end },
-    ColorSequence = { new = function() return {} end }, ColorSequenceKeypoint = { new = function() return {} end },
-    RaycastParams = { new = function() return {} end },
-    Random = { new = rnd }, buffer = buffer, bit32 = bit32, Content = { fromObject = function(x) return x end },
-    task = { wait = function() end, spawn = function(f) f() end }, getgenv = function() return genv end,
-    warn = function() end, print = function() end,
-}, { __index = _G })
-env.math = setmetatable({ atan2 = math.atan2 or math.atan, clamp = function(x, a, b) return math.max(a, math.min(b, x)) end }, { __index = math })
-env.table = setmetatable({ create = function() return {} end, clear = function(t) for k in pairs(t) do t[k] = nil end end }, { __index = table })
-
------------------------------------------------------------------- the module
-local fn = assert(load(mod, "=station", "t", env))
-local t0 = os.clock()
-local api = fn({ genv = genv, float = false, textures = true,
-    texture = function(kind) texAsked[kind] = true return "rbxasset://station/" .. kind .. "_v1.png" end })
-local took = os.clock() - t0
-check(type(api) == "table" and genv.AegisStation == api and api.alive, string.format("the module builds and registers genv.AegisStation (%.1f s here)", took))
-local folder = api.root
-local parts, models, tex, texKinds, lights, prompts = 0, 0, 0, {}, 0, 0
-local badPos = 0
-for _, d in ipairs(folder:GetDescendants()) do
-    if d.ClassName == "Part" then
-        parts = parts + 1
-        local p = d.CFrame.p
-        if not (p.X == p.X and p.Y == p.Y and p.Z == p.Z) or math.abs(p.X) > 2000 or math.abs(p.Z) > 2000 then badPos = badPos + 1 end
-    elseif d.ClassName == "Model" then models = models + 1
-    elseif d.ClassName == "Texture" then
-        tex = tex + 1
-        texKinds[d.Texture or "?"] = true
-    elseif d.ClassName == "PointLight" then lights = lights + 1
-    elseif d.ClassName == "ProximityPrompt" then prompts = prompts + 1 end
-end
-check(api.parts == 6714 and parts > 6714 + 185, "every part is built (" .. parts .. " parts: 6714 from the model + moving parts + hardware)")
-check(models >= 185, "the 185 moving pieces are models (" .. models .. ")")
-check(badPos == 0, "every part sits at a real place near the station")
-check(tex > 5000 and api.faces() == tex, "surfaces are textured (" .. tex .. " faces)")
-local n = 0
-for k in pairs(texKinds) do n = n + 1 end
-check(n >= 8 and texKinds["rbxasset://station/hull_v1.png"] and texKinds["rbxasset://station/floor_v1.png"],
-    "the textures are Eclipse's picture files (" .. n .. " kinds), not runtime drawing")
-check(texAsked.hull and texAsked.screen and texAsked.solar, "the module asks Eclipse for each kind")
-check(lights > 100 and prompts > 4, "lamps (" .. lights .. ") and prompts (" .. prompts .. ": airlock, hangar, seats, bunks, consoles)")
-check(folder.Parent == nil and api.shown() == false, "nothing shows until you are in space")
-
--- in space: the module places itself ahead of where you came out (Eclipse's bridge)
-local exit, sun = v3(0, 50000, 0), v3(5000, 51600, 0)
-local active = true
-genv.EclipseSpace = { active = function() return active end, anchor = function() return exit, sun end }
-Heartbeat:Fire(0.2)
-check(api.shown() == true and folder.Parent == workspace, "in space it appears")
-local c = api.centre()
-local away = (v3(c.X, 0, c.Z) - v3(exit.X, 0, exit.Z)).Magnitude
-check(math.abs(away - 760) < 30 and c.Y > exit.Y + 150 and c.Y < exit.Y + 300,
-    string.format("it floats about 760 studs ahead and above where you came out (%.0f studs, %.0f up)", away, c.Y - exit.Y))
-check(api.distance(c) == 0 and api.contains(c), "its middle is inside it (distance 0)")
-local along = (api.cframe() * v3(0, 0, 1000)) - api.cframe().p -- 1000 studs along its own Z axis
-local d = api.distance(c + along)
-check(math.abs(d - (1000 - api.half.Z)) < 0.01, string.format("distance to its hull from 1000 studs off its middle: %.0f (1000 - half depth %.0f)", d, api.half.Z))
-check(api.distance(api.airlock()) < 40, "the airlock is at its edge")
--- docking stands you at the airlock
-api.dock()
-check((root.CFrame.p - api.airlock()).Magnitude < 1, "dock puts you at the airlock")
--- no float: placed once, not moved every frame
-local before = bulk
-for _ = 1, 30 do Heartbeat:Fire(1 / 30) end
-check(bulk == before, "holding still: no part moved again (" .. (bulk - before) .. " moves)")
-api.setFloat(true)
-for _ = 1, 10 do Heartbeat:Fire(1 / 30) end
-check(bulk > before, "floating: it moves")
-api.setFloat(false)
--- out of space it goes away
-active = false
-Heartbeat:Fire(0.2)
-check(api.shown() == false and folder.Parent == nil, "back down: it is put away")
-api.destroy()
-check(genv.AegisStation == nil and api.alive == false and #Heartbeat.fns == 0, "destroy disconnects everything and unregisters")
-
------------------------------------------------------------------- Eclipse's block
-local a = assert(src:find("-- AEGIS STATION in space (`UIAPI.Station`", 1, true))
+local a = assert(src:find("-- Millennium Falcon in space (`UIAPI.Station`", 1, true))
 local b = assert(src:find("-- Menu sounds (`UIAPI.MenuSound`", a, true))
 local block = src:sub(a, b - 1)
 local notes = {}
@@ -297,16 +172,12 @@ function S.setKey(k, v) S.cfgv[k] = v end
 function S.commas(n2) local s2 = tostring(n2):reverse():gsub("(%d%d%d)", "%1,"):reverse() return (s2:gsub("^,", "")) end
 function S.keepRoots() return {} end
 local beat = signal()
-local downloads, files = {}, {}
+function S.sceneReady() return S.inSpace end
+local genv = {EclipseSpace={anchor=function() return v3(0,53410,0) end}}
+local mathMock = setmetatable({clamp=function(x,a,b) return math.min(b,math.max(x,a)) end},{__index=math})
 local env2 = setmetatable({
     UIAPI = { Space = S, IFly = { flying = false } }, Cfg = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, conns = {}, cleanups = {},
-    genv = genv, note = function(_, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
-    SETTINGS = { Auras = { assetBase = "https://repo/" } },
-    urlImageAsset = function(url, tag) downloads[#downloads + 1] = url return "rbxasset://" .. tag .. "/" .. url:match("[^/]+$") end,
-    game = { HttpGet = function(_, url) downloads[#downloads + 1] = url return mod end },
-    isfile = function(p) return files[p] ~= nil end, readfile = function(p) return files[p] end,
-    writefile = function(p, s2) files[p] = s2 end, isfolder = function() return true end, makefolder = function() end,
-    loadstring = function(s2, name) return load(s2, name, "t", env) end,
+    math = mathMock, genv = genv, note = function(_, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     RunService = { Heartbeat = beat }, workspace = workspace, plr = LocalPlayer, getRootPart = function(ch) return ch and ch:FindFirstChild("HumanoidRootPart") end,
     Instance = { new = new }, Vector3 = Vector3, CFrame = CFrame, Color3 = Color3, Enum = Enum,
     UDim2 = { fromOffset = function() return {} end, fromScale = function() return {} end },
@@ -314,39 +185,95 @@ local env2 = setmetatable({
 }, { __index = _G })
 assert(load(block, "stationblock", "t", env2))()
 local ST = env2.UIAPI.Station
-check(ST and ST.labelText(1234.4) == "Aegis Station\n1,234 studs  |  STATION docks you" and ST.labelText(0, true) == "Aegis Station\naboard",
-    "label text: name and studs to the hull, like the planets")
-check(ST.valid(mod) and not ST.valid(mod:sub(1, -2)) and not ST.valid(("x"):rep(#mod)), "the size + header check")
 beat:Fire(0.25)
-check(ST.api == nil and #downloads == 0, "on the ground nothing is downloaded")
-S.inSpace, S.folder = true, {}
-genv.EclipseSpace.active = function() return true end
+check(not ST.api, "ship stays off the ground")
+S.inSpace = true
 beat:Fire(0.25)
-check(ST.api ~= nil and genv.AegisStation == ST.api, "in space: downloaded, built and registered")
-local texDl = 0
-for _, u in ipairs(downloads) do if u:find("assets/space/station/", 1, true) then texDl = texDl + 1 end end
-check(texDl == 11 and downloads[#downloads] == "https://repo/space/station-" .. ver .. ".lua", "the 11 surface pictures, then the module, from the repository")
-check(files["Eclipse/engine/station-" .. ver .. ".lua"] == mod, "the module is cached on the device")
-Heartbeat:Fire(0.2) -- the module's own loop: it sees space and shows itself
+local api = assert(ST.api,notes[1])
+local base = CFrame.new(api.centre())
+check(ST.mark.Parent == workspace and ST.markText.Text:find("Millennium Falcon",1,true),"Falcon marker appears in space")
+local solids, buttons, doors = {}, {}, {}
+local function name(key) return type(key) == "table" and key.Name or "Block" end
+local function geometry(path)
+    local f = assert(io.open(path,"w"))
+    for _, p in ipairs(api.root:GetDescendants()) do
+        if p:IsA("Part") then
+            local c = base:ToObjectSpace(p.CFrame)
+            local row = {p.Parent.Name,p.Name,name(p.Shape),name(p.Material),p.Color.R,p.Color.G,p.Color.B,p.Transparency,
+                p.Size.X,p.Size.Y,p.Size.Z,c.X,c.Y,c.Z}
+            for i=1,3 do for j=1,3 do row[#row+1] = c.r[i][j] end end
+            f:write(table.concat(row,","),"\n")
+        end
+    end
+    f:close()
+end
+for _, p in ipairs(api.root:GetDescendants()) do
+    if p:IsA("Part") and p.CanCollide then solids[#solids+1] = p end
+    if p.Name=="Blast door" then doors[#doors+1] = p end
+    if p.ClassName=="ProximityPrompt" then buttons[#buttons+1] = p end
+end
+local function opened() return math.abs(doors[1].Position.Z-base.Z)>9 end
+check(#doors==2 and not opened() and #buttons==1,"two closed leaves and one prompt")
+buttons[1].Triggered:Fire(LocalPlayer)
+beat:Fire(0.6)
+check(opened(),"E opens the pressure doors")
+beat:Fire(5)
+check(not opened(),"empty hatch closes")
+env2.H.station({"go"})
+check((root.Position-api.airlock()).Magnitude<0.1 and api.contains(root.Position),"station go puts feet over the boarding pad")
+beat:Fire(0.65)
+check(opened(),"ramp approach opens both leaves")
+if arg[2] then geometry(arg[2]) end
+root.CFrame=base*CFrame.new(59,3,0)
+for _=1,12 do beat:Fire(0.5) end
+check(opened(),"hatch stays open while occupied")
+-- Sample the route, checking a three-stud avatar width at shin, waist and head level.
+local function walk(x,y,z)
+    assert(api.contains(base*v3(x,y+3,z)), "gravity gap at "..x..","..z)
+    for _, part in ipairs(solids) do
+        for _,dy in ipairs({0.6,3,5.7}) do
+            local q = part.CFrame:PointToObjectSpace(base*v3(x,y+dy,z))
+            local r = part.Size/2
+            if math.abs(q.X)<r.X and math.abs(q.Y)<r.Y and math.abs(q.Z)<r.Z then
+                error("path blocked by "..part.Name.." at "..x..","..y+dy..","..z)
+            end
+        end
+    end
+end
+for _,side in ipairs({-1.5,0,1.5}) do
+    for x=89,18,-1 do walk(x,math.max(-5.92,math.min(0,(63-x)*0.268)),side) end
+    for i=0,45 do walk(18*math.cos(math.rad(i))+side,0,-18*math.sin(math.rad(i))) end
+    for i=13,54 do walk(i+side,0,-i) end
+    for z=-54,-76,-1 do walk(54+side,0,z) end
+end
+print("ok   clear route from pad through corridor to pilot controls")
+root.CFrame=base*CFrame.new(39,3,0)
+beat:Fire(5)
+check(not opened(),"hatch closes behind the player")
+root.CFrame=base*CFrame.new(46,3,0)
+beat:Fire(0.6)
+check(opened(),"approaching from inside reopens the doors")
+local panels = api.root:FindFirstChild("Panel details"):GetChildren()
+env2.H.station({"textures"})
+check(ST.api==api and panels[1].Transparency==1 and opened(),"changing details does not remove the floor or reset the door")
+env2.H.station({"textures"})
+check(panels[1].Transparency==0,"details can be restored")
+env2.H.station({"off"})
+check(not api.alive and not ST.api and not ST.mark,"off removes model and marker")
+env2.H.station({"on"})
 beat:Fire(0.25)
-check(ST.mark and ST.mark.Parent == workspace and ST.markText.Text:find("Aegis Station\n", 1, true) and ST.markText.Text:find("studs", 1, true),
-    "the label over it shows its name and distance: " .. tostring(ST.markText and ST.markText.Text):gsub("\n", " / "))
-check(ST.markGui.AlwaysOnTop == true and ST.markGui.MaxDistance >= 1e6, "the label is always on top, from any distance")
-check(#S.keepRoots() == 1, "the label is kept visible by the hide-the-map way")
-env2.H.station({})
-check((root.CFrame.p - ST.api.airlock()).Magnitude < 1, "station (go) docks you at the airlock")
-env2.H.station({ "off" })
-check(ST.api == nil and genv.AegisStation == nil and ST.mark.Parent == nil, "station off: taken down")
-local n2 = #downloads
-env2.H.station({ "on" })
-beat:Fire(0.25)
-check(ST.api ~= nil and #downloads == n2, "station on again: built from the cached module and pictures (nothing downloaded)")
+check(ST.api and ST.api~=api,"rebuild after enabling")
 S.inSpace = false
-genv.EclipseSpace.active = function() return false end
-Heartbeat:Fire(0.2)
-beat:Fire(0.25); beat:Fire(0.25)
-check(ST.mark.Parent == nil, "back down: the label goes with it")
-for _, f in ipairs(env2.cleanups) do f() end
-check(genv.AegisStation == nil, "Eclipse stopping takes the station down")
+beat:Fire(0.25)
+check(not ST.api and not ST.mark,"leaving space tears down Falcon")
+local pending
+env2.task.spawn=function(fn) pending=coroutine.create(fn); assert(coroutine.resume(pending)) end
+env2.task.wait=coroutine.yield
+S.inSpace = true
+beat:Fire(0.25)
+check(ST.pending and not ST.api,"construction yields between batches")
+ST.stop()
+assert(coroutine.resume(pending))
+check(not ST.api and not ST.pending and coroutine.status(pending)=="dead","cancelled build cannot respawn on exit")
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

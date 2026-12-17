@@ -9,8 +9,8 @@ local block = src:sub(a, b - 1)
 -- the black hole (its own block after the VFX library) runs on the same Space tables
 do
     local h1 = src:find("-- Black hole (`UIAPI.BlackHole`", 1, true)
-    -- up to the Aegis Station block (build 191; tools/test_station.lua tests that one)
-    local h2 = src:find("-- AEGIS STATION in space (`UIAPI.Station`", h1 or 1, true) or src:find("-- Menu sounds (`UIAPI.MenuSound`", h1 or 1, true)
+    -- up to the Millennium Falcon block (tools/test_station.lua tests that one)
+    local h2 = src:find("-- Millennium Falcon in space (`UIAPI.Station`", h1 or 1, true) or src:find("-- Menu sounds (`UIAPI.MenuSound`", h1 or 1, true)
     if h1 then block = block .. src:sub(h1, assert(h2) - 1) end
 end
 
@@ -236,6 +236,9 @@ if arg[2] == "--load" then
     S.voidAt = root.Position
     resumeTasks(); resumeTasks()
     check(S.coverFrame.BackgroundTransparency == 1, "entry cover fades after publishing the scene")
+    check(not S.belt, "entry cover and player movement are independent of asteroid construction")
+    for _=1,8 do resumeTasks() end
+    check(S.belt and #S.belt.rocks == 756, "background construction finishes with a stalled stream")
     local first = S.folder
     first:Destroy()
     S.tick()
@@ -307,6 +310,42 @@ if arg[2] == "--art" then
         and sky.MoonTextureId == "rbxassetid://0", "original star field without duplicate Sun and Moon sprites")
     check(S.folder and not S.folder:FindFirstChild("EclipseSpaceGalaxy"), "no geometry blocking the sky")
     check(#S.BODIES == 9, "all eight planets and the Moon")
+    local origin = S.origin + S.shiftV
+    local rocks = assert(S.belt).rocks
+    local counts, arcs, total = {}, {}, 0
+    local jupiter
+    for _,b in ipairs(S.BODIES) do if b.name=="Jupiter" then jupiter=b end end
+    for _,r in ipairs(rocks) do
+        local d = r.center-origin
+        local radius = math.sqrt(d.X*d.X+d.Z*d.Z)
+        local angle = math.atan(d.Z,d.X)%(2*math.pi)
+        if r.band=="Main belt" then
+            assert(radius>4134 and radius<4561)
+            arcs[math.floor(angle*12/math.pi)] = true
+        else
+            local delta = angle-jupiter.angle-(r.band=="L4" and 1 or -1)*math.pi/3
+            assert(math.abs(delta)<0.38 and math.abs(radius-jupiter.dist)<162)
+        end
+        for _,b in ipairs(S.bodies) do
+            assert((r.center-b.center).Magnitude>b.size/2+r.size,"asteroid intersects "..b.name)
+        end
+        assert(not r.core.CanCollide and not r.core.CanQuery)
+        counts[r.band] = (counts[r.band] or 0)+1
+    end
+    for _ in pairs(arcs) do total=total+1 end
+    check(total==24 and counts["Main belt"]==540 and counts.L4==108 and counts.L5==108,
+        "full main belt and two Trojan arcs, clear of all bodies")
+    local first = rocks[1]
+    local bulk
+    function workspace:BulkMoveTo(parts, poses)
+        assert(#parts==#poses)
+        bulk = #parts
+        for i,p in ipairs(parts) do p.CFrame=poses[i] end
+    end
+    S.drawBelt(first.center,{})
+    check(first.facets and first.scale==1 and bulk>0, "nearby rocks have crags and use full scale")
+    S.drawBelt(origin,{})
+    check(not first.facets and first.scale<0.12 and bulk==#rocks, "distant rocks use scaled copies in a single batch")
     for _, body in ipairs(S.BODIES) do
         local look = S.folder:FindFirstChild("EclipseSpace" .. body.name .. "Look")
         local mesh = look:FindFirstChildOfClass("SpecialMesh")
@@ -323,6 +362,7 @@ if arg[2] == "--art" then
     S.leave(true, true)
     check(not S.folder and not S.sky and gameSky.Parent == Lighting and gameAtmo.Parent == Lighting,
         "leaving restores the game sky and atmosphere")
+    check(not S.belt, "leaving releases the belt")
     print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
     os.exit(fails == 0 and 0 or 1)
 end
