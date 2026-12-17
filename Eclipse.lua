@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-284" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-285" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -37698,7 +37698,8 @@ end)()
                     ImageRectSize=Vector2.new(w,h)},gui)
             end
         end
-        obj.Anchored, obj.CanCollide, obj.CanTouch, obj.CanQuery, obj.CastShadow = true,false,false,false,false
+        obj.Anchored, obj.CanCollide = true,false
+        obj.CanTouch, obj.CanQuery, obj.CastShadow = false,false,false
         obj.Name = i==4 and "Seal" or "Wing"..i
         obj.Parent = parent
         return {part=obj,offset=offset,size=obj.Size}
@@ -37712,7 +37713,8 @@ end)()
     end
     local function fire(parent)
         local anchor = make("Part",{Name="Voidfire",Anchored=true,CanCollide=false,CanTouch=false,
-            CanQuery=false,CastShadow=false,Transparency=1,Size=V(1.8,1.95,.09)},parent)
+            CastShadow=false,Transparency=1,Size=V(1.8,1.95,.09)},parent)
+        anchor.CanQuery = false
         local light = make("PointLight",{Color=violet,Range=6,Brightness=1.5},anchor)
         local flames = make("ParticleEmitter",{
             Texture="rbxasset://textures/particles/fire_main.dds",LightEmission=.77,LightInfluence=0,
@@ -37729,8 +37731,10 @@ end)()
         return anchor, light, flames
     end
     function R.draw(h,t)
-        local back = h.torso.CFrame*C(0,.12,h.torso.Size.Z*.5+.69)
         local beat = t*pi*(h.mode=="walk" and 1.5 or 1)
+        -- Float the separate effect, never the physical character.
+        local bob = h.mode=="idle" and .13*sin(beat) or 0
+        local back = h.torso.CFrame*C(0,.12+bob,h.torso.Size.Z*.5+.69)
         local pulse = (.5+.5*sin(beat+.78))^3
         h.anchor.CFrame = back*C(0,.08,.08)
         h.light.Brightness = 1.3+2*pulse
@@ -37784,13 +37788,17 @@ end)()
     local function jointMap(char,rest)
         local out = {}
         for _, m in ipairs(char:GetDescendants()) do
-            local p,orient
+            local parent,p,orient
             if m:IsA("Motor6D") and m.Part0 and m.Part1 then
-                p,orient = m.Part1,((rest and rest[m]) or m.C0).Rotation
+                parent,p,orient = m.Part0,m.Part1,((rest and rest[m]) or m.C0).Rotation
             elseif m:IsA("AnimationConstraint") and m.Attachment0 and m.Attachment1 then
-                p,orient = m.Attachment1.Parent,m.Attachment0.CFrame.Rotation
+                parent,p,orient = m.Attachment0.Parent,m.Attachment1.Parent,m.Attachment0.CFrame.Rotation
             end
-            if p and p.Parent==char then
+            -- Exclude the locomotion root in either direction, including custom rigs,
+            -- and never pose the joint linking a Reanim clone to its original body.
+            if parent and p and parent.Parent==char and p.Parent==char
+                and parent.Name~="HumanoidRootPart" and p.Name~="HumanoidRootPart"
+                and m.Name~="PuppetRoot" then
                 out[p.Name] = {motor=m, rot=orient, inv=orient:Inverse()}
             end
         end
@@ -37823,12 +37831,9 @@ end)()
                 end
             end
         end
-        local lift = idle*(.38+.13*sin(b)) + (walk and .055*(1-cos(phase*2)) or 0)
         local turn = walk and .18*cos(phase) or .1*sin(b*.5)+.43*air
         local spine = A(walk and -.07 or .03+.04*air,turn,walk and .04*sin(phase) or -.04*sin(b))
-        put("LowerTorso",C(0,lift,0))
         put("UpperTorso",spine)
-        put("Torso",C(0,lift,0)*spine)
         put("Head",A(.11+sin(b)*.04-.14*air,-turn*.85+.19*idle,.034))
         for _, s in ipairs({-1,1}) do
             local side = s==1 and "Right" or "Left"
@@ -37874,6 +37879,38 @@ end)()
         end
         return false
     end
+    -- If sustained walk input produces no horizontal travel, yield the joints and
+    -- resume the normal state loop. Do not force velocity or alter game movement settings.
+    local function stalled(h,mode,dt)
+        local pos = h.root.Position
+        local start = h.walkOrigin
+        if start then
+            local dx,dz = pos.X-start.X,pos.Z-start.Z
+            local threshold = h.yielding and .5 or .08
+            if dx*dx+dz*dz >= threshold*threshold then
+                h.yielding,h.walkOrigin,h.still = false,nil,0
+            end
+        end
+        if h.yielding then
+            -- Walking into a wall must not leave the idle pose disabled after key-up.
+            if mode~="idle" then h.idleTime=0; return true end
+            h.idleTime = (h.idleTime or 0)+dt
+            if h.idleTime<.2 then return true end
+            h.yielding = false
+        end
+        if mode~="walk" or h.hum.MoveDirection.Magnitude<=.05 then
+            h.walkOrigin,h.still = nil,0
+            return false
+        end
+        h.walkOrigin = h.walkOrigin or pos
+        h.still = (h.still or 0)+math.min(dt,.1)
+        if h.still>=.45 then
+            h.yielding,h.idleTime = true,0
+            R.release(h)
+            return true
+        end
+        return false
+    end
     local function simulate(h,dt)
         local mine = h.player==plr
         local localRig = mine and Reanim.active
@@ -37882,12 +37919,11 @@ end)()
         local peer = UIAPI.peerAuras
         if mine then
             if (UIAPI.IFly and UIAPI.IFly.flying) or (UIAPI.Limbs and UIAPI.Limbs.on)
-                or R.manual(rs) then
+                or R.manual(rs) or actionPlaying(h.hum) then
                 mode = "manual"
-            else
-                if localRig then R.hold(h,rs) end
-                if actionPlaying(h.hum) then mode = "manual" end
             end
+            if stalled(h,mode,dt) then mode = "manual" end
+            if localRig and mode~="manual" then R.hold(h,rs) end
             if peer and peer.setReaper then peer.setReaper(mode) end
         else
             local signal = peer and peer.reaperMode and peer.reaperMode(h.player.Character)

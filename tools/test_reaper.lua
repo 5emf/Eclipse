@@ -26,8 +26,8 @@ end
 local pre = event()
 local function rig(name)
     local m = {Name=name,Parent=true}
-    local torso = {CFrame=cf(),Size={Z=1}}
-    local root = {Parent=m,AssemblyLinearVelocity={X=0,Z=0}}
+    local torso = {Name=name,Parent=m,CFrame=cf(),Size={Z=1}}
+    local root = {Name="HumanoidRootPart",Position={X=0,Y=0,Z=0},Parent=m,AssemblyLinearVelocity={X=0,Z=0}}
     local anim = {tracks={}}
     function anim:GetPlayingAnimationTracks() return self.tracks end
     function anim:LoadAnimation(a)
@@ -38,13 +38,16 @@ local function rig(name)
         table.insert(self.tracks,track)
         return track
     end
-    local hum = {Parent=m,Health=100,MoveDirection={Magnitude=0},state="Running",GetState=function(self) return self.state end,
+    local hum = {WalkSpeed=16,Parent=m,Health=100,MoveDirection={Magnitude=0},state="Running",GetState=function(self) return self.state end,
         FindFirstChildOfClass=function() return anim end}
     function m:FindFirstChildOfClass() return hum end
     function m:FindFirstChild(id) if id=="Torso" then return torso end end
-    local motor = {Part0=root,Part1={Name=name,Parent=m},Parent=m,C0=cf(),Enabled=true,
+    local motor = {Part0=torso,Part1={Name=name=="Torso" and "Left Arm" or "LeftUpperArm",Parent=m},Parent=m,C0=cf(),Enabled=true,
         IsA=function(_,class) return class=="Motor6D" end}
-    function m:GetDescendants() return {motor} end
+    local lower=name=="Torso" and torso or {Name="LowerTorso",Parent=m}
+    m.rootMotor={Part0=root,Part1=lower,Name="RootJoint",Parent=m,C0=cf(),Enabled=true,Transform=cf(),IsA=motor.IsA}
+    m.puppet={Part0=root,Part1={Name="Right Arm",Parent=m},Name="PuppetRoot",Parent=m,C0=cf(),Enabled=true,IsA=motor.IsA}
+    function m:GetDescendants() return {motor,self.rootMotor,self.puppet} end
     return m,motor,root,hum,anim
 end
 local clone,j,root,hum,cloneAnimator = rig("Torso")
@@ -207,4 +210,44 @@ pre:fire();flat.step()
 assert(flat.mode=="manual" and stops==1 and rs.stateConn and flat.rig[1][1].part.Transparency==1)
 checkJoins(flat,true)
 flat.destroy()
+-- Simulate a controller that needs exclusive ownership of the root motor.
+-- Motor translations, puppet links, anchored FX and disabled inputs must not drive the avatar.
+for _,active in ipairs({true,false}) do
+    env.Reanim.active=active
+    rs.manualOverride=false
+    rs.stateLastState=nil
+    rs.reanimCurrentName=nil
+    rs.stateConn=active
+    local char,limb,hrp,controller=rig(active and "Torso" or "UpperTorso")
+    local run=build({player=plr,char=char,hrp=hrp})
+    local saved=char.rootMotor.Transform
+    controller.MoveDirection.Magnitude=1
+    for frame=1,90 do
+        hrp.Position={X=frame*.08,Y=0,Z=0}
+        pre:fire()
+        assert(run.mode=="walk" and not run.yielding and limb.Transform)
+        assert(char.rootMotor.Transform==saved and not char.puppet.Transform)
+        assert(not hrp.Anchored and controller.WalkSpeed==16 and not controller.PlatformStand)
+    end
+    -- Persistent walk input without travel must return movement to the normal controller.
+    for frame=1,35 do pre:fire() end
+    assert(run.yielding and run.mode=="manual" and limb.Transform==env.CFrame.identity)
+    if active then assert(rs.stateConn,"restore Reanim on a stall") end
+    run.step()
+    assert(run.rig[1][2].part.CanCollide==false and run.anchor.CanCollide==false)
+    hrp.Position={X=8,Y=0,Z=0}
+    pre:fire()
+    assert(run.mode=="walk" and not run.yielding)
+    controller.state="Jumping"
+    pre:fire()
+    assert(run.mode=="jump" and char.rootMotor.Transform==saved)
+    controller.state="Running"
+    for frame=1,35 do pre:fire() end
+    assert(run.yielding)
+    controller.MoveDirection.Magnitude=0
+    for frame=1,15 do pre:fire() end
+    assert(run.mode=="idle" and not run.yielding,"release after walking into a wall")
+    run.destroy()
+    assert(char.rootMotor.Transform==saved and not char.puppet.Transform)
+end
 print("Reaper mesh, fallback, manual priority, state restoration, peer sync and cleanup passed")
