@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-281" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-282" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -5538,7 +5538,8 @@ Baseplate.load()
 
 Esp = { mode = "off", hitboxes = false, tracers = false, teamColor = false, hidden = {}, entries = {}, conns = {}, layer = nil }
 local ESP_FONT = "rbxasset://fonts/families/Montserrat.json"
-local ESP_DEFAULT = Color3.fromRGB(226, 226, 226)
+Esp.avatar, Esp.health, Esp.distance = true, true, true
+Esp.tint = Color3.fromRGB(226, 226, 226)
 
 local function espHidden(p)
     local t = p.Team
@@ -5550,7 +5551,7 @@ local function espColor(p)
         local ok, col = pcall(function() return p.TeamColor.Color end)
         if ok and typeof(col) == "Color3" then return col end
     end
-    return ESP_DEFAULT
+    return Esp.tint
 end
 
 local function espDrop(entry, key)
@@ -5570,6 +5571,11 @@ local function espLabel(e, p, adornee)
         Name = "EclipseESP_" .. p.UserId, AlwaysOnTop = true, LightInfluence = 0,
         Size = UDim2.fromOffset(280, 50), StudsOffsetWorldSpace = Vector3.new(0, Tags.gui[p.UserId] and 6.5 or 4.2, 0), Adornee = adornee,
     }, guiRoot())
+    Esp.makePill(e, p, bb)
+    e.bb = bb
+end
+
+function Esp.makePill(e, p, bb)
     local pill = make("Frame", {
         Name = "Pill", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2),
         Size = UDim2.fromOffset(130, 44), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.12, BorderSizePixel = 0,
@@ -5602,16 +5608,32 @@ local function espLabel(e, p, adornee)
     make("UICorner", { CornerRadius = UDim.new(1, 0) }, e.track)
     e.fill = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(78, 229, 154), BorderSizePixel = 0 }, e.track)
     make("UICorner", { CornerRadius = UDim.new(1, 0) }, e.fill)
-    e.bb, e.pill = bb, pill
+    e.pill, e.layoutName = pill, nil
 end
 
 local function espPaint(e, p, char, dist, col)
     local hum = char:FindFirstChildOfClass("Humanoid")
     local hp = 1
     if hum and hum.MaxHealth > 0 then hp = math.clamp(hum.Health / hum.MaxHealth, 0, 1) end
-    e.name.Text = p.DisplayName
+    Esp.paintPill(e, p, dist, col, hp)
+end
+
+function Esp.paintPill(e, p, dist, col, hp)
+    if e.layoutName ~= p.DisplayName or e.withAvatar ~= Esp.avatar or e.withDistance ~= Esp.distance or e.withHealth ~= Esp.health then
+        e.layoutName, e.withAvatar, e.withDistance, e.withHealth = p.DisplayName, Esp.avatar, Esp.distance, Esp.health
+        local left = Esp.avatar and 43 or 14
+        local textWidth = math.min(213, math.max(Esp.distance and 78 or 40, #p.DisplayName * 7.5))
+        e.avatar.Visible, e.sub.Visible, e.track.Visible = Esp.avatar, Esp.distance, Esp.health
+        e.name.Text = p.DisplayName
+        e.name.Position = UDim2.fromOffset(left, Esp.distance and 5 or (Esp.health and 11 or 14))
+        e.name.Size = UDim2.fromOffset(textWidth, 16)
+        e.sub.Position = UDim2.fromOffset(left, 20)
+        e.sub.Size = UDim2.fromOffset(textWidth, 13)
+        e.track.Position = UDim2.fromOffset(left, Esp.distance and 35 or 31)
+        e.track.Size = UDim2.fromOffset(textWidth, 2)
+        e.pill.Size = UDim2.fromOffset(textWidth + left + 14, 44)
+    end
     e.sub.Text = dist > 0 and (dist .. " studs") or "nearby"
-    e.pill.Size = UDim2.fromOffset(math.min(270, math.max(62, #p.DisplayName * 7.5) + 57), 44)
     e.ring.Color = col
     e.fill.Size = UDim2.fromScale(hp, 1)
     e.fill.BackgroundColor3 = hp > 0.6 and Color3.fromRGB(78, 229, 154) or (hp > 0.3 and Color3.fromRGB(255, 170, 64) or Color3.fromRGB(255, 92, 92))
@@ -9621,48 +9643,164 @@ end
 ------------------------------------------------------------------------
 
 function buildEspPanel(screenGui)
-    local W, HGT = 300, 420
-    local f = uiWindow(screenGui, "esp", "ESP", UDim2.fromOffset(W, HGT), UDim2.new(0, 380, 0.5, -HGT / 2))
-    local body, add = scrollBody(f, 42)
-    local IW = W - 40
-    local syncers = {}
-    local function switch(text, get, onChange)
-        local s = uiSwitch(body, text, UDim2.fromOffset(12, add(32)), IW, get(), onChange)
-        table.insert(syncers, function() s.set(get()) end)
+    local W, HGT = 400, 470
+    local f = uiWindow(screenGui, "esp", "ESP  /  Galaxy", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W/2, 0.5, -HGT/2))
+    f:SetAttribute("EclipseScrollBody", true)
+    local accent = Color3.fromRGB(135,170,255)
+    local width = W - 40
+    local pages, tabs, controls = {}, {}, {}
+    local function selectPage(index)
+        for i, page in ipairs(pages) do
+            local selected = i == index
+            page.Visible = selected
+            tabs[i].BackgroundColor3 = selected and accent or PAL.CARD
+            tabs[i].TextColor3 = selected and Color3.fromRGB(16,21,34) or PAL.TEXT
+        end
     end
-    switch("ESP (names, health, distance)", function() return Esp.mode == "esp" end, function(on)
-        Esp.setMode(on and "esp" or (Esp.mode == "esp" and "off" or Esp.mode)); UIAPI.sync()
-    end)
-    switch("Chams", function() return Esp.mode == "chams" end, function(on)
-        Esp.setMode(on and "chams" or (Esp.mode == "chams" and "off" or Esp.mode)); UIAPI.sync()
-    end)
-    switch("Hitboxes", function() return Esp.hitboxes end, function(on) Esp.setHitboxes(on) end)
-    switch("Tracers", function() return Esp.tracers end, function(on) Esp.setTracers(on) end)
-    switch("Team colors", function() return Esp.teamColor end, function(on) Esp.teamColor = on; Esp.refresh() end)
-    sectionTitle(body, add, "Hide teams")
-    local teamY = add(0)
-    local teamHolder = make("Frame", { Position = UDim2.fromOffset(0, teamY), Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1 }, body)
+    for i, name in ipairs({"ESP","Visuals","Colors","Settings"}) do
+        local tab = make("TextButton", {
+            Position = UDim2.fromOffset(14 + (i-1)*94,44), Size = UDim2.fromOffset(90,34),
+            Text = name, Font = Enum.Font.GothamBold, TextSize = 12, BorderSizePixel = 0,
+        }, f)
+        corner(tab, 8)
+        tab.Activated:Connect(function() selectPage(i) end)
+        tabs[i] = tab
+        pages[i] = make("ScrollingFrame", {
+            Name = name, Position = UDim2.fromOffset(16,90), Size = UDim2.new(1,-28,1,-138),
+            BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true,
+            CanvasSize = UDim2.fromOffset(0,0), ScrollBarThickness = 4, ScrollBarImageColor3 = accent,
+            ScrollingDirection = Enum.ScrollingDirection.Y,
+        }, f)
+    end
+    selectPage(1)
+    local main, visuals, colors, settings = table.unpack(pages)
+    local function caption(page, y, text)
+        return label(page, {Position = UDim2.fromOffset(2,y), Size = UDim2.fromOffset(width-4,24),
+            Text = text, TextColor3 = PAL.DIM, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd})
+    end
+    local function switch(page, y, text, key, apply)
+        controls[key] = uiSwitch(page, text, UDim2.fromOffset(2,y+6), width-4, Esp[key], function(on)
+            if apply then apply(on) else Esp[key] = on; Esp.refresh() end
+            UIAPI.syncFns.esp()
+        end)
+    end
+    local modes = {{"off","Off","Hide labels and highlights"}, {"esp","Labels","Names and outlines"}, {"chams","Chams","Filled highlights"}}
+    caption(main,0,"DISPLAY MODE")
+    for i, mode in ipairs(modes) do
+        local y = 30 + (i-1)*52
+        local button = make("TextButton", {Position = UDim2.fromOffset(0,y), Size = UDim2.fromOffset(width,46),
+            Text = "", BackgroundColor3 = PAL.CARD, BorderSizePixel = 0}, main)
+        corner(button, 9)
+        label(button, {Position = UDim2.fromOffset(12,0), Size = UDim2.fromOffset(74,46), Text = mode[2]})
+        label(button, {Position = UDim2.fromOffset(90,0), Size = UDim2.fromOffset(230,46), Text = mode[3], TextColor3 = PAL.DIM, TextSize = 12})
+        mode.dot = make("Frame", {Size = UDim2.fromOffset(12,12), Position = UDim2.fromOffset(width-28,17), BorderSizePixel = 0}, button)
+        corner(mode.dot,6)
+        button.Activated:Connect(function()
+            if Esp.mode ~= mode[1] then Esp.setMode(mode[1]); UIAPI.syncFns.esp() end
+        end)
+    end
+    caption(main,196,"INDEPENDENT OVERLAYS")
+    switch(main,223,"Hitboxes","hitboxes",Esp.setHitboxes)
+    switch(main,267,"Tracers","tracers",Esp.setTracers)
+    main.CanvasSize = UDim2.fromOffset(0,312)
+
+    caption(visuals,0,"LABEL PREVIEW")
+    local sample = make("Frame", {Position = UDim2.fromOffset(0,30), Size = UDim2.fromOffset(width,80),
+        BackgroundColor3 = PAL.CARD, BorderSizePixel = 0}, visuals)
+    corner(sample,10)
+    local preview = {}
+    Esp.makePill(preview, plr, sample)
+    preview.pill.Position = UDim2.new(0.5,0,0.5,22)
+    switch(visuals,122,"Avatar","avatar")
+    switch(visuals,166,"Distance","distance")
+    switch(visuals,210,"Health bar","health")
+    caption(visuals,266,"Select Labels on the ESP tab to show these in game.")
+    visuals.CanvasSize = UDim2.fromOffset(0,296)
+
+    switch(colors,0,"Use team colors","teamColor")
+    local colorTitle = caption(colors,44,"")
+    local chip = make("Frame", {Position = UDim2.fromOffset(width-38,46), Size = UDim2.fromOffset(38,20), BorderSizePixel = 0},colors)
+    corner(chip,6)
+    local sliders = {}
+    local function setColor(color)
+        Esp.tint = color
+        for i, value in ipairs({color.R,color.G,color.B}) do sliders[i].set(math.round(value*255)) end
+        Esp.refresh()
+        UIAPI.syncFns.esp()
+    end
+    for i, hex in ipairs({"E2E2E2","87AAFF","BE91FF","FF86C2","FF776E","FFC467","73E6A6","63E4EA"}) do
+        local color = Color3.fromHex(hex)
+        local swatch = make("TextButton", {Position = UDim2.fromOffset((i-1)*46,76), Size = UDim2.fromOffset(38,34),
+            Text = "", BackgroundColor3 = color, BorderSizePixel = 0}, colors)
+        corner(swatch,8)
+        swatch.Activated:Connect(function() setColor(color) end)
+    end
+    local initial = {Esp.tint.R, Esp.tint.G, Esp.tint.B}
+    for i, channel in ipairs({"Red","Green","Blue"}) do
+        sliders[i] = uiSlider(colors,channel,UDim2.fromOffset(2,126+(i-1)*54),width-4,{
+            min = 0, max = 255, step = 1, value = math.round(initial[i]*255),
+            format = tostring, onChange = function()
+                Esp.tint = Color3.fromRGB(sliders[1].get(),sliders[2].get(),sliders[3].get())
+                Esp.refresh()
+                UIAPI.syncFns.esp()
+            end,
+        })
+    end
+    colors.CanvasSize = UDim2.fromOffset(0,300)
+
+    caption(settings,0,"HIDE TEAMS")
+    local holder = make("Frame", {Position = UDim2.fromOffset(0,76), Size = UDim2.fromOffset(width,0), BackgroundTransparency = 1},settings)
     local function rebuildTeams()
-        for _, c in ipairs(teamHolder:GetChildren()) do pcall(function() c:Destroy() end) end
+        holder:ClearAllChildren()
         local names = {}
-        local ok, teams = pcall(function() return game:GetService("Teams"):GetTeams() end)
-        if ok then for _, t in ipairs(teams) do table.insert(names, { t.Name, t.Name }) end end
-        table.insert(names, { "__none", "No team" })
-        local y = 0
-        for _, pair in ipairs(names) do
-            local key = pair[1]
-            uiSwitch(teamHolder, pair[2], UDim2.fromOffset(12, y), IW, Esp.hidden[key] == true, function(on)
+        for _, team in ipairs(game:GetService("Teams"):GetTeams()) do table.insert(names,team.Name) end
+        table.sort(names)
+        table.insert(names,"__none")
+        for i, key in ipairs(names) do
+            uiSwitch(holder,key == "__none" and "No team" or key,UDim2.fromOffset(2,(i-1)*40),width-4,Esp.hidden[key],function(on)
                 Esp.hidden[key] = on or nil
                 Esp.refresh()
             end)
-            y = y + 32
         end
-        teamHolder.Size = UDim2.new(1, 0, 0, y)
-        body.CanvasSize = UDim2.fromOffset(0, teamY + y + 8)
+        holder.Size = UDim2.fromOffset(width,#names*40)
+        settings.CanvasSize = UDim2.fromOffset(0,76+#names*40)
     end
+    uiButton(settings,"Show all teams",UDim2.fromOffset(width,34),UDim2.fromOffset(0,30),function()
+        table.clear(Esp.hidden)
+        rebuildTeams()
+        Esp.refresh()
+    end)
+    local teams = game:GetService("Teams")
+    local function teamsChanged() if f.Visible then rebuildTeams() end end
+    table.insert(conns,teams.ChildAdded:Connect(teamsChanged))
+    table.insert(conns,teams.ChildRemoved:Connect(teamsChanged))
+    local status = label(f,{Position = UDim2.fromOffset(16,HGT-44),Size = UDim2.fromOffset(240,34),TextSize = 12})
+    uiButton(f,"Disable all",UDim2.fromOffset(102,32),UDim2.new(1,-134,1,-44),function()
+        H.unesp()
+        UIAPI.syncFns.esp()
+    end,true)
+    local previous
     UIAPI.syncFns.esp = function()
         if not f.Visible then return end
-        for _, fn in ipairs(syncers) do pcall(fn) end
+        local state = {}
+        for _, mode in ipairs(modes) do
+            local active = Esp.mode == mode[1]
+            mode.dot.BackgroundColor3 = active and accent or PAL.DIV
+            if active and mode[1] ~= "off" then table.insert(state,mode[2]) end
+        end
+        for key, control in pairs(controls) do control.set(Esp[key]) end
+        if Esp.hitboxes then table.insert(state,"Hitboxes") end
+        if Esp.tracers then table.insert(state,"Tracers") end
+        status.Text = #state == 0 and "All overlays off" or table.concat(state,"  ·  ")
+        status.TextColor3 = #state == 0 and PAL.DIM or accent
+        chip.BackgroundColor3 = Esp.tint
+        colorTitle.Text = (Esp.teamColor and "TEAM COLORS ACTIVE   /   Saved tint #" or "OVERLAY TINT   /   #") .. Esp.tint:ToHex()
+        local color = Esp.teamColor and plr.TeamColor.Color or Esp.tint
+        local signature = color:ToHex() .. tostring(Esp.avatar) .. tostring(Esp.distance) .. tostring(Esp.health)
+        if signature ~= previous then
+            previous = signature
+            Esp.paintPill(preview,plr,42,color,0.78)
+        end
     end
     f:GetPropertyChangedSignal("Visible"):Connect(function()
         if f.Visible then rebuildTeams(); UIAPI.syncFns.esp() end
