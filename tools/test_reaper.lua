@@ -32,7 +32,7 @@ local function rig(name)
     function anim:GetPlayingAnimationTracks() return self.tracks end
     function anim:LoadAnimation(a)
         local track = {Animation=a,Length=1,Destroy=noop}
-        function track:Play(_,_,speed) self.Speed=speed; self.IsPlaying=true end
+        function track:Play(_,weight,speed) self.WeightTarget=weight;self.Speed=speed; self.IsPlaying=true end
         function track:AdjustSpeed(speed) self.Speed=speed end
         function track:Stop() self.IsPlaying=false end
         table.insert(self.tracks,track)
@@ -109,9 +109,25 @@ peer.send()
 assert(#sender.tracks==3,"mark and aura should both use the original rig")
 observer.tracks={sender.tracks[3]}
 assert(peer.read(remote).reaper)
+local priority = env.Enum.AnimationPriority
+priority.Idle,priority.Movement,priority.Action = {Value=0},{Value=1},{Value=2}
+local function native(p,name,weight)
+    local track={Priority=p,Animation={Name=name},WeightTarget=weight,IsPlaying=true}
+    function track:AdjustWeight(w) self.WeightTarget=w end
+    return track
+end
+local idle = native(priority.Core,"IdleAnim",.8)
+local walk = native(priority.Movement,"RunAnim",1)
+local original = native(priority.Idle,"Idle",.7)
+local remoteWalk = native(priority.Movement,"Walk",.6)
+cloneAnimator.tracks={idle,walk}
+table.insert(sender.tracks,original)
+table.insert(observer.tracks,remoteWalk)
 local mine = build({player=plr,char=clone,hrp=root})
 local theirs = build({player=other,char=remote,hrp=rr})
 pre:fire()
+assert(hum.WalkSpeed==6 and theirs.hum.WalkSpeed==16,"only change local speed")
+assert(idle.WeightTarget==.001 and walk.WeightTarget==.001 and original.WeightTarget==.001 and remoteWalk.WeightTarget==.001)
 assert(stops==1 and not rs.stateConn and rs.stateAnims.idle.name=="Quiet")
 assert(j.Transform and j2.Transform and rj.Transform,"pose both local rigs and the remote rig")
 mine.step()
@@ -180,9 +196,10 @@ for _,mode in ipairs({"walk","jump","idle","manual","walk"}) do
     pre:fire();pre:fire()
     assert(mine.mode==mode and theirs.mode==mode and peer.reaperMode(remote)==mode,mode)
     if rs.manualOverride then
+        assert(hum.WalkSpeed==16 and idle.WeightTarget==.8 and walk.WeightTarget==1 and original.WeightTarget==.7)
         assert(j.Transform==custom and rj.Transform==env.CFrame.identity,"manual control")
     end
-    assert(stops==1 and #sender.tracks==3,"no interrupted playback or duplicate carrier")
+    assert(stops==1 and #sender.tracks==4,"no interrupted playback or duplicate carrier")
 end
 for _,field in ipairs({"syncOn","liveActive"}) do
     rs[field]=true
@@ -190,15 +207,21 @@ for _,field in ipairs({"syncOn","liveActive"}) do
     assert(mine.mode=="manual")
     rs[field]=false
 end
-local action={Value=2}
-env.Enum.AnimationPriority.Action=action
-cloneAnimator.tracks={{Priority=action,WeightTarget=1,IsPlaying=true}}
+local replacement = native(priority.Movement,"WalkAnim",.9)
+walk.IsPlaying=false
+cloneAnimator.tracks={replacement}
 pre:fire()
-assert(mine.mode=="manual","other action tracks have priority")
+assert(not mine.weights[walk] and replacement.WeightTarget==.001,"handle a replaced walk track")
+replacement.WeightTarget=.4
+cloneAnimator.tracks={replacement,{Priority=priority.Action,WeightTarget=1,IsPlaying=true}}
+pre:fire()
+assert(mine.mode=="manual" and hum.WalkSpeed==16,"other action tracks have priority")
+assert(replacement.WeightTarget==.4,"do not undo an outside weight change")
 cloneAnimator.tracks={}
 pre:fire()
 assert(mine.mode=="walk","resume the movement that was active before the action")
 mine.destroy();theirs.destroy()
+assert(hum.WalkSpeed==16 and remoteWalk.WeightTarget==.6 and original.WeightTarget==.7)
 assert(starts==1 and rs.stateConn and j.Transform==env.CFrame.identity)
 for k in pairs(pre) do assert(type(k)~="function") end
 -- A wearer already playing a manual clip on equip must keep it even if its name matches a state.
@@ -223,14 +246,23 @@ for _,active in ipairs({true,false}) do
     local saved=char.rootMotor.Transform
     controller.MoveDirection.Magnitude=1
     for frame=1,90 do
-        hrp.Position={X=frame*.08,Y=0,Z=0}
+        local previous=run.phase
+        local speed=frame<=45 and 3 or 6
+        hrp.AssemblyLinearVelocity.X=active and speed or 0
+        hrp.Position={X=hrp.Position.X+speed/60,Y=0,Z=0}
         pre:fire()
+        if previous then
+            local advance=(run.phase-previous)%(2*math.pi)
+            assert(math.abs(advance-speed*.58/60)<1e-6,"stride must follow travel speed")
+        end
         assert(run.mode=="walk" and not run.yielding and limb.Transform)
         assert(char.rootMotor.Transform==saved and not char.puppet.Transform)
-        assert(not hrp.Anchored and controller.WalkSpeed==16 and not controller.PlatformStand)
+        assert(not hrp.Anchored and controller.WalkSpeed==6 and not controller.PlatformStand)
     end
     -- Persistent walk input without travel must return movement to the normal controller.
+    hrp.AssemblyLinearVelocity.X=0
     for frame=1,35 do pre:fire() end
+    assert(controller.WalkSpeed==16,"stall releases slow walk")
     assert(run.yielding and run.mode=="manual" and limb.Transform==env.CFrame.identity)
     if active then assert(rs.stateConn,"restore Reanim on a stall") end
     run.step()
@@ -247,7 +279,14 @@ for _,active in ipairs({true,false}) do
     controller.MoveDirection.Magnitude=0
     for frame=1,15 do pre:fire() end
     assert(run.mode=="idle" and not run.yielding,"release after walking into a wall")
+    controller.WalkSpeed=0
+    pre:fire()
+    assert(controller.WalkSpeed==0,"leave game movement locks intact")
+    controller.WalkSpeed=22
+    pre:fire()
+    assert(controller.WalkSpeed==6)
     run.destroy()
+    assert(controller.WalkSpeed==22,"return to latest outside speed")
     assert(char.rootMotor.Transform==saved and not char.puppet.Transform)
 end
 print("Reaper mesh, fallback, manual priority, state restoration, peer sync and cleanup passed")

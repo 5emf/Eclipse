@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-285" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-286" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -37814,10 +37814,90 @@ end)()
             end
         end
     end
+    -- Match the Gothic Tomes walk. Only the wearer's current controller owns speed.
+    local WALK_SPEED, GAIT_RATE = 6, .58
+    local function pace(h,on)
+        local hum = h.hum
+        if h.player~=plr or not hum.Parent then return end
+        local current = hum.WalkSpeed
+        if current~=WALK_SPEED then h.savedSpeed = nil end
+        if on and current>WALK_SPEED then
+            h.savedSpeed = current
+            hum.WalkSpeed = WALK_SPEED
+        elseif not on and h.savedSpeed then
+            hum.WalkSpeed = h.savedSpeed
+            h.savedSpeed = nil
+        end
+    end
+
+    -- Keep Animate running so a keybind or unequip can hand control back mid-stride.
+    -- A tiny nonzero weight keeps the track alive. Never adjust peer signals or emotes.
+    local QUIET = .001
+    local movementNames = {idle=true,walk=true,run=true,jump=true,fall=true,freefall=true}
+    local function locomotion(track)
+        local p = track.Priority
+        local anim = track.Animation
+        local slot = anim and anim.Parent
+        if slot and slot.Parent and slot.Parent.Name=="Animate" then
+            return movementNames[slot.Name:lower()]==true
+        end
+        if p==Enum.AnimationPriority.Idle or p==Enum.AnimationPriority.Movement then return true end
+        if p~=Enum.AnimationPriority.Core then return false end
+        local name = (anim and anim.Name or track.Name or ""):lower():gsub("anim$","")
+        return movementNames[name]==true
+    end
+    local function playing(hum)
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        return animator and animator:GetPlayingAnimationTracks()
+    end
+    local function actionPlaying(tracks)
+        for _, track in ipairs(tracks or {}) do
+            local p = track.Priority
+            if track.IsPlaying and track.WeightTarget>.01 and p~=Enum.AnimationPriority.Core
+                and p.Value>=Enum.AnimationPriority.Action.Value and not locomotion(track) then return true end
+        end
+        return false
+    end
+    local function suppress(h,tracks)
+        if not tracks then return end
+        for _, track in ipairs(tracks) do
+            local weight = track.WeightTarget
+            if track.IsPlaying and weight>.01 and locomotion(track) then
+                if pcall(track.AdjustWeight,track,QUIET,0) then h.weights[track]=weight end
+            end
+        end
+    end
+    local function restore(h)
+        pace(h,false)
+        for track,weight in pairs(h.weights) do
+            -- Animate may already have stopped or reweighted this track.
+            if track.IsPlaying and math.abs(track.WeightTarget-QUIET)<.00001 then
+                pcall(track.AdjustWeight,track,weight,.1)
+            end
+            h.weights[track]=nil
+        end
+    end
+
     local function pose(h,t,dt)
         local jump, walk = h.mode=="jump", h.mode=="walk"
         local b = t*pi
-        local phase = walk and b*1.5 or b
+        if walk then
+            local v,pos = h.root.AssemblyLinearVelocity,h.root.Position
+            local speed = math.sqrt(v.X*v.X+v.Z*v.Z)
+            -- Some controllers move by CFrame and always report zero velocity.
+            if speed<.05 and h.lastPos and dt>0 then
+                local dx,dz = pos.X-h.lastPos.X,pos.Z-h.lastPos.Z
+                local distance = math.sqrt(dx*dx+dz*dz)
+                if distance<3 then speed = distance/dt end
+            end
+            h.lastPos = pos
+            if h.player~=plr and speed<.05 then speed = WALK_SPEED end
+            if not h.phase then h.phase = (t*WALK_SPEED*GAIT_RATE)%(2*pi) end
+            h.phase = (h.phase+math.min(speed,16)*math.min(dt,.1)*GAIT_RATE)%(2*pi)
+        else
+            h.phase,h.lastPos = nil,nil
+        end
+        local phase = h.phase or b
         local air = jump and (1-.24*math.min(h.age,1)) or 0
         local idle = (not jump and not walk) and 1 or 0
         local blend = 1-math.exp(-dt*18)
@@ -37831,28 +37911,34 @@ end)()
                 end
             end
         end
-        local turn = walk and .18*cos(phase) or .1*sin(b*.5)+.43*air
-        local spine = A(walk and -.07 or .03+.04*air,turn,walk and .04*sin(phase) or -.04*sin(b))
+        -- Shift weight over the planted foot. R6 has no waist, so carry the
+        -- sway through its neck and shoulders without touching the RootJoint.
+        local sway = walk and sin(phase) or idle*.38*sin(b*.5)
+        local dip = walk and -.105*math.abs(cos(phase)) or idle*.05*sin(b*.5)
+        local turn = walk and .19*cos(phase) or .1*sin(b*.5)+.43*air
+        local spine = C(.095*sway,dip,0)*A(walk and -.105 or .03+.04*air,turn,.075*sway)
         put("UpperTorso",spine)
-        put("Head",A(.11+sin(b)*.04-.14*air,-turn*.85+.19*idle,.034))
+        local neck = A(.11+sin(b)*.04-.14*air,-turn*.85+.19*idle,.034-.05*sway)
+        put("Head",h.r6 and spine*neck or neck)
         for _, s in ipairs({-1,1}) do
             local side = s==1 and "Right" or "Left"
             local ph = phase+(s==1 and 0 or pi)
             local stride, bend = cos(ph), math.max(0,-sin(ph))
-            local leg = walk and .445*stride+.32*bend or (s==1 and 1.39 or -.23)*air+(s==1 and .16 or -.13)*idle
-            local knee = walk and -.095-.63*bend*bend or -(s==1 and 1.35 or .635)*air-(s==1 and .22 or .17)*idle
+            local leg = walk and math.rad(38)*stride+.38*bend or (s==1 and 1.39 or -.23)*air+(s==1 and .16 or -.13)*idle
+            local knee = walk and -math.rad(62)*bend*bend or -(s==1 and 1.35 or .635)*air-(s==1 and .22 or .17)*idle
             local spread = s*(.045+.14*air)
             put(side.."UpperLeg",A(leg,0,spread))
             put(side.."LowerLeg",A(knee,0,0))
             put(side.."Foot",A(-(leg+knee)*(1-.85*air-.66*idle)+.245*idle+.17*air,0,0))
-            put(side.." Leg",A(leg+knee*.42,0,spread))
+            put(side.." Leg",A(leg+knee*.42,0,spread-.045*sway))
             local swing = walk and -.15-.43*stride or -.35+.48*air
             local arm = idle==1 and A(-.78+.04*cos(b),0,-s*.045)
                 or A(swing,-s*.24,s*(.135+air*(s==1 and .83 or 1.12)))
             put(side.."UpperArm",arm)
             put(side.."LowerArm",A(.235+.12*(walk and 1 or 0)+.25*air+.11*sin(phase+s)+.26*idle,0,-s*(.11+1.115*idle)))
             put(side.."Hand",C())
-            put(side.." Arm",idle==1 and A(-.54+.04*cos(b),0,-s*.34) or arm)
+            local shoulder = C(.095*sway,dip+s*.105*sway,-s*.21*turn)*A(0,turn,.075*sway)
+            put(side.." Arm",shoulder*(idle==1 and A(-.54+.04*cos(b),0,-s*.34) or arm))
         end
     end
 
@@ -37867,17 +37953,6 @@ end)()
             if v.X*v.X+v.Z*v.Z>1 then return "walk" end
         end
         return "idle"
-    end
-    local function actionPlaying(hum)
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if animator then
-            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-                local p = track.Priority
-                if p~=Enum.AnimationPriority.Core and p.Value>=Enum.AnimationPriority.Action.Value
-                    and track.WeightTarget>.01 and track.IsPlaying then return true end
-            end
-        end
-        return false
     end
     -- If sustained walk input produces no horizontal travel, yield the joints and
     -- resume the normal state loop. Do not force velocity or alter game movement settings.
@@ -37917,9 +37992,11 @@ end)()
         local rs = localRig and _G._pup_reanimState
         local mode = R.movement(h.hum,h.root,mine)
         local peer = UIAPI.peerAuras
+        local tracks,extra = playing(h.hum),playing(h.otherHum)
+        local action = actionPlaying(tracks) or actionPlaying(extra)
         if mine then
             if (UIAPI.IFly and UIAPI.IFly.flying) or (UIAPI.Limbs and UIAPI.Limbs.on)
-                or R.manual(rs) or actionPlaying(h.hum) then
+                or (UIAPI.Evade and UIAPI.Evade.on) or R.manual(rs) or action then
                 mode = "manual"
             end
             if stalled(h,mode,dt) then mode = "manual" end
@@ -37927,14 +38004,24 @@ end)()
             if peer and peer.setReaper then peer.setReaper(mode) end
         else
             local signal = peer and peer.reaperMode and peer.reaperMode(h.player.Character)
-            if signal then mode = signal elseif actionPlaying(h.hum) then mode = "manual" end
+            if action then mode = "manual" elseif signal then mode = signal end
         end
         if h.mode~=mode then
-            if mode=="manual" then clearPose(h) end
+            if mode=="manual" then
+                h.phase,h.lastPos = nil,nil
+                clearPose(h)
+                restore(h)
+            end
             h.mode,h.age = mode,0
         end
         h.age = h.age+dt
         if mode~="manual" then
+            pace(h,true)
+            for tr in pairs(h.weights) do
+                if not tr.IsPlaying or tr.WeightTarget==0 then h.weights[tr]=nil end
+            end
+            suppress(h,tracks)
+            suppress(h,extra)
             -- CharacterAdded can precede the final joints on a streamed-in avatar.
             if not next(h.maps[1]) and os.clock() >= (h.retryJoints or 0) then
                 h.retryJoints = os.clock()+1
@@ -37949,6 +38036,8 @@ end)()
         local hum = c.char:FindFirstChildOfClass("Humanoid")
         if not (hum and torso) then return end
         local h = {player=c.player,root=c.hrp,torso=torso,hum=hum,mode="idle",age=0,maps={}}
+        h.weights = {}
+        h.r6 = torso.Name=="Torso"
         local body,rest
         if c.player==plr and Reanim.active then
             local api = pupApi()
@@ -37956,7 +38045,10 @@ end)()
             rest = api and api.get_original_c0s and api.get_original_c0s()
         end
         h.maps[1] = jointMap(c.char,rest)
-        if body and body~=c.char then h.maps[2] = jointMap(body,rest) end
+        if body and body~=c.char then
+            h.maps[2] = jointMap(body,rest)
+            h.otherHum = body:FindFirstChildOfClass("Humanoid")
+        end
         prepare()
         h.folder = make("Folder",{Name="Reaper_"..c.player.UserId},Aura.getFolder())
         h.objs = {h.folder}
@@ -37967,6 +38059,7 @@ end)()
         h.step = function() R.draw(h,workspace:GetServerTimeNow()) end
         h.destroy = function()
             conn:Disconnect()
+            restore(h)
             clearPose(h)
             R.release(h)
         end
