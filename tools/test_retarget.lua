@@ -94,6 +94,7 @@ local function body(r6)
 end
 local R6BODY, R15BODY = body(true), body(false)
 
+local reads = 0
 local files, gets, played, links = {}, {}, {}, {}
 local cmds, cmdDocs, conns, cleanups, H = {}, {}, {}, {}, {}
 local Cfg = { reanimR6 = true }
@@ -105,7 +106,7 @@ local env = setmetatable({
     note = function(_, t) NOTED = t end, LIGHT = 1, plr = { Name = "me" },
     RunService = { Heartbeat = hb }, CFrame = CFrame,
     typeof = function(v) return type(v) == "table" and v.ClassName and "Instance" or type(v) end,
-    readfile = function(p) return files[p] or error("no file") end,
+    readfile = function(p) reads = reads + 1; return files[p] or error("no file") end,
     game = { HttpGet = function(_, url) gets[#gets + 1] = url; return files[url] end },
     Instance = { new = function(cls) local o = inst(cls, { kids = {} }); made[#made + 1] = o
         return setmetatable(o, { __newindex = function(t, k, v)
@@ -163,6 +164,16 @@ local conv = rs.localAnimCache["Eclipse/custom/Walk.lua#R6"]
 check(conv and conv.Walk and conv.Walk[1].Data["Left Arm"] and conv.Walk[1].Data.UpperTorso == nil, "the converted copy poses R6 parts")
 rs.reanimPlayLocal("Eclipse/custom/Idle.lua", 4)
 check(played[#played][1] == "Eclipse/custom/Idle.lua", "an R6 file plays as it is")
+local before = reads
+rs.reanimPlayLocal("Eclipse/custom/Idle.lua", 4)
+rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 4)
+check(reads == before and rs.localAnimCache["Eclipse/custom/Idle.lua"].Idle, "native and converted repeats share the engine parse cache")
+rs.localAnimCache["Eclipse/custom/Walk.lua#R6"] = nil
+rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 4)
+check(reads == before and rs.localAnimCache["Eclipse/custom/Walk.lua#R6"], "rebuild a dropped conversion without rereading")
+rs.localAnimCache["Eclipse/custom/Idle.lua"] = nil
+rs.reanimPlayLocal("Eclipse/custom/Idle.lua", 4)
+check(reads == before + 1, "an invalidated path is read again")
 BODY = R15BODY
 rs.reanimPlayLocal("Eclipse/custom/Walk.lua", 5)
 check(played[#played][1] == "Eclipse/custom/Walk.lua", "R15 body: nothing converted")

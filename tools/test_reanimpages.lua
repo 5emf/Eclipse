@@ -20,7 +20,7 @@ ok(src:find("if not page.Visible then lastSig = nil; return end", 1, true), "the
 -- the folder scan
 local s1 = assert(src:find("Pup.NOT_CUSTOM = { evade = true }", 1, true))
 local s2 = assert(src:find("-- Recordings: the engine keeps", s1, true))
-local folderCalls = 0
+local folderCalls, listings = 0, 0
 local FS = {
     ["Eclipse/custom"] = { "Eclipse/custom/Wave.lua", "Eclipse/custom/Dance.json", "Eclipse/custom/Recorded", "Eclipse/custom/Evade" },
     ["Eclipse/custom/Recorded"] = { "Eclipse/custom/Recorded/Take1.json" },
@@ -30,7 +30,7 @@ local RS = { customItems = { { name = "Old", url = "Eclipse/custom/Evade/Run.lua
 function RS.reanimAddItem(name, url, list) list[#list + 1] = { name = name, url = url } end
 local env = setmetatable({
     Pup = {}, _G = { _pup_reanimState = RS }, Perf = { since = function() end },
-    listfiles = function(d) return FS[d] or {} end,
+    listfiles = function(d) listings = listings + 1; return FS[d] or {} end,
     isfolder = function(p) folderCalls = folderCalls + 1; return FS[p] ~= nil end,
     migrateLegacyData = function() end, os = os,
 }, { __index = _G })
@@ -42,6 +42,24 @@ for _, it in ipairs(RS.customItems) do urls[#urls + 1] = it.url end
 table.sort(urls)
 ok(total == 3 and table.concat(urls, ",") == "Eclipse/custom/Dance.json,Eclipse/custom/Recorded/Take1.json,Eclipse/custom/Wave.lua",
     "Your animations: top level + Recorded, nothing from Evade (" .. table.concat(urls, ",") .. ")")
+ok(listings == 2, "one listing per included directory during a refresh")
+local reloads, waits = 0, 0
+env.task = { wait = function() waits = waits + 1 end }
+Pup.pupL = { reloadCustom = function() reloads = reloads + 1 end }
+Pup.reloadCustom()
+ok(reloads == 0, "unchanged library keeps the engine rows")
+local base = "Eclipse/custom/Wave.lua"
+RS.localAnimCache = { [base] = {}, [base .. "#R6"] = {}, ["Eclipse\\custom\\Dance.json"] = {}, other = {} }
+Pup.reloadCustom(true)
+ok(reloads == 1 and next(RS.localAnimCache) == "other" and not next(RS.localAnimCache, "other"),
+    "manual reload clears both versions of edited custom files only")
+Pup.customList = nil
+RS.customLoadGen = 1
+FS["Eclipse/custom"][5] = "Eclipse/custom/Pack"
+FS["Eclipse/custom/Pack"] = {}
+for i = 1, 1000 do FS["Eclipse/custom/Pack"][i] = "Eclipse/custom/Pack/" .. i .. ".Lua" end
+local count, added = Pup.reloadCustom()
+ok(count == 1003 and added == 1000 and waits >= 40 and reloads == 1, "startup reuses loaded files and batches a thousand additional files")
 ok(folderCalls <= 6, "isfolder only for folders, not every file (" .. folderCalls .. " calls)")
 ok(Pup.looksLikeFile("A.lua") and Pup.looksLikeFile("B.JSON") and not Pup.looksLikeFile("Recorded"), "file vs folder by name")
 -- Evade saves elsewhere
@@ -57,20 +75,7 @@ assert(load("local FV = ...\n" .. src:sub(fa, fb - 1), "fv", "t", _G))(FV)
 ok(FV.kind("Eclipse/preloaded/Wave.lua") == "Preloaded" and FV.kind("Eclipse/custom/A.lua") == "Custom" and FV.kind("https://x/y") == "Link" and FV.kind("1234") == "Link", "favourite kinds")
 ok(src:find("row.MouseButton2Click:Connect(function() unbind(k) end)", 1, true), "animation keys: right-click deletes")
 ok(src:find("button.MouseButton2Click:Connect(function()", 1, true) and src:find("if listening or os.clock() - (UIAPI.keySetAt or -10) < 0.6 then return end", 1, true), "every clearable key button: right-click deletes (not the right click just bound)")
--- build 225: tabs in one sideways-scrolling row with arrows; a second click stops the animation / emote
-local ta = assert(src:find("    function TabBar.layout(widths, gap, pad, min)", 1, true))
-local tb = assert(src:find("    local barW = W - 32", ta, true))
-local TabBar = {}
-assert(load("local TabBar = ...\n" .. src:sub(ta, tb - 1), "tabs", "t", _G))(TabBar)
-local xs, ws, total = TabBar.layout({ 20, 60, 50 }, 4, 22, 58)
-ok(ws[1] == 58 and ws[2] == 82 and ws[3] == 72 and xs[2] == 62 and xs[3] == 148 and total == 220, "tab widths from their text, never shrunk")
-local l, r = TabBar.arrows(0, 400, 600)
-ok(not l and r, "at the start: only the right arrow")
-l, r = TabBar.arrows(200, 400, 600)
-ok(l and not r, "at the end: only the left arrow")
-l, r = TabBar.arrows(0, 400, 380)
-ok(not l and not r, "everything fits: no arrows")
-ok(src:find('local W, HGT = 440, 600', 1, true) and not src:find("local tabW = math.floor((W - 32", 1, true), "window back to 440, no shared tab width")
+-- Sidebar reachability and real pager clicks are exercised in test_reanim.lua.
 ok(src:find('if type(now) == "table" and now.reanimCurrentName == e.name then call("stopCurrent"); return end', 1, true), "Preloaded: a second click stops")
 ok(src:find("if E.track and E.trackId == id then E.stop(); return true end", 1, true), "Emotes: a second click stops")
 print(fails == 0 and "ALL OK" or (fails .. " failed")); os.exit(fails == 0 and 0 or 1)

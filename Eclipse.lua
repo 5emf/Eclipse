@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.16-271" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-272" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4684,8 +4684,8 @@ end
 
 -- Your animations from files ---------------------------------------------------
 -- The engine reads Eclipse/custom once at start, only its top level (plus
--- Recorded) and only lower-case .lua/.txt/.json. This re-runs that scan and
--- then adds anything it missed: files in any subfolder, any letter case.
+-- Recorded) and only lower-case .lua/.txt/.json. Extend that list with
+-- subfolders and mixed-case extensions without restarting the initial load.
 Pup.legacyCopy = migrateLegacyData
 
 -- Folders under Eclipse/custom that belong to other features, not to Your animations (owner: "make sure
@@ -4699,74 +4699,94 @@ function Pup.looksLikeFile(leaf)
     local ext = (tostring(leaf):match("%.(%w+)$") or ""):lower()
     return ext == "lua" or ext == "txt" or ext == "json" or ext == "dat" or ext == "png" or ext == "mp3" or ext == "ogg"
 end
--- Every path under Eclipse/custom, sorted: equal means nothing changed.
-local function customFolderSignature()
-    if not (listfiles and isfolder) then return nil end
-    local parts = {}
-    local function walk(dir, depth)
+-- One recursive listing supplies both change detection and the files the engine missed.
+local function customFiles()
+    local paths, categories, complete = {}, {}, true
+    local function walk(dir, depth, category)
         if depth > 4 then return end
-        local ok, items = pcall(listfiles, dir)
-        if not ok or type(items) ~= "table" then return end
-        for _, p in ipairs(items) do
-            p = tostring(p):gsub("\\", "/")
-            local leaf = p:match("([^/]+)$") or p
-            if not (depth == 0 and Pup.NOT_CUSTOM[leaf:lower()]) then
-                parts[#parts + 1] = p
-                if not Pup.looksLikeFile(leaf) then
-                    local okF, isDir = pcall(isfolder, p)
-                    if okF and isDir then walk(p, depth + 1) end
-                end
+        local ok, entries = pcall(listfiles, dir)
+        if not ok or type(entries) ~= "table" then complete = false; return end
+        for _, path in ipairs(entries) do
+            local norm = tostring(path):gsub("\\", "/")
+            local leaf = norm:match("([^/]+)$") or norm
+            local ext = (leaf:match("%.(%w+)$") or ""):lower()
+            if ext == "lua" or ext == "txt" or ext == "json" then
+                paths[#paths + 1] = norm
+                categories[norm] = category
+            elseif not (depth == 0 and Pup.NOT_CUSTOM[leaf:lower()]) and not Pup.looksLikeFile(leaf) then
+                local okF, isDir = pcall(isfolder, norm)
+                if not okF then complete = false
+                elseif isDir then walk(norm, depth + 1, category or leaf) end
             end
         end
     end
     walk("Eclipse/custom", 0)
-    table.sort(parts)
-    return table.concat(parts, "|")
+    table.sort(paths)
+    return paths, categories, complete and table.concat(paths, "|") or nil
 end
 
--- force: always rebuild (Reload files). Otherwise only when the folder changed.
 function Pup.reloadCustom(force)
-    pcall(migrateLegacyData)
-    local rsNow = _G._pup_reanimState
-    local sig = customFolderSignature()
-    if not force and sig and sig == Pup.customSig and type(rsNow) == "table" and type(rsNow.customItems) == "table" then
-        return #rsNow.customItems, 0
-    end
-    Pup.customSig = sig
-    local scanStart = os.clock()
-    local pupL = Pup.pupL
-    if type(pupL) == "table" and type(pupL.reloadCustom) == "function" then pcall(pupL.reloadCustom) end
+    -- Boot already migrated legacy files. Only a manual reload needs to check again.
+    if force then pcall(migrateLegacyData) end
     local rs = _G._pup_reanimState
     if type(rs) ~= "table" or type(rs.customItems) ~= "table" or type(rs.reanimAddItem) ~= "function" then return 0 end
-    if not (listfiles and isfolder) then return #rs.customItems end
+    local scanStart = os.clock()
+    local scan = {}
+    Pup.customScan = scan
+    local paths, categories, sig
+    if listfiles and isfolder then paths, categories, sig = customFiles() end
+    local sameList = Pup.customList == rs.customItems and Pup.customGen == rs.customLoadGen
+    if not force and sameList and sig and sig == Pup.customSig and #rs.customItems == Pup.customCount then
+        return #rs.customItems, 0
+    end
+    -- The engine already loads top-level and Recorded files on startup, in batches.
+    -- Let that pass finish instead of destroying its rows and starting it over.
+    local initial = not force and not Pup.customList and rs.customLoadGen ~= nil
+    if initial then
+        -- The engine yields after every 25 items. Wait for a stable count before
+        -- adding missing paths so a file cannot be registered twice.
+        repeat
+            local count = #rs.customItems
+            task.wait()
+        until #rs.customItems == count or Pup.customScan ~= scan
+    end
+    local pupL = Pup.pupL
+    if not initial and (force or sig) and type(pupL) == "table" and type(pupL.reloadCustom) == "function" then
+        if not pcall(pupL.reloadCustom) then sig = nil end
+    end
+    if Pup.customScan ~= scan or not paths then return #rs.customItems, 0 end
+    if force and rs.localAnimCache then
+        -- Invalidate edited files even if the engine used Windows path separators.
+        local custom = {}
+        for _, path in ipairs(paths) do custom[path:lower()] = true end
+        for key in pairs(rs.localAnimCache) do
+            if type(key) == "string" and custom[key:gsub("#R6$", ""):gsub("\\", "/"):lower()] then
+                rs.localAnimCache[key] = nil
+            end
+        end
+    end
     local have = {}
     for _, it in ipairs(rs.customItems) do
         if type(it.url) == "string" then have[it.url:gsub("\\", "/"):lower()] = true end
     end
     local added = 0
-    local function scan(dir, depth, category)
-        if depth > 4 then return end
-        local ok, items = pcall(listfiles, dir)
-        if not ok or type(items) ~= "table" then return end
-        for _, path in ipairs(items) do
-            path = tostring(path)
-            local norm = path:gsub("\\", "/")
-            local leaf = norm:match("([^/]+)$") or norm
-            local okF, isDir = false, false
-            if not Pup.looksLikeFile(leaf) then okF, isDir = pcall(isfolder, norm) end
-            if okF and isDir then
-                if not (depth == 0 and Pup.NOT_CUSTOM[leaf:lower()]) then scan(norm, depth + 1, category or leaf) end
-            else
-                local ext = (leaf:match("%.(%w+)$") or ""):lower()
-                if (ext == "lua" or ext == "txt" or ext == "json") and not have[norm:lower()] then
-                    have[norm:lower()] = true
-                    pcall(rs.reanimAddItem, (leaf:gsub("%.[^%.]+$", "")), norm, rs.customItems, category)
-                    added = added + 1
+    for _, norm in ipairs(paths) do
+        local category = categories[norm]
+        local key = norm:lower()
+        if not have[key] then
+            local name = norm:match("([^/]+)%.[^%.]+$")
+            if pcall(rs.reanimAddItem, name, norm, rs.customItems, category) then
+                have[key] = true
+                added = added + 1
+                if added % 25 == 0 then
+                    task.wait()
+                    if Pup.customScan ~= scan then return #rs.customItems, added end
                 end
+            else
+                sig = nil -- retry a failed addition on the next scan
             end
         end
     end
-    scan("Eclipse/custom", 0, nil)
     -- anything another feature saved under Eclipse/custom (Evade's pack) is not one of Your animations
     for i = #rs.customItems, 1, -1 do
         local it = rs.customItems[i]
@@ -4774,6 +4794,7 @@ function Pup.reloadCustom(force)
         local top = u:match("^eclipse/custom/([^/]+)/")
         if top and Pup.NOT_CUSTOM[top] then table.remove(rs.customItems, i) end
     end
+    Pup.customList, Pup.customGen, Pup.customSig, Pup.customCount = rs.customItems, rs.customLoadGen, sig, #rs.customItems
     Perf.since("Animation folder read (" .. #rs.customItems .. " files)", scanStart)
     return #rs.customItems, added
 end
@@ -10094,6 +10115,10 @@ end
 local function buildReanimPanel(screenGui)
     local W, HGT, rail = 440, 600, 90
     local f = uiWindow(screenGui, "reanim", "Reanimation", UDim2.fromOffset(W + rail, HGT), UDim2.new(0.5, 30, 0.5, -HGT / 2))
+    -- Each tab owns its scroll area. A window-wide scroll would flatten even hidden pages.
+    f:SetAttribute("EclipseScrollBody", true)
+    UIAPI.fitWindow(f, 40)
+    local compact = f.Size.Y.Offset < 144 + 124 + 60 -- leave room for Custom's controls, pager and rows
     local IW = W - 40
     local function RS() return _G._pup_reanimState end
     local function call(name, ...)
@@ -10125,20 +10150,33 @@ local function buildReanimPanel(screenGui)
     local TABS = { "Main", "Preloaded", "Favorites", "Custom", "States", "Live", "Tricks", "Copy", "Keys" }
     local pages, tabBtns, current = {}, {}, nil
     local onTab = {} -- name -> run the first time (and every time) the tab is shown
-    local tabRow = make("Frame", { Name = "Tabs", Position = UDim2.fromOffset(10,84),
-        Size = UDim2.fromOffset(rail, 504), BackgroundTransparency = 1 }, f)
+    local tabStep, tabWidth = 56, rail - 10
+    local tabRow = make("ScrollingFrame", {
+        Name = "Tabs", Position = UDim2.fromOffset(6, 84), Size = UDim2.new(0, tabWidth + 4, 1, -94),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM,
+        ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+        CanvasSize = UDim2.fromOffset(0, #TABS * tabStep),
+    }, f)
     local speedBar = make("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(rail+16,84),
         Size = UDim2.fromOffset(IW, 58), Visible = false }, f)
     local function showTab(name)
         current = name
-        speedBar.Visible = name ~= "Main" and name ~= "Keys"
-        if onTab[name] then task.spawn(onTab[name]) end
+        speedBar.Visible = compact or (name ~= "Main" and name ~= "Keys")
         for n, pg in pairs(pages) do pg.Visible = n == name end
         for n, b in pairs(tabBtns) do
             b.BackgroundColor3 = n == name and PAL.ELEVATED or PAL.CARD
             b.SelectedMark.Visible = n == name
         end
-        tabRow:SetAttribute("EclipseTabCur", tabBtns[name].LayoutOrder)
+        local selected = tabBtns[name]
+        tabRow:SetAttribute("EclipseTabCur", selected.LayoutOrder)
+        -- Reveal a partially visible tab without moving its page.
+        local top = selected.Position.Y.Offset
+        local view = f.Size.Y.Offset + tabRow.Size.Y.Offset
+        local y = tabRow.CanvasPosition.Y
+        if y > top or y + view < top + tabStep then
+            tabRow.CanvasPosition = Vector2.new(0, math.clamp(y, top + tabStep - view, top))
+        end
+        if onTab[name] then task.spawn(onTab[name]) end
     end
     do
         -- Each icon is a set of paths on an 18-unit grid, drawn without external assets.
@@ -10154,7 +10192,7 @@ local function buildReanimPanel(screenGui)
             Keys = {{1,4,17,4,17,15,1,15,1,4},{5,12,13,12},{5,8,5,8.5},{9,8,9,8.5},{13,8,13,8.5}},
         }
         for i, name in ipairs(TABS) do
-            local b = uiButton(tabRow, "", UDim2.fromOffset(rail,52), UDim2.fromOffset(0,(i-1)*56), function() showTab(name) end)
+            local b = uiButton(tabRow, "", UDim2.fromOffset(tabWidth, 52), UDim2.fromOffset(0, (i-1)*tabStep), function() showTab(name) end)
             b.Name, b.LayoutOrder, tabBtns[name] = name, i, b
             b:SetAttribute("EclipseTab", i)
             make("Frame", { Name = "SelectedMark", BackgroundColor3 = PAL.ACCENT, BorderSizePixel = 0,
@@ -10167,11 +10205,11 @@ local function buildReanimPanel(screenGui)
                     local dx, dy = path[k]-x, path[k+1]-y
                     make("Frame", { AnchorPoint = Vector2.new(0.5,0.5), BorderSizePixel = 0,
                         BackgroundColor3 = PAL.ACCENT, Rotation = math.deg(math.atan2(dy,dx)),
-                        Position = UDim2.fromOffset(rail/2-9+x+dx/2,7+y+dy/2),
+                        Position = UDim2.fromOffset(tabWidth/2-9+x+dx/2,7+y+dy/2),
                         Size = UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)+1,2) }, b)
                 end
             end
-            local top = (name == "Main" or name == "Keys") and 84 or 144
+            local top = (compact or name == "Main" or name == "Keys") and 84 or 144
             pages[name] = make("Frame", {
                 Name = name, Position = UDim2.fromOffset(rail,top), Size = UDim2.new(1,-rail,1,-top),
                 BackgroundTransparency = 1, Visible = false,
@@ -10199,10 +10237,23 @@ local function buildReanimPanel(screenGui)
         local first = (page - 1) * per + 1
         return page, pages, first, math.min(total, first + per - 1)
     end
+    -- Only rows scroll. Reserve the bottom 40 pixels of the page for navigation.
+    function Pg.list(page, top)
+        local list = make("ScrollingFrame", {
+            Position = UDim2.fromOffset(16, top), Size = UDim2.new(1, -32, 1, -top - 40), BackgroundColor3 = PAL.CARD,
+            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
+            ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
+            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        }, page)
+        corner(list, 8)
+        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        return list
+    end
     -- the Prev / "Page x / y" / Next row; onChange(page) when a button is pressed
-    function Pg.bar(parent, pos, width, onChange)
-        local row = make("Frame", { Name = "Pager", Position = pos, Size = UDim2.fromOffset(width, 26), BackgroundTransparency = 1 }, parent)
-        local b = { page = 1, pages = 1 }
+    function Pg.bar(parent, list, search, onChange)
+        local row = make("Frame", { Name = "Pager", Position = UDim2.new(0, 16, 1, -32), Size = UDim2.fromOffset(IW, 26), BackgroundTransparency = 1 }, parent)
+        local b = { page = 1, pages = 1, total = 0 }
         local prev = uiButton(row, "<  Prev", UDim2.fromOffset(74, 26), UDim2.fromOffset(0, 0), function()
             if b.page > 1 then onChange(b.page - 1) end
         end)
@@ -10213,7 +10264,11 @@ local function buildReanimPanel(screenGui)
         local lbl = label(row, { Position = UDim2.fromOffset(78, 0), Size = UDim2.new(1, -156, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
             TextXAlignment = Enum.TextXAlignment.Center, Text = "" })
         function b.set(page, pages, total)
-            b.page, b.pages = page, pages
+            -- A shorter result set must never inherit the bottom offset of a full page.
+            if page ~= b.page or search.Text ~= b.query or total < b.total then
+                list.CanvasPosition = Vector2.new(0, 0)
+            end
+            b.page, b.pages, b.query, b.total = page, pages, search.Text, total
             lbl.Text = "Page " .. page .. " / " .. pages .. "   (" .. total .. ")"
             prev.AutoButtonColor, nxt.AutoButtonColor = page > 1, page < pages
             prev.TextTransparency, nxt.TextTransparency = page > 1 and 0 or 0.6, page < pages and 0 or 0.6
@@ -10241,10 +10296,11 @@ local function buildReanimPanel(screenGui)
             for _, e in ipairs(list) do
                 if type(e) == "table" and type(e.name) == "string" and type(e.file) == "string"
                     and e.file:match("^[%w%s%-_%.%(%)]+%.[%w]+$") and not e.file:find("..", 1, true) then
-                    out[#out + 1] = { name = e.name:sub(1, 60), file = e.file, bytes = tonumber(e.bytes) }
+                    local name = e.name:sub(1, 60)
+                    out[#out + 1] = { name = name, lower = name:lower(), file = e.file, bytes = tonumber(e.bytes) }
                 end
             end
-            table.sort(out, function(a, b) return a.name:lower() < b.name:lower() end)
+            table.sort(out, function(a, b) return a.lower < b.lower end)
             return out
         end
         -- pure: the entries whose name holds every word of the search
@@ -10254,18 +10310,25 @@ local function buildReanimPanel(screenGui)
             if #words == 0 then return list end
             local out = {}
             for _, e in ipairs(list) do
-                local n, ok = e.name:lower(), true
+                local n, ok = e.lower or e.name:lower(), true
                 for _, w in ipairs(words) do if not n:find(w, 1, true) then ok = false; break end end
                 if ok then out[#out + 1] = e end
             end
             return out
         end
-        -- the local copy of an entry, downloaded the first time (yields)
-        function P.fetch(e)
-            local path = P.DIR .. "/" .. e.file
-            local have
-            pcall(function() if isfile and isfile(path) then have = readfile(path) end end)
-            if type(have) == "string" and #have > 0 and (not e.bytes or #have == e.bytes) then return path end
+        -- Remember verified sizes, never the raw file contents. Check existence on every play.
+        local verified, pending = {}, {}
+        local function fetchFile(e, path)
+            local checked, exists = pcall(isfile, path)
+            if checked and exists then
+                if verified[path] and verified[path] == e.bytes then return path end
+                local ok, have = pcall(readfile, path)
+                if ok and type(have) == "string" and #have > 0 and (not e.bytes or #have == e.bytes) then
+                    verified[path] = #have
+                    return path
+                end
+            end
+            verified[path] = nil
             local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "anims/" .. e.file:gsub(" ", "%%20")) end)
             if not ok or type(body) ~= "string" or #body < 10 or (e.bytes and #body ~= e.bytes) then return nil, "download failed" end
             pcall(function()
@@ -10275,32 +10338,48 @@ local function buildReanimPanel(screenGui)
             if not pcall(writefile, path, body) then return nil, "could not save " .. path end
             local rs = RS()
             if type(rs) == "table" and rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
+            verified[path] = #body
             return path
+        end
+        -- A play and a menu request can arrive while the same download is yielding.
+        function P.fetch(e)
+            local path = P.DIR .. "/" .. e.file
+            while pending[path] do
+                local job = pending[path]
+                job.done = job.done or Instance.new("BindableEvent")
+                job.done.Event:Wait()
+                if job.bytes == e.bytes then return job.path, job.why end
+            end
+            local job = { bytes = e.bytes }
+            pending[path] = job
+            local ok, result, why = pcall(fetchFile, e, path)
+            if ok then job.path, job.why = result, why else job.why = tostring(result) end
+            pending[path] = nil
+            if job.done then job.done:Fire(); job.done:Destroy() end
+            return job.path, job.why
         end
 
         local info = label(page, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 16), TextSize = 11, TextColor3 = PAL.DIM,
             Text = "Opens the list the first time you click this tab." })
         local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW - 76, 28), "Search")
         local reloadB
-        local list = make("ScrollingFrame", {
-            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -94), BackgroundColor3 = PAL.CARD,
-            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
-            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        }, page)
-        corner(list, 8)
-        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        local list = Pg.list(page, 54)
         local entries, loaded, loading = {}, false, false
         local rows = {}
         local pageNo, fill = 1, nil
-        local pager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) pageNo = n; fill() end)
-        local function play(e, row)
+        local filtered, lastQuery, latestPlay
+        local pager = Pg.bar(page, list, search, function(n) pageNo = n; fill() end)
+        local function play(e, row, title)
             if not Reanim.active then note("Preloaded", "Reanimate first (the Reanimate button above), then pick an animation", RED); return end
             local now = RS()
+            latestPlay = nil
             if type(now) == "table" and now.reanimCurrentName == e.name then call("stopCurrent"); return end -- a second click stops it
-            row.Text = "  " .. e.name .. "   (loading...)"
+            local request, generation = {}, now and now.reanimGeneration
+            latestPlay = request
+            row.Text = title .. "   (loading...)"
             local path, why = P.fetch(e)
-            row.Text = "  " .. e.name
+            if row.Parent then row.Text = title end
+            if latestPlay ~= request or not Reanim.active or now ~= RS() or (now and now.reanimGeneration ~= generation) then return end
             if not path then note("Preloaded", e.name .. ": " .. tostring(why), RED); return end
             local rs = RS()
             if type(rs) == "table" and type(rs.playAnim) == "function" then
@@ -10312,11 +10391,14 @@ local function buildReanimPanel(screenGui)
         end
         fill = function()
             for i = #rows, 1, -1 do rows[i]:Destroy(); rows[i] = nil end
-            local shown = P.filter(entries, search.Text)
+            if lastQuery ~= search.Text then
+                lastQuery = search.Text
+                filtered = P.filter(entries, lastQuery)
+            end
+            local shown = filtered
             local pages, first, last
             pageNo, pages, first, last = Pg.slice(#shown, pageNo)
             pager.set(pageNo, pages, #shown)
-            list.CanvasPosition = Vector2.new(0, 0)
             for i = first, last do
                 local e = shown[i]
                 local fav = Pg.isFav and Pg.isFav(e.name)
@@ -10328,13 +10410,15 @@ local function buildReanimPanel(screenGui)
                 }, list)
                 corner(row, 6)
                 make("UIPadding", { PaddingRight = UDim.new(0, key and 74 or 36) }, row)
-                row.MouseButton1Click:Connect(function() task.spawn(play, e, row) end)
+                local title = row.Text
+                row.MouseButton1Click:Connect(function() task.spawn(play, e, row, title) end)
                 -- right-click / ...: the Library's menu (play, favourites, key, rename, idle / walk / jump); the file is
                 -- downloaded first, so a favourite or a key always points at a file that is there
                 local function menu(anchor)
                     task.spawn(function()
                         local path, why = P.fetch(e)
                         if not path then note("Preloaded", e.name .. ": " .. tostring(why), RED); return end
+                        if not (row.Parent and page.Visible) then return end
                         if Pg.menu then Pg.menu({ name = e.name, url = path }, anchor) end
                     end)
                 end
@@ -10370,6 +10454,7 @@ local function buildReanimPanel(screenGui)
                 return
             end
             entries, loaded = P.clean(data), true
+            verified, lastQuery, latestPlay = {}, nil, nil
             fill()
         end
         reloadB = uiButton(page, "Reload", UDim2.fromOffset(64, 28), UDim2.fromOffset(16 + IW - 64, 20), function() task.spawn(load, true) end)
@@ -10385,9 +10470,7 @@ local function buildReanimPanel(screenGui)
         onTab.Preloaded = function() load(false) end
         Pg.refreshers.preloaded = function()
             if not (loaded and page.Visible) then return end
-            local cp = list.CanvasPosition
             fill()
-            list.CanvasPosition = cp
         end
     end
 
@@ -10395,6 +10478,10 @@ local function buildReanimPanel(screenGui)
     do
         local body, add = scrollBody(pages.Main, 0)
         sectionTitle(body, add, "Playback")
+        if compact then
+            speedBar.Parent = body
+            speedBar.Position = UDim2.fromOffset(12, add(60))
+        end
         local y = add(38)
         uiButton(body, "Stop animation", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function() call("stopCurrent") end)
         local recBtn = uiButton(body, "Record motion", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function() call("toggleRecording") end)
@@ -10513,6 +10600,17 @@ local function buildReanimPanel(screenGui)
 
     -- Library -----------------------------------------------------------------
     local refreshLibrary
+    local scanDue, scanning = false, false
+    local function scanLibrary()
+        if scanning or not scanDue or not ready() then return end
+        scanning, scanDue = true, false
+        task.spawn(function()
+            local ok = pcall(Pup.reloadCustom)
+            scanning = false
+            if not ok then scanDue = true end
+            if pages.Custom.Visible then refreshLibrary() end
+        end)
+    end
     do
         local page = pages.Custom
         local source = 1
@@ -10602,17 +10700,11 @@ local function buildReanimPanel(screenGui)
         end)
         local hint = label(page, { Position = UDim2.fromOffset(16, 66), Size = UDim2.new(1, -32, 0, 14), TextSize = 10, TextColor3 = PAL.DIM,
             Text = "Click to play.  Right-click or ... for more." })
-        local list = make("ScrollingFrame", {
-            Position = UDim2.fromOffset(16, 84), Size = UDim2.new(1, -32, 1, -124), BackgroundColor3 = PAL.CARD,
-            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
-            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        }, page)
-        corner(list, 8)
-        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        local list = Pg.list(page, 84)
         local libPage = 1
-        local libPager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) libPage = n; if refreshLibrary then refreshLibrary(true) end end)
-        local lastSig
+        local libPager = Pg.bar(page, list, search, function(n) libPage = n; refreshLibrary() end)
+        local lastSig, lastItems, lastPage, lastPlaying
+        local matches, drawn = {}, {}
         local function LAYOUT() local L = _G._pup_reanimLayout; return type(L) == "table" and L or nil end
         local function titleOf(name)
             local L = LAYOUT()
@@ -10812,28 +10904,44 @@ local function buildReanimPanel(screenGui)
             local rs = RS()
             local items = type(rs) == "table" and rs[SOURCES[source][1]] or {}
             local q = search.Text:lower()
-            local sig = SOURCES[source][1] .. "|" .. q .. "|" .. #items .. "|" .. tostring(rs and rs.reanimCurrentName) .. "|" .. libPage
-            if sig == lastSig and not force then return end
-            lastSig = sig
-            for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-            -- the matches first (plain tables, cheap), then rows for this page only
-            local matches = {}
-            for _, item in ipairs(items) do
-                local shownName = (type(item) == "table" and type(item.name) == "string") and titleOf(item.name) or nil
-                if shownName and not item.isHeader
-                    and (q == "" or item.name:lower():find(q, 1, true) or shownName:lower():find(q, 1, true)) then
-                    matches[#matches + 1] = { item = item, shownName = shownName }
+            local layout = LAYOUT()
+            local sig = table.concat({ SOURCES[source][1], #items, rs and rs.customLoadGen or 0, layout and layout.titleVer or 0, q }, "|")
+            local playing = rs and rs.reanimCurrentName
+            if force or items ~= lastItems or sig ~= lastSig then
+                lastItems, lastSig = items, sig
+                matches = {}
+                -- Keep only references. Unfiltered pages need titles for their visible rows alone.
+                for _, item in ipairs(items) do
+                    if type(item) == "table" and type(item.name) == "string" and not item.isHeader
+                        and (q == "" or item.name:lower():find(q, 1, true) or titleOf(item.name):lower():find(q, 1, true)) then
+                        matches[#matches + 1] = item
+                    end
                 end
+            elseif libPage == lastPage then
+                if lastPlaying ~= playing then
+                    for row, name in pairs(drawn) do
+                        if name == lastPlaying or name == playing then
+                            row.BackgroundColor3 = name == playing and PAL.ELEVATED or PAL.CARD
+                            row.TextColor3 = name == playing and PAL.ACCENT or PAL.TEXT
+                        end
+                    end
+                    lastPlaying = playing
+                end
+                return
             end
+            drawn = {}
+            for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
             local pages, first, last
             libPage, pages, first, last = Pg.slice(#matches, libPage)
+            lastPage, lastPlaying = libPage, playing
             libPager.set(libPage, pages, #matches)
             local shown = 0
             for mi = first, last do
-                local item, shownName = matches[mi].item, matches[mi].shownName
+                local item = matches[mi]
+                local shownName = titleOf(item.name)
                 do
                     shown = shown + 1
-                    local playing = rs.reanimCurrentName == item.name
+                    local playing = lastPlaying == item.name
                     local key = favSlotOf(item.name)
                     local row = make("TextButton", {
                         Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = playing and PAL.ELEVATED or PAL.CARD,
@@ -10841,11 +10949,12 @@ local function buildReanimPanel(screenGui)
                         Text = shownName, TextColor3 = playing and PAL.ACCENT or PAL.TEXT, Font = Enum.Font.Gotham, TextSize = 12,
                         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
                     }, list)
+                    drawn[row] = item.name
                     corner(row, 6)
                     make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, key and 74 or 36) }, row)
                     row.MouseButton1Click:Connect(function()
                         if rs.reanimCurrentName == item.name then call("stopCurrent") else call("playAnim", item.name, item.url) end
-                        task.delay(0.3, function() refreshLibrary(true) end)
+                        task.delay(0.3, function() refreshLibrary() end)
                     end)
                     row.MouseButton2Click:Connect(function() openMenu(item, row) end)
                     if key then
@@ -10868,7 +10977,10 @@ local function buildReanimPanel(screenGui)
             end
             hint.Text = "Click to play.  Right-click or ... for more."
         end
-        onTab.Custom = function() task.defer(function() lastSig = nil; refreshLibrary(true) end) end -- after showTab shows the page
+        onTab.Custom = function()
+            refreshLibrary(true)
+            scanLibrary()
+        end
         local libSearchGen = 0
         search:GetPropertyChangedSignal("Text"):Connect(function()
             libSearchGen = libSearchGen + 1
@@ -10895,16 +11007,9 @@ local function buildReanimPanel(screenGui)
         local info = label(page, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 16), TextSize = 11, TextColor3 = PAL.DIM,
             Text = "Right-click an animation in Preloaded or Custom > Add to favorites." })
         local search = uiBox(page, UDim2.fromOffset(16, 20), UDim2.fromOffset(IW, 28), "Search favourites")
-        local list = make("ScrollingFrame", {
-            Position = UDim2.fromOffset(16, 54), Size = UDim2.new(1, -32, 1, -94), BackgroundColor3 = PAL.CARD,
-            BackgroundTransparency = 0.4, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = PAL.DIM,
-            CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        }, page)
-        corner(list, 8)
-        make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-        make("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingLeft = UDim.new(0, 3) }, list)
+        local list = Pg.list(page, 54)
         local favPage, lastSig, fill = 1, nil, nil
-        local pager = Pg.bar(page, UDim2.new(0, 16, 1, -32), IW, function(n) favPage = n; fill(true) end)
+        local pager = Pg.bar(page, list, search, function(n) favPage = n; fill(true) end)
         fill = function(force)
             if not page.Visible then lastSig = nil; return end
             local rs = RS()
@@ -10915,7 +11020,6 @@ local function buildReanimPanel(screenGui)
             local sig = #items .. "|" .. q .. "|" .. favPage .. "|" .. tostring(rs and rs.reanimCurrentName) .. "|" .. keys
             if sig == lastSig and not force then return end
             lastSig = sig
-            local cp = list.CanvasPosition
             for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
             local shown = {}
             for _, it in ipairs(items) do
@@ -10960,9 +11064,8 @@ local function buildReanimPanel(screenGui)
                     Text = #items == 0 and "No favourites yet. Right-click an animation in Preloaded or Custom > Add to favorites." or "Nothing matches" })
             end
             info.Text = #items .. " favourite" .. (#items == 1 and "" or "s") .. ". Click to play; right-click or ... for more."
-            list.CanvasPosition = cp
         end
-        onTab.Favorites = function() task.defer(function() fill(true) end) end
+        onTab.Favorites = function() fill(true) end
         Pg.refreshers.favorites = function() fill(true) end
         local gen = 0
         search:GetPropertyChangedSignal("Text"):Connect(function()
@@ -11509,8 +11612,10 @@ local function buildReanimPanel(screenGui)
             Pup.ensure()
             if typeof(_G._reanimPanel) == "Instance" then _G._reanimPanel.Visible = false end
             pupLoadApi()
-            pcall(Pup.reloadCustom)
-            if refreshLibrary then pcall(refreshLibrary, true) end
+            -- Discover subfolder keybinds once at startup. On later opens only
+            -- rescan when Custom is actually visited, independently of status sync.
+            scanDue = true
+            if not Pup.customList or pages.Custom.Visible then scanLibrary() end
             while f.Visible and genv.EclipseActive do
                 pcall(sync)
                 task.wait(0.5)
@@ -20785,7 +20890,8 @@ end)()
         if ok and type(m) == "table" and next(m) then return m end
         return rs.reanimLocalOrigC0s
     end
-    R.made = {}
+    -- Metadata follows the converted data's lifetime, including explicit reloads.
+    R.made = setmetatable({}, { __mode = "k" })
     -- puts an R6 copy of the keyframes in the engine's cache; returns its key, or nil to play as is
     function R.cacheR6(rs, key, kfs, name)
         local body = animBody()
@@ -20794,13 +20900,13 @@ end)()
         local extra = not r15 and R.hasExtra(kfs) -- folding extra joints does not depend on the R15 switch
         if not (r15 or extra) then return nil end
         local k6 = key .. "#R6"
-        local m = R.made[key]
+        local m = rs.localAnimCache and R.made[rs.localAnimCache[k6]]
         if not (m and m.body == body and m.src == kfs) then
             local rest = restC0s(rs)
             local out = r15 and R.toR6(kfs, R.jointRotations(body, rest)) or R.foldExtra(kfs, R.c0Map(body, rest), R.c1Map(body))
             rs.localAnimCache = rs.localAnimCache or {}
             rs.localAnimCache[k6] = { [name or "animation"] = out }
-            R.made[key] = { body = body, src = kfs }
+            R.made[rs.localAnimCache[k6]] = { body = body, src = kfs }
         end
         R.last = (name or key) .. (r15 and " converted from R15 to R6" or ": Evade rig converted to R6")
         return k6
@@ -20809,21 +20915,19 @@ end)()
         if type(data) ~= "table" then return nil end
         for n, v in pairs(data) do if type(v) == "table" then return v, n end end
     end
-    R.parsed = {}
     function R.parseFile(rs, path)
-        if path:match("%.json$") then return nil end -- the engine's own JSON reader is not exposed
-        -- the engine keeps a parsed copy until the file is rewritten (it drops its cache entry then): while it
-        -- has one, so do we, without reading the whole file again on every play
-        local known = R.parsed[path]
-        if known and rs.localAnimCache and (rs.localAnimCache[path] ~= nil or rs.localAnimCache[path .. "#R6"] ~= nil) then return known.kfs, known.name end
+        if path:match("%.json$") then return nil end -- the engine owns JSON decoding
+        -- The engine uses the same loadAnim result. Share it so an unconverted file is
+        -- read and parsed once, and clearing the engine cache also invalidates this lookup.
+        rs.localAnimCache = rs.localAnimCache or {}
+        local cached = rs.localAnimCache[path]
+        if cached then return firstList(cached) end
+        if not rs.loadAnim then return nil end
         local ok, src = pcall(readfile, path)
         if not ok or type(src) ~= "string" then return nil end
-        local p = R.parsed[path]
-        if p and p.len == #src and p.head == src:sub(1, 200) then return p.kfs, p.name end
-        if not rs.loadAnim then return nil end
         local data = rs.loadAnim(src)
         local kfs, name = firstList(data)
-        R.parsed[path] = { len = #src, head = src:sub(1, 200), kfs = kfs, name = name }
+        if kfs then rs.localAnimCache[path] = data end
         return kfs, name
     end
     R.links = {}

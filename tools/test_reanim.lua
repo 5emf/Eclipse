@@ -14,8 +14,12 @@ local made = {}
 local function obj(parent, props)
     local o = props or {}
     o.children = {}
+    o.attrs = {}
+    function o:SetAttribute(k, v) self.attrs[k] = v end
+    function o:GetAttribute(k) return self.attrs[k] end
+    function o:IsA(name) return self.ClassName == name or (name == "GuiObject" and self.ClassName == "TextButton") end
     o.Parent = parent
-    function o:GetChildren() return self.children end
+    function o:GetChildren() return { table.unpack(self.children) } end
     function o:Destroy()
         self.dead = true
         if type(self.Parent) == "table" and self.Parent.children then
@@ -24,7 +28,10 @@ local function obj(parent, props)
     end
     function o:GetPropertyChangedSignal() return { Connect = function(_, fn) o.onChanged = fn end } end
     o.MouseButton1Click = { Connect = function(_, fn) o.clickHooks = o.clickHooks or {}; table.insert(o.clickHooks, fn) end }
-    if type(parent) == "table" and parent.children then table.insert(parent.children, o) end
+    if type(parent) == "table" and parent.children then
+        table.insert(parent.children, o)
+        if o.Name then parent[o.Name] = o end
+    end
     table.insert(made, o)
     return setmetatable(o, { __index = function(_, k)   -- any Roblox event: Connect works, nothing fires
         if type(k) == "string" and (k:match("Click$") or k:match("Enter$") or k:match("Leave$") or k:match("Began$")
@@ -60,23 +67,31 @@ end
 local notes = {}
 local captures = {}
 local Vector3 = { zero = "ZERO" }
+local function dim(xs, x, ys, y)
+    return { X = { Scale = xs, Offset = x }, Y = { Scale = ys, Offset = y } }
+end
 local env = setmetatable({
-    UDim2 = { fromOffset = function(x, y) return { x, y } end, new = function(...) return { ... } end, fromScale = function(x, y) return { x, y } end },
+    workspace = { CurrentCamera = { ViewportSize = { Y = tonumber(arg[2]) or 800 } } },
+    UDim2 = { fromOffset = function(x, y) return dim(0, x, 0, y) end, new = dim, fromScale = function(x, y) return { x, y } end },
     Color3 = { fromRGB = function(...) return { ... } end, new = function(...) return { ... } end },
-    Vector2 = { new = function(...) return { ... } end },
+    Vector2 = { new = function(x, y) return { X = x, Y = y } end },
     Font = {},
     UDim = { new = function(...) return { ... } end },
     Vector3 = Vector3,
     Enum = setmetatable({}, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
     PAL = setmetatable({}, { __index = function(_, k) return "PAL." .. k end }),
     RED = "red", LIGHT = "light",
-    Cfg = { reanimR6 = true }, cfgSave = function() end,
-    make = function(_, props, parent) return obj(parent, props) end,
+    Cfg = { reanimR6 = true, slowerSteps = 1, fasterSteps = 1 }, cfgSave = function() end,
+    make = function(class, props, parent)
+        props.ClassName = class
+        if class == "ScrollingFrame" then props.CanvasPosition = { X = 0, Y = 0 } end
+        return obj(parent, props)
+    end,
     corner = function() end,
     stroke = function() return obj(nil, {}) end,
     label = function(parent, props) return obj(parent, props) end,
-    uiWindow = function() return obj(nil, { Visible = false }) end,
-    uiButton = function(parent, text, _, _, onClick) return obj(parent, { Text = text, click = onClick }) end,
+    uiWindow = function(_, _, _, size) return obj(nil, { Visible = false, Size = size, AnchorPoint = { Y = 0.5 } }) end,
+    uiButton = function(parent, text, size, pos, onClick) return obj(parent, { Text = text, Size = size, Position = pos, click = onClick }) end,
     uiSwitch = function(parent, text, _, _, value, onChange)
         local s = obj(parent, { Text = text, value = value, onChange = onChange, isSwitch = true })
         function s.set(v) s.value = v end
@@ -123,9 +138,13 @@ local env = setmetatable({
     if v == nil then error("missing name in the test: " .. tostring(k), 2) end
     return v
 end })
+math.atan2 = math.atan2 or math.atan
 math.clamp = math.clamp or function(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 table.find = table.find or function(t, v) for i, x in ipairs(t) do if x == v then return i end end end
 
+local fitStart = assert(src:find("-- Windows taller than WINDOW_MAX_H", 1, true))
+local fitEnd = assert(src:find("-- Mobile / touch (`UIAPI.Mobile`", fitStart, true))
+assert(load(src:sub(fitStart, fitEnd - 1), "fitWindow", "t", env))()
 local build = assert(load(chunk, "buildReanimPanel", "t", env))()
 local ok, err = pcall(build, {})
 check(ok, "the window builds" .. (ok and "" or (": " .. tostring(err))))
@@ -139,9 +158,20 @@ win.onChanged()
 check(true, "opened and synced without errors")
 
 -- tabs
-for _, t in ipairs({ "Main", "Preloaded", "Custom", "States", "Live", "Tricks", "Copy", "Keys" }) do
-    check(find(function(o) return o.Text == t and o.click end) ~= nil, "tab " .. t)
+local function tabButton(name) return find(function(o) return o.Name == name and o.Parent == win.Tabs and o.click end) end
+check(win:GetAttribute("EclipseScrollBody") and not win.EclipseWindowScroll, "window fitting leaves all pages independent")
+local rail = win.Tabs
+check(rail.ClassName == "ScrollingFrame" and rail.Size.Y.Scale == 1 and rail.ScrollingDirection == "ScrollingDirection.Y", "sidebar scrolls within the fitted height")
+for _, t in ipairs({ "Main", "Preloaded", "Favorites", "Custom", "States", "Live", "Tricks", "Copy", "Keys" }) do
+    local button = tabButton(t)
+    check(button and button.Position.Y.Offset + button.Size.Y.Offset <= rail.CanvasSize.Y.Offset, "reachable tab " .. t)
 end
+
+tabButton("Keys").click()
+check(rail.CanvasPosition.Y + win.Size.Y.Offset + rail.Size.Y.Offset == rail.CanvasSize.Y.Offset
+    and win.Keys.Visible and not win.Main.Visible, "the last tab scrolls fully into view")
+tabButton("Main").click()
+check(rail.CanvasPosition.Y == 0 and win.Main.Visible, "return to the first tab")
 
 local function switchNamed(text) return find(function(o) return o.isSwitch and o.Text and o.Text:find(text, 1, true) end) end
 local function sliderNamed(text) return find(function(o) return o.isSlider and o.Text and o.Text:find(text, 1, true) end) end
@@ -266,7 +296,8 @@ do
         return ("x"):rep(20)
     end }
     env.isfile = function(p2) return files[p2] ~= nil end
-    env.readfile = function(p2) return files[p2] end
+    local reads = 0
+    env.readfile = function(p2) reads = reads + 1; return files[p2] end
     env.writefile = function(p2, s2) files[p2] = s2 end
     env.isfolder = function() return true end
     env.makefolder = function() end
@@ -275,7 +306,7 @@ do
     local clean = P.clean({ { name = "b", file = "b.lua" }, { name = "A", file = "A.lua", bytes = 3 }, { name = "x", file = "../evil.lua" }, "junk", { name = "y" } })
     check(#clean == 2 and clean[1].name == "A" and clean[2].name == "b", "the index is cleaned (no paths out of the folder) and sorted")
     check(#P.filter(clean, "a") == 1 and #P.filter(clean, "") == 2 and #P.filter(clean, "zz") == 0, "search keeps names with every word")
-    local tab = find(function(o) return o.Text == "Preloaded" and o.click end)
+    local tab = tabButton("Preloaded")
     tab.click()
     check(#gets == 1 and gets[1] == "https://repo/anims/index_v1.json", "opening the tab loads the list (once)")
     tab.click()
@@ -288,8 +319,125 @@ do
     check(path == "Eclipse/preloaded/Wave.lua" and files[path] and gets[#gets] == "https://repo/anims/Wave.lua", "a file is downloaded the first time")
     local n = #gets
     P.fetch({ name = "Wave", file = "Wave.lua", bytes = 20 })
-    check(#gets == n, "then served from the device")
+    check(#gets == n and reads == 0, "replay checks existence without rereading the entire file")
+    files[path] = nil
+    P.fetch({ name = "Wave", file = "Wave.lua", bytes = 20 })
+    check(#gets == n + 1 and files[path], "recover a missing local copy")
+    local oldGet = env.game.HttpGet
+    local downloads = 0
+    env.game.HttpGet = function()
+        downloads = downloads + 1
+        coroutine.yield()
+        return ("x"):rep(20)
+    end
+    env.Instance = { new = function(class)
+        assert(class == "BindableEvent")
+        local waiter
+        return { Event = { Wait = function() waiter = coroutine.running(); coroutine.yield() end },
+            Fire = function() assert(coroutine.resume(waiter)) end, Destroy = function() end }
+    end }
+    local entry = { file = "Shared.lua", bytes = 20 }
+    local first, second
+    local loadOne = coroutine.wrap(function() first = P.fetch(entry) end)
+    local loadTwo = coroutine.wrap(function() second = P.fetch(entry) end)
+    loadOne(); loadTwo(); loadOne()
+    check(first and first == second and downloads == 1, "two simultaneous requests share one download")
+    local slow = find(function(o) return o.Text == "  Dance Fast" end)
+    local playSlow = coroutine.wrap(slow.clickHooks[1])
+    playSlow()
+    row.clickHooks[1]()
+    playSlow()
+    check(played and played[1] == "Wave", "late downloads do not interrupt newer selections")
+    env.game.HttpGet = oldGet
     check(P.fetch({ name = "Wave", file = "Wave.lua", bytes = 21 }) == nil, "a download of the wrong size is refused")
+end
+-- A long page followed by one row used to leave the new page scrolled into blank space.
+do
+    local items = {}
+    for i = 1, 41 do
+        local name = string.format("Move%02d", i)
+        items[i] = { name = name, file = name .. ".lua", url = name .. ".lua" }
+    end
+    rs.customItems, rs.favsItems = items, items
+    env.HttpService.JSONDecode = function() return items end
+    press("Reload")
+    env.task.delay = function(_, fn) fn() end
+    for _, name in ipairs({ "Preloaded", "Custom", "Favorites" }) do
+        tabButton(name).click()
+        local page = win[name]
+        local list = find(function(o) return o.Parent == page and o.ClassName == "ScrollingFrame" end)
+        local search = find(function(o) return o.Parent == page and o.placeholder and o.placeholder:match("^Search") end)
+        local function button(text)
+            return find(function(o) return o.Parent == page.Pager and o.Text == text end)
+        end
+        local function rows()
+            local n = 0
+            for _, child in ipairs(list:GetChildren()) do if child:IsA("TextButton") then n = n + 1 end end
+            return n
+        end
+        local height = win.Size.Y.Offset + page.Size.Y.Offset
+        local bottom = list.Position.Y.Offset + height + list.Size.Y.Offset
+        check(page.Visible and page.Parent == win and rows() == 40, name .. " opens with 40 rows")
+        check(height + list.Size.Y.Offset >= 52 and bottom <= height + page.Pager.Position.Y.Offset
+            and page.Pager.Parent == page and search.Parent == page, name .. " search and pager stay outside the list")
+        list.CanvasPosition = env.Vector2.new(0, 800)
+        button("Next  >").click()
+        check(rows() == 1 and list.CanvasPosition.Y == 0, name .. " short last page starts at the top")
+        button("<  Prev").click()
+        check(rows() == 40 and list.CanvasPosition.Y == 0, name .. " previous page restored")
+        list.CanvasPosition = env.Vector2.new(0, 800)
+        search.Text = "Move41"
+        search.onChanged()
+        check(rows() == 1 and list.CanvasPosition.Y == 0, name .. " search resets the offset")
+    end
+end
+do
+    local titles, filters = 0, 0
+    local items = {}
+    for i = 1, 2000 do
+        local name = "Anim" .. i
+        items[i] = { name = name, file = name .. ".lua", url = name .. ".lua" }
+    end
+    rs.customItems = items
+    env._G._pup_reanimLayout = { title = function(n) titles = titles + 1; return n end }
+    local P = env.UIAPI.Preloaded
+    local filter = P.filter
+    P.filter = function(...) filters = filters + 1; return filter(...) end
+    env.HttpService.JSONDecode = function() return items end
+    for _, name in ipairs({ "Custom", "Preloaded" }) do
+        local page = win[name]
+        local search = find(function(o) return o.Parent == page and o.placeholder and o.placeholder:match("^Search") end)
+        search.Text = ""
+        tabButton(name).click()
+        if name == "Custom" then
+            check(titles == 40, "only the visible 40 of 2000 titles are resolved")
+            local before = #made
+            rs.reanimCurrentName = "Anim2"
+            win.Visible = true
+            env.UIAPI.syncFns.reanim()
+            check(before == #made and titles == 40 and byText("Anim2").TextColor3 == "PAL.ACCENT",
+                "changing playback updates the highlight without recreating rows")
+        else
+            press("Reload")
+        end
+        find(function(o) return o.Parent == page.Pager and o.Text == "Next  >" end).click()
+        if name == "Custom" then check(titles == 80, "page two resolves just 40 more titles")
+        else check(filters == 1, "page two reuses the filtered preloaded index") end
+    end
+end
+do
+    local scans = 0
+    env.Pup.customList = rs.customItems
+    env.Pup.reloadCustom = function() scans = scans + 1 end
+    tabButton("Main").click()
+    win.Visible = true
+    win.onChanged()
+    tabButton("Preloaded").click()
+    check(scans == 0, "reopening on Main and browsing Preloaded skips the custom folder scan")
+    tabButton("Custom").click()
+    tabButton("Main").click()
+    tabButton("Custom").click()
+    check(scans == 1, "only the first Custom visit per open requests a scan")
 end
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
