@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-286" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-287" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -46,7 +46,13 @@ if genv.EclipseActive == true then
         return
     end
     -- an older version is running: stop it, then start this one
+    local previous = _G._pup_reanimState
     pcall(genv.EclipseShutdown)
+    -- Older engines left their keyboard listeners connected. Retire their in-memory
+    -- bindings after shutdown so they cannot re-enable Point on the new character.
+    if type(previous) == "table" and previous.playBinds and _G._pup_reanimState ~= previous then
+        previous.playBinds, previous.speedBinds, previous.favKeybinds = {}, {}, {}
+    end
     task.wait(0.5)
 end
 genv.EclipseActive = true
@@ -4292,8 +4298,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "6c9d5566f2"
-local ENGINE_BYTES = 732827
+local ENGINE_VERSION = "163225d5f1"
+local ENGINE_BYTES = 733481
 local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
@@ -4414,6 +4420,15 @@ function Pup.boot()
     local loadStart = os.clock()
     local ok, res = pcall(Pup.load, {
         notify = function(title, text) note(tostring(title or "Eclipse"), tostring(text or "")) end,
+        -- One engine listener handles both normal and game-processed Reanim keys.
+        connectKey = function(signal, callback)
+            table.insert(conns, signal:Connect(callback))
+        end,
+        keysBlocked = function()
+            if not genv.EclipseActive or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return true end
+            local ok, open = pcall(function() return game:GetService("GuiService").MenuIsOpen end)
+            return ok and open
+        end,
         parentGui = parentGui,
     })
     if not ok and Pup.transient then
@@ -37329,68 +37344,6 @@ end)()
     cmdDocs.tomes = "tomes [light|replay|mood|mute|book|walk] - Switch parts of your Gothic Tomes aura (no word: what is on)"
 end)()
 
-
--- Reanim animation keys the game swallowed (build 261; owner: "My friend tried using a keybind and it didn't
--- work...until he walked forward"). The engine's key listener drops every key Roblox marks as game-processed
--- (`if gp then return end`). Besides typing, that is any key the game claims through ContextActionService:
--- a ProximityPrompt in range (E, and others), a tool or vehicle control. Standing next to one, an animation
--- key did nothing; walking away from it made the key work. This listener takes over exactly those presses
--- (game-processed, not typing in a box, not while a key is being picked) and does what the engine would: the
--- animation on that key plays, or stops when it is already playing. Single keys only (chords are the engine's).
-;(function()
-    local KB = {}
-    UIAPI.ReanimKeys = KB
-    -- pure: should this press be handled here? (the engine handles every press that is NOT game-processed)
-    function KB.wants(gp, typing, listening, keyName)
-        if not gp or typing or listening then return false end
-        return type(keyName) == "string" and keyName ~= "" and keyName ~= "Unknown" and keyName ~= "None" and keyName:sub(1, 5) ~= "Mouse"
-    end
-    function KB.press(keyName)
-        local rs = _G._pup_reanimState
-        if type(rs) ~= "table" or type(rs.favKeybinds) ~= "table" then return false end
-        local b = rs.favKeybinds[keyName]
-        if type(b) ~= "table" or type(b.name) ~= "string" then return false end
-        local api = pupApi and pupApi()
-        local ok, on = pcall(function() return api and api.is_reanimated and api.is_reanimated() end)
-        if not (ok and on) then return false end
-        if rs.reanimCurrentName == b.name then
-            if rs.stopCurrent then pcall(rs.stopCurrent) end
-        elseif rs.playAnim then
-            pcall(rs.playAnim, b.name, b.url)
-        end
-        return true
-    end
-    -- the hold-to-reverse key (playBinds.rewind) when the game swallowed it: reverse while held (build 267)
-    KB.reversing = nil
-    function KB.rewindKey()
-        local rs = _G._pup_reanimState
-        local v = type(rs) == "table" and type(rs.playBinds) == "table" and rs.playBinds.rewind
-        return (type(v) == "string" and v ~= "" and v ~= "None") and v or nil
-    end
-    table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-        if KB.reversing and input.KeyCode.Name == KB.reversing then
-            KB.reversing = nil
-            local rs = _G._pup_reanimState
-            if type(rs) == "table" and rs.setRewind then pcall(rs.setRewind, false) end
-        end
-    end))
-    table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
-        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-        local typing = UserInputService:GetFocusedTextBox() ~= nil
-        pcall(function() typing = typing or game:GetService("GuiService").MenuIsOpen end) -- Roblox's Esc menu
-        local L = Pup and Pup.pupL
-        local listening = UIAPI.capturingKey or (type(L) == "table" and L.keybindListening == true)
-        if KB.wants(gp, typing, listening, input.KeyCode.Name) then
-            local name = input.KeyCode.Name
-            if name == KB.rewindKey() then
-                local rs = _G._pup_reanimState
-                if type(rs) == "table" and rs.setRewind then KB.reversing = name; pcall(rs.setRewind, true) end
-            else
-                pcall(KB.press, name)
-            end
-        end
-    end))
-end)()
 
 -- AK Admin custom animations -> Reanim (build 259; owner: "find how ak tracked their custom animations and have it
 -- port from their file read when a user executes if they have the ak file there"). AK's reanim keeps them in the

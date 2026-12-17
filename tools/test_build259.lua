@@ -10,7 +10,7 @@ end
 
 -- AK import
 do
-    local code = slice("-- AK Admin custom animations -> Reanim", "-- Peer auras: every copy of the script")
+    local code = slice("-- AK Admin custom animations -> Reanim", "-- Reaper. Each wearer")
     local files, written, notes = {}, {}, {}
     -- (no double quotes: the test's small JSON reader does not read its own \u escapes)
     local srcAnim = "return {Wave = {{Time = 0, Data = {Head = CFrame.new(0, 1, 0)}}, {Time = 1, Data = {Head = CFrame.new(0, 2, 0)}}}}"
@@ -96,31 +96,9 @@ do
     check(src:find("RichText = true, Text = '<font color=\"' .. hex .. '\">' .. esc(data.sub) .. '</font>' .. rest", 1, true), "leaderboard: @username under the display name, then the tag")
 end
 
--- build 261: reanim animation keys the game swallowed (ProximityPrompt / ContextActionService)
+-- Builds 261 / 267 / 287 share the engine's keyboard listener.
 do
-    local code = slice("    function KB.wants(gp, typing, listening, keyName)", "    function KB.press(keyName)")
-    local KB = load("local KB = {}\n" .. code .. "\nreturn KB", "kb", "t", setmetatable({}, { __index = _G }))()
-    check(KB.wants(true, false, false, "E") == true, "a game-processed key (prompt in range) is handled here")
-    check(KB.wants(false, false, false, "E") == false, "a normal press is left to the engine (no double play)")
-    check(KB.wants(true, true, false, "E") == false and KB.wants(true, false, true, "E") == false, "never while typing or picking a key")
-    check(KB.wants(true, false, false, "MouseButton1") == false and KB.wants(true, false, false, "Unknown") == false, "keyboard keys only")
-    local press = slice("    function KB.press(keyName)", "    -- the hold-to-reverse key (playBinds.rewind)")
-    local played, stopped = {}, 0
-    local rs = { favKeybinds = { E = { name = "Dance", url = "Eclipse/custom/Dance.lua" } }, reanimCurrentName = nil }
-    function rs.playAnim(n, u) played[#played + 1] = n .. "|" .. u; rs.reanimCurrentName = n end
-    function rs.stopCurrent() stopped = stopped + 1; rs.reanimCurrentName = nil end
-    local env = setmetatable({ _G = { _pup_reanimState = rs }, pupApi = function() return { is_reanimated = function() return true end } end }, { __index = _G })
-    local KB2 = load("local KB = {}\n" .. press .. "\nreturn KB", "kbp", "t", env)()
-    check(KB2.press("E") and played[1] == "Dance|Eclipse/custom/Dance.lua", "the key plays its animation")
-    check(KB2.press("E") and stopped == 1, "pressed again while it plays: stops it (like the engine)")
-    check(KB2.press("Q") == false, "a key with no animation does nothing")
-    -- build 267: hold-to-reverse
-    local rk = slice("    function KB.rewindKey()", "    table.insert(conns, UserInputService.InputEnded")
-    local rsx = { playBinds = { rewind = "None" } }
-    local KB3 = load("local KB = {}\n" .. rk .. "\nreturn KB", "rk", "t", setmetatable({ _G = { _pup_reanimState = rsx } }, { __index = _G }))()
-    check(KB3.rewindKey() == nil, "no rewind key set: nil")
-    rsx.playBinds.rewind = "Z"
-    check(KB3.rewindKey() == "Z", "the engine's rewind key")
+    dofile(((arg[1] or ""):match("^(.*)/") or ".") .. "/tools/test_reanimkeys.lua")
     check(src:find('Text = "Hold to reverse (key)"', 1, true) and src:find('"Hold here to play backwards"', 1, true), "Main tab: hold-to-reverse key + hold button")
     check(src:find("rs.playBinds.rewind = name == \"\" and \"None\" or name", 1, true), "the key is the engine's own playBinds.rewind")
 end
