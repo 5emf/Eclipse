@@ -59,20 +59,22 @@ function rs.startStateLoop() starts=starts+1;rs.stateConn=true end
 local function make(_,o,parent) o.Parent=parent; return o end
 local service = {}
 function service:CreateEditableMesh()
-    local count=0
-    return {AddVertex=function() count=count+1;return count end,
+    local vertices={}
+    self.vertices=vertices
+    return {AddVertex=function(_,v) vertices[#vertices+1]=v;return #vertices end,
         AddTriangle=function(_,a,b,c) assert(a and b and c and a~=b and b~=c and c~=a);return 1 end,
         AddColor=cf,SetFaceColors=noop,Destroy=noop}
 end
 function service:CreateMeshPartAsync()
-    return {Clone=function() return {Size=cf()} end,Destroy=noop}
+    local vertices=self.vertices
+    return {Clone=function() return {Size=cf(),vertices=vertices} end,Destroy=noop}
 end
 local env = setmetatable({
     plr=plr,Players={GetPlayers=function()return {} end}, _G={_pup_reanimState=rs},
     Reanim={active=true,real=real},pupApi=function() return {get_anim_body=function()return real end} end,
     workspace={GetServerTimeNow=function() return 42 end},RunService={PreSimulation=pre},
     Color3={fromRGB=cf,new=cf},NumberRange={new=cf},NumberSequence={new=cf},NumberSequenceKeypoint={new=cf},
-    Vector2={new=cf},Vector3={new=cf},CFrame={new=cf,Angles=cf,identity=cf()},ColorSequence={new=cf},
+    Vector2={new=cf},Vector3={new=cf},CFrame={new=cf,Angles=function(...) local o=cf(...);o.rotation=true;return o end,identity=cf()},ColorSequence={new=cf},
     game={GetService=function()return service end},Content={fromObject=cf},Instance={new=function()return {}end},
     Enum={Material=named(),AnimationPriority=named(),HumanoidStateType=named(),NormalId=named(),SurfaceGuiSizingMode=named()},
     UIAPI={},AuraSync={shared={}},Aura={order={"reaper"},state={{reaper={}}},getFolder=cf},
@@ -111,6 +113,60 @@ assert(stops==1 and not rs.stateConn and rs.stateAnims.idle.name=="Quiet")
 assert(j.Transform and j2.Transform and rj.Transform,"pose both local rigs and the remote rig")
 mine.step()
 assert(mine.rig.seal.part.CFrame and mine.rig[-1][3].part.CFrame and mine.rig[1][3].part.CFrame)
+-- Evaluate the actual draw transforms at both ends of every shared edge.
+-- Using the vertices sent to EditableMesh catches accidental double translations.
+local function point(frame,x,y,z)
+    local a,b,c=table.unpack(frame.args)
+    if type(a)=="table" then return point(a,point(b,x,y,z)) end
+    if not frame.rotation then return x+(a or 0),y+(b or 0),z+(c or 0) end
+    local sin,cos=math.sin,math.cos
+    x,y=x*cos(c)-y*sin(c),x*sin(c)+y*cos(c)
+    x,z=x*cos(b)+z*sin(b),-x*sin(b)+z*cos(b)
+    return x,y*cos(a)-z*sin(a),y*sin(a)+z*cos(a)
+end
+local function bounds(panel,right,flat)
+    if flat then
+        local w,h=table.unpack(panel.size.args)
+        return right and w/2 or -w/2,-h/2,h/2
+    end
+    local edge,lo,hi
+    for _,v in ipairs(panel.part.vertices) do
+        local x,y=table.unpack(v.args)
+        if not edge or (right and x>edge) or (not right and x<edge) then
+            edge,lo,hi=x,y,y
+        elseif x==edge then lo,hi=math.min(lo,y),math.max(hi,y) end
+    end
+    return edge,lo,hi
+end
+local function checkJoins(h,flat)
+    local worst=0
+    local mode,age=h.mode,h.age
+    for _,motion in ipairs({"idle","walk","jump"}) do
+        for frame=0,120 do
+            h.mode,h.age=motion,frame/60
+            env.workspace.GetServerTimeNow=function() return frame/60 end
+            h.step()
+            for _,s in ipairs({-1,1}) do
+                local wing=h.rig[s]
+                for i=1,2 do
+                    local a,b=wing[i],wing[i+1]
+                    local x,lo,hi=bounds(a,true,flat)
+                    local u,bottom,top=bounds(b,false,flat)
+                    assert(hi>lo and top>bottom)
+                    for _,upper in ipairs({false,true}) do
+                        local ax,ay,az=point(a.part.CFrame,x,upper and hi or lo,0)
+                        local bx,by,bz=point(b.part.CFrame,u,upper and top or bottom,0)
+                        worst=math.max(worst,math.sqrt((ax-bx)^2+(ay-by)^2+(az-bz)^2))
+                    end
+                end
+            end
+        end
+    end
+    h.mode,h.age=mode,age
+    print((flat and "Fallback" or "Mesh").." maximum seam gap (studs): "..worst)
+    assert(worst<1e-5,"wing panels pulled apart")
+end
+checkJoins(mine,false)
 for _,mode in ipairs({"walk","jump","idle","manual","walk"}) do
     hum.state=mode=="jump" and "Freefall" or "Running"
     hum.MoveDirection.Magnitude=mode=="walk" and 1 or 0
@@ -149,5 +205,6 @@ run(code)
 local flat=build({player=plr,char=clone,hrp=root})
 pre:fire();flat.step()
 assert(flat.mode=="manual" and stops==1 and rs.stateConn and flat.rig[1][1].part.Transparency==1)
+checkJoins(flat,true)
 flat.destroy()
 print("Reaper mesh, fallback, manual priority, state restoration, peer sync and cleanup passed")

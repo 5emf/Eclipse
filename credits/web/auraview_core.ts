@@ -619,7 +619,7 @@ function reaper(): Aura {
         for (let i = 0; i < 3; i++) {
           if (i) {
             const x = cuts[i] * 0.021;
-            const turn = angles(0, -side * 0.26 * Math.cos(b - 0.53 * (i + 1)), 0.11 * Math.sin(b - 0.71 * (i + 1)));
+            const turn = angles(0, -side * 0.26 * Math.cos(b - 0.53 * (i + 1)), 0);
             hinge = mul(hinge, mul(cf(x, 0, 0), mul(turn, cf(-x, 0, 0))));
           }
           panels.push({ section: i, cf: mul(hinge, cf((cuts[i] + cuts[i + 1]) * 0.0105, 0.588, 0)),

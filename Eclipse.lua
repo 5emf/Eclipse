@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-283" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-284" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -37608,6 +37608,12 @@ end)()
                 local x,y = shape.xy[i]*scale/10, shape.xy[i+1]*scale/10
                 lowX, highX = math.min(x,lowX), math.max(x,highX)
                 lowY, highY = math.min(y,lowY), math.max(y,highY)
+            end
+            -- Each panel has its own local origin. Apply the drawing-space offset only
+            -- in the hinge transform, independent of how MeshPart treats off-center data.
+            local cx,cy = (lowX+highX)/2,(lowY+highY)/2
+            for i = 1, #shape.xy, 2 do
+                local x,y = shape.xy[i]*scale/10-cx, shape.xy[i+1]*scale/10-cy
                 front[#front+1] = mesh:AddVertex(V(x,y,depth))
                 back[#back+1] = mesh:AddVertex(V(x,y,-depth))
             end
@@ -37632,7 +37638,7 @@ end)()
                 face(front[i],back[j],front[j],rim)
             end
             local part = service:CreateMeshPartAsync(Content.fromObject(mesh))
-            return {part=part, source=mesh, offset=C((lowX+highX)/2,(lowY+highY)/2,0)}
+            return {part=part, source=mesh, offset=C(cx,cy,0)}
         end)
         if not ok then mesh:Destroy(); error(result) end
         return result
@@ -37743,7 +37749,8 @@ end)()
             for i, section in ipairs(rig[s]) do
                 if i>1 then
                     local at = cuts[i]*.021
-                    hinge = hinge*C(at,0,0)*A(0,-s*.26*cos(beat-.53*i),.11*sin(beat-.71*i))*C(-at,0,0)
+                    -- The whole vertical cut must stay fixed. Roll only at the wing root.
+                    hinge = hinge*C(at,0,0)*A(0,-s*.26*cos(beat-.53*i),0)*C(-at,0,0)
                 end
                 section.part.CFrame = hinge*section.offset
             end
