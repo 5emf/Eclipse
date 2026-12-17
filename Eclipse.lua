@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-273" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-274" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -21020,7 +21020,7 @@ end)()
 -- only you see them) or, while reanimated, through the reanim engine (others see them where the game
 -- ragdolls you). Unverified in live games; server speed checks can flag 500+ studs/s.
 ;(function()
-    local S = { inSpace = false, conns = {}, fadeT = 0 }
+    local S = { inSpace = false, entering = false, arriving = false, conns = {}, fadeT = 0, trip = 0 }
     local I = { mode = false, flying = false, boosting = false, climb = false, anim = { tracks = {} }, ids = {} }
     UIAPI.Space, UIAPI.IFly = S, I
     local Lighting = game:GetService("Lighting")
@@ -21229,9 +21229,14 @@ end)()
     S.STATION_LIGHT = { Brightness = 2.2, Ambient = Color3.fromRGB(88, 92, 104), OutdoorAmbient = Color3.fromRGB(70, 74, 88),
         FogEnd = 1e6, FogStart = 1e6, ExposureCompensation = 0.05, EnvironmentDiffuseScale = 0.2, EnvironmentSpecularScale = 0.6,
         ColorShift_Top = Color3.new(0, 0, 0), ColorShift_Bottom = Color3.new(0, 0, 0) }
+    -- A construction folder exists before its children are ready to render.
+    function S.sceneReady()
+        return S.folder ~= nil and S.folder.Parent == workspace and S.bodies ~= nil
+            and #S.bodies == #S.BODIES + 1 and S.viewOf ~= nil and S.viewOf.Earth ~= nil
+    end
     -- what the Aegis Station script reads: whether space is up, and where you came out / where the Sun is
     genv.EclipseSpace = {
-        active = function() return S.inSpace and S.folder ~= nil end,
+        active = function() return S.inSpace and S.sceneReady() end,
         anchor = function()
             if not (S.exitPoint and S.origin) then return nil end
             local shift = S.shiftV or Vector3.zero
@@ -21359,6 +21364,7 @@ end)()
     function S.isCrash(prevVy, vy, grounded) return prevVy < -120 and vy > prevVy * 0.4 and grounded end
 
     function S.clearPlanets()
+        if S.renderConn then S.renderConn:Disconnect(); S.renderConn = nil end
         pcall(function() RunService:UnbindFromRenderStep("EclipseSpaceView") end)
         if S.folder then pcall(function() S.folder:Destroy() end); S.folder = nil end
         S.bodies, S.portals, S.labels, S.view, S.viewOf = nil, nil, nil, nil, nil
@@ -21600,7 +21606,7 @@ end)()
         for _, p in pairs(templates) do p:Destroy() end
     end)
     end
-    function S.spawnPlanets()
+    function S.spawnPlanets(simple)
         S.clearPlanets()
         local root = myRoot()
         if not root then return end
@@ -21624,7 +21630,7 @@ end)()
                 -- space-only detail (corona ring, prominences)
                 local RSun = UIAPI.RealSun
                 local ok, sun = false, nil
-                if RSun and RSun.build then
+                if not simple and RSun and RSun.build then
                     -- build 143 (owner: "Revert the sun model and make it like this again", with a screenshot of build 141's
                     -- Sun): the plain neon ball again, full photosphere and the stronger flares; RS.SURFACE (the owner's
                     -- Studio Sun mesh, build 142) is kept but no longer used
@@ -21656,7 +21662,7 @@ end)()
                 S.viewAdd(b, look, m, tilt)
                 if b.home then ball.CanCollide = false end -- Earth is not landed on: it pulls you home
             end
-            S.attachModel(b, look, tilt, folder, surface)
+            if not simple then S.attachModel(b, look, tilt, folder, surface) end
             -- the way out: a glowing ring over its top; fly through it to go back down
             local up = b.size / 2 + 45
             local top = center + Vector3.new(0, up, 0)
@@ -21664,7 +21670,7 @@ end)()
                 CFrame = CFrame.new(top), Transparency = 1, CanCollide = false, CanQuery = false }, folder)
             local v = S.viewAdd(b, ring, nil, nil, Vector3.new(0, up, 0))
             -- A hollow rim on both faces keeps the existing proximity trigger clear.
-            for _, face in ipairs({ Enum.NormalId.Top, Enum.NormalId.Bottom }) do
+            for _, face in ipairs(simple and {} or { Enum.NormalId.Top, Enum.NormalId.Bottom }) do
                 local gui = make("SurfaceGui", { Face = face, CanvasSize = Vector2.new(360,360),
                     LightInfluence = 0, Brightness = 3 }, ring)
                 local rim = make("Frame", { Position = UDim2.fromOffset(18,18), Size = UDim2.fromOffset(324,324),
@@ -21699,10 +21705,16 @@ end)()
             S.labels[#S.labels + 1] = { text = t, body = b }
         end
         folder.Parent = workspace
-        pcall(function()
-            RunService:BindToRenderStep("EclipseSpaceView", Enum.RenderPriority.Camera.Value + 2, function() pcall(S.viewStep) end)
+        local function render()
+            if S.folder ~= folder then return end
+            local ok, err = pcall(S.viewStep)
+            if not ok then S.lastErr = "camera: " .. tostring(err) end
+        end
+        local bound = pcall(function()
+            RunService:BindToRenderStep("EclipseSpaceView", Enum.RenderPriority.Camera.Value + 2, render)
         end)
-        pcall(S.viewStep)
+        if not bound then S.renderConn = RunService.RenderStepped:Connect(render) end
+        render()
         if not (S.bloom and S.bloom.Parent) then
             local bl = Instance.new("BloomEffect")
             bl.Name, bl.Intensity, bl.Size, bl.Threshold = "EclipseSpaceBloom", S.BLOOM.intensity, S.BLOOM.size, S.BLOOM.threshold
@@ -21853,7 +21865,7 @@ end)()
             if v.sun then
                 local RSun = UIAPI.RealSun
                 pcall(RSun.frame, v.sun, P)
-                if v.sun.prom then pcall(RSun.frameDetail, v.sun, P, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
+                if v.sun.prom and cam.ViewportSize then pcall(RSun.frameDetail, v.sun, P, cam.CFrame.UpVector, cam.FieldOfView, cam.ViewportSize.Y) end
             end
         end
     end
@@ -22284,7 +22296,7 @@ end)()
         -- Earth is home (owner: "instead of earth being a landable planet, it pulls you down back into the
         -- normal map"): its gravity (2 g, toward its centre) drags you in, and touching it (flying or
         -- falling) puts you back where you last stood on the map
-        if body and body.home then
+        if body and body.home and not (I.flying and I.exitUntil and os.clock() < I.exitUntil and vy > 0) then
             pcall(S.diveCover, dist) -- its clouds fill the screen as you dive in
             if dist < 8 then S.wayOut("Earth pulled you back down to the map"); return end
         elseif S.diving then
@@ -22418,21 +22430,47 @@ end)()
         local ok, p = pcall(function() return root.Position end)
         return ok and p ~= nil and (p - S.voidAt).Magnitude < S.shiftV.Magnitude / 2
     end
+    function S.loadScene()
+        -- A failed optional effect must not leave a detached folder and an empty sky.
+        for attempt = 1, 2 do
+            local ok, err = pcall(S.spawnPlanets, attempt == 2)
+            if ok and S.sceneReady() then
+                S.simple = attempt == 2
+                pcall(S.hud, true)
+                return
+            end
+            S.lastErr = "planets: " .. tostring(err or "incomplete scene")
+            S.clearPlanets()
+        end
+        error(S.lastErr, 0)
+    end
+    function S.loadFailed(err)
+        S.lastErr = tostring(err)
+        S.retryAt = os.clock() + 3
+        pcall(S.leave, true, true)
+        S.uncover()
+        S.thin(0)
+        note("Space", "Could not load space: " .. S.lastErr:sub(1, 120) .. " (space debug)", RED)
+    end
     function S.enter()
         if S.inSpace then return end
-        S.inSpace = true
+        S.trip = S.trip + 1
+        local trip = S.trip
+        S.inSpace, S.lastErr, S.retryAt, S.simple = true, nil, nil, false
         pcall(function() local R = UIAPI.RealSun; if R and R.loadArt then R.loadArt() end end)
         local root = myRoot()
-        if not root then S.inSpace = false; return end
+        if not root then S.loadFailed("No character root"); return end
         S.shiftV, S.voidAt, S.travelNow = Vector3.new(S.shiftFor()), nil, S.travel()
         do
             S.entering = true -- S.tick leaves you alone until you are out there (see S.fellOut)
             -- dark cover first, then the jump under it; it clears once the planets are built (no render rebuild:
             -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
-            S.coverUntil(S.COVER_SPACE, function() return (S.folder ~= nil and not S.paused()) or not S.inSpace end, 4, 0.8)
+            S.coverUntil(S.COVER_SPACE, function() return (S.sceneReady() and not S.paused()) or not S.inSpace end, 4, 0.8)
             S.quietPause(8)
             pcall(function() S.streamAround(S.earthTop(S.ensureOrigin(root)) + S.shiftV, 1.5) end) -- load where you land first
-            local okMove = pcall(function()
+            if S.trip ~= trip or not S.inSpace then return end
+            if myRoot() ~= root then S.loadFailed("Character changed during entry"); return end
+            local okMove, moveErr = pcall(function()
                 -- out of the space Earth: over its top, rising out of its air (the scene is built around it)
                 local top = S.earthTop(S.ensureOrigin(root)) + S.shiftV
                 local rot = root.CFrame.Rotation
@@ -22444,8 +22482,7 @@ end)()
             end)
             S.entering = false
             if not (okMove and S.voidAt) then
-                S.shiftV, S.travelNow, S.inSpace = nil, nil, false
-                note("Space", "Could not reach the shared sky", RED)
+                S.loadFailed(moveErr or "Could not reach the shared sky")
                 return
             end
         end
@@ -22460,13 +22497,7 @@ end)()
             task.defer(function() if S.inSpace and d.Parent == Lighting then S.stash(d) end end)
         end))
 
-        -- the planets a frame later, so building them does not land on the same frame as everything above
-        task.defer(function()
-            if not S.inSpace then return end
-            local okP, errP = pcall(S.spawnPlanets)
-            if not okP then warn("[Eclipse] space: planets: " .. tostring(errP)) end
-            pcall(S.hud, true)
-        end)
+        S.loadScene()
         note("Space", "You left the atmosphere", LIGHT)
     end
     function S.travelText()
@@ -22542,7 +22573,14 @@ end)()
     table.insert(conns, RunService.Heartbeat:Connect(function() pcall(S.streamStep) end))
     function S.leave(quiet, now)
         if not S.inSpace then return end
+        S.trip = S.trip + 1
         S.inSpace, S.entering = false, false
+        I.exitUntil = nil
+        if not S.cinematic then
+            S.diving = false
+            S.coverGen = (S.coverGen or 0) + 1
+            S.uncover()
+        end
         local shifted = S.shiftV ~= nil
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
         if not S.cinematic and not now then
@@ -22580,13 +22618,15 @@ end)()
         for _, m in ipairs(sv.moved) do pcall(function() if m[2] then m[1].Parent = m[2] end end) end
         for _, d in ipairs(sv.disabled) do pcall(function() d.Enabled = true end) end
         S.saved = nil
+        if UIAPI.SpaceAir then pcall(UIAPI.SpaceAir.clear) end
+        S.thin(0)
         S.clearPlanets()
         S.hud(false)
         S.gravityOff()
         if S.bloom then pcall(function() S.bloom:Destroy() end); S.bloom = nil end
         if not quiet then note("Space", "Back in the atmosphere", LIGHT) end
     end
-    function S.tick()
+    function S.tick(direct)
         local c = S.cfg()
         if not c.on then
             if S.inSpace then if S.shiftV then S.wayOut("Space is off: back on the ground") else S.leave() end end
@@ -22601,20 +22641,22 @@ end)()
         S.alt = alt
         local t, want = S.zone(alt, c.height, c.fade, S.inSpace)
         -- only Invincible fly takes you out of the atmosphere (owner: "only ifly can go to space")
-        if want and not S.inSpace and I.flying then
-            -- an error on the way in used to vanish inside the Heartbeat's pcall: now it is kept and shown once
+        if (want or direct == true) and not S.inSpace and I.flying then
+            if S.retryAt and os.clock() < S.retryAt then return end
             local okE, errE = pcall(S.enter)
-            if not okE then
-                S.lastErr = tostring(errE)
-                if S.lastErrShown ~= S.lastErr then S.lastErrShown = S.lastErr; note("Space", "Could not load space: " .. S.lastErr .. " (space debug)", RED) end
-            end
+            if not okE then S.loadFailed(errE); return end
+            if not S.inSpace then return end
         elseif S.inSpace and S.shiftV then
+            if not S.sceneReady() then
+                local ok, err = pcall(S.loadScene)
+                if not ok then S.loadFailed(err); return end
+            end
             -- void / far out: the map's height means nothing out here; falling out of the solar system takes you home
             if S.fellOut(myRoot()) then S.wayOut("You fell back to Earth") end
         elseif not want and S.inSpace then S.leave() end -- hide the map: flying back down, as before
         if t ~= S.fadeT or (t > 0 and not S.inSpace) then S.thin(t) end
         S.fadeT = t
-        if S.inSpace and c.holdLight then S.applyLight() end -- day / night scripts keep changing Lighting
+        if S.inSpace and (c.holdLight or not S.sky or S.sky.Parent ~= Lighting) then S.applyLight() end -- day / night scripts keep changing Lighting
         if S.inSpace then pcall(S.updateLabels); pcall(S.hudUpdate) end
     end
     function S.setOn(on)
@@ -22627,7 +22669,8 @@ end)()
             acc = acc + dt
             if acc < 0.2 then return end
             acc = 0
-            pcall(S.tick)
+            local ok, err = pcall(S.tick)
+            if not ok then S.lastErr = "update: " .. tostring(err) end
         end))
     end
     table.insert(conns, plr.CharacterAdded:Connect(function()
@@ -23642,7 +23685,12 @@ end)()
         if speed >= I.CRASH_SPEED then pcall(I.crash, root, speed, hit) end
     end
     I.CRASH_SPEED = 120
-    table.insert(conns, RunService.Heartbeat:Connect(function(dt) if I.flying then pcall(I.step, dt) end end))
+    table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+        if I.flying then
+            local ok, err = pcall(I.step, dt)
+            if not ok and I.climb then S.lastErr = "climb: " .. tostring(err) end
+        end
+    end))
     table.insert(conns, UserInputService.InputBegan:Connect(function(input, gp)
         if gp or not I.mode or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return end
         local k = I.cfg().key
@@ -23699,11 +23747,21 @@ end)()
         I.pad(I.mode)
     end
     -- fly straight up until you reach space
-    function I.goSpace()
+    function I.goSpace(direct)
         if not S.cfg().on then S.setOn(true) end
-        if S.inSpace then note("Space", "You are already in space", LIGHT); return end
+        S.retryAt = nil
+        if S.inSpace then
+            if S.entering then return end
+            if S.sceneReady() then note("Space", "You are already in space", LIGHT); return end
+            S.tick()
+            return
+        end
+        S.altitude() -- capture the ground before flight sets PlatformStand
         if not I.mode then I.setMode(true) elseif not I.flying then I.start() end
-        if I.flying then I.climb = true end
+        if I.flying then
+            I.climb = not direct
+            if direct then S.tick(true) end
+        end
     end
     table.insert(cleanups, function()
         I.mode = false
@@ -23854,19 +23912,22 @@ end)()
             return
         end
         if w == "up" or w == "go" then I.goSpace(); return end
+        if w == "load" then I.goSpace(true); return end
         if w == "debug" or w == "status" then
             -- what decides whether space loads (owner: "Space in its entirety does not load whatsoever")
             local c = S.cfg()
             local root = myRoot()
             local lines = {
-                "build " .. tostring(SCRIPT_BUILD),
+                "build " .. tostring(genv.EclipseBuild),
                 "space switched " .. (c.on and "on" or "OFF (space on)"),
-                "edge " .. tostring(c.height) .. " studs, fade " .. tostring(c.fade) .. ", way up " .. tostring(c.travel),
+                "edge " .. tostring(c.height) .. " studs, fade " .. tostring(c.fade) .. ", way up " .. S.travel(),
                 "Invincible fly " .. (I.flying and "flying" or "NOT flying (only ifly enters space)"),
                 "height over your last ground: " .. tostring(S.alt and math.floor(S.alt) or "unknown") .. " (ground Y " .. tostring(S.baseY and math.floor(S.baseY) or "none") .. ")",
                 "root Y " .. tostring(root and math.floor(root.Position.Y) or "no root"),
                 "in space " .. tostring(S.inSpace) .. ", entering " .. tostring(S.entering) .. ", arriving " .. tostring(S.arriving),
-                "planets folder " .. tostring(workspace:FindFirstChild("EclipseSpaceObjects") ~= nil),
+                "planets folder " .. tostring(S.sceneReady()) .. ", bodies " .. tostring(S.bodies and #S.bodies or 0)
+                    .. (S.simple and " (basic graphics)" or ""),
+                "climbing " .. tostring(I.climb) .. ", paused " .. tostring(S.paused()),
                 "last error: " .. tostring(S.lastErr or "none"),
             }
             if UIAPI.showOutput then UIAPI.showOutput("Space debug", lines) else note("Space", table.concat(lines, " | "), LIGHT) end
@@ -23882,7 +23943,7 @@ end)()
     for _, n in ipairs({ "ifly", "unifly", "space", "tospace", "spaceout" }) do table.insert(cmds, n) end
     cmdDocs.ifly = "ifly [on|off|ui] - Invincible fly: WASD floats, Shift boosts along the camera, F lands / takes off (also: invinciblefly)"
     cmdDocs.unifly = "unifly - Invincible fly off"
-    cmdDocs.space = "space [on|off|up|debug] - space past the edge of the atmosphere: shared sky above the map (window: Invincible fly & space)"
+    cmdDocs.space = "space [on|off|up|load|debug] - up climbs into space, load enters directly with Invincible fly, debug shows loading status"
     cmdDocs.tospace = "tospace - fly straight up with Invincible fly until you reach space"
     ALIASES.invinciblefly = "ifly"
     cmdDocs.spaceout = "spaceout - the way out of space: back down to where you last stood (also: wayout, or fly through the ring over any planet or the Sun)"

@@ -216,7 +216,7 @@ local env = setmetatable({
     task = { wait = function() end, spawn = function(f) f() end }, getgenv = function() return genv end,
     warn = function() end, print = function() end,
 }, { __index = _G })
-env.math = setmetatable({ clamp = function(x, a, b) return math.max(a, math.min(b, x)) end }, { __index = math })
+env.math = setmetatable({ atan2 = math.atan2 or math.atan, clamp = function(x, a, b) return math.max(a, math.min(b, x)) end }, { __index = math })
 env.table = setmetatable({ create = function() return {} end, clear = function(t) for k in pairs(t) do t[k] = nil end end }, { __index = table })
 
 ------------------------------------------------------------------ the module

@@ -181,6 +181,84 @@ end
 assert(load(block, "space", "t", env))()
 local S, I = env.UIAPI.Space, env.UIAPI.IFly
 
+-- lua5.4 tools/test_space.lua Eclipse.lua --load
+if arg[2] == "--load" then
+    -- Simulate streaming, including a Heartbeat before the landing zone is ready.
+    env.genv.EclipseBuild = assert(src:match('local SCRIPT_BUILD = "([^"]+)"'))
+    local output
+    env.UIAPI.showOutput = function(_, lines) output = table.concat(lines, "\n") end
+    H.space({ "debug" })
+    check(output:find(env.genv.EclipseBuild, 1, true) and output:find("arriving false", 1, true)
+        and output:find("planets folder false", 1, true), "ground status shows build and explicit state")
+    local streamed, queued = 0, {}
+    env.task.spawn = function(fn, ...)
+        local thread = coroutine.create(fn)
+        assert(coroutine.resume(thread, ...))
+        if coroutine.status(thread) ~= "dead" then queued[#queued + 1] = thread end
+    end
+    env.task.wait = coroutine.yield
+    local function resumeTasks()
+        for _, t in ipairs(queued) do
+            if coroutine.status(t) ~= "dead" then assert(coroutine.resume(t)) end
+        end
+    end
+    workspace.StreamingEnabled = true
+    function plr:RequestStreamAroundAsync(pos)
+        streamed = streamed + 1
+        if S.entering then
+            S.tick()
+            check(not S.folder and S.entering and S.inSpace, "streaming cannot trigger an early exit")
+        end
+    end
+    Cfg.space = { height = 100, fade = 50, cinematic = false }
+    H.tospace()
+    check(I.flying and I.climb, "tospace starts a climb")
+    hum.FloorMaterial = "Air"
+    root.Position = V3(0, 110, 0)
+    hb:Fire(0.25)
+    check(S.sceneReady() and S.inSpace and streamed > 0 and not S.entering, "flight crossing loads the full shared system")
+    root.Position = S.earthTop(S.origin) + S.shiftV
+    S.voidAt = root.Position
+    resumeTasks(); resumeTasks()
+    check(S.coverFrame.BackgroundTransparency == 1, "entry cover fades after publishing the scene")
+    local first = S.folder
+    first:Destroy()
+    S.tick()
+    check(S.sceneReady() and S.folder ~= first and S.renderConn, "lost folder restored with RenderStepped fallback")
+    local original = S.spawnPlanets
+    S.spawnPlanets = function(simple)
+        if not simple then error("detail unavailable") end
+        return original(simple)
+    end
+    S.folder:Destroy()
+    S.tick()
+    check(S.sceneReady() and S.simple and S.lastErr:find("detail unavailable"), "optional graphics failure retries basic graphics")
+    H.space({ "debug" })
+    check(output:find("planets folder true, bodies 10", 1, true), "status reports the mounted scene")
+    S.spawnPlanets = function() error("simulated load failure") end
+    S.folder:Destroy()
+    S.tick()
+    check(not S.inSpace and not S.entering and not S.folder and not S.renderConn and not S.coverGui
+        and gameSky.Parent == Lighting and S.lastErr:find("simulated load failure"), "total failure rolls back and records the error")
+    S.spawnPlanets = original
+    root.Position = V3(0, 110, 0)
+    H.tospace()
+    S.tick()
+    check(S.sceneReady() and not S.simple and not S.lastErr, "manual retry works immediately")
+    S.leave(true, true)
+    resumeTasks()
+    check(not S.coverGui and not S.folder and not S.renderConn, "stale tasks cannot re-cover the map")
+    root.Position = V3(0, 3, 0)
+    H.space({ "load" })
+    check(S.sceneReady() and I.flying and not I.climb, "space load reaches the same scene directly from ground level")
+    root.Position = S.earthTop(S.origin) + S.shiftV
+    S.gravityStep()
+    check(not S.diving, "rising over Earth does not start the white dive effect")
+    S.leave(true, true)
+    print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
+    os.exit(fails == 0 and 0 or 1)
+end
+
 -- lua5.4 tools/test_space.lua Eclipse.lua --art
 -- Exercise the shared system directly, independently of the legacy travel modes below.
 if arg[2] == "--art" then
