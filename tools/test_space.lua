@@ -190,7 +190,7 @@ if arg[2] == "--load" then
     H.space({ "debug" })
     check(output:find(env.genv.EclipseBuild, 1, true) and output:find("arriving false", 1, true)
         and output:find("planets folder false", 1, true), "ground status shows build and explicit state")
-    local streamed, queued = 0, {}
+    local stalled, queued = nil, {}
     env.task.spawn = function(fn, ...)
         local thread = coroutine.create(fn)
         assert(coroutine.resume(thread, ...))
@@ -199,25 +199,40 @@ if arg[2] == "--load" then
     env.task.wait = coroutine.yield
     local function resumeTasks()
         for _, t in ipairs(queued) do
-            if coroutine.status(t) ~= "dead" then assert(coroutine.resume(t)) end
+            if t ~= stalled and coroutine.status(t) ~= "dead" then assert(coroutine.resume(t)) end
         end
     end
     workspace.StreamingEnabled = true
     function plr:RequestStreamAroundAsync(pos)
-        streamed = streamed + 1
-        if S.entering then
+        if S.entering and not stalled then
+            stalled = coroutine.running()
+            root.Position = V3(0, 4177, 0)
             S.tick()
-            check(not S.folder and S.entering and S.inSpace, "streaming cannot trigger an early exit")
+            check(S.alt == 1514 and S.baseY == 2 and not S.folder and S.entering and S.inSpace,
+                "crossed the edge and kept flying during entry")
+            coroutine.yield()
         end
     end
-    Cfg.space = { height = 100, fade = 50, cinematic = false }
+    Cfg.space = { height = 1500, fade = 400, cinematic = false }
+    root.Position = V3(0, 2, 0)
     H.tospace()
     check(I.flying and I.climb, "tospace starts a climb")
     hum.FloorMaterial = "Air"
-    root.Position = V3(0, 110, 0)
-    hb:Fire(0.25)
-    check(S.sceneReady() and S.inSpace and streamed > 0 and not S.entering, "flight crossing loads the full shared system")
-    root.Position = S.earthTop(S.origin) + S.shiftV
+    root.Position = V3(0, 1516, 0)
+    local crossing = coroutine.create(function() hb:Fire(0.25) end)
+    assert(coroutine.resume(crossing))
+    check(stalled and coroutine.status(stalled) == "suspended", "landing stream is still pending")
+    H.space({ "debug" })
+    if not S.sceneReady() then print(output) end
+    assert(coroutine.status(crossing) == "dead" and S.sceneReady() and S.inSpace and not S.entering,
+        "flight crossing must load all planets without waiting for streaming")
+    check(output:find("entry stream pending", 1, true) and output:find("planets folder true, bodies 10", 1, true),
+        "debug shows all ten bodies while the stream is pending")
+    -- The fake part stores CFrame.new's arguments but does not mirror Position.
+    local landing = root.CFrame[1]
+    check(landing and (landing - (S.earthTop(S.origin) + S.shiftV)).Magnitude < 0.01,
+        "jump reaches the shared Earth while the stream is pending")
+    root.Position = landing
     S.voidAt = root.Position
     resumeTasks(); resumeTasks()
     check(S.coverFrame.BackgroundTransparency == 1, "entry cover fades after publishing the scene")
@@ -241,16 +256,24 @@ if arg[2] == "--load" then
     check(not S.inSpace and not S.entering and not S.folder and not S.renderConn and not S.coverGui
         and gameSky.Parent == Lighting and S.lastErr:find("simulated load failure"), "total failure rolls back and records the error")
     S.spawnPlanets = original
-    root.Position = V3(0, 110, 0)
+    function plr:RequestStreamAroundAsync() error("stream unavailable") end
+    root.Position = V3(0, 1516, 0)
     H.tospace()
     S.tick()
-    check(S.sceneReady() and not S.simple and not S.lastErr, "manual retry works immediately")
+    check(S.sceneReady() and not S.simple and not S.lastErr and S.entryStream == "failed",
+        "manual retry works immediately even if the stream fails")
+    local retryFolder = S.folder
+    assert(coroutine.resume(stalled))
+    check(S.sceneReady() and S.folder == retryFolder and not S.entering and S.entryStream == "failed",
+        "late stream cannot change the new trip or its status")
     S.leave(true, true)
     resumeTasks()
     check(not S.coverGui and not S.folder and not S.renderConn, "stale tasks cannot re-cover the map")
     root.Position = V3(0, 3, 0)
+    workspace.StreamingEnabled = false
     H.space({ "load" })
-    check(S.sceneReady() and I.flying and not I.climb, "space load reaches the same scene directly from ground level")
+    check(S.sceneReady() and I.flying and not I.climb and S.entryStream == "disabled",
+        "space load reaches the scene from the ground without streaming")
     root.Position = S.earthTop(S.origin) + S.shiftV
     S.gravityStep()
     check(not S.diving, "rising over Earth does not start the white dive effect")

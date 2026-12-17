@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-274" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-275" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -21401,8 +21401,7 @@ end)()
         if not (S.origin and S.shiftV) then return nil end
         return S.origin.Y + S.shiftV.Y - S.EXIT.floor
     end
-    -- (only once you have arrived out there: while S.enter is still waiting for the landing spot to stream in, your
-    -- root is still over the map, far "below" the scene, and that sent you straight back down now and then)
+    -- Until the jump places the root in the scene, the map is far below this floor.
     function S.fellOut(root)
         if S.entering or not S.voidAt then return false end
         local f = S.floorY()
@@ -22467,12 +22466,19 @@ end)()
             -- the map was never touched). The game's streaming unloads the map around the old spot by itself.
             S.coverUntil(S.COVER_SPACE, function() return (S.sceneReady() and not S.paused()) or not S.inSpace end, 4, 0.8)
             S.quietPause(8)
-            pcall(function() S.streamAround(S.earthTop(S.ensureOrigin(root)) + S.shiftV, 1.5) end) -- load where you land first
+            local top = S.earthTop(S.ensureOrigin()) + S.shiftV
+            -- The planets are local. A streaming request can yield past its timeout,
+            -- so only the request runs in this task, never the jump or scene setup.
+            S.entryStream = "pending"
+            S.streamNext = os.clock() + S.STREAM.every
+            task.spawn(function()
+                local status = S.streamAround(top, 1.5)
+                if S.trip == trip then S.entryStream = status end
+            end)
             if S.trip ~= trip or not S.inSpace then return end
             if myRoot() ~= root then S.loadFailed("Character changed during entry"); return end
             local okMove, moveErr = pcall(function()
                 -- out of the space Earth: over its top, rising out of its air (the scene is built around it)
-                local top = S.earthTop(S.ensureOrigin(root)) + S.shiftV
                 local rot = root.CFrame.Rotation
                 root.CFrame = CFrame.new(top) * rot
                 root.AssemblyLinearVelocity = Vector3.new(0, S.EXIT.speed, 0)
@@ -22503,11 +22509,13 @@ end)()
     function S.travelText()
         return "Above the map, in the shared solar system."
     end
-    -- asks a streaming game to load the map around `pos` before you get there (yields up to `t` seconds)
+    -- A returned request does not guarantee the server has streamed the whole area.
     function S.streamAround(pos, t)
         local ok, on = pcall(function() return workspace.StreamingEnabled end)
-        if not (ok and on) then return end
-        pcall(function() plr:RequestStreamAroundAsync(pos, t or 2) end)
+        if not ok then return "unavailable" end
+        if not on then return "disabled" end
+        local sent = pcall(function() plr:RequestStreamAroundAsync(pos, t or 2) end)
+        return sent and "returned" or "failed"
     end
     -- "Gameplay Paused" (owner: "The transition between exiting and reentering gives 'gameplay paused'"): in a streaming
     -- game that pauses outside the loaded area (Workspace.StreamingIntegrityMode), jumping 80,000 studs into the void or
@@ -22551,7 +22559,7 @@ end)()
     end
     S.streamNext, S.streamBusy = 0, false
     function S.streamStep()
-        if not (S.inSpace or I.flying) then return end
+        if S.entering or not (S.inSpace or I.flying) then return end
         if S.inSpace then S.quietPause(2) end
         local now = os.clock()
         if S.streamBusy or now < S.streamNext then return end
@@ -22575,6 +22583,7 @@ end)()
         if not S.inSpace then return end
         S.trip = S.trip + 1
         S.inSpace, S.entering = false, false
+        S.entryStream = nil
         I.exitUntil = nil
         if not S.cinematic then
             S.diving = false
@@ -22635,7 +22644,7 @@ end)()
             return
         end
         if S.arriving then return end -- mid re-entry: the root is still out in space, its height means nothing yet
-        if S.entering then return end -- mid jump out: the root is still over the map until the landing spot streams in
+        if S.entering then return end -- mid jump out: the root may still be over the map
         local alt = S.altitude()
         if not alt then return end
         S.alt = alt
@@ -23925,6 +23934,7 @@ end)()
                 "height over your last ground: " .. tostring(S.alt and math.floor(S.alt) or "unknown") .. " (ground Y " .. tostring(S.baseY and math.floor(S.baseY) or "none") .. ")",
                 "root Y " .. tostring(root and math.floor(root.Position.Y) or "no root"),
                 "in space " .. tostring(S.inSpace) .. ", entering " .. tostring(S.entering) .. ", arriving " .. tostring(S.arriving),
+                "entry stream " .. (S.entryStream or "idle"),
                 "planets folder " .. tostring(S.sceneReady()) .. ", bodies " .. tostring(S.bodies and #S.bodies or 0)
                     .. (S.simple and " (basic graphics)" or ""),
                 "climbing " .. tostring(I.climb) .. ", paused " .. tostring(S.paused()),
