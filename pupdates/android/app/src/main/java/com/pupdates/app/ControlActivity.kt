@@ -69,7 +69,7 @@ class ControlActivity : Activity() {
                 return true
             }
         }
-        val tab = if (intent.getBooleanExtra("trades", false)) "trades" else "credits"
+        val tab = if (intent.getBooleanExtra("history", false)) "history" else if (intent.getBooleanExtra("trades", false)) "trades" else "credits"
         val skin = if (intent.getBooleanExtra("kh",true)) "kh" else "standard"
         panel.loadUrl("$origin/mobile/index.html?skin=$skin#$tab")
     }

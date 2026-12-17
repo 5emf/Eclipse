@@ -567,6 +567,7 @@ class MainActivity : Activity() {
             button("Open control panel") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh)) },
             label("Aura trading", bold = true, size = 18f),
             label("Track offers and exchanges. Owners can pair players, review imports and approve restricted trades.", dim = true),
+            button("My trade history and scam reports") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("history",true)) },
             button("Trade log and approvals") { startActivity(Intent(this, ControlActivity::class.java).putExtra("kh",kh).putExtra("trades",true)) })
         pages["compose"] = buildCompose()
         pages["updates"] = buildUpdates()
@@ -1814,7 +1815,7 @@ class MainActivity : Activity() {
     private fun restorePet(uri: Uri) {
         bg({ contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: "" }) { text, err ->
             if (text == null) { say(err ?: "Could not read the file", BAD); return@bg }
-            if (!Pet.isSave(text)) { say("That is not a Eclipse pet save file.", BAD); return@bg }
+            if (!Pet.isSave(text)) { say("That is not an Eclipse pet save file.", BAD); return@bg }
             val now = System.currentTimeMillis()
             pet = Pet.fromJson(text, now)
             pet.advance(now)
