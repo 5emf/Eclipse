@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-276" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-277" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -22187,7 +22187,8 @@ end)()
     end
     function S.diveCover(dist)
         if S.reentering then return end
-        local k = dist and S.diveShare(dist) or 0
+        -- Hovering near the surface must never leave the screen opaque.
+        local k = dist and math.min(0.80, S.diveShare(dist)) or 0
         if k > 0 then
             S.cover(S.COVER_CLOUD, 1 - k, 1 - k, 0)
             S.diving = true
@@ -22242,7 +22243,7 @@ end)()
     end
     function S.arrivalFor(root)
         local ground = S.groundCF and S.groundCF.Position or Vector3.new(root.Position.X, (S.baseY or 0) + 4, root.Position.Z)
-        local up = math.max(200, S.cfg().height - S.HYST - S.FALL.margin)
+        local up = math.max(60, S.cfg().height - S.HYST - S.FALL.margin)
         local pos = Vector3.new(ground.X, (S.baseY or ground.Y) + up, ground.Z)
         local cam = workspace.CurrentCamera
         local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
@@ -22250,34 +22251,48 @@ end)()
         flat = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, -1)
         return CFrame.lookAt(pos, pos + flat), up
     end
+    -- The cover, the stream request and the fall must have independent lifetimes.
+    function S.cancelReturn()
+        if not S.returnToken then return end
+        S.returnToken, S.reentering, S.arriving = nil, false, false
+        S.arrival, S.cinematic, S.diving = nil, false, false
+        S.uncover()
+        pcall(S.heat, nil, false)
+        pcall(S.haze, nil)
+    end
     function S.reentry(root, hum, _, msg)
-        S.reentering, S.arriving = true, true
-        S.quietPause(12)
-        -- from the white the dive already built up (S.diveCover), else a quick fade to white
+        local token, ch = {}, root.Parent
+        S.returnToken, S.reentering, S.arriving = token, true, true
+        S.coverGen = (S.coverGen or 0)+1
+        S.quietPause(8)
         local from = (S.diving and S.coverFrame) and S.coverFrame.BackgroundTransparency or 1
         S.diving = false
-        S.cover(S.COVER_CLOUD, from, 0, S.REENTRY.whiteIn * from)
+        local function current()
+            return S.returnToken == token and root.Parent == ch and plr.Character == ch and hum.Health > 0
+        end
+        -- Independent deadline even if a tween, render step or landing effect stalls.
+        task.delay(1.6, function()
+            if S.returnToken ~= token then return end
+            if S.arriving then
+                S.lastErr = "re-entry timed out"
+                S.cancelReturn()
+                if S.inSpace then pcall(S.leave, true, true) end
+            else
+                S.uncover()
+            end
+        end)
+        pcall(S.cover, S.COVER_CLOUD, from, 0, S.REENTRY.whiteIn * from)
         task.delay(S.REENTRY.whiteIn * from, function()
+            if S.returnToken ~= token then return end
+            if not current() then S.cancelReturn(); return end
             local landed, impact = false, 0
             local ok, err = pcall(function()
-                local ch = root.Parent
                 local arrive, startAlt = S.arrivalFor(root)
                 S.arrival, S.cinematic = arrive, true
-                S.leave(true) -- under the white: sky, light and the map come back
+                S.leave(true)
                 S.arrival, S.cinematic = nil, false
-                if S.coverFrame then S.coverFrame.BackgroundTransparency = 0 end
-                -- held up there, under the white, until the map is back (at most 3 s)
-                local w0 = os.clock()
-                local streamed = false
-                task.spawn(function()
-                    S.streamAround(arrive.Position - Vector3.new(0, startAlt, 0), 1.5)
-                    streamed = true
-                end)
-                repeat
-                    root.CFrame = arrive
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    RunService.Heartbeat:Wait()
-                until (streamed and not S.paused()) or os.clock() - w0 > 3 or not root.Parent
+                if not current() then return end
+                pcall(S.cover, S.COVER_CLOUD, 0, 1, 0.65)
                 S.crashArmed, S.arriving = false, false
                 local down = Vector3.new(0, -S.FALL.enter, 0)
                 root.AssemblyLinearVelocity = down
@@ -22286,8 +22301,7 @@ end)()
                 params.FilterType = Enum.RaycastFilterType.Exclude
                 params.FilterDescendantsInstances = { ch, workspace.CurrentCamera }
                 local t0, heating = os.clock(), false
-                while os.clock() - t0 < S.FALL.timeout do
-                    if not (root.Parent and ch.Parent and hum.Health > 0) or plr.Character ~= ch then break end
+                while current() and os.clock() - t0 < S.FALL.timeout do
                     if S.inSpace then break end -- you flew back up
                     local v = root.AssemblyLinearVelocity
                     local alt = root.Position.Y - (S.baseY or root.Position.Y)
@@ -22305,23 +22319,19 @@ end)()
                         impact = math.max(0, -vy)
                     end
                     local k = math.clamp(1 - alt / startAlt, 0, 1)
-                    if S.coverFrame then
-                        S.coverFrame.BackgroundTransparency = math.clamp((os.clock() - t0) / 1.2, 0, 1) ^ 0.7
-                        if S.coverFrame.BackgroundTransparency >= 1 then S.uncover() end
-                    end
-                    pcall(S.haze, S.hazeAt(k))
+                    pcall(S.haze, S.hazeAt(k) * math.max(0, 1-(os.clock()-t0)/6))
                     local hot = v.Y < -120 and k < S.REENTRY.heatShare
                     if hot ~= heating then heating = hot; S.heat(root, hot) end
                     if S.trail or S.fireball then pcall(S.trailStep, root, k, os.clock() - t0) end
                     RunService.Heartbeat:Wait()
                 end
             end)
-            S.heat(nil, false)
-            pcall(S.haze, nil)
-            S.uncover()
-            S.arrival, S.cinematic = nil, false
-            S.reentering, S.arriving = false, false
-            if not ok then warn("[Eclipse] space: re-entry: " .. tostring(err)) end
+            if S.returnToken ~= token then return end
+            S.cancelReturn()
+            if not ok then
+                S.lastErr = "re-entry: " .. tostring(err)
+                if S.inSpace then pcall(S.leave, true, true) end
+            end
             if landed and impact > 40 then pcall(I.crash, root, impact) end
             S.crashArmed = false
             S.tick()
@@ -22589,6 +22599,7 @@ end)()
     end
     function S.enter()
         if S.inSpace then return end
+        S.cancelReturn()
         S.trip = S.trip + 1
         local trip = S.trip
         S.inSpace, S.lastErr, S.retryAt, S.simple = true, nil, nil, false
@@ -22722,6 +22733,7 @@ end)()
         S.entryStream = nil
         I.exitUntil = nil
         if not S.cinematic then
+            S.cancelReturn()
             S.diving = false
             S.coverGen = (S.coverGen or 0) + 1
             S.uncover()
@@ -22729,16 +22741,19 @@ end)()
         local shifted = S.shiftV ~= nil
         -- flying back down: through the clouds (the cinematic re-entry has its own cover)
         if not S.cinematic and not now then
-            S.coverUntil(S.COVER_CLOUD, function() return not S.paused() end, 4, 1.0)
+            S.coverUntil(S.COVER_CLOUD, function() return not S.paused() end, 0.6, 0.6)
         end
         if shifted then
             -- Return to the last ground position.
             local root = myRoot()
-            if root and S.inVoid(root) then
-                -- the ground is loaded BEFORE you are put on it (it used to be asked for after, which paused gameplay)
-                if not now and S.groundCF then
-                    S.quietPause(8)
-                    S.streamAround(S.groundCF.Position, 2)
+            if root and (S.arrival or S.inVoid(root)) then
+                -- Never block the jump or cleanup on RequestStreamAroundAsync.
+                if not now then
+                    local target = S.groundCF and S.groundCF.Position or (S.arrival and S.arrival.Position)
+                    if target then
+                        S.quietPause(8)
+                        task.spawn(S.streamAround, target, 2)
+                    end
                 end
                 pcall(function()
                     if S.arrival then -- the seamless re-entry: high over that spot, not on it
@@ -22819,6 +22834,7 @@ end)()
         end))
     end
     table.insert(conns, plr.CharacterAdded:Connect(function()
+        S.cancelReturn()
         S.baseY = nil
         -- a new body on the map while space was out in the void: space ends (the new body is not moved; a
         -- body made out there, such as the reanim clone, is still in the void and stays)
@@ -23912,6 +23928,7 @@ end)()
         I.mode = false
         pcall(I.stop, true)
         pcall(I.pad, false)
+        S.cancelReturn()
         pcall(S.leave, true, true)
         pcall(S.heat, nil, false)
         pcall(S.uncover)

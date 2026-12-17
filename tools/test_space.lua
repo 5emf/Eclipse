@@ -280,6 +280,45 @@ if arg[2] == "--load" then
     root.Position = S.earthTop(S.origin) + S.shiftV
     S.gravityStep()
     check(not S.diving, "rising over Earth does not start the white dive effect")
+    -- Keep both the stream and the descent coroutine suspended. Neither owns
+    -- the deadline for removing the white GUI.
+    local timers, stream = {}, nil
+    env.task.delay = function(seconds,fn) timers[seconds] = fn end
+    hb.Wait = coroutine.yield
+    env.CFrame.lookAt = function(p) return CF({ Position=p }) end
+    workspace.StreamingEnabled = true
+    plr.GameplayPaused = true
+    function plr:RequestStreamAroundAsync()
+        stream = coroutine.running()
+        coroutine.yield()
+    end
+    Cfg.space.cinematic = true
+    S.diveCover(9)
+    check(S.coverFrame.BackgroundTransparency>0, "hovering above Earth never whites out the screen")
+    S.diveCover(nil)
+    S.wayOut()
+    local fall = coroutine.create(assert(timers[S.REENTRY.whiteIn]))
+    assert(coroutine.resume(fall))
+    check(stream and coroutine.status(stream)=="suspended" and not S.inSpace and not S.arriving
+        and root.AssemblyLinearVelocity.Y<0 and not S.folder and root.CFrame.Position.Y<1500,
+        "re-entry releases movement even while streaming and gameplay pause stall")
+    assert(timers[1.6])()
+    check(not S.coverGui and not S.coverFrame, "independent deadline removes white overlay during suspended descent")
+    root.Position = V3(0,4,0)
+    plr.GameplayPaused = false
+    workspace.StreamingEnabled = false
+    H.space({"load"})
+    local nextCover = S.coverGui
+    assert(coroutine.resume(stream))
+    if coroutine.status(fall)=="suspended" then assert(coroutine.resume(fall)) end
+    timers[1.6]()
+    check(nextCover and S.coverGui==nextCover and S.sceneReady() and not S.reentering,
+        "stale stream, fall and timeout cannot affect the next trip")
+    S.wayOut()
+    local delayed = assert(timers[S.REENTRY.whiteIn])
+    plr.CharacterAdded:Fire(char)
+    delayed()
+    check(not S.coverGui and not S.reentering and not S.arriving, "character replacement cancels a pending fade")
     S.leave(true, true)
     print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
     os.exit(fails == 0 and 0 or 1)
