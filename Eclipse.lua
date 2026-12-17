@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-288" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.17-289" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -35996,11 +35996,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         return (tostring(id):gsub("_", " "):gsub("(%a)([%w]*)", function(a, b) return a:upper() .. b end))
     end
     function L.rolled(id)
+        if UIAPI.Trades then return UIAPI.Trades.count(id) > 0 end
         local d = type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned
         return d and d[id] ~= nil or false
     end
     function L.owned(id)
         if not id then return false end
+        if UIAPI.Trades and (UIAPI.Trades.stock[id] or 0) > 0 then return true end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
         -- owner tag not sharp"), everyone else once the aura owner gave it to them
         -- (build 259, owner: "When I had you remove some auras from the rng it ruined the peersync"): the eight auras
@@ -36015,6 +36017,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     -- an aura you wear but no longer have is taken off (never on a failed read)
     function L.enforce()
         if not (AuraSync.lib.loaded and AuraSync.pulledOnce) then return end
+        if UIAPI.Trades and UIAPI.Trades.paired() and not UIAPI.Trades.state then return end
         local id = Cfg.myAura
         if id and not L.owned(id) then
             L.wearSelf(nil)
@@ -36120,6 +36123,8 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         cards[entry.id] = make("UIStroke", { Color = PAL.STROKE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
                         corner(dot, 5)
+                        label(b, {Position=UDim2.fromOffset(24,4), Size=UDim2.new(1,-30,0,16), TextSize=10,
+                            TextColor3=GOLD, Text=UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
                         label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
                             Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
@@ -36191,7 +36196,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     -- Library. Each page is a frame under the tab buttons; a page shows only while the window is open, so
     -- the RNG's auto roll stops when the window closes, as before. `library` / `rng` / `roll` / `rarity`
     -- open it on their tab (UIAPI.openAuras).
-    L.PAGES = { "Roll", "Library" }
+    L.PAGES = { "Roll", "Library", "Trades" }
     function UIAPI.buildLibraryPanel(screenGui)
         local W, HGT, TOP = 640, 580, 34
         local win = uiWindow(screenGui, "library", "Auras", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
@@ -36203,13 +36208,17 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             for name, b in pairs(btns) do b.BackgroundTransparency = name == L.tab and 0 or 0.65 end
         end
         L.showPage = function(name) if pages[name] then L.tab = name end; show() end
-        local bw = math.floor((W - 24 - 8) / #L.PAGES)
+        local bw = math.floor((W - 24 - 8 * (#L.PAGES - 1)) / #L.PAGES)
         for i, name in ipairs(L.PAGES) do
             btns[name] = uiButton(win, name, UDim2.fromOffset(bw, 26), UDim2.fromOffset(12 + (i - 1) * (bw + 8), 42), function() L.showPage(name) end)
             pages[name] = make("Frame", { Name = "AuraPage" .. name, Position = UDim2.fromOffset(0, TOP), Size = UDim2.new(1, 0, 1, -TOP),
                 BackgroundTransparency = 1, Visible = false }, win)
         end
         L.buildPage(pages.Library, W)
+        UIAPI.Trades.buildPage(pages.Trades, W)
+        win:GetPropertyChangedSignal("Visible"):Connect(function()
+            if win.Visible then task.spawn(UIAPI.Trades.prices) end
+        end)
         if UIAPI.RNG and UIAPI.RNG.buildPage then UIAPI.RNG.buildPage(pages.Roll, W, HGT - TOP) end
         win:GetPropertyChangedSignal("Visible"):Connect(show)
         show()
@@ -39527,12 +39536,446 @@ end)()
 end)()
 
 ------------------------------------------------------------------------
+-- Aura trade client. Inventory mutations and valuation updates belong to the ledger.
+;(function()
+    local L, uid = UIAPI.Library, tostring(plr.UserId)
+    local T = { stock = {}, samples = {}, values = {} }
+    UIAPI.Trades = T
+    local base = {
+        ["accurate_archangel"]=8832, ["angel"]=539, ["apostolos"]=8275, ["armageddon"]=3650, ["aurora_borealis"]=289,
+        ["avatar"]=3814, ["awakening"]=3126, ["bass"]=647, ["battleship"]=990, ["beam"]=1281,
+        ["beast"]=3882, ["bee_swarm"]=169, ["blue_heat"]=4093, ["blue_lock"]=1399, ["celestial_body"]=3696,
+        ["chain_god"]=2833, ["chromantic_remedy"]=12771, ["cinder"]=1060, ["cloak_of_lightning"]=2895, ["clockwork"]=567,
+        ["cloud_hand"]=2329, ["coin_rain"]=925, ["cool_vapor"]=1320, ["corruption_revised"]=677, ["corvus"]=4604,
+        ["crimson_moon"]=1090, ["cryogen"]=4823, ["crystal_determination"]=2232, ["daemon_of_cards"]=3371, ["dark"]=3777,
+        ["dark_oracle"]=3304, ["dark_slashes"]=3431, ["deadly_orbital_strike"]=218, ["demonic_drive"]=764, ["devil_s_beam"]=2950,
+        ["digital"]=5672, ["dutchman"]=3000, ["electrical_charge"]=362, ["fart"]=432, ["fart_2"]=3970,
+        ["fart_3"]=704, ["fiery_ritual_of_hallownest"]=2174, ["fire"]=100, ["fire_eyes"]=948, ["fireworks"]=2076,
+        ["five_stars"]=599, ["flame_barrage"]=1130, ["frontal_flame"]=4314, ["glow"]=100, ["gothic_tomes"]=6000,
+        ["gravity_god"]=1600, ["green_power"]=2382, ["halo"]=100, ["hanma"]=3562, ["heaven"]=2762,
+        ["heaven_rings"]=621, ["heavenly"]=2708, ["hellish_orb"]=1692, ["hellzone_champion"]=4176, ["high_gravity"]=3497,
+        ["honoring_flame"]=795, ["incognito"]=6000, ["infinite_reality"]=6000, ["infinite_vortex"]=257, ["insanity"]=1664,
+        ["lightning"]=100, ["luipislipophobia_revamp"]=1166, ["lunar_eclipse"]=6000, ["magic_circle"]=1247, ["malware"]=169,
+        ["manifestation_of_chaos"]=1209, ["midnight_blues"]=2440, ["mui"]=4023, ["mutants_rage"]=4387, ["nano"]=1744,
+        ["north_star"]=1790, ["north_star_2"]=1831, ["obsidian_heart"]=400, ["omega"]=1443, ["omega_2"]=827,
+        ["one_winged_angel"]=218, ["orbs"]=100, ["plague_fumes"]=289, ["poison"]=340, ["psychic"]=4533,
+        ["psychic_orbs"]=4750, ["pulse"]=100, ["pure_darkness_revamp"]=1886, ["pure_vessel"]=4452, ["r_abyssal_tide"]=2708,
+        ["r_amethyst_orbit"]=1162, ["r_aurora_deity"]=6400, ["r_breeze"]=567, ["r_celestial_wings"]=4093, ["r_chrono_warden"]=4900,
+        ["r_clockwork"]=2283, ["r_copper_ring"]=889, ["r_crimson_oath"]=1744, ["r_dragonfire"]=2500, ["r_drizzle"]=257,
+        ["r_eclipse_absolute"]=8100, ["r_ember_spark"]=362, ["r_firefly_jar"]=628, ["r_frost_crown"]=1376, ["r_galaxy_sovereign"]=5473,
+        ["r_infernal_throne"]=5927, ["r_lunar_eclipse"]=3600, ["r_moss_whisper"]=486, ["r_nebula_veil"]=2118, ["r_pebble_glow"]=169,
+        ["r_petal_drift"]=719, ["r_phantom_reaper"]=3814, ["r_prism_heart"]=2914, ["r_seraph_light"]=1934, ["r_singularity"]=7264,
+        ["r_snowfall"]=787, ["r_starforge"]=3138, ["r_static_charge"]=1090, ["r_sunflare"]=1297, ["r_supernova"]=4727,
+        ["r_thunder_monarch"]=3452, ["r_tidal_loop"]=965, ["r_toxic_bloom"]=1502, ["r_void_emperor"]=4488, ["r_voltage"]=1600,
+        ["radiance"]=738, ["raiment"]=1934, ["rainfall"]=1528, ["reaper"]=6000, ["red_king"]=447,
+        ["red_ring_of_death"]=858, ["revamp_blackhole"]=4677, ["ring"]=100, ["roar_of_the_jungle_dragon"]=1483, ["sakura"]=1027,
+        ["sandevistan_of_santo"]=519, ["shadow_s_wrath"]=382, ["smoke"]=100, ["solar_eclipse"]=6000, ["solar_flare"]=889,
+        ["sonar_star"]=2648, ["sparkles"]=100, ["speed_state"]=218, ["ssjb"]=3060, ["ssjg_by_zironthederg"]=4232,
+        ["star_burst"]=2283, ["stardust_fragment"]=2491, ["street_demon"]=2542, ["summer_lovin"]=257, ["sun_necromancer"]=6000,
+        ["super_sonic"]=2615, ["sweetwave"]=316, ["trail"]=100, ["ultimate_evil"]=4900, ["ultra_ego"]=2128,
+        ["universal_keys"]=6000, ["unnamed_1"]=1978, ["unnamed_2"]=1362, ["wano"]=3248, ["whirl_blade"]=1567,
+        ["wisp"]=474, ["wormhole"]=497, ["z_energy"]=3185, ["zodiac"]=2030,
+    }
+    local file = "Eclipse-trades-" .. uid .. ".txt"
+    local session, closed
+    local remembered, raw = pcall(function() return isfile(file) and readfile(file) end)
+    if remembered and type(raw) == "string" and #raw == 64 and raw:match("^%x+$") then session = raw end
+    function T.paired() return session ~= nil end
+    function T.price(id)
+        local n = T.values[id] or base[id] or (id:sub(1,4) == "vfx_" and 100)
+        if not n then return "Unrated" end
+        return ((T.samples[id] or 0) > 0 and "≈ " or "Base ") .. UIAPI.Rarity.commas(n) .. " pts"
+    end
+    function T.legacy()
+        return type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned or {}
+    end
+    function T.count(id)
+        local migrated = T.review == "approved" or (type(Cfg.rng) == "table" and Cfg.rng.importedBy == uid)
+        return (T.stock[id] or 0) + (migrated and 0 or (tonumber(T.legacy()[id]) or 0))
+    end
+    local function requestTrade(op, data)
+        if closed then return nil, "Trading closed" end
+        data = data or {}
+        data.uid, data.action, data.op = uid, "playerTrade", op
+        if op ~= "values" and op ~= "pair" then data.session = session end
+        local res = TagSync.request({ Url = "https://eclipsedmoments.lovable.app/api/eclipse-github", Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(data) })
+        local ok, body = pcall(function() return HttpService:JSONDecode(res.Body) end)
+        if closed or not ok or type(body) ~= "table" then return nil, "Trade service unavailable" end
+        if tonumber(res.StatusCode) ~= 200 or body.error then
+            return nil, type(body.error) == "string" and body.error or "Trade service unavailable"
+        end
+        return body
+    end
+    local function repaint()
+        if L.refresh then L.refresh() end
+        if UIAPI.RNG and UIAPI.RNG.refresh then UIAPI.RNG.refresh() end
+    end
+    function T.prices()
+        if (T.nextPrice or 0) > os.clock() then return end
+        T.nextPrice = os.clock() + 90
+        local r = requestTrade("values")
+        if r and type(r.values) == "table" and type(r.samples) == "table" then
+            T.values, T.samples = r.values, r.samples
+            repaint()
+            if T.draw then T.draw() end
+        end
+    end
+    local generation = 0
+    function T.pair(code, save)
+        local r, why = requestTrade("pair", {code = code})
+        if not r or type(r.session) ~= "string" or #r.session ~= 64 then return nil, why or "Invalid response" end
+        session = r.session
+        T.saved = save and pcall(function() writefile(file, session) end)
+        return true
+    end
+    function T.forget()
+        generation = generation + 1
+        session, T.rolls, T.state, T.review, T.stock = nil, nil, nil, nil, {}
+        pcall(function() if isfile(file) then writefile(file, "") end end)
+        L.enforce()
+        repaint()
+    end
+    function T.refresh()
+        if not session or T.rolling then return nil, "Pair or finish the current roll first" end
+        generation = generation + 1
+        local stamp = generation
+        local r, why = requestTrade("state")
+        if stamp ~= generation then return nil, "Inventory changed" end
+        if not r or type(r.stock) ~= "table" or type(r.remaining) ~= "table" or type(r.rolls) ~= "number" then
+            return nil, why or "Inventory unavailable"
+        end
+        local changed = not T.state or T.review ~= r.review
+        for id,n in pairs(T.stock) do if r.stock[id] ~= n then changed = true end end
+        for id,n in pairs(r.stock) do
+            if T.stock[id] ~= n then changed = true end
+            if id:sub(1,4) == "vfx_" then Aura.lookup(id) end
+        end
+        T.state, T.stock, T.review, T.rolls = r, r.stock, r.review, r.rolls
+        if T.review == "approved" and type(Cfg.rng) ~= "table" then Cfg.rng = {rolls=0,owned={}} end
+        if T.review == "approved" and Cfg.rng.importedBy ~= uid then
+            Cfg.rng.importedBy = uid
+            cfgSave()
+        end
+        if changed then L.enforce(); repaint() end
+        if T.draw then T.draw() end
+        return true
+    end
+    function T.roll()
+        if T.busy or T.rolling then return nil, "Wait for the current trade or roll" end
+        if not T.rolls then
+            local ready, why = T.refresh()
+            if not ready then return nil, why end
+        end
+        generation = generation + 1
+        T.rolling = true
+        local r, why = requestTrade("roll", {sequence = T.rolls})
+        T.rolling = false
+        if not r or type(r.sku) ~= "string" or type(r.n) ~= "number" or r.rolls ~= T.rolls + 1 then
+            T.rolls = nil -- re-read the ledger if the server committed but the response was lost
+            return nil, why or "Refresh your inventory"
+        end
+        r.first = T.count(r.sku) == 0
+        T.rolls, T.stock[r.sku] = r.rolls, r.n
+        return r
+    end
+
+    function T.buildPage(f, W)
+        local xy, half = UDim2.fromOffset, (W-32)/2
+        local function line(parent, text, x, y, w, h)
+            return label(parent, {Position = xy(x,y), Size = xy(w,h), Text = text, TextSize = 12,
+                TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left})
+        end
+        local function btn(parent, text, x, y, w, fn, danger)
+            return uiButton(parent, text, xy(w,30), xy(x,y), fn, danger)
+        end
+        local function panel()
+            return make("Frame", {Position=xy(0,44), Size=UDim2.new(1,0,1,-88), BackgroundTransparency=1}, f)
+        end
+        local function scroll(parent, x, y, width, below)
+            local s = make("ScrollingFrame",{Position=xy(x,y), Size=UDim2.new(0,width,1,-y-below),
+                BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=4, ScrollBarImageColor3=PAL.DIM,
+                CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y},parent)
+            make("UIListLayout",{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},s)
+            return s
+        end
+        local function clear(s)
+            for _,v in ipairs(s:GetChildren()) do if v:IsA("GuiObject") then v:Destroy() end end
+        end
+        local status = line(f,"",12,0,W-24,40)
+        status.Position = UDim2.new(0,12,1,-42)
+        status.TextColor3 = PAL.ACCENT
+        local login, desk = panel(), panel()
+        local trade = make("Frame",{Position=xy(0,84),Size=UDim2.new(1,0,1,-84),BackgroundTransparency=1},desk)
+        local log = scroll(desk,12,84,W-24,0)
+        local mode, target, stock, give, take, confirm, save = "Offer", nil, {}, nil, nil, nil, false
+        local function act(fn)
+            if T.busy or T.rolling then return end
+            T.busy = true
+            status.Text = "Checking the ledger..."
+            task.spawn(function()
+                local ok, msg = pcall(fn)
+                T.busy = false
+                if not f.Parent then return end
+                status.Text = ok and (msg or "") or "Unable to reach the ledger. Refresh before retrying."
+                T.draw()
+            end)
+        end
+        local function reload(message)
+            local ok, why = T.refresh()
+            if not ok then return (message and message .. "  " or "") .. why end
+            return message or "Inventory up to date."
+        end
+        local function twice(key, msg)
+            if confirm and confirm.key == key and os.clock() < confirm.untilTime then confirm=nil; return true end
+            confirm = {key=key, untilTime=os.clock()+8}
+            status.Text = msg .. "  Press again within 8s to confirm."
+            return false
+        end
+        line(login,"Pair your Roblox account  /  " .. uid,24,12,W-48,32).TextSize = 18
+        line(login,"Ask the owner for a one-time code for this ID. Codes expire after 10 minutes. Only server copies can be exchanged.",24,54,W-48,42)
+        local code = uiBox(login,xy(24,110),xy(W-184,34),"Owner-issued code")
+        btn(login,"Pair account",W-150,112,126,function()
+            if T.busy then return end
+            local key = code.Text:gsub("%s+","")
+            code.Text = ""
+            act(function()
+                local ok, why = T.pair(key,save)
+                if not ok then return why end
+                return reload(T.saved and "Paired on this device." or "Paired for this session only.")
+            end)
+        end)
+        local remember
+        remember = btn(login,"Remember device: off",24,164,188,function()
+            save = not save
+            remember.Text = "Remember device: " .. (save and "on" or "off")
+        end)
+        line(login,"Optional. Stores a 30-day session in a local plaintext file. Only use on a trusted device.",226,153,W-252,54)
+        line(login,"Paired rolls are issued online. You can submit an earlier collection once for owner review. Base points come from rarity. Estimates marked ≈ learn from completed trades.",24,226,W-48,62)
+        local caps = line(desk,"",12,0,328,32)
+        local review = btn(desk,"Review old rolls",348,0,156,function()
+            if not T.state or T.review then return end
+            if type(Cfg.rng) == "table" and Cfg.rng.importedBy then
+                status.Text="This device collection was already imported."; return
+            end
+            local legacy, n = {},0
+            for id,count in pairs(T.legacy()) do
+                if base[id] and id ~= "reaper" and id ~= "gothic_tomes" and type(count)=="number" and count>0 and count%1==0 then
+                    legacy[id], n = count, n+count
+                end
+            end
+            if n == 0 then status.Text="No eligible old rolls found."; return end
+            if not twice("import","Submit "..n.." copies for one-time review?") then return end
+            act(function()
+                local r, why=requestTrade("import",{stock=legacy})
+                if not r then return why end
+                return reload("Sent for owner review.")
+            end)
+        end)
+        local page, reporting
+        local reportForm=make("Frame",{Position=xy(12,84),Size=UDim2.new(1,-24,1,-84),BackgroundTransparency=1,Visible=false},desk)
+        local details=line(reportForm,"",0,0,W-24,64)
+        local reason=uiBox(reportForm,xy(0,76),xy(W-24,96),"What happened? Leave out passwords and codes.")
+        reason.MultiLine,reason.TextWrapped=true,true
+        btn(reportForm,"Submit report",0,186,148,function()
+            if not reporting then return end
+            local t, description = reporting, reason.Text
+            if #description:match("^%s*(.-)%s*$") < 5 then status.Text="Describe what happened in 5 to 500 characters.";return end
+            act(function()
+                local r,why=requestTrade("report",{id=t.id,reason=description})
+                if not r then return why end
+                t.report_status="open"
+                reporting,reason.Text=nil,""
+                return reload("Report sent for private review of trade #"..t.id..".")
+            end)
+        end,true)
+        btn(reportForm,"Back",160,186,120,function()
+            if T.busy then return end
+            reporting,reason.Text=nil,""
+            T.draw()
+        end)
+        btn(desk,"Forget device",512,0,116,function()
+            if T.busy or T.rolling or not twice("forget","A new code will be needed.") then return end
+            T.forget()
+            target,stock,give,take = nil,{},nil,nil
+            page,reporting,reason.Text=nil,nil,""
+            status.Text = "Signed out locally."
+            T.draw()
+        end,true)
+        local tabs={}
+        for i,name in ipairs({"Offer","Inbox","Trade History"}) do
+            tabs[name]=btn(desk,name,12+(i-1)*156,42,148,function()
+                if T.busy then return end
+                mode,confirm,status.Text = name,nil,""
+                page,reporting,reason.Text=nil,nil,""
+                T.draw()
+            end)
+        end
+        btn(desk,"Refresh",480,42,148,function() act(function() page=nil;return reload() end) end)
+        local who=uiBox(trade,xy(12,0),xy(304,30),"Other player's Roblox user ID")
+        btn(trade,"View inventory",324,0,148,function()
+            local id=who.Text:match("^%s*(%d+)%s*$")
+            if not id or id == uid then status.Text="Enter another player's numeric ID."; return end
+            act(function()
+                target,stock,take=nil,{},nil
+                local r,why=requestTrade("inventory",{target=id})
+                if not r then return why end
+                target,stock=id,r.stock
+                return "Select one aura from each side. Offers expire in 24 hours."
+            end)
+        end)
+        local mine, theirs = scroll(trade,12,72,half,50),scroll(trade,324,72,half,50)
+        local offered, asked = line(trade,"",12,32,half,38), line(trade,"",324,32,half,38)
+        local function amount(x)
+            local box=uiBox(trade,xy(0,0),xy(74,30),"Qty","1")
+            box.Parent.Position=UDim2.new(0,x,1,-36)
+            return box
+        end
+        local gn,tn=amount(110),amount(422)
+        line(trade,"You give",12,0,90,30).Position=UDim2.new(0,12,1,-36)
+        line(trade,"You get",324,0,90,30).Position=UDim2.new(0,324,1,-36)
+        local function title(id) return L.niceName(id) .. (AuraSync.ownerOnly(id) and " *" or "") end
+        btn(trade,"Send offer",480,0,148,function()
+            if not target or who.Text:match("^%s*(%d+)%s*$")~=target or not give or not take or give==take then
+                status.Text="Load a player and pick two different auras."; return
+            end
+            local payload={target=target,give=give,take=take,giveN=tonumber(gn.Text),takeN=tonumber(tn.Text)}
+            for _,n in ipairs({payload.giveN or 0,payload.takeN or 0}) do
+                if n<1 or n>100 or n%1~=0 then status.Text="Enter whole quantities from 1 to 100."; return end
+            end
+            if not twice(table.concat({target,give,take,gn.Text,tn.Text},"/"),"Send this offer to "..target.."?") then return end
+            act(function()
+                local r,why=requestTrade("offer",payload)
+                if not r then return why end
+                mode="Inbox"
+                return reload("Offer #"..r.id.." sent.")
+            end)
+        end)
+        local function choices(s,items,own)
+            clear(s)
+            local ids={}
+            for id,n in pairs(items) do if n>0 then table.insert(ids,id) end end
+            table.sort(ids)
+            if #ids==0 then line(s,"No tradeable copies",0,0,half-12,30) end
+            for i,id in ipairs(ids) do
+                local b=btn(s,title(id).."  ×"..items[id].."   "..T.price(id),0,0,half-8,function()
+                    if own then give=id else take=id end
+                    confirm=nil
+                    status.Text="* Owner approval required for restricted auras."
+                    T.draw()
+                end)
+                b.LayoutOrder,b.TextWrapped=i,true
+                if id==(own and give or (not own and take)) then b.BackgroundColor3=PAL.ELEVATED end
+            end
+        end
+        local function record(t,i)
+            local sent = t.src==uid
+            local row=make("Frame",{Size=UDim2.new(1,-8,0,78),LayoutOrder=i,BackgroundColor3=PAL.PANEL,BorderSizePixel=0},log)
+            corner(row,8)
+            local other=sent and t.dst or t.src
+            local text="#"..t.id.."   "..(sent and "Sent to " or "From ")..other.."   •   "..(t.status=="approval" and "Awaiting owner" or t.status)
+            local a=t.give_n.." × "..title(t.give_id)
+            local b=t.get_n.." × "..title(t.get_id)
+            if t.status=="completed" then
+                local summary=text.."   "..os.date("!%Y-%m-%d %H:%M UTC",math.floor(t.completed/1000))
+                    .."\nGave "..(sent and a or b).."   /   Received "..(sent and b or a)
+                line(row,summary,8,2,462,74)
+                if t.report_status then
+                    line(row,"Report "..t.report_status,480,18,116,40)
+                else
+                    btn(row,"Report scam",480,24,116,function()
+                        if T.busy then return end
+                        reporting,details.Text,reason.Text=t,summary,""
+                        status.Text="One report per trade. Your description is visible to reviewers only."
+                        T.draw()
+                    end,true)
+                end
+                return
+            end
+            line(row,text.."\nGive "..(sent and a or b).."   /   Get "..(sent and b or a),8,2,462,74)
+            local function action(caption,op,y)
+                btn(row,caption,480,y,116,function()
+                    if not twice(op..t.id,caption.." offer #"..t.id.."?") then return end
+                    act(function()
+                        local r,why=requestTrade(op,{id=t.id})
+                        if not r then return why end
+                        target,stock,take=nil,{},nil
+                        return reload(r.pending and "Awaiting owner approval." or r.completed and "Trade complete." or "Offer closed.")
+                    end)
+                end,op~="accept")
+            end
+            if sent then action("Cancel","cancel",24)
+            else
+                if t.status=="open" then action("Accept","accept",6) end
+                action("Decline","decline",42)
+            end
+        end
+        function T.draw()
+            if not f.Parent or not f.Visible then return end
+            login.Visible,desk.Visible=not session,session~=nil
+            if not session then return end
+            local r=T.state
+            caps.Text=r and ("Remaining   Day "..r.remaining[1].."   Week "..r.remaining[2].."   Month "..r.remaining[3].."   UTC") or "Refresh to load inventory"
+            review.Text=T.review and ("Import: "..T.review) or "Submit old rolls"
+            for name,b in pairs(tabs) do b.BackgroundTransparency=mode==name and 0 or 0.65 end
+            tabs.Inbox.Text="Inbox ("..(r and #r.offers or 0)..")"
+            if give and not T.stock[give] then give=nil end
+            local history = mode=="Trade History"
+            reportForm.Visible=history and reporting~=nil
+            trade.Visible,log.Visible=mode=="Offer",mode~="Offer" and not reporting
+            if reporting then return end
+            if mode=="Offer" then
+                offered.Text="You   /   "..(give and title(give) or "Choose an aura")
+                asked.Text=(target or "Other player").."   /   "..(take and title(take) or "Choose an aura")
+                choices(mine,T.stock,true)
+                choices(theirs,stock,false)
+            else
+                clear(log)
+                local data=page or r
+                local rows=data and (history and data.history or data.offers) or {}
+                if #rows==0 then line(log,"No trades here yet.",0,0,500,36) end
+                for i,t in ipairs(rows) do record(t,i) end
+                if history and data and data.more and #rows>0 then
+                    btn(log,"Earlier trades",0,0,W-36,function()
+                        act(function()
+                            local older,why=requestTrade("history",{before=rows[#rows].id})
+                            if not older then return why end
+                            page=older
+                            log.CanvasPosition=Vector2.new(0,0)
+                            return "Showing older trades. Refresh for the latest."
+                        end)
+                    end).LayoutOrder=#rows+1
+                end
+            end
+        end
+        f:GetPropertyChangedSignal("Visible"):Connect(function()
+            if f.Visible then
+                T.draw()
+                if session then act(function() return reload() end) end
+            else
+                code.Text,reason.Text="",""
+                confirm,reporting=nil,nil
+            end
+        end)
+        T.draw()
+    end
+    table.insert(cleanups,function() closed=true end)
+    task.defer(function()
+        while not closed and genv.EclipseActive do
+            if session and not T.busy and not T.rolling then pcall(T.refresh) end
+            if UIAPI.panels and UIAPI.panels.library and UIAPI.panels.library.Visible then pcall(T.prices) end
+            task.wait(20)
+        end
+    end)
+end)()
+
 -- AURA RNG: roll for the auras in AURAS.rbxm. Rarity goes by how much effect an aura has,
 -- so every copy of the script agrees on the odds.
 ------------------------------------------------------------------------
 ;(function()
     local G = { auto = false, rolling = false }
     UIAPI.RNG = G
+    local T = UIAPI.Trades
     local L = UIAPI.Library
     local rgb = Color3.fromRGB
     local TIERS = {
@@ -39605,6 +40048,7 @@ end)()
     function G.data()
         local d = type(Cfg.rng) == "table" and Cfg.rng or { rolls = 0, owned = {} }
         d.owned = type(d.owned) == "table" and d.owned or {}
+        d.rolls = tonumber(d.rolls) or 0
         Cfg.rng = d
         return d
     end
@@ -39711,7 +40155,7 @@ end)()
             make("UIStroke", { Color = tier[3], Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
             label(b, { Position = UDim2.fromOffset(6, 4), Size = UDim2.new(1, -12, 0.55, 0), Text = e.name .. (count and count > 1 and ("  x" .. count) or ""),
                 Font = Enum.Font.GothamBold, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center })
-            label(b, { Position = UDim2.new(0, 6, 0.6, 0), Size = UDim2.new(1, -12, 0.35, 0), Text = "1 in " .. commas(e.rarity), TextSize = 10,
+            label(b, { Position = UDim2.new(0, 6, 0.6, 0), Size = UDim2.new(1, -12, 0.35, 0), Text = "1 in " .. commas(e.rarity) .. "   " .. T.price(e.id), TextSize = 10, TextScaled = true,
                 TextColor3 = tier[3], TextXAlignment = Enum.TextXAlignment.Center })
             return b
         end
@@ -39720,10 +40164,10 @@ end)()
             for _, c in ipairs(owned:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
             local mine = {}
             G.pool()
-            for _, e in ipairs(G.collection) do if d.owned[e.id] then mine[#mine + 1] = e end end
+            for _, e in ipairs(G.collection) do if T.count(e.id) > 0 then mine[#mine + 1] = e end end
             for i = #mine, 1, -1 do
                 local e = mine[i]
-                local b = card(owned, e, d.owned[e.id])
+                local b = card(owned, e, T.count(e.id))
                 b.LayoutOrder = #mine - i
                 b.MouseButton1Click:Connect(function()
                     L.wearSelf(e.id)
@@ -39732,10 +40176,12 @@ end)()
                 end)
                 if Cfg.myAura == e.id then b.BackgroundColor3 = PAL.ELEVATED end
             end
-            stats.Text = "Rolls: " .. d.rolls .. "   |   Collected: " .. #mine .. " / " .. #G.collection .. "   |   next bonus roll in " .. (10 - d.rolls % 10) .. "   (click a card to wear it)"
+            local rolls = T.paired() and (T.rolls or 0) or d.rolls
+            stats.Text = (T.paired() and "Server rolls: " or "Local rolls: ") .. rolls .. "   |   Collected: " .. #mine .. " / " .. #G.collection .. "   |   next bonus roll in " .. (10 - rolls % 10) .. "   (click a card to wear it)"
         end
 
         G.refresh = function() if f.Parent and f.Visible then refresh() end end
+        local autoBtn
         function G.roll(quick)
             if G.rolling then return end
             G.rolling = true
@@ -39745,9 +40191,24 @@ end)()
                 local list = G.pool()
                 if #list == 0 then result.Text = #L.models > 0 and "No auras enabled for rolling" or "No auras: " .. L.status; return end
                 local d = G.data()
-                d.rolls = d.rolls + (1)
-                local bonus = d.rolls % 10 == 0
-                local e = G.pick(list, math.random(), bonus and 3 or 1)
+                local issued, why, e, bonus
+                if T.paired() then
+                    issued, why = T.roll()
+                    if issued then e = G.entry(issued.sku) end
+                    if not e then
+                        G.auto, autoBtn.Text = false, "Auto roll: off"
+                        result.Text = why or "Roll saved online. Update the model library to view it."
+                        return
+                    end
+                    bonus = issued.rolls % 10 == 0
+                elseif d.importedBy == tostring(plr.UserId) then
+                    G.auto, autoBtn.Text, result.Text = false, "Auto roll: off", "Pair again in Trades for server rolls."
+                    return
+                else
+                    d.rolls = d.rolls + 1
+                    bonus = d.rolls % 10 == 0
+                    e = G.pick(list, math.random(), bonus and 3 or 1)
+                end
                 for _, c in ipairs(strip:GetChildren()) do c:Destroy() end
                 local LAND = 46
                 for i = 1, 55 do
@@ -39770,8 +40231,8 @@ end)()
                 task.wait(seconds + 0.1)
                 ticks:Disconnect()
                 local tier, level = tierOf(e.rarity)
-                local new = not d.owned[e.id]
-                d.owned[e.id] = (d.owned[e.id] or 0) + 1
+                local new = issued and issued.first or (not issued and T.count(e.id) == 0)
+                if not issued then d.owned[e.id] = (d.owned[e.id] or 0) + 1 end
                 result.TextColor3, result.Text = tier[3], (new and "NEW  " or "") .. e.name .. "  -  " .. tier[2] .. "  1 in " .. commas(e.rarity)
                 local worn = Cfg.myAura and G.entry(Cfg.myAura)
                 if Cfg.rngAutoEquip ~= false and (not worn or e.rarity > worn.rarity) then L.wearSelf(e.id) end
@@ -39784,7 +40245,6 @@ end)()
         end
 
         uiButton(f, "ROLL", UDim2.fromOffset(220, 46), UDim2.fromOffset(12, 196), function() task.spawn(G.roll, false) end)
-        local autoBtn
         autoBtn = uiButton(f, "Auto roll: off", UDim2.fromOffset(150, 46), UDim2.fromOffset(240, 196), function()
             G.auto = not G.auto
             autoBtn.Text = "Auto roll: " .. (G.auto and "ON" or "off")
@@ -39818,6 +40278,9 @@ end)()
     table.insert(cleanups, function() G.auto = false end)
 end)()
 
+function H.trade() UIAPI.openAuras("Trades") end
+table.insert(cmds, "trade")
+cmdDocs.trade = "trade - Pair a Roblox account, exchange auras and review offers"
 function H.rng() UIAPI.openAuras("Roll") end
 table.insert(cmds, "rng")
 cmdDocs.rng = "rng - The Auras window on its Roll tab: roll for your auras, see your collection and wear one"

@@ -1,0 +1,12 @@
+name = "eclipse-trades"
+main = "worker.mjs"
+compatibility_date = "2025-06-01"
+keep_vars = true
+
+[[durable_objects.bindings]]
+name = "BOOK"
+class_name = "TradeBook"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TradeBook"]
