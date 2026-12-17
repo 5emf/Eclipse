@@ -150,8 +150,26 @@ if __name__=='__main__':
     if '--embed' in sys.argv:
         p=repo/'Eclipse.lua'
         src=p.read_text()
-        a=src.index('    local FALCON_GLB = [=[')
-        b=src.index(']=]',a)
-        data=base64.b64encode(glb).decode()
-        src=src[:a]+'    local FALCON_GLB = [=[\n'+'\n'.join(data[i:i+120] for i in range(0,len(data),120))+'\n'+src[b:]
-        p.write_text(src)
+        a=src.index('    local FALCON_BLOCKS = {')
+        b=src.index('    } -- end Falcon blocks',a)
+        size=struct.unpack_from('<I',glb,12)[0]
+        doc=json.loads(glb[20:20+size])
+        binary=glb[28+size:]
+        def extract(index):
+            view=doc['bufferViews'][index]
+            start=view['byteOffset']
+            return binary[start:start+view['byteLength']]
+        assembly=extract(doc['extras']['eclipseAssembly'])
+        header=len(assembly)-70*len(parts)
+        blocks=[assembly[:header]]
+        batch=70*140
+        blocks.extend(assembly[i:i+batch] for i in range(header,len(assembly),batch))
+        blocks.extend(extract(img['bufferView']) for img in doc['images'])
+        lines=['    local FALCON_BLOCKS = {']
+        for block in blocks:
+            encoded=base64.b64encode(block).decode()
+            assert len(encoded)<32768
+            lines.append('        [=[')
+            lines.extend(encoded[i:i+120] for i in range(0,len(encoded),120))
+            lines.append(']=],')
+        p.write_text(src[:a]+'\n'.join(lines)+'\n'+src[b:])

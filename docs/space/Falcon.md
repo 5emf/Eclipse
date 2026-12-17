@@ -4,7 +4,7 @@ Use `space load`, then `falcon` or the FALCON button to dock. The starboard hatc
 
 [Exterior](Falcon.png) · [Deck](Falcon-deck.png) · [Flight deck](Falcon-cockpit.png) · [Lounge](Falcon-lounge.png)
 
-- [Falcon.glb](Falcon.glb) is the self-contained model encoded in Eclipse. Its animation shows both hatch leaves in motion. One model unit corresponds to one stud.
+- [Falcon.glb](Falcon.glb) is the self-contained model. Eclipse embeds its Roblox assembly and seven PNGs as small Base64 blocks. Its animation shows both hatch leaves in motion. One model unit corresponds to one stud.
 - [Falcon.blend](Falcon.blend) is the editable Blender 4.3 scene with packed textures, named camera views and a hatch animation. Frame 0 is closed. Frame 36 is open.
 - The game uses Roblox parts and native materials. When the client supports local image files, it applies the seven embedded PNG maps to selected faces. The preview renders use Blender lighting and glTF UVs.
 

@@ -173,6 +173,7 @@ function S.commas(n2) local s2 = tostring(n2):reverse():gsub("(%d%d%d)", "%1,"):
 function S.keepRoots() return {} end
 local beat = signal()
 function S.sceneReady() return S.inSpace end
+function S.myRoot() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") end
 local genv = {EclipseBuild="test",EclipseSpace={anchor=function() return v3(0,53410,0) end}}
 local mathMock = setmetatable({clamp=function(x,a,b) return math.min(b,math.max(x,a)) end},{__index=math})
 local images = {}
@@ -184,7 +185,7 @@ local env2 = setmetatable({
     getcustomasset=function(path) return images[path] and "asset://"..path end,
     UIAPI = { Space = S, IFly = { flying = false } }, Cfg = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {}, conns = {}, cleanups = {},
     math = mathMock, genv = genv, note = function(_, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
-    RunService = { Heartbeat = beat }, workspace = workspace, plr = LocalPlayer, getRootPart = function(ch) return ch and ch:FindFirstChild("HumanoidRootPart") end,
+    RunService = { Heartbeat = beat }, workspace = workspace, plr = LocalPlayer,
     Instance = { new = new }, Vector3 = Vector3, CFrame = CFrame, Color3 = Color3, Enum = Enum,
     UDim2 = { fromOffset = function() return {} end, fromScale = function() return {} end },
     task = { spawn = function(f) f() end, wait = function() end },
@@ -197,6 +198,12 @@ S.inSpace = true
 beat:Fire(0.25)
 local api = assert(ST.api,notes[1])
 local base = CFrame.new(api.centre())
+LocalPlayer.Character=nil
+beat:Fire(0.25)
+check(not api.dock() and ST.api==api,"no character during respawn leaves the ship intact")
+LocalPlayer.Character=char
+beat:Fire(0.25)
+check(ST.status()=="ready","station recovers after character replacement")
 check(ST.mark.Parent == workspace and ST.markText.Text:find("Millennium Falcon",1,true),"Falcon marker appears in space")
 local solids, buttons, doors, textures, parts = {}, {}, {}, {}, 0
 local function name(key) return type(key) == "table" and key.Name or "Block" end
