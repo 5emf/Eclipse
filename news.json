@@ -4,12 +4,16 @@
   {
    "id": "20261214-3",
    "title": "Welcome to Eclipse!",
-   "body": "Here is what the script has for you.\n\nREANIM\nFull reanimation. Play animations from your own library, the Preloaded tab (1,000+ animations, 40 per page) or a link. Control your limbs live, use tricks (long legs, spider, head tracking, stretchy arms, limb fly), copy or sync another player, and set keybinds and speed keys. R15 animations are converted for R6 avatars automatically.\n\nSPACE\nTurn on Invincible fly (ifly) and fly up past the atmosphere into a full solar system: the Sun, every planet, planet gravity you can walk on (even upside down), the Millennium Falcon, and a black hole with its own cutscene if it catches you. The sky is shared: other Eclipse users fly in the same solar system. Head home by diving back into Earth or pressing WAY OUT.\n\nANTI VC BAN\nantivcban tries to keep your voice chat working after a voice ban. Roblox updates can't break this one fully. If it fails, it writes Eclipse/vcb_log.txt in your executor folder; send that file to the Owner so we can fix it.\n\nAURA RNG AND TRADING\nWe have an rng system for auras that you can wear on your character, they can also be seen by other Eclipse users through a peersync and you can now trade after you are approved!\n\nALSO INSIDE\n- Custom nametags and auras\n- ESP, Evade movement (r6 only + reanim), emotes, animation bundles\n- Shaders and skies\n- Mini games\n- Phone and tablet support\n\nType help or press the console icon on the dock to see everything.",
+   "body": "Here is what the script has for you.\n\nREANIM\nFull reanimation. Play animations from your own library, the Preloaded tab (1,000+ animations, 40 per page) or a link. Control your limbs live, use tricks (long legs, spider, head tracking, stretchy arms, limb fly), copy or sync another player, and set keybinds and speed keys. R15 animations are converted for R6 avatars automatically.\n\nSPACE\nTurn on Invincible fly (ifly) and fly up past the atmosphere into a full solar system: the Sun, every planet, planet gravity you can walk on (even upside down), the Millennium Falcon, and a black hole with its own cutscene if it catches you. The sky is shared: other Eclipse users fly in the same solar system. Head home by diving back into Earth or pressing WAY OUT.\n\nANTI VC BAN\nantivcban tries to keep your voice chat working after a voice ban. Roblox updates can't break this one fully. If it fails, it writes Eclipse/vcb_log.txt in your executor folder; send that file to the Owner so we can fix it.\n\nAURA RNG AND TRADING\nWe have an rng system for auras that you can wear on your character, they can also be seen by other Eclipse users through a peersync and you can now trade after you are approved!\n\nALSO INSIDE\n- Custom nametags and leaderboard ranks\n- ESP, Evade movement (r6 only + reanim), emotes, animation bundles\n- Shaders and skies\n- Mini games\n- Phone and tablet support\n\nType help or press the console icon on the dock to see everything.",
    "date": "2026-12-14",
    "tag": "Welcome",
    "color": "#FF7A2F",
    "pinned": true,
-   "image": ""
+   "image": "",
+   "link": {
+    "label": "Eclipse Website",
+    "url": "https://eclipsedmoments.pages.dev/"
+   }
   },
   {
    "id": "20261217-1",
