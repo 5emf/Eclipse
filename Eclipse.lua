@@ -39777,7 +39777,7 @@ end)()
         data = data or {}
         data.uid, data.action, data.op = uid, "playerTrade", op
         if op ~= "values" and op ~= "pair" then data.session = session end
-        local res = TagSync.request({ Url = "https://eclipsedmoments.lovable.app/api/eclipse-github", Method = "POST",
+        local res = TagSync.request({ Url = "https://eclipse-control-center.meowjaelol.workers.dev/api/eclipse-github", Method = "POST",
             Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(data) })
         local ok, body = pcall(function() return HttpService:JSONDecode(res.Body) end)
         if closed or not ok or type(body) ~= "table" then return nil, "Trade service unavailable" end
@@ -39811,6 +39811,7 @@ end)()
     function T.forget()
         generation = generation + 1
         session, T.rolls, T.state, T.review, T.stock = nil, nil, nil, nil, {}
+        if UIAPI.RNG then UIAPI.RNG.list = nil end
         pcall(function() if isfile(file) then writefile(file, "") end end)
         L.enforce()
         repaint()
@@ -39836,7 +39837,12 @@ end)()
             Cfg.rng.importedBy = uid
             cfgSave()
         end
-        if changed then L.enforce(); repaint() end
+        if changed then
+            -- Rebuild the collection even when an acquired effect is outside the active pool.
+            if UIAPI.RNG then UIAPI.RNG.list = nil end
+            L.enforce()
+            repaint()
+        end
         if T.draw then T.draw() end
         return true
     end
@@ -39856,6 +39862,7 @@ end)()
         end
         r.first = T.count(r.sku) == 0
         T.rolls, T.stock[r.sku] = r.rolls, r.n
+        if r.first and UIAPI.RNG then UIAPI.RNG.list = nil end
         return r
     end
 

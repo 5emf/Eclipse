@@ -93,10 +93,12 @@ press("Pair account")
 assert(input.Text=="" and T.paired() and T.state and files["Eclipse-trades-23.txt"]==session)
 press("Submit old rolls");assert(not review)
 press("Submit old rolls");assert(T.review=="pending")
+env.UIAPI.RNG={list={}}
 stock.sonar_star=5;review="approved"
 T.refresh()
-assert(T.count("sonar_star")==5)
-assert(T.roll().first and T.count("fire")==1)
+assert(T.count("sonar_star")==5 and not env.UIAPI.RNG.list)
+env.UIAPI.RNG.list={}
+assert(T.roll().first and T.count("fire")==1 and not env.UIAPI.RNG.list)
 assert(not T.roll() and not T.rolls)
 assert(T.roll().n==3 and T.count("fire")==3)
 find("Other player's Roblox user ID").Text="42"
