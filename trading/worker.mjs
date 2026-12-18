@@ -19,7 +19,7 @@ export class TradeBook {
   }
   async fetch(req) {
     try {
-      const { body, role, actor } = await req.json();
+      const { body, role, actor, principal } = await req.json();
       const { op } = body;
       const pairing = op === "pair";
       const secret =
@@ -45,6 +45,8 @@ export class TradeBook {
         this.rulesAt = Date.now();
       }
       const ctx = {
+        inventoryOwner: role === "inventoryOwner",
+        principal: role === "inventoryOwner" || role === "inventoryStaff" ? principal : null,
         owner: role === "owner",
         audit: role === "audit",
         actor,
