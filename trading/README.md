@@ -4,7 +4,7 @@ Build 289 adds a Trades page to the Auras window. Open it with the trade command
 
 ## Build 290 production
 
-The game calls `https://eclipse-control-center.meowjaelol.workers.dev/api/eclipse-github`. The control panel and trade ledger deploy together from `5emf/eclipse-control-center` on `main`. The Worker has a private SQLite Durable Object binding named `TRADE_BOOK`. Keep the binding, class and object name stable across releases to retain the same inventories. No separate public trading Worker or shared secret is needed. Android builds using the former Lovable host need their own endpoint update.
+The game calls `https://eclipsedmoments.pages.dev/api/eclipse-github`. The control panel and trade ledger deploy together from `5emf/eclipse-control-center` on `main`. The Worker has a private SQLite Durable Object binding named `TRADE_BOOK`. Keep the binding, class and object name stable across releases to retain the same inventories. No separate public trading Worker or shared secret is needed. Android builds using the former Lovable host need their own endpoint update.
 
 1. Keep `EDITOR_EMAILS` and `AURA_OWNER_EMAILS` set on the server. The Android account must be in both. If there are multiple aura owners, set `MOBILE_OWNER_EMAIL` to the single allowed owner. Set `AUDIT_EMAILS` for the separate audit log. The app uses a Supabase password or an existing account's email code. For the code option, configure the Supabase email template to include `{{ .Token }}` and keep web sign-in links available.
 2. When updating the trading logic, copy `worker.mjs`, `book.mjs` and `catalog.json` from this directory into the control repository's `trading/` directory. Run both test suites before deployment.

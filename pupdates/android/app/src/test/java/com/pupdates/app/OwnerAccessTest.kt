@@ -17,7 +17,7 @@ class OwnerAccessTest {
     @org.junit.After fun cleanup() { OwnerAccess.endSession() }
 
     @Test fun startupUsesProductionServices() {
-        assertEquals("https://eclipse-control-center.meowjaelol.workers.dev", OwnerAccess.ORIGIN)
+        assertEquals("https://eclipsedmoments.pages.dev", OwnerAccess.ORIGIN)
         val assets = org.robolectric.RuntimeEnvironment.getApplication().assets
         val entry = assets.open("control/index.html").bufferedReader().use { it.readText() }
         val script = entry.substringAfter("src=\"./chunks/").substringBefore('"')

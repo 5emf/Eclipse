@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.18-291" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.18-292" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -39800,7 +39800,7 @@ end)()
         data = data or {}
         data.uid, data.action, data.op = uid, "playerTrade", op
         if op ~= "values" and op ~= "pair" then data.session = session end
-        local res = TagSync.request({ Url = "https://eclipse-control-center.meowjaelol.workers.dev/api/eclipse-github", Method = "POST",
+        local res = TagSync.request({ Url = "https://eclipsedmoments.pages.dev/api/eclipse-github", Method = "POST",
             Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(data) })
         local ok, body = pcall(function() return HttpService:JSONDecode(res.Body) end)
         if closed or not ok or type(body) ~= "table" then return nil, "Trade service unavailable" end

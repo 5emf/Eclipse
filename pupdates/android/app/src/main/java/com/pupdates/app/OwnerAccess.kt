@@ -12,7 +12,7 @@ import javax.net.ssl.HttpsURLConnection
 
 /** An in-memory UI session. No password, token or unlock preference in native storage. */
 internal object OwnerAccess {
-    const val ORIGIN = "https://eclipse-control-center.meowjaelol.workers.dev"
+    const val ORIGIN = "https://eclipsedmoments.pages.dev"
     const val REQUEST = 8943
     private val windows = WeakHashMap<Activity, Boolean>()
     private var ticket: Binder? = null
