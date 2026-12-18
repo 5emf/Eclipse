@@ -13,6 +13,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class OwnerAccessTest {
+    @org.junit.Before fun coldStart() { OwnerAccess.endSession() }
+    @org.junit.After fun cleanup() { OwnerAccess.endSession() }
+
     @Test fun onlyAnExplicitVerifiedOwnerCanEnter() {
         assertTrue(OwnerAccess.checkOwner(JSONObject()).isNotEmpty())
         assertTrue(OwnerAccess.checkOwner(JSONObject().put("auraOwner", true)).isNotEmpty())
@@ -23,7 +26,10 @@ class OwnerAccessTest {
     @Test fun sharedFilesMustWaitForStartupAuthentication() {
         val share = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "sample")
         val activity = Robolectric.buildActivity(MainActivity::class.java, share).setup().get()
-        val login = shadowOf(activity).nextStartedActivityForResult
+        assertFalse("Cold launch must stay locked until the owner signs in", OwnerAccess.active)
+        val login = requireNotNull(shadowOf(activity).nextStartedActivityForResult) {
+            "A shared file must first open the owner authentication activity"
+        }
         assertEquals(ControlActivity::class.java.name, login.intent.component!!.className)
         assertTrue(login.intent.getBooleanExtra("unlock", false))
         assertEquals(OwnerAccess.REQUEST, login.requestCode)
@@ -31,7 +37,10 @@ class OwnerAccessTest {
         val field = MainActivity::class.java.getDeclaredField("opened").apply { isAccessible = true }
         assertFalse(field.getBoolean(activity))
         OwnerAccess.begin()
-        shadowOf(activity).receiveResult(login.intent, android.app.Activity.RESULT_OK, Intent())
+        val result = MainActivity::class.java.getDeclaredMethod(
+            "onActivityResult", Integer.TYPE, Integer.TYPE, Intent::class.java
+        ).apply { isAccessible = true }
+        result.invoke(activity, login.requestCode, android.app.Activity.RESULT_OK, Intent())
         assertTrue(field.getBoolean(activity))
         OwnerAccess.lock(activity)
         assertFalse(OwnerAccess.active)

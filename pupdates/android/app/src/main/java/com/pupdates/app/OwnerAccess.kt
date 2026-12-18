@@ -61,12 +61,16 @@ internal object OwnerAccess {
         windows.remove(a)
         if (a is MainActivity && a.isFinishing && windows.keys.none { it is MainActivity }) ticket = null
     }
-    fun lock(a: Activity) {
+    fun endSession() {
         ticket = null
+        windows.clear()
+    }
+    fun lock(a: Activity) {
+        val openWindows = windows.keys.toList()
+        endSession()
         a.stopService(Intent(a, OverlayService::class.java))
         a.stopService(Intent(a, BotPresenceService::class.java))
-        windows.keys.toList().forEach { it.finishAndRemoveTask() }
-        windows.clear()
+        openWindows.forEach { it.finishAndRemoveTask() }
     }
 
     // EmuActivity lives in a private second process. A live binder, never a saved
