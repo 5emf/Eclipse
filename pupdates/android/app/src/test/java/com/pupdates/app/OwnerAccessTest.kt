@@ -16,6 +16,17 @@ class OwnerAccessTest {
     @org.junit.Before fun coldStart() { OwnerAccess.endSession() }
     @org.junit.After fun cleanup() { OwnerAccess.endSession() }
 
+    @Test fun startupUsesProductionServices() {
+        assertEquals("https://eclipse-control-center.meowjaelol.workers.dev", OwnerAccess.ORIGIN)
+        val assets = org.robolectric.RuntimeEnvironment.getApplication().assets
+        val entry = assets.open("control/index.html").bufferedReader().use { it.readText() }
+        val script = entry.substringAfter("src=\"./chunks/").substringBefore('"')
+        val login = assets.open("control/chunks/$script").bufferedReader().use { it.readText() }
+        assertTrue(login.contains("https://mpvauztxtypnxsizujhz.supabase.co"))
+        assertFalse(login.contains("prod.lovable.cloud"))
+        assertFalse(login.contains("eclipsedmoments.lovable.app"))
+    }
+
     @Test fun onlyAnExplicitVerifiedOwnerCanEnter() {
         assertTrue(OwnerAccess.checkOwner(JSONObject()).isNotEmpty())
         assertTrue(OwnerAccess.checkOwner(JSONObject().put("auraOwner", true)).isNotEmpty())

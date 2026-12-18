@@ -12,7 +12,7 @@ import javax.net.ssl.HttpsURLConnection
 
 /** An in-memory UI session. No password, token or unlock preference in native storage. */
 internal object OwnerAccess {
-    const val ORIGIN = "https://eclipsedmoments.lovable.app"
+    const val ORIGIN = "https://eclipse-control-center.meowjaelol.workers.dev"
     const val REQUEST = 8943
     private val windows = WeakHashMap<Activity, Boolean>()
     private var ticket: Binder? = null
@@ -38,7 +38,7 @@ internal object OwnerAccess {
                 when (c.responseCode) {
                     200 -> checkOwner(JSONObject(c.inputStream.bufferedReader().use { it.readText() }))
                     401, 403 -> "Use your Eclipse owner account."
-                    else -> "Owner verification unavailable. Try again."
+                    else -> "Owner verification unavailable (HTTP ${c.responseCode}). Try again."
                 }
             } finally { c.disconnect() }
         } catch (_: Exception) { "Could not verify ownership. Check your connection." }
