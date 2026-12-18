@@ -1,11 +1,11 @@
 {
  "version": 1,
  "title": "Credits",
- "width": 420,
+ "width": 530,
  "layout": "list",
  "columns": 2,
  "accent": "#FFCD5A",
- "intro": "slide",
+ "intro": "pop",
  "stagger": 0.06,
  "ring": {
   "style": "spin",
@@ -14,7 +14,7 @@
  },
  "hover": "lift",
  "avatar": "circle",
- "titleFont": "GothamBlack",
+ "titleFont": "Antique",
  "footer": "Profile buttons open the in-game profile card and copy the link.",
  "entries": [
   {
