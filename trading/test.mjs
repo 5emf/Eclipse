@@ -152,3 +152,9 @@ assert(
 console.log(
   "PASS private trade history and pagination, report evidence, review, expiry and privacy",
 );
+import catalog from "./catalog.json" with {type:"json"};
+const off=Object.fromEntries(Object.keys(catalog).map(id=>[id,{enabled:false}]));
+for(const id of ["fire","vfx_mike_solar"]) {
+  assert.equal(pick({...off,[id]:{enabled:true}},false,.42),id);
+}
+assert.throws(()=>pick({...off,reaper:{enabled:true}},false,.42),/disabled/);

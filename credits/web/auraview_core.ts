@@ -204,6 +204,7 @@ export function textureKey(t: string | undefined): string {
   if (BUILTIN_TEX[t]) return BUILTIN_TEX[t];
   const m = /^\s*rbxassetid:\/\/(\d+)/i.exec(t) || /^\s*https?:\/\/([a-z]+\.)?roblox\.com\/asset\/?\?id=(\d+)/i.exec(t);
   if (m) return "rbx:" + m[m.length - 1];
+  if (t.startsWith("/assets/auras/")) return t;
   if (/^https?:\/\//.test(t)) return t;
   if (t.startsWith("rbxasset://")) return "glow";
   return "glow";
@@ -491,6 +492,15 @@ export function effect(fx: FxData, seed = 1, opts: { onRig?: boolean } = {}): Au
     step(t, dt, body) {
       const f = blank();
       const places = runs.map((r) => placeOf(r.node, body, t));
+      if(fx.anim){
+        const joints:CF[]=[];
+        for(const j of fx.anim.joints){
+          const parent=joints[j.p-1] || (j.limb && body.rig==="R6" && body.parts[j.limb]?.cf) || mul(body.root,j.base||ID);
+          const pose=mul(mul(mul(parent,j.c0),jointAt(j.keys,t,j.len,j.loop!==false)),j.c1i);
+          joints.push(pose);
+          if(j.i) places[j.i-1]=pose;
+        }
+      }
       runs.forEach((r, pi) => {
         const place = places[pi], node = r.node, look = node.look || {};
         const shape = node.limb ? null : partShape(node);
@@ -571,6 +581,8 @@ export function gothic(seed = 7): Aura {
       const f = blank(), root = body.root, base = upright(root);
       const book = mul(base, cf(0, 0.2, -1.4));
       const open = 0.35;
+      const turn = open + (Math.PI-2*open)*(.5-.5*Math.cos(2.1*t));
+      f.prims.push({shape:"block",size:[1,1.38,.014],cf:mul(mul(book,ry(turn)),cf(.5,0,-.095)),color:PARCHMENT,alpha:0,neon:false});
       f.prims.push({ shape: "block", size: [1.1, 1.5, 0.08], color: LEATHER, alpha: 0, neon: false, cf: mul(mul(book, angles(0, open, 0)), cf(-0.55, 0, 0)) });
       f.prims.push({ shape: "block", size: [1.1, 1.5, 0.08], color: LEATHER, alpha: 0, neon: false, cf: mul(mul(book, angles(0, -open, 0)), cf(0.55, 0, 0)) });
       f.prims.push({ shape: "block", size: [1.0, 1.4, 0.06], color: PARCHMENT, alpha: 0, neon: false, cf: mul(mul(book, angles(0, open, 0)), cf(-0.5, 0, -0.06)) });
@@ -637,18 +649,18 @@ function reaper(): Aura {
 }
 
 // ------------------------------------------------------------------ the catalogue
-export interface CatalogEntry { id: string; name: string; kind: "builtin" | "rarity" | "model" | "vfx" | "special"; desc?: string; odds?: number;
+export interface CatalogEntry { clips?: Clip[]; id: string; name: string; kind: "builtin" | "rarity" | "model" | "vfx" | "special"; desc?: string; odds?: number;
   pack?: string; file?: string; r15?: boolean; rig?: { n: string; cf: CF; size: V3; color: RGB }[]; fx?: FxData; ownerOnly?: boolean; data?: any }
 export interface Previews { builtin: CatalogEntry[]; special: CatalogEntry[]; rarity: (RarityEntry & { kind: "rarity" })[]; models: CatalogEntry[] }
 /** every aura in the order the in-game Library lists them: special, models, rarity, then built-in and VFX */
 export function catalog(p: Previews, vfxIndex: { id: string; name: string; pack: string; file: string }[] = []): CatalogEntry[] {
   const out: CatalogEntry[] = [];
-  for (const s of p.special) out.push({ ...s, kind: "special" });
+  for (const s of p.special) out.push({ ...s, ownerOnly:true, kind: "special" });
   // Older preview manifests predate the procedural Reaper rig.
   if (!out.some((s) => s.id === "reaper")) out.push({ id: "reaper", name: "Reaper", kind: "special", ownerOnly: true,
     desc: "Articulated wings and a pulsing voidfire seal. In game, Reaper also animates idle, walk and jump." });
   for (const m of p.models) out.push({ ...m, kind: "model" });
-  for (const r of p.rarity) out.push({ id: r.id, name: r.name, kind: "rarity", odds: r.odds, data: r });
+  for (const r of p.rarity) out.push({ id: r.id, name: r.name, kind: "rarity", ownerOnly:true, odds: r.odds, data: r });
   for (const b of p.builtin) out.push({ ...b, kind: "builtin" });
   for (const v of vfxIndex) out.push({ id: "vfx_" + v.id, name: v.name, kind: "vfx", pack: v.pack, file: v.file });
   return out;
@@ -687,4 +699,99 @@ export function floorRoot(e: CatalogEntry): CF {
     if (Number.isFinite(low)) return cf(0, -low, 0);
   }
   return cf(0, ROOT_HEIGHT, 0);
+}
+
+// Interpolate translation and shortest-path rotation without shrinking rotating parts.
+function quat(m:CF) {
+  const trace=m[3]+m[7]+m[11];
+  if (trace>0) {
+    const s=2*Math.sqrt(trace+1);
+    return [(m[10]-m[8])/s,(m[5]-m[9])/s,(m[6]-m[4])/s,s/4];
+  }
+  const i=m[3]>m[7]?(m[3]>m[11]?0:2):(m[7]>m[11]?1:2);
+  const j=(i+1)%3,k=(i+2)%3;
+  const a=(r:number,c:number)=>m[3+3*r+c];
+  const s=2*Math.sqrt(1+a(i,i)-a(j,j)-a(k,k));
+  const q=[0,0,0,(a(k,j)-a(j,k))/s];
+  q[i]=s/4; q[j]=(a(j,i)+a(i,j))/s; q[k]=(a(k,i)+a(i,k))/s;
+  return q;
+}
+export function jointAt(keys:[number,CF][], t:number, length:number, loop=true):CF {
+  if (!keys.length) return ID;
+  if(loop && length>0) t%=length;
+  let lo=0,hi=keys.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(keys[mid][0]<=t)lo=mid+1;else hi=mid;}
+  if(!lo || lo===keys.length) return keys[Math.max(0,lo-1)][1];
+  const [start,a]=keys[lo-1], [end,b]=keys[lo], u=(t-start)/(end-start);
+  const A=quat(a), B=quat(b);
+  const dot=A.reduce((v,x,i)=>v+x*B[i],0);
+  const theta=Math.acos(Math.min(1,Math.abs(dot)));
+  const weight=(f:number)=>theta<.001?f:Math.sin(theta*f)/Math.sin(theta);
+  const s=weight(1-u),r=weight(u)*(dot<0?-1:1);
+  const q=A.map((v,i)=>v*s+B[i]*r), norm=Math.hypot(...q);
+  const [x,y,z,w]=q.map(v=>v/norm);
+  return [a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u,
+    1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w),
+    2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w),
+    2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)];
+}
+type Clip = { name:string; length:number; joints:{name:string; parent:string; bone?:boolean; c0:CF; c1i:CF; keys:[number,CF][]}[] };
+export function poseRig(e:CatalogEntry, rig:ReturnType<typeof rigFor>, t:number, motion:string) {
+  const {body,boxes}=rig, root=body.root;
+  const bones:Prim[]=[];
+  const clip=e.clips?.find(c=>c.name===motion);
+  if(clip) {
+    const frames=new Map<string,CF>();
+    for(const j of clip.joints){
+      const parent=frames.get(j.parent) || root;
+      const pose=mul(mul(mul(parent,j.c0),jointAt(j.keys,t,clip.length)),j.c1i);
+      frames.set(j.name,pose);
+      if(j.bone){
+        // The file contains bone transforms but references an external skinned mesh.
+        const a=pos(parent),b=pos(pose),len=Math.hypot(...sub(a,b));
+        if(len<.001)continue;
+        const center=add(a,sub(b,a).map(v=>v*.5) as V3);
+        const axis=lookAt(center,b);
+        bones.push({shape:"ball",cf:axis,size:[.15,.24,len*1.2],color:[255,223,153],neon:true,alpha:0});
+        for(let i=0;i<3;i++)bones.push({shape:"wedge",cf:mul(mul(axis,cf(0,-.49,len*(i-1)/3)),angles(.32,0,0)),size:[.07,1.18,len*.48],color:[255,245,222],neon:true,alpha:.18});
+      }
+    }
+    if(!clip.joints[0]?.bone){
+      for(const b of boxes)if(frames.has(b.n)) b.cf=body.parts[b.n].cf=frames.get(b.n)!;
+      return bones;
+    }
+  }
+  const walking=motion==="walk", leap=motion==="jump", reaper=e.id==="reaper", book=e.id==="gothic_tomes";
+  const phase=t*5.6, breath=Math.sin(t*1.6), air=leap?Math.max(0,Math.sin(t*3)):0;
+  const sway=walking?Math.sin(phase):.38*breath;
+  const turn=walking?.19*Math.cos(phase):.1*breath+.43*air;
+  const upper=angles(book?-.12-(walking?.26:0):walking?-.105:.03,reaper?turn:turn*.42,.045*sway);
+  const pivot=(x:number,y:number,z:number,a:CF)=>mul(mul(cf(x,y,z),a),cf(-x,-y,-z));
+  for(const b of boxes){
+    const n=b.n, local=mul(inv(root),b.cf);
+    let delta=ID;
+    if(n==="Head") delta=mul(upper,pivot(0,1,0,angles(book?-.35:reaper?.11-.14*air:.03*breath,-turn*.5,0)));
+    else if(/Torso/.test(n)) delta=upper;
+    else if(/^(Left|Right)/.test(n)){
+      const s=n.startsWith("Right")?1:-1, ph=phase+(s===1?0:Math.PI);
+      const stride=Math.cos(ph), bend=Math.max(0,-Math.sin(ph));
+      if(/Leg|Foot/.test(n)){
+        const hip=walking?.663*stride+.38*bend:(s===1?1.39:-.23)*air+(reaper&&!leap?(s===1?.16:-.13):0);
+        const knee=walking?-1.082*bend*bend:-(s===1?1.35:.635)*air-(reaper&&!leap?.18:0);
+        delta=pivot(local[0],-.83,0,angles(hip+(body.rig==="R6"?.42*knee:0),0,s*(.024+.14*air)));
+        if(/Lower|Foot/.test(n))delta=mul(delta,pivot(local[0],-1.83,0,rx(knee)));
+        if(/Foot/.test(n))delta=mul(delta,pivot(local[0],-2.62,0,rx(-(hip+knee)*(1-.85*air))));
+      }else{
+        const idle=reaper&&!walking&&!leap;
+        const page=(1-Math.cos(t*2.1))*.5;
+        const swing=book?(s===1?.42+.75*page:.2):idle?-.78+.04*breath:walking?-.15-.43*stride:(reaper?-.35:.06*breath)+.48*air;
+        const r6=body.rig==="R6";
+        const shoulder=angles(swing+(r6&&book?.84:0),book?-s*.4:0,idle?-s*(r6?.34:.045):s*(.09+air*.95));
+        delta=mul(upper,pivot(local[0],.95,0,shoulder));
+        if(/Lower|Hand/.test(n))delta=mul(delta,pivot(local[0],0,0,angles(book?1.26:.25+.25*air+.11*Math.sin(ph)+.26*Number(idle),0,-s*(idle?1.22:.11))));
+      }
+    }
+    b.cf=body.parts[n].cf=mul(root,mul(delta,local));
+  }
+  return bones;
 }

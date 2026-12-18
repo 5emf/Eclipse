@@ -231,6 +231,32 @@ def model_entry(pk, rig, rid, shown):
                 break
     out = {"id": rid, "name": shown, "kind": "model", "rig": rig_parts(pk, rig, ainv),
            "r15": "UpperTorso" in body_names, "fx": e}
+    # Body motors and skinned wing bones are separate from effect-part Motor6Ds.
+    motors = {pk.name(pk.p(x)["Part1"]): pk.p(x) for x in allx
+              if pk.cls(x) == "Motor6D" and pk.p(x).get("Part1") in pk.inst}
+    bones = {pk.name(x): x for x in allx if pk.cls(x) == "Bone"}
+    for seq in allx:
+        if pk.cls(seq) != "KeyframeSequence":
+            continue
+        tracks, duration = vi.pose_tracks(pk, seq)
+        joints = []
+        for name, tr in tracks.items():
+            if name in bones:
+                b = bones[name]
+                parent = pk.inst[b]["parent"]
+                c0 = list(pk.p(b).get("CFrame", vi.IDENT))
+                if pk.cls(parent) != "Bone":
+                    c0 = vi.cf_mul(vi.cf_mul(ainv, list(pk.p(parent).get("CFrame", vi.IDENT))), c0)
+                joint = dict(bone=True, parent=pk.name(parent), c0=vi.clean(c0), c1i=vi.IDENT)
+            elif name in motors and name in RIGPARTS:
+                m = motors[name]
+                joint = dict(parent=pk.name(m["Part0"]), c0=vi.clean(list(m["C0"])),
+                             c1i=vi.clean(vi.cf_inv(list(m["C1"]))))
+            else:
+                continue
+            joints.append(dict(joint, name=name, keys=vi.track_keys(tr)))
+        if joints:
+            out.setdefault("clips", []).append(dict(name=pk.name(seq), length=duration, joints=joints))
     if odds:
         out["odds"] = odds
     meshes = sum(1 for x in allx if pk.cls(x) in ("SpecialMesh", "MeshPart") and pk.name(x) not in vi.BODY)

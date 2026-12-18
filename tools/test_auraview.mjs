@@ -1,5 +1,5 @@
 // The Aura previews' maths (credits/web/auraview_core.ts) on the real data: every aura in
-// assets/auras/previews_v1.json and every VFX pack effect runs for a few seconds without a bad number.
+// assets/auras/previews_v2.json and every VFX pack effect runs for a few seconds without a bad number.
 // usage: node --experimental-strip-types tools/test_auraview.mjs
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -45,12 +45,12 @@ check(C.partShape({ c: "Part", size: [2, 2, 2], k: [{ c: "SpecialMesh", p: { Mes
   && C.partShape({ c: "Part", size: [2, 2.2, 2], mesh: { MeshId: "x" } }).shape === "ball", "meshes: a sphere mesh is a ball, an odd uploaded mesh is left out");
 
 // ---- every aura in the data
-const data = JSON.parse(readFileSync(join(root, "assets/auras/previews_v1.json"), "utf8"));
+const data = JSON.parse(readFileSync(join(root, "assets/auras/previews_v2.json"), "utf8"));
 const index = JSON.parse(readFileSync(join(root, "assets/vfx/index_v2.json"), "utf8"));
 const list = C.catalog(data, index);
 const ids = new Set(list.map((e) => e.id));
 check(ids.size === list.length, `every aura id is different (${list.length} auras)`);
-check(data.builtin.length === 10 && data.special.length === 1 && data.rarity.length === 36 && data.models.length > 100, "builtin 10, Gothic Tomes, 36 rarity, the AURAS.rbxm models");
+check(data.builtin.length === 10 && data.special.length === 2 && data.rarity.length === 36 && data.models.length > 100, "builtin 10, Gothic Tomes, 36 rarity, the AURAS.rbxm models");
 const reaper = list.find((e) => e.id === "reaper");
 check(reaper?.ownerOnly && reaper.kind === "special" && !reaper.odds, "Reaper is an Owner special outside the roll");
 const view = C.auraFor(reaper, [255, 255, 255], "");
@@ -89,7 +89,7 @@ for (const e of list.filter((e) => e.kind !== "vfx")) {
   else if (r.prims + r.parts === 0 && e.id !== "glow" && e.id !== "trail") empty.push(e.id);
 }
 check(broken.length === 0, "every built-in / rarity / model / Gothic aura runs 3 s with only finite numbers " + broken.slice(0, 5).join("; "));
-check(empty.length <= 6, `auras that show nothing after 3 s: ${empty.length} (${empty.join(", ")})`);
+check(empty.length === 0, `auras that show nothing after 3 s: ${empty.length} (${empty.join(", ")})`);
 // the VFX packs (vfx_<id> auras), effect by effect
 const packs = {};
 let vbroken = [], vrun = 0;
@@ -102,6 +102,17 @@ for (const e of list.filter((e) => e.kind === "vfx")) {
   if (r.bad) vbroken.push(e.id + ": " + r.bad);
 }
 check(vbroken.length === 0 && vrun === index.length, `all ${index.length} VFX effects found in their packs and run 1 s ${vbroken.slice(0, 5).join("; ")}`);
+for(const e of list.filter(x=>x.clips))for(const clip of e.clips){
+  const sample=t=>{
+    const rig=C.rigFor(e,"R6",C.floorRoot(e));
+    const bones=C.poseRig(e,rig,t,clip.name);
+    return [...bones,...rig.boxes].flatMap(b=>b.cf);
+  }
+  const a=sample(0),b=sample(.61);
+  check(finite(a)&&finite(b)&&a.some((x,i)=>Math.abs(x-b[i])>.001),clip.name+" moves");
+}
+check(list.filter(e=>e.fx?.anim).length===16,"all authored VFX tracks present");
+check(near(C.jointAt([[0,C.ID],[2,C.angles(0,Math.PI,0)]],1,2)[5],1),"rotation interpolates through quarter turn");
 // the filter
 check(C.filterCatalog(list, "eclipse", "rarity").every((e) => e.kind === "rarity" && /eclipse/i.test(e.name)) && C.filterCatalog(list, "", "all").length === list.length, "search + kind filter");
 console.log(fails ? fails + " FAILED" : "ALL OK");

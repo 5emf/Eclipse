@@ -24,8 +24,8 @@ export function pick(rules, bonus, u) {
   let total = 0;
   const list = [];
   for (const [id, a] of Object.entries(catalog)) {
-    if (!a.odds || a.owner || rules[id]?.enabled === false) continue;
-    const odds = rules[id]?.odds ?? a.odds;
+    if (a.owner || !(rules[id]?.enabled ?? Boolean(a.odds))) continue;
+    const odds = rules[id]?.odds ?? (a.odds || 1000);
     requireThat(qty(odds, Number.MAX_SAFE_INTEGER), "Invalid roll odds");
     total += Math.pow(odds, bonus ? -1 / 3 : -1);
     list.push([id, total]);

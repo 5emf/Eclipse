@@ -5,6 +5,7 @@
 // "assetImages" action) and fall back to a soft glow while loading or when Roblox does not give the picture.
 // What is approximate: no bloom (neon is drawn flat-bright), beams always face the camera, trails need movement
 // (the "walk" switch), meshes (SpecialMesh / MeshPart) are drawn as their part's box, Highlight as a tinted body.
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import * as THREE from "three";
 import * as C from "./auraview_core";
 
@@ -17,7 +18,7 @@ export interface ViewerOptions {
 export interface AuraViewer {
   show(e: C.CatalogEntry): Promise<void>;
   setRig(r: "Original" | "R6" | "R15"): void;
-  setWalk(on: boolean): void;
+  setMotion(name:string):void;
   setColor(c: C.RGB): void;
   snapshot(e: C.CatalogEntry, w: number, h: number, seconds?: number): Promise<string>;
   dispose(): void;
@@ -157,7 +158,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     const url = key.startsWith("rbx:") ? (opts.textureUrl ? opts.textureUrl(key.slice(4)) : Promise.resolve(null)) : Promise.resolve(key);
     url.then((u) => {
       if (!u) { missing++; return; }
-      loader.load(u, (t) => { t.colorSpace = THREE.SRGBColorSpace; loaded.set(key, t); }, undefined, () => { missing++; });
+      loader.load(u, (t) => { t.colorSpace = THREE.SRGBColorSpace; if(disposed)t.dispose();else loaded.set(key, t); }, undefined, () => { missing++; });
     }).catch(() => { missing++; });
     return (drawn.missing ||= DRAWN.missing());
   };
@@ -176,6 +177,9 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     })(),
   };
   const primPool: THREE.Mesh[] = [];
+  const rounded = new RoundedBoxGeometry(1,1,1,3,.12);
+  const head = new RoundedBoxGeometry(1,1,1,5,.34);
+  let generation=0,disposed=false;
   const rigPool: THREE.Mesh[] = [];
   const pmeshes = new Map<C.EmitterSim, ParticleMesh>();
   const beamPool: THREE.Mesh[] = [];
@@ -185,19 +189,20 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
   const m4 = new THREE.Matrix4();
   const setCF = (o: THREE.Object3D, c: C.CF, s: C.V3) => {
     m4.set(c[3], c[4], c[5], c[0], c[6], c[7], c[8], c[1], c[9], c[10], c[11], c[2], 0, 0, 0, 1);
-    o.matrixAutoUpdate = false;
+    o.matrixAutoUpdate = false; o.matrixWorldNeedsUpdate=true;
     o.matrix.copy(m4).multiply(new THREE.Matrix4().makeScale(s[0] || 0.001, s[1] || 0.001, s[2] || 0.001));
   };
   const color = (c: C.RGB) => new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255);
 
   // ---- state
   let current: C.Aura | null = null, entry: C.CatalogEntry | null = null;
-  let rigChoice: "Original" | "R6" | "R15" = "Original", walk = false, tint: C.RGB = opts.color || [255, 122, 47];
+  let rigChoice: "Original" | "R6" | "R15" = "Original", motion = "idle", tint: C.RGB = opts.color || [255, 122, 47];
   let t = 0, last = performance.now(), raf = 0, info = { particles: 0, prims: 0, missingTextures: 0 };
-  let yaw = 0.6, pitch = 0.18, dist = 16, target = new THREE.Vector3(0, 3, 0);
+  let yaw = 2.73, pitch = 0.18, dist = 16, target = new THREE.Vector3(0, 3, 0);
 
   const placeCamera = () => {
-    camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * dist, target.y + Math.sin(pitch) * dist, target.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+    const distance=dist/Math.min(1, camera.aspect);
+    camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * distance, target.y + Math.sin(pitch) * distance, target.z + Math.cos(yaw) * Math.cos(pitch) * distance);
     camera.lookAt(target);
   };
   const el = renderer.domElement;
@@ -216,9 +221,8 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 
   const rootAt = (time: number): C.CF => {
     const base = entry && rigChoice === "Original" ? C.floorRoot(entry) : C.cf(0, C.ROOT_HEIGHT, 0);
-    if (!walk) return base;
-    const a = time * 0.6, r = 5; // a slow circle, facing the way it walks
-    return C.mul(C.cf(Math.cos(a) * r, base[1], Math.sin(a) * r), C.angles(0, -a, 0));
+    const lift = motion==="jump" ? 2.25*Math.max(0,Math.sin(time*3)) : motion==="walk" ? -.095*Math.abs(Math.sin(time*5.6)) : .045*Math.sin(time*1.6);
+    return C.mul(base,C.cf(motion==="walk"?1.6*Math.sin(time*2):0,lift,0));
   };
 
   const reaperURL = opts.assetBase + "assets/auras/reaper_v1.png";
@@ -253,25 +257,16 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     if (!entry || !current) return;
     const root = rootAt(t);
     const { body, boxes } = C.rigFor(entry, rigChoice === "R15" ? "R15" : "R6", root, rigChoice === "Original");
-    if (walk && (rigChoice !== "Original" || entry.kind !== "model")) {
-      // Swing whole limbs at the shoulder/hip, including R15 hands and feet.
-      const phase = Math.sin(t * 5) * 0.42;
-      for (const b of boxes) {
-        if (!/^(Left|Right)/.test(b.n)) continue;
-        const leg = /Leg|Foot/.test(b.n), pivot = leg ? -1 : 1;
-        const angle = phase * (leg ? 1 : -1) * (b.n.startsWith("Left") ? 1 : -1);
-        const local = (body.rig === "R15" ? C.R15_BODY : C.R6_BODY)[b.n].p;
-        const joint = C.mul(C.cf(local[0], pivot, 0), C.angles(angle, 0, 0));
-        b.cf = body.parts[b.n].cf = C.mul(root, C.mul(joint, C.cf(0, local[1] - pivot, local[2])));
-      }
-    }
+    const bones=C.poseRig(entry,{body,boxes},t,motion);
     const frame = current.step(t, dt, body, [camera.position.x, camera.position.y, camera.position.z]);
+    frame.prims.push(...bones);
     drawReaper(frame);
     // rig
     boxes.forEach((b, i) => {
       let m = rigPool[i];
       if (!m) { m = new THREE.Mesh(geos.block, new THREE.MeshStandardMaterial({ roughness: 0.8 })); rigPool.push(m); group.add(m); }
       m.visible = true;
+      m.geometry=b.n==="Head"?head:rounded;
       const mat = m.material as THREE.MeshStandardMaterial;
       mat.color.copy(color(b.color));
       mat.emissive.copy(frame.highlight ? color(frame.highlight.color).multiplyScalar(0.35) : new THREE.Color(0));
@@ -438,7 +433,7 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
     if (e.id === "reaper") {
       reaperLoad ||= loader.loadAsync(reaperURL).then((texture) => {
         texture.colorSpace = THREE.SRGBColorSpace;
-        loaded.set(reaperURL, texture);
+        if(disposed)texture.dispose();else loaded.set(reaperURL, texture);
       }).catch(() => { missing++; reaperLoad = undefined; });
       await reaperLoad;
     }
@@ -456,22 +451,28 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 
   return {
     async show(e) {
+      const id=++generation;
       const a = await ready(e);
+      if(disposed||id!==generation)return;
+      if(!a)throw new Error("Preview data unavailable for "+e.name);
       clear();
       entry = e; current = a; t = 0;
       // frame the whole aura: bigger rarity / vfx effects get more room
       dist = frameDist(e);
-      target.set(0, e.kind === "rarity" && (e.odds || 0) > 100000 ? 6 : 3.5, 0);
+      target.set(0, e.id==="gothic_tomes"?6.8:e.kind === "rarity" && (e.odds || 0) > 100000 ? 6 : 3.5, 0);
     },
     setRig(r) { rigChoice = r; },
-    setWalk(on) { walk = on; trailHist.clear(); },
+    setMotion(name) { motion=name; t=0; trailHist.clear(); },
     setColor(c) { tint = c; if (entry && entry.kind === "builtin") this.show(entry); },
     async snapshot(e, w, h, seconds = 2) {
       // a picture for a gallery tile: runs the aura `seconds` at 30 steps a second, then renders once
       const keep = { entry, current, t, dist, yaw };
       const a = await ready(e);
-      clear(); entry = e; current = a; t = 0; yaw = 0.6;
+      if(!a||disposed) return "";
+      motion=e.clips?.[0]?.name || (e.id==="trail"?"walk":"idle");
+      clear(); entry = e; current = a; t = 0; yaw = 2.73;
       dist = frameDist(e);
+      target.set(0,e.id==="gothic_tomes"?6.8:3.5,0);
       for (let i = 0; i < seconds * 30; i++) { t += 1 / 30; draw(1 / 30); }
       const size = new THREE.Vector2(); renderer.getSize(size);
       renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); placeCamera();
@@ -482,9 +483,15 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
       return url;
     },
     dispose() {
+      disposed=true;
       cancelAnimationFrame(raf); ro?.disconnect(); clear();
       for (const panel of panels) { panel.geometry.dispose(); panel.material.dispose(); }
-      loaded.get(reaperURL)?.dispose();
+      for(const g of [...Object.values(geos),rounded,head])g.dispose();
+      for(const texture of [...loaded.values(),...Object.values(drawn)])texture?.dispose();
+      for(const obj of [...rigPool,...primPool,...glowPool,...beamPool,...trailPool]){
+        obj.material.dispose();
+        if(beamPool.includes(obj)||trailPool.includes(obj))obj.geometry.dispose();
+      }
       renderer.dispose(); el.remove(); label.remove();
     },
     get info() { return info; },
@@ -492,7 +499,8 @@ export function createAuraViewer(host: HTMLElement, opts: ViewerOptions): AuraVi
 }
 /** how far the camera stands: rarer rarity auras are bigger */
 function frameDist(e: C.CatalogEntry) {
-  if (e.id === "reaper") return 18;
+  if(e.id==="accurate_archangel")return 33;
+  if (e.id === "reaper") return 20;
   return e.kind === "rarity" ? 15 + Math.min(20, Math.log10((e.odds || 1) + 1) * 1.8) : e.kind === "special" ? 24 : 16;
 }
 function escapeHtml(s: string) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!)); }
