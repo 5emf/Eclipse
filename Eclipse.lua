@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.17-289" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.18-290" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -35722,6 +35722,74 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         end
     end
 
+    -- MODEL CLIPS BEGIN. Capture numeric pose data before stripping the template.
+    -- Neither scripts nor Animator instances from AURAS.rbxm are allowed onto a wearer.
+    local function readClip(seq)
+        local clip = { tracks = {}, duration = 0, name = seq.Name }
+        for _, frame in ipairs(seq:GetKeyframes()) do
+            clip.duration = math.max(clip.duration, frame.Time)
+            for _, pose in ipairs(frame:GetDescendants()) do
+                if pose:IsA("Pose") and (pose.Weight > 0 or pose.CFrame ~= CFrame.identity) then
+                    local track = clip.tracks[pose.Name] or {}
+                    track[#track+1] = {frame.Time, pose.CFrame, pose.EasingStyle == Enum.PoseEasingStyle.Constant}
+                    clip.tracks[pose.Name] = track
+                end
+            end
+        end
+        for _, track in pairs(clip.tracks) do
+            table.sort(track, function(a,b) return a[1] < b[1] end)
+        end
+        if next(clip.tracks) then return clip end
+    end
+    local function sample(keys, t)
+        local lo, hi = 1, #keys
+        if t <= keys[1][1] then return keys[1][2] end
+        while lo < hi do
+            local mid = math.ceil((lo+hi)/2)
+            if keys[mid][1] <= t then lo = mid else hi = mid-1 end
+        end
+        local a, b = keys[lo], keys[lo+1]
+        if a[3] or not b or b[1] <= a[1] then return a[2] end
+        return a[2]:Lerp(b[2], (t-a[1])/(b[1]-a[1]))
+    end
+    -- Explicit published references from the three animation players in the pinned file.
+    local published = {accurate_archangel="18494186141", digital="17673753412", chromantic_remedy="137872812613193"}
+    local cache = {}
+    local function fetchClip(id)
+        local asset = published[id]
+        if not asset then return end
+        local record = cache[id]
+        if not record then record = {}; cache[id] = record end
+        if not record.clip and not record.loading and os.clock() >= (record.retry or 0) then
+            record.loading = true
+            task.spawn(function()
+                local ok, seq = pcall(function()
+                    return game:GetService("KeyframeSequenceProvider"):GetKeyframeSequenceAsync("rbxassetid://"..asset)
+                end)
+                if ok and seq then
+                    local parsed, clip = pcall(readClip, seq)
+                    if parsed then record.clip = clip end
+                    seq:Destroy()
+                end
+                record.loading, record.retry = false, os.clock()+120
+            end)
+        end
+        return record
+    end
+    local function capture(rig)
+        local clips = {}
+        for _, d in ipairs(rig:GetDescendants()) do
+            if d:IsA("KeyframeSequence") then
+                local ok, clip = pcall(readClip, d)
+                if ok and clip then clips[clip.name] = clip end
+            end
+        end
+        return clips
+    end
+    local function clipTime(clip, now)
+        return clip.duration > 0 and now % clip.duration or 0
+    end
+    -- MODEL CLIPS END
     local function prepare(rig)
         local body = {}
         for _, c in ipairs(rig:GetChildren()) do
@@ -35938,6 +36006,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             if seen[print_] then return end
             seen[print_] = true
             local label = title(rig) -- before prepare: it reads parts and names that are dropped there
+            local clips = capture(rig)
             local okRig, template = pcall(prepare, rig)
             if not okRig or not template then skipped = skipped + (1); return end
             local id, shown = L.clean(label)
@@ -35948,7 +36017,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             local base, n = id, 1
             while Aura.defs[id] do n = n + (1); id = base .. "_" .. n end
             if n > 1 then shown = shown .. " " .. n end
-            Aura.register(id, "From AURAS: " .. shown, function(c) return wearTemplate(template, c) end, { ownColors = true })
+            Aura.register(id, "From AURAS: " .. shown, function(c)
+                local h = wearTemplate(template, c)
+                if UIAPI.modelPose and (next(clips) or published[id]) then
+                    h.destroy = UIAPI.modelPose(c, h.objs[1], clips, fetchClip(id), sample, clipTime)
+                end
+                return h
+            end, { ownColors = true })
             local score, odds = 0, nil
             for _, d in ipairs(template:GetDescendants()) do
                 if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then score = score + (1)
@@ -37194,28 +37269,45 @@ end)()
             end
         end
 
-        -- walking pose (your own body only: a client's joint poses are seen only by that client)
+        -- Render each wearer's book pose locally. Movement settings remain self-only.
+        local written = {}
+        local function releaseBookPose()
+            for joint, value in pairs(written) do
+                if joint.Parent and joint.Transform == value then joint.Transform = CFrame.identity end
+                written[joint] = nil
+            end
+        end
         local walk = { phase = 0, blend = 0, on = false, speedOwner = nil, speed = nil }
         local function restoreSpeed()
             if walk.speedOwner and walk.speedOwner.Parent and walk.speed then walk.speedOwner.WalkSpeed = walk.speed end
             walk.speedOwner = nil
         end
-        if isSelf then
+        do
             local function angles(x, y, z) return CFrame.Angles(math.rad(x), math.rad(y), math.rad(z)) end
             local jointCache, jointOwner = {}, nil
             local signal = RunService.PreSimulation or RunService.Stepped
             conns[#conns + 1] = signal:Connect(function(dt)
-                if not GT.settings.book or (UIAPI.IFly and UIAPI.IFly.flying) then return end
+                releaseBookPose()
                 local hum = char:FindFirstChildOfClass("Humanoid")
-                if not hum or not char.Parent then return end
+                if not visual.book or not hum or not char.Parent or hum.Health <= 0 then return end
+                local stack = wearer and Aura.state[wearer.UserId]
+                if (stack and stack.reaper) or (UIAPI.poseBusy and UIAPI.poseBusy(isSelf, hum)) then return end
                 if jointOwner ~= char then
                     jointCache, jointOwner = {}, char
-                    for _, d in ipairs(char:GetDescendants()) do if d:IsA("Motor6D") then jointCache[d.Name] = d end end
+                    for _, d in ipairs(char:GetDescendants()) do
+                        if d:IsA("Motor6D") and d.Part0 and d.Part1 and d.Part0.Parent == char and d.Part1.Parent == char
+                            and (isSelf or (d.Part0 ~= root and d.Part1 ~= root)) then
+                            jointCache[d.Name] = d
+                        end
+                    end
                 end
                 walk.blend = walk.blend + ((walk.on and 1 or 0) - walk.blend) * math.min(1, (dt or 0.016) * 4)
                 local function set(name, target, weight)
                     local j = jointCache[name]
-                    if j and j.Parent and weight > 0.001 then j.Transform = j.Transform:Lerp(target, weight) end
+                    if j and j.Parent and j.Enabled and weight > 0.001 then
+                        j.Transform = j.Transform:Lerp(target, weight)
+                        written[j] = j.Transform
+                    end
                 end
                 local reach, sweep = heldBook.turnState()
                 reach = reach * reach * (3 - 2 * reach)
@@ -37369,9 +37461,8 @@ end)()
             if isSelf then
                 restoreSpeed()
                 GT.setMood(false)
-                -- joints back to rest (the Animator takes over again next frame)
-                for _, d in ipairs(char:GetDescendants()) do if d:IsA("Motor6D") then pcall(function() d.Transform = CFrame.new() end) end end
             end
+            releaseBookPose()
             for _, t in pairs(tracks) do pcall(function() t:Destroy() end) end
             pcall(function() folder:Destroy() end)
         end
@@ -37872,6 +37963,94 @@ end)()
                 and p.Value>=Enum.AnimationPriority.Action.Value and not locomotion(track) then return true end
         end
         return false
+    end
+    function UIAPI.poseBusy(mine,hum)
+        if mine and ((UIAPI.IFly and UIAPI.IFly.flying) or (UIAPI.Limbs and UIAPI.Limbs.on)
+            or (UIAPI.Evade and UIAPI.Evade.on) or R.manual(Reanim.active and _G._pup_reanimState)) then return true end
+        return actionPlaying(playing(hum))
+    end
+
+    -- Separate visual bone playback from body poses. Keybinds can interrupt
+    -- a stance without stopping the wing animation.
+    function UIAPI.modelPose(c, copy, clips, remote, sample, clipTime)
+        local wings = clips.Archangel_Wing_idle
+        local idle = clips.perfection
+        local moving = clips["the honered one idk"]
+        if not (wings or idle or moving or remote) then return end
+        local bones = {}
+        if wings then
+            for _, bone in ipairs(copy:GetDescendants()) do
+                if bone:IsA("Bone") and wings.tracks[bone.Name] then
+                    bones[#bones+1] = {bone, wings.tracks[bone.Name]}
+                end
+            end
+        end
+        local mine = c.player == plr
+        local hum = c.char:FindFirstChildOfClass("Humanoid")
+        local h = { maps = {jointMap(c.char)} }
+        if mine and Reanim.active then
+            local api = pupApi()
+            local body = api and api.get_anim_body and api.get_anim_body(plr)
+            if body and body ~= c.char then
+                h.maps[2] = jointMap(body, api.get_original_c0s and api.get_original_c0s())
+                h.otherHum = body:FindFirstChildOfClass("Humanoid")
+            end
+        end
+        local lastClip, blend
+        local names = {LeftUpperArm="Left Arm",RightUpperArm="Right Arm",LeftUpperLeg="Left Leg",
+            RightUpperLeg="Right Leg",UpperTorso="Torso"}
+        local function apply(clip, time, dt)
+            if clip ~= lastClip then clearPose(h); lastClip, blend = clip, 0 end
+            blend = math.min(1, blend+dt*6)
+            local t = clipTime(clip,time)
+            for _, map in ipairs(h.maps) do
+                for name, joint in pairs(map) do
+                    local keys = clip.tracks[name] or clip.tracks[names[name]]
+                    if keys and joint.motor.Parent and joint.motor.Enabled then
+                        local value = sample(keys,t)
+                        if not clip.tracks[name] then
+                            -- Convert R6 joint axes to R15. Never transfer root translation.
+                            local basis
+                            if name=="UpperTorso" then basis=CFrame.Angles(-math.pi/2,0,math.pi)
+                            else basis=CFrame.Angles(0,name:sub(1,4)=="Left" and -math.pi/2 or math.pi/2,0) end
+                            value = joint.inv * basis * value.Rotation * basis:Inverse() * joint.rot
+                        end
+                        joint.last = joint.motor.Transform:Lerp(value,blend)
+                        joint.motor.Transform = joint.last
+                    end
+                end
+            end
+        end
+        local function release()
+            if lastClip then clearPose(h); lastClip = nil end
+        end
+        local conn = RunService.PreSimulation:Connect(function(dt)
+            if not (copy.Parent and c.hrp.Parent) then release(); return end
+            local time = workspace:GetServerTimeNow()
+            if wings then
+                local t = clipTime(wings,time)
+                for _, b in ipairs(bones) do
+                    if b[1].Parent then b[1].Transform = sample(b[2], t) end
+                end
+            end
+            local clip = remote and remote.clip or idle or moving
+            if not (hum and clip) then return end
+            local other = Aura.state[c.player.UserId] or {}
+            if other.reaper or other.gothic_tomes or UIAPI.poseBusy(mine,hum) or actionPlaying(playing(h.otherHum)) then
+                release(); return
+            end
+            local mode = R.movement(hum,c.hrp,mine)
+            if mode == "manual" or mode == "jump" then release(); return end
+            if mode == "walk" then
+                if not moving then release(); return end
+                clip = moving
+            end
+            apply(clip,time,dt)
+        end)
+        return function()
+            conn:Disconnect()
+            release()
+        end
     end
     local function suppress(h,tracks)
         if not tracks then return end
