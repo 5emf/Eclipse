@@ -315,6 +315,11 @@ export function openBook(exec) {
       if (op === "state") {
         return {
           stock: inventory(uid),
+          // Only completed exchanges debit stock. Keep zero balances distinct
+          // from never-owned items so library grants cannot revive traded copies.
+          tradedAway: Object.fromEntries(
+            rows("SELECT sku FROM stock WHERE uid=? AND n=0", uid).map(r => [r.sku, true]),
+          ),
           remaining: remaining(uid, now),
           review: p.review,
           rolls: p.rolls,

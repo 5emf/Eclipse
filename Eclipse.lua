@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.18-290" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.18-291" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1869,6 +1869,7 @@ end
 
 function Aura.apply(player, name, color)
     if not Aura.lookup(name) then return false end
+    if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
     if name=="reaper" and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
@@ -26299,6 +26300,7 @@ end)()
     end
 
     function X.wear(id, on)
+        if on and UIAPI.Trades and UIAPI.Trades.spent(X.auraName(id)) then return false end
         local c = X.cfg()
         if X.worn[id] then X.destroy(X.worn[id]); X.worn[id] = nil end
         local keep = {}
@@ -26308,7 +26310,7 @@ end)()
         cfgSave()
         if on then X.effect(id, function(eff)
             local _, ch = root()
-            if not ch or X.worn[id] then return end
+            if not ch or X.worn[id] or (UIAPI.Trades and UIAPI.Trades.spent(X.auraName(id))) then return end
             local h = X.build(eff, { char = ch })
             X.start(h, false)
             X.worn[id] = h
@@ -26323,7 +26325,7 @@ end)()
         for _, id in ipairs(X.cfg().worn) do
             X.effect(id, function(eff)
                 local _, ch = root()
-                if not ch or X.worn[id] then return end
+                if not ch or X.worn[id] or (UIAPI.Trades and UIAPI.Trades.spent(X.auraName(id))) then return end
                 local h = X.build(eff, { char = ch })
                 X.start(h, false)
                 X.worn[id] = h
@@ -36076,7 +36078,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         return d and d[id] ~= nil or false
     end
     function L.owned(id)
-        if not id then return false end
+        if not id or (UIAPI.Trades and UIAPI.Trades.spent(id)) then return false end
         if UIAPI.Trades and (UIAPI.Trades.stock[id] or 0) > 0 then return true end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
         -- owner tag not sharp"), everyone else once the aura owner gave it to them
@@ -39768,7 +39770,28 @@ end)()
     function T.legacy()
         return type(Cfg.rng) == "table" and type(Cfg.rng.owned) == "table" and Cfg.rng.owned or {}
     end
+    -- A zero balance after settlement takes priority over permanent library access.
+    -- Cache per account so forgetting a device or a failed refresh cannot restore it.
+    local saved = type(Cfg.rng)=="table" and Cfg.rng.tradedAway
+    local spent = type(saved)=="table" and type(saved[uid])=="table" and saved[uid] or {}
+    function T.spent(id) return spent[id] == true end
+    local function saveSpent()
+        if type(Cfg.rng)~="table" then Cfg.rng = {rolls=0,owned={}} end
+        if type(Cfg.rng.tradedAway)~="table" then Cfg.rng.tradedAway={} end
+        Cfg.rng.tradedAway[uid] = spent
+        cfgSave()
+    end
+    local function enforceSpent()
+        for id in pairs(spent) do
+            if Cfg.myAura==id then Cfg.myAura=nil; cfgSave() end
+            Aura.remove(plr,id)
+            local fx = id:match("^vfx_(.+)$")
+            local v = UIAPI.Vfx
+            if fx and v and (v.worn[fx] or v.isWorn(fx)) then v.wear(fx,false) end
+        end
+    end
     function T.count(id)
+        if T.spent(id) then return 0 end
         local migrated = T.review == "approved" or (type(Cfg.rng) == "table" and Cfg.rng.importedBy == uid)
         return (T.stock[id] or 0) + (migrated and 0 or (tonumber(T.legacy()[id]) or 0))
     end
@@ -39831,7 +39854,21 @@ end)()
             if T.stock[id] ~= n then changed = true end
             if id:sub(1,4) == "vfx_" then Aura.lookup(id) end
         end
+        local dirty = false
+        for id in pairs(spent) do
+            if (r.stock[id] or 0)>0 then spent[id]=nil; dirty=true end
+        end
+        if type(r.tradedAway)=="table" then
+            for id, gone in pairs(r.tradedAway) do
+                if gone==true and not spent[id] and (r.stock[id] or 0)==0 then
+                    spent[id]=true
+                    dirty=true
+                end
+            end
+        end
         T.state, T.stock, T.review, T.rolls = r, r.stock, r.review, r.rolls
+        if dirty then saveSpent(); changed=true end
+        if changed then enforceSpent() end
         if T.review == "approved" and type(Cfg.rng) ~= "table" then Cfg.rng = {rolls=0,owned={}} end
         if T.review == "approved" and Cfg.rng.importedBy ~= uid then
             Cfg.rng.importedBy = uid
@@ -39862,6 +39899,7 @@ end)()
         end
         r.first = T.count(r.sku) == 0
         T.rolls, T.stock[r.sku] = r.rolls, r.n
+        if r.n>0 and spent[r.sku] then spent[r.sku]=nil; saveSpent() end
         if r.first and UIAPI.RNG then UIAPI.RNG.list = nil end
         return r
     end
@@ -40147,6 +40185,7 @@ end)()
     end
     table.insert(cleanups,function() closed=true end)
     task.defer(function()
+        enforceSpent()
         while not closed and genv.EclipseActive do
             if session and not T.busy and not T.rolling then pcall(T.refresh) end
             if UIAPI.panels and UIAPI.panels.library and UIAPI.panels.library.Visible then pcall(T.prices) end

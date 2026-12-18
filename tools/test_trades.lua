@@ -27,6 +27,7 @@ local function press(text) find(text).click() end
 local session=string.rep("a",64)
 local stock,review,rolls,offers={},nil,0,{}
 local history={{src="42",dst="23",id=2,give_id="reaper",give_n=1,get_id="fire",get_n=3,status="completed",completed=1797500000000}}
+local gone={}
 local function mock(o)
     local b=o.Body
     assert(o.Method=="POST" and b.action=="playerTrade" and b.uid=="23")
@@ -38,7 +39,7 @@ local function mock(o)
     if b.op=="state" then
         local copy={}
         for id,n in pairs(stock) do copy[id]=n end
-        return ok({stock=copy,rolls=rolls,remaining={3,10,30},review=review,offers=offers,history=history})
+        return ok({stock=copy,tradedAway=gone,rolls=rolls,remaining={3,10,30},review=review,offers=offers,history=history})
     elseif b.op=="report" then
         assert(b.id==2 and b.reason=="Incorrect details")
         return ok({ok=true})
@@ -122,3 +123,25 @@ assert(T.paired() and T.refresh() and T.count("sonar_star")==0)
 T.forget()
 assert(not T.paired() and not L.owned("reaper") and files["Eclipse-trades-23.txt"]=="")
 print("PASS trade UI, prices, review, offer, cancellation, paired rolls, recovery and cache")
+
+-- Permanent access and local copies cannot restore an exchanged last copy.
+local removed={}
+env.Aura={remove=function(_,id) removed[id]=true end}
+env.AuraSync.owns=function() return true end
+L.whitelisted=function() return true end
+env.Cfg.myAura="reaper"
+assert(T.pair("abc",true))
+assert(T.refresh() and L.owned("reaper") and env.Cfg.myAura=="reaper")
+stock={}; gone={reaper=true}
+assert(T.refresh() and not L.owned("reaper") and T.count("reaper")==0)
+assert(removed.reaper and env.Cfg.myAura==nil and L.owned("fire"))
+T.forget()
+assert(not L.owned("reaper"))
+client()
+T=env.UIAPI.Trades
+assert(not L.owned("reaper"))
+stock={reaper=2}; gone={}
+assert(T.pair("abc",true) and T.refresh() and L.owned("reaper"))
+stock.reaper=1
+assert(T.refresh() and L.owned("reaper") and T.count("reaper")==1)
+print("PASS final copy removed, no whitelist fallback, persistent lock, re-grant, partial trade")
