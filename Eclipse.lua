@@ -34223,6 +34223,36 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X }, cmdWrap)
         make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, chips)
         local cards = scroller(cmdWrap, UDim2.fromOffset(0, 34), UDim2.new(1, 0, 1, -66))
+        -- Keep native touch inertia and let Roblox arbitrate taps vs swipes.
+        -- Use a viewport ratio so the window UIScale is applied only once.
+        if UserInputService.TouchEnabled then
+            local function touchScroll(view, horizontal)
+                view:SetAttribute("EclipseKeepScroll", true)
+                view.Active = true
+                view.ScrollingEnabled = true
+                view.ClipsDescendants = true
+                view.ScrollBarThickness = horizontal and 5 or 7
+                view.ElasticBehavior = Enum.ElasticBehavior.Never
+                local layout = view:FindFirstChildOfClass("UIListLayout")
+                local function fit()
+                    local size, content = view.AbsoluteSize, layout.AbsoluteContentSize
+                    local span = horizontal and size.X or size.Y
+                    if span <= 0 then return end
+                    local extent = horizontal and content.X or content.Y
+                    local ratio = extent > span and (extent + 4) / span or 0
+                    local canvas = horizontal and UDim2.fromScale(ratio, 0) or UDim2.fromScale(0, ratio)
+                    if view.CanvasSize ~= canvas then view.CanvasSize = canvas end
+                end
+                layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(fit)
+                view:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+                view.AutomaticCanvasSize = Enum.AutomaticSize.None
+                fit()
+            end
+            touchScroll(side, false)
+            touchScroll(list, false)
+            touchScroll(cards, false)
+            touchScroll(chips, true)
+        end
         local pager = make("Frame", { Position = UDim2.new(0, 0, 1, -26), Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1 }, cmdWrap)
         local prev, nxt
         local target = field(UDim2.fromOffset(14, HGT - 88), UDim2.fromOffset(150, 30), "Player")
