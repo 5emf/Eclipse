@@ -14,7 +14,7 @@ object Core {
     const val REPO = "5emf/Eclipse"
     const val BRANCH = "ccr-3b4dfcff-nyfy0w"
     // what the bot posts (owner's own loader link, which keeps the GitHub repository out of the post)
-    const val LOADSTRING = "loadstring(game:HttpGet(\"https://project--9d654a1b-ef79-44a5-86e3-934e864cd4d0.lovable.app/api/public/s/0ce765c5-433a-4665-8753-68fba508e033\"))()"
+    const val LOADSTRING = "loadstring(game:HttpGet("https://eclipsedmoments.pages.dev/api/public/l/bccbe19b2b25fd2303dcb112bd24f717"))()"
     val COLORS = linkedMapOf("Orange" to 0xF59B28, "Blue" to 0x5AA9FF, "Green" to 0x6FDC8C, "Red" to 0xE84A5F,
         "Grey" to 0x9B9CA8, "Purple" to 0xA064F0)
     val PINGS = listOf("none", "@here", "@everyone", "role")
