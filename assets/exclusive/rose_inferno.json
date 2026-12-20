@@ -1,0 +1,14 @@
+{
+  "id":"rose_inferno","version":1,
+  "period":0.805,"ringCount":8,"lowRingCount":5,"radius":1.62,"wave":0.22,"curl":0.12,
+  "hair":[255,137,188],"light":[206,78,255],"fill":[255,102,220],"outline":[255,205,249],
+  "shell":[
+    {"rate":14,"width":1,"rise":1,"from":[222,0,64],"to":[183,0,57],"opacity":0.95,"glow":0.04,"depth":-1.25},
+    {"rate":16,"width":0.78,"rise":0.92,"from":[99,0,56],"to":[54,0,25],"opacity":0.94,"glow":0,"depth":-1}
+  ],
+  "core":[
+    {"rate":14,"width":1,"rise":1,"from":[130,21,244],"to":[200,37,244],"opacity":0.71,"glow":0.42,"depth":-0.65},
+    {"rate":9,"width":0.6,"rise":0.86,"from":[226,172,255],"to":[255,102,220],"opacity":0.52,"glow":0.85,"depth":-0.38},
+    {"rate":5,"size":0.29,"rise":1,"from":[255,250,255],"to":[255,102,220],"opacity":0.97,"glow":1,"depth":0.05,"dust":true}
+  ]
+}

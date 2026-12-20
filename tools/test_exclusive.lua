@@ -17,11 +17,18 @@ local env=setmetatable({
         return props
     end
 },{__index=_G})
+local decode=dofile("tools/test_json.lua")
+env.HttpService={JSONDecode=function(_,s) return decode(s) end}
 assert(load(part("function Aura.register(","-- a registered aura")..
     part("Aura.exclusive =","Aura.register(\"fire\"")..
     part("    function AuraSync.libHas(","    --// AURALIB-END")..
     part("    function L.niceName(","    -- the library is only as wide"),"exclusive","t",env))()
 local id="rose_inferno"
+local rose=env.Aura.profile(id)
+assert(rose==env.Aura.profile(id) and rose.hair[1]==255 and rose.hair[2]==137 and #rose.core==3)
+local strongest=env.Aura.profile("the_strongest")
+assert(strongest.period==8 and strongest.arms[1].castWrist[3]==-2.26)
+assert(not pcall(env.Aura.profile,"unknown"))
 assert(env.Aura.defs.the_strongest and env.L.niceName("the_strongest")=="The Strongest" and not env.L.owned("the_strongest"))
 assert(env.L.owned(id) and env.L.niceName(id)=="Rosé Inferno")
 env.plr.UserId=111

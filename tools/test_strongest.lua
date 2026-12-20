@@ -25,7 +25,10 @@ local env=setmetatable({
     RunService={PreSimulation={Connect=function(_,fn)callback=fn;return {Disconnect=function()callback=nil end}end}},
     workspace={GetServerTimeNow=function()return now end}
 },{__index=_G})
-assert(load(part("    local function jointMap(","    -- Match the Gothic Tomes walk")..
+local decode=dofile("tools/test_json.lua")
+env.HttpService={JSONDecode=function(_,s) return decode(s) end}
+assert(load(part("Aura.exclusive =", 'Aura.register("the_strongest"')..
+    part("    local function jointMap(","    -- Match the Gothic Tomes walk")..
     part("    function UIAPI.strongest(","    -- If sustained walk input"),"strongest","t",env))()
 for _,r15 in ipairs({false,true}) do
     low=not r15

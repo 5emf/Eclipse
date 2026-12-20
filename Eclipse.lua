@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-305" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-306" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1717,11 +1717,46 @@ end
 
 -- Exclusive library grants. Keep these out of general whitelist and RNG ownership.
 Aura.exclusive = { rose_inferno = "Rosé Inferno", the_strongest = "The Strongest" }
+do
+    local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    function Aura.decode64(data)
+        data = data:gsub("[^%w%+/=]", "")
+        local map = {}
+        for i = 1, 64 do map[B64:byte(i)] = i - 1 end
+        local out = {}
+        for i = 1, #data, 4 do
+            local a, b, c, d = data:byte(i, i + 3)
+            local n = (map[a] or 0) * 262144 + (map[b] or 0) * 4096 + (map[c] or 0) * 64 + (map[d] or 0)
+            out[#out + 1] = string.char(math.floor(n / 65536) % 256)
+            if c and c ~= 61 then out[#out + 1] = string.char(math.floor(n / 256) % 256) end
+            if d and d ~= 61 then out[#out + 1] = string.char(n % 256) end
+        end
+        return table.concat(out)
+    end
+
+    local profiles = {
+    -- BEGIN EXCLUSIVE BASE64
+        the_strongest = "eyJpZCI6InRoZV9zdHJvbmdlc3QiLCJ2ZXJzaW9uIjoxLCJwZXJpb2QiOjgsImNoYXJnZUF0IjoyLCJyZWxlYXNlQXQiOjYsInRyYW5zaXRpb24iOjEuNjUsIm9yYnMiOlt7InNpZGUiOi0xLCJjb2xvciI6WzI1NSw2LDY0XSwiaG90IjpbMjU1LDQyLDE0OV0sInBvc2l0aW9uIjpbLTMuMjgsMC42MiwxLjE4XX0seyJzaWRlIjoxLCJjb2xvciI6WzAsMTIxLDI1NV0sImhvdCI6WzQ1LDIzNywyNTVdLCJwb3NpdGlvbiI6WzMuMjgsMC42MiwxLjE4XX1dLCJkaWFtZXRlciI6Mi42MiwicmliYm9ucyI6NCwibG93UmliYm9ucyI6MiwicmF0ZSI6MzYsImxvd1JhdGUiOjE2LCJib2x0IjpbMTg1LDk2LDI1NV0sImZsYXNoIjpbMjUyLDIwOSwyNTVdLCJ2aW9sZXQiOlsxNjYsNTQsMjU1XSwiYXJjcyI6OCwibG93QXJjcyI6NCwiaHoiOjEyLCJhcm1zIjpbeyJzaWRlIjoiUmlnaHQiLCJzaG91bGRlciI6Wy0wLjk5LDAuNTQsMF0sImVsYm93IjpbLTEuMjMsLTAuMjgsLTAuNTNdLCJ3cmlzdCI6Wy0wLjE2LDAuMzIsLTEuMDRdLCJjYXN0RWxib3ciOlstMS4yOSwwLjM5LC0xLjA4XSwiY2FzdFdyaXN0IjpbLTEuNTQsMC40NCwtMi4yNl19LHsic2lkZSI6IkxlZnQiLCJzaG91bGRlciI6WzAuOTksMC41NCwwXSwiZWxib3ciOlsxLjIzLC0wLjI4LC0wLjUzXSwid3Jpc3QiOlswLjE2LDAuMzIsLTEuMDRdLCJjYXN0RWxib3ciOlsxLjEzLC0wLjIzLC0wLjZdLCJjYXN0V3Jpc3QiOlswLjI4LDAuNjgsLTEuMTRdfV19",
+        rose_inferno = "eyJpZCI6InJvc2VfaW5mZXJubyIsInZlcnNpb24iOjEsInBlcmlvZCI6MC44MDUsInJpbmdDb3VudCI6OCwibG93UmluZ0NvdW50Ijo1LCJyYWRpdXMiOjEuNjIsIndhdmUiOjAuMjIsImN1cmwiOjAuMTIsImhhaXIiOlsyNTUsMTM3LDE4OF0sImxpZ2h0IjpbMjA2LDc4LDI1NV0sImZpbGwiOlsyNTUsMTAyLDIyMF0sIm91dGxpbmUiOlsyNTUsMjA1LDI0OV0sInNoZWxsIjpbeyJyYXRlIjoxNCwid2lkdGgiOjEsInJpc2UiOjEsImZyb20iOlsyMjIsMCw2NF0sInRvIjpbMTgzLDAsNTddLCJvcGFjaXR5IjowLjk1LCJnbG93IjowLjA0LCJkZXB0aCI6LTEuMjV9LHsicmF0ZSI6MTYsIndpZHRoIjowLjc4LCJyaXNlIjowLjkyLCJmcm9tIjpbOTksMCw1Nl0sInRvIjpbNTQsMCwyNV0sIm9wYWNpdHkiOjAuOTQsImdsb3ciOjAsImRlcHRoIjotMX1dLCJjb3JlIjpbeyJyYXRlIjoxNCwid2lkdGgiOjEsInJpc2UiOjEsImZyb20iOlsxMzAsMjEsMjQ0XSwidG8iOlsyMDAsMzcsMjQ0XSwib3BhY2l0eSI6MC43MSwiZ2xvdyI6MC40MiwiZGVwdGgiOi0wLjY1fSx7InJhdGUiOjksIndpZHRoIjowLjYsInJpc2UiOjAuODYsImZyb20iOlsyMjYsMTcyLDI1NV0sInRvIjpbMjU1LDEwMiwyMjBdLCJvcGFjaXR5IjowLjUyLCJnbG93IjowLjg1LCJkZXB0aCI6LTAuMzh9LHsicmF0ZSI6NSwic2l6ZSI6MC4yOSwicmlzZSI6MSwiZnJvbSI6WzI1NSwyNTAsMjU1XSwidG8iOlsyNTUsMTAyLDIyMF0sIm9wYWNpdHkiOjAuOTcsImdsb3ciOjEsImRlcHRoIjowLjA1LCJkdXN0Ijp0cnVlfV19",
+    -- END EXCLUSIVE BASE64
+    }
+    -- Decode trusted local JSON once per aura. Never evaluate the payload as code.
+    function Aura.profile(id)
+        local value = assert(profiles[id], "Unknown exclusive profile")
+        if type(value) == "string" then
+            value = HttpService:JSONDecode(Aura.decode64(value))
+            assert(value.version == 1 and value.id == id and value.period > 0, "Invalid exclusive profile")
+            profiles[id] = value
+        end
+        return value
+    end
+end
 Aura.register("the_strongest", "Twin orbs and a crackling violet palm charge", function(c)
     return UIAPI.strongest(c)
 end, {ownColors=true})
 Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimson curls", function(c)
     local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
+    local spec = Aura.profile("rose_inferno")
     local h, emitters = {objs={}}, {}
     local function dispose()
         for _,e in ipairs(emitters) do pcall(function() e.Enabled=false; e:Clear() end) end
@@ -1759,20 +1794,16 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
             emitters[#emitters+1]=e
             e:Emit(2)
         end
-        local crimson, wine = rgb(222,0,64), rgb(54,0,25)
-        local purple, pink = rgb(130,21,244), rgb(255,102,220)
-        local function shell(a,width,rise)
-            -- Depth sort the larger scarlet skirt behind the dark rolling interior.
-            mist(a,14,width,rise,crimson,rgb(183,0,57),.95,.04,-1.25)
-            mist(a,16,width*.78,rise*.92,rgb(99,0,56),wine,.94,0,-1)
+        local function layers(rows,a,width,rise)
+            for _,v in ipairs(rows) do
+                mist(a,v.rate,v.size or width*v.width,rise*v.rise,rgb(table.unpack(v.from)),
+                    rgb(table.unpack(v.to)),v.opacity,v.glow,v.depth,v.dust)
+            end
         end
-        local function core(a,width,rise)
-            mist(a,14,width,rise,purple,rgb(200,37,244),.71,.42,-.65)
-            mist(a,9,width*.6,rise*.86,rgb(226,172,255),pink,.52,.85,-.38)
-            mist(a,5,.29,rise,rgb(255,250,255),pink,.97,1,.05,true)
-        end
+        local function shell(a,width,rise) layers(spec.shell,a,width,rise) end
+        local function core(a,width,rise) layers(spec.core,a,width,rise) end
         local ring = {}
-        local count = low and 5 or 8
+        local count = low and spec.lowRingCount or spec.ringCount
         for i=1,count do
             local a = point(c.hrp,0,0,0)
             ring[i]=a
@@ -1793,12 +1824,12 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
                 end
             end
         end
-        local light = add("PointLight",{Color=rgb(206,78,255),Range=6*scale,Brightness=.7,Shadows=false},c.hrp)
-        add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,FillColor=pink,
-            FillTransparency=.94,OutlineColor=rgb(255,205,249),OutlineTransparency=.24},c.char)
+        local light = add("PointLight",{Color=rgb(table.unpack(spec.light)),Range=6*scale,Brightness=.7,Shadows=false},c.hrp)
+        add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,FillColor=rgb(table.unpack(spec.fill)),
+            FillTransparency=.94,OutlineColor=rgb(table.unpack(spec.outline)),OutlineTransparency=.24},c.char)
 
         -- Track only properties this instance actually changed. Other avatar edits win.
-        local changes, hairPink = {}, rgb(255,137,188)
+        local changes, hairPink = {}, rgb(table.unpack(spec.hair))
         local function tint(obj,prop,value)
             local record = changes[obj]
             pcall(function()
@@ -1889,11 +1920,11 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
         end
         local nextScan=0
         function h.step(t)
-            local phase=(t%.805)*2*math.pi/.805
+            local phase=(t%spec.period)*2*math.pi/spec.period
             for i,a in ipairs(ring) do
                 local angle=(i-1)*2*math.pi/count
                 local wave=phase+angle*3
-                local r=1.62+.22*math.sin(wave)+.12*math.cos(2*phase-angle)
+                local r=spec.radius+spec.wave*math.sin(wave)+spec.curl*math.cos(2*phase-angle)
                 a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
             end
             crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
@@ -3047,20 +3078,7 @@ do
         return table.concat(out)
     end
 
-    local function b64decode(data)
-        data = data:gsub("[^%w%+/=]", "")
-        local map = {}
-        for i = 1, 64 do map[B64:byte(i)] = i - 1 end
-        local out = {}
-        for i = 1, #data, 4 do
-            local a, b, c, d = data:byte(i, i + 3)
-            local n = (map[a] or 0) * 262144 + (map[b] or 0) * 4096 + (map[c] or 0) * 64 + (map[d] or 0)
-            out[#out + 1] = string.char(math.floor(n / 65536) % 256)
-            if c and c ~= 61 then out[#out + 1] = string.char(math.floor(n / 256) % 256) end
-            if d and d ~= 61 then out[#out + 1] = string.char(n % 256) end
-        end
-        return table.concat(out)
-    end
+    local b64decode = Aura.decode64
 
     local function httpRequest(opts)
         local fn = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
@@ -38679,6 +38697,7 @@ end)()
     -- The Strongest. Orb positions are in root space. Only their surface layers swirl.
     function UIAPI.strongest(c)
         local V, rgb, cf = Vector3.new, Color3.fromRGB, CFrame.new
+        local spec = Aura.profile("the_strongest")
         local mine = c.player == plr
         local hum = c.char:FindFirstChildOfClass("Humanoid")
         if not hum then return end
@@ -38702,14 +38721,14 @@ end)()
             return fxNew("Beam",{Attachment0=a,Attachment1=b,Width0=width,Width1=width*.55,
                 Color=ColorSequence.new(color),LightEmission=1,LightInfluence=0,FaceCamera=true,Segments=1},a)
         end
-        local violet=rgb(166,54,255)
+        local violet=rgb(table.unpack(spec.violet))
         local charge, light
         local function create()
-            for _,s in ipairs({-1,1}) do
-                local color = s<0 and rgb(255,6,64) or rgb(0,121,255)
-                local hot = s<0 and rgb(255,42,149) or rgb(45,237,255)
-                local body=ball(color,2.62)
-                local o={body=body,side=s,rings={}}
+            for _,orb in ipairs(spec.orbs) do
+                local s=orb.side
+                local color,hot=rgb(table.unpack(orb.color)),rgb(table.unpack(orb.hot))
+                local body=ball(color,spec.diameter)
+                local o={body=body,side=s,rings={},offset=cf(table.unpack(orb.position))}
                 orbs[#orbs+1]=o
                 fxNew("PointLight",{Color=color,Brightness=1.45,Range=6,Shadows=false},body)
                 for j=1,2 do
@@ -38719,12 +38738,12 @@ end)()
                         Size=NumberSequence.new(dust and .13 or 1.9,dust and .01 or .8),
                         Shape=Enum.ParticleEmitterShape.Sphere,ShapeStyle=Enum.ParticleEmitterShapeStyle.Surface,
                         LockedToPart=true,Speed=NumberRange.new(.18,dust and 1.35 or .48),
-                        Lifetime=NumberRange.new(.45,1.05),Rate=low and 16 or 36,
+                        Lifetime=NumberRange.new(.45,1.05),Rate=low and spec.lowRate or spec.rate,
                         Rotation=NumberRange.new(-180,180),RotSpeed=NumberRange.new(80*s),
                         Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),
                             NumberSequenceKeypoint.new(.24,dust and .05 or .35),NumberSequenceKeypoint.new(1,1)})},body)
                 end
-                for j=1,(low and 2 or 4) do
+                for j=1,(low and spec.lowRibbons or spec.ribbons) do
                     local ring={}
                     o.rings[j]=ring
                     for k=1,9 do
@@ -38739,12 +38758,12 @@ end)()
             charge=ball(violet,.8)
             charge.Transparency=1
             light=fxNew("PointLight",{Color=violet,Range=7,Brightness=0},charge)
-            for j=1,(low and 4 or 8) do
+            for j=1,(low and spec.lowArcs or spec.arcs) do
                 local a={nodes={node(charge)},lines={}}
                 arcs[j]=a
                 for k=2,9 do
                     a.nodes[k]=node(charge)
-                    local line=beam(a.nodes[k-1],a.nodes[k],k%3==0 and rgb(252,209,255) or rgb(185,96,255),.039)
+                    local line=beam(a.nodes[k-1],a.nodes[k],k%3==0 and rgb(table.unpack(spec.flash)) or rgb(table.unpack(spec.bolt)),.039)
                     line.Enabled=false
                     a.lines[k-1]=line
                 end
@@ -38753,6 +38772,17 @@ end)()
         local function smooth(x)
             x=math.clamp(x,0,1)
             return x*x*(3-2*x)
+        end
+        local function chargeAt(t)
+            return smooth((t-spec.chargeAt)/spec.transition)*(1-smooth((t-spec.releaseAt)/spec.transition))
+        end
+        local arms={}
+        for i,src in ipairs(spec.arms) do
+            local arm={side=src.side}
+            for _,name in ipairs({"shoulder","elbow","wrist","castElbow","castWrist"}) do
+                arm[name]=V(table.unpack(src[name]))
+            end
+            arms[i]=arm
         end
         local down=V(0,-1,0)
         local function orient(v)
@@ -38776,26 +38806,26 @@ end)()
                 return
             end
             blend=math.min(1,blend+dt*6)
-            local t=workspace:GetServerTimeNow()%8
-            local q=smooth((t-2)/1.65)*(1-smooth((t-6)/1.65))
-            for _,s in ipairs({-1,1}) do
-                local side=s<0 and "Right" or "Left"
-                local shoulder=V(.99*s,.54,0)
-                local elbow=V(1.23*s,-.28,-.53):Lerp(s<0 and V(-1.29,.39,-1.08) or V(1.13,-.23,-.6),q)
-                local wrist=V(.16*s,.32,-1.04):Lerp(s<0 and V(-1.54,.44,-2.26) or V(.28,.68,-1.14),q)
+            local t=workspace:GetServerTimeNow()%spec.period
+            local q=chargeAt(t)
+            for _,arm in ipairs(arms) do
+                local side=arm.side
+                local shoulder=arm.shoulder
+                local elbow=arm.elbow:Lerp(arm.castElbow,q)
+                local wrist=arm.wrist:Lerp(arm.castWrist,q)
                 local upper,lower=orient(elbow-shoulder),orient(wrist-elbow)
                 pose(side.."UpperArm",upper)
                 pose(side.."LowerArm",upper:Inverse()*lower)
-                pose(side.."Hand",lower:Inverse()*orient(V(-.06,1-(s<0 and q or 0),-.03-(s<0 and q or 0))))
+                pose(side.."Hand",lower:Inverse()*orient(V(-.06,1-(side=="Right" and q or 0),-.03-(side=="Right" and q or 0))))
                 pose(side.." Arm",orient(wrist-shoulder))
             end
         end
         h.step=function(now)
             local root=c.hrp.CFrame
-            local t=now%8
-            local phase=t*math.pi/4
+            local t=now%spec.period
+            local phase=t*2*math.pi/spec.period
             for _,o in ipairs(orbs) do
-                o.body.CFrame=root*cf(o.side*3.28,.62,1.18)
+                o.body.CFrame=root*o.offset
                 for j,ring in ipairs(o.rings) do
                     for k,a in ipairs(ring) do
                         local theta=o.side*(phase*3+(j-1)*math.pi/2+(k-1)*4.3/8)
@@ -38804,7 +38834,7 @@ end)()
                     end
                 end
             end
-            local q=blend*smooth((t-2)/1.65)*(1-smooth((t-6)/1.65))
+            local q=blend*chargeAt(t)
             local hand=c.char:FindFirstChild("RightHand") or c.char:FindFirstChild("Right Arm")
             local on=hand~=nil and q>.025
             charge.Transparency=on and 1-q or 1
@@ -38813,7 +38843,7 @@ end)()
                 charge.CFrame=cf(hand.Position+root.UpVector*.58+root.LookVector*(hand.Name=="Right Arm" and 1 or .24))
                 charge.Size=V(1,1,1)*q*(.85+.08*math.sin(now*21))
             end
-            local tickId=on and math.floor(now*12) or -1
+            local tickId=on and math.floor(now*spec.hz) or -1
             if lastTick==tickId then return end
             local toggle=lastTick==-1 or not on
             lastTick=tickId
