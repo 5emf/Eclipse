@@ -112,3 +112,44 @@ assert(count==1)
 layered.destroy()
 assert(count==0)
 print("Self, legacy hat hair, reset, clone, peer isolation and PBR cleanup passed")
+
+-- Fail midway through creation, then verify the library and renderer teardown together.
+local live, emitted, cleared, fail = 0,0,0,true
+env.fxNew=function(kind,props,parent)
+    assert(props.Archivable==false)
+    if fail and live==6 then error("simulated build failure") end
+    live=live+1
+    function props:Destroy()
+        if not self.dead then live=live-1; self.dead=true end
+    end
+    if kind=="ParticleEmitter" then
+        emitted=emitted+1
+        function props:Clear() assert(self.Enabled==false); cleared=cleared+1 end
+    end
+    return oldNew(kind,props,parent)
+end
+assert(not pcall(attach,env.plr,original))
+assert(live==0 and cleared==emitted and cleared>0)
+fail=false
+env.Cfg,env.cfgSave,env.AuraSync.shared={},function()end,{}
+env.Aura.state={[env.plr.UserId]={}}
+assert(load(part("local function auraDestroyObjs(","function Aura.build(")..
+    part("function Aura.remove(","-- All repeating aura effects")..
+    part("    function L.wearSelf(","    ------------------------------------------------------------ window"),"off","t",env))()
+local st=env.Aura.state[env.plr.UserId]
+env.L.owned=function()return true end
+st.reaper_red={}
+for _,mode in ipairs({"off","swap","stale","tap"}) do
+    st[id]={h=attach(env.plr,original)}
+    assert(live>0 and oldPart.Material=="Neon")
+    env.Cfg.myAura=id
+    if mode=="stale" then env.Cfg.myAura=nil end
+    if mode=="tap" then
+        env.entry,env.mark,env.status={id=id},function()end,{}
+        assert(load(part('if entry.id=="rose_inferno"','                            selected = entry.id'),"tap","t",env))()
+    else
+        env.L.wearSelf(mode=="swap" and "reaper_red" or nil)
+    end
+    assert(not st[id] and st.reaper_red and live==0 and cleared==emitted and oldPart.Material=="plastic")
+end
+print("Rose partial build, switch, off, stale state and second tap cleanup passed")

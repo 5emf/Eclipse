@@ -1696,175 +1696,194 @@ end
 Aura.exclusive = { rose_inferno = "Rosé Inferno" }
 Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimson curls", function(c)
     local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
-    local h = {objs={}}
-    local function add(kind, props, parent)
-        local obj = fxNew(kind, props, parent)
-        h.objs[#h.objs+1] = obj
-        return obj
-    end
-    local function point(part,x,y,z)
-        return add("Attachment",{Position=Vector3.new(x,y,z)},part)
-    end
-    local scale = math.clamp(c.hrp.Size.Y/2,.6,1.65)
-    local low = UIAPI.lowEnd and UIAPI.lowEnd()
-    local function mist(a,rate,size,speed,from,to,opacity,glow,depth,dust)
-        local w = size*scale
-        local e = add("ParticleEmitter",{
-            Texture = dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
-            LockedToPart=true, LightInfluence=0, LightEmission=glow, ZOffset=depth*scale,
-            Color=ColorSequence.new(from,to),
-            Size=NumberSequence.new({key(0,w*.53),key(.32,w),key(.73,w*.83),key(1,w*.25)}),
-            Transparency=NumberSequence.new({key(0,1),key(.13,1-opacity),key(.62,1-opacity*.87),key(1,1)}),
-            Rate=rate*(low and .55 or 1), Lifetime=NumberRange.new(.56,.83),
-            Speed=NumberRange.new(speed*.7*scale,speed*scale), SpreadAngle=Vector2.new(13,13),
-            Rotation=NumberRange.new(-50,50), RotSpeed=NumberRange.new(-95,95),
-            Acceleration=Vector3.new(0,scale*1.85,0),
-        },a)
-        e:Emit(2)
-    end
-    local crimson, wine = rgb(222,0,64), rgb(54,0,25)
-    local purple, pink = rgb(130,21,244), rgb(255,102,220)
-    local function shell(a,width,rise)
-        -- Depth sort the larger scarlet skirt behind the dark rolling interior.
-        mist(a,14,width,rise,crimson,rgb(183,0,57),.95,.04,-1.25)
-        mist(a,16,width*.78,rise*.92,rgb(99,0,56),wine,.94,0,-1)
-    end
-    local function core(a,width,rise)
-        mist(a,14,width,rise,purple,rgb(200,37,244),.71,.42,-.65)
-        mist(a,9,width*.6,rise*.86,rgb(226,172,255),pink,.52,.85,-.38)
-        mist(a,5,.29,rise,rgb(255,250,255),pink,.97,1,.05,true)
-    end
-    local ring = {}
-    local count = low and 5 or 8
-    for i=1,count do
-        local a = point(c.hrp,0,0,0)
-        ring[i]=a
-        shell(a,2.4,4.7)
-    end
-    local crown = point(c.hrp,0,scale,0)
-    shell(crown,3.15,3.95)
-    core(crown,2.65,3.6)
-    core(point(c.hrp,0,-1.1*scale,0),3.9,4.4)
-    for _,side in ipairs({"Left","Right"}) do
-        for _,limb in ipairs({"Hand","Foot"}) do
-            local part = c.char:FindFirstChild(side..limb) or c.char:FindFirstChild(side..(limb=="Hand" and " Arm" or " Leg"))
-            if part then
-                local a = point(part,0,-part.Size.Y*.34,0)
-                local rise = limb=="Hand" and 1.85 or 3.5
-                shell(a,2.1,rise)
-                core(a,1.8,rise)
-            end
+    local h, emitters = {objs={}}, {}
+    local function dispose()
+        for _,e in ipairs(emitters) do pcall(function() e.Enabled=false; e:Clear() end) end
+        for i=#h.objs,1,-1 do
+            local obj=h.objs[i]
+            pcall(function() obj:Destroy() end)
+            h.objs[i]=nil
         end
     end
-    local light = add("PointLight",{Color=rgb(206,78,255),Range=6*scale,Brightness=.7,Shadows=false},c.hrp)
-    add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,FillColor=pink,
-        FillTransparency=.94,OutlineColor=rgb(255,205,249),OutlineTransparency=.24},c.char)
-
-    -- Track only properties this instance actually changed. Other avatar edits win.
-    local changes, hairPink = {}, rgb(255,137,188)
-    local function tint(obj,prop,value)
-        local record = changes[obj]
-        pcall(function()
-            local before = obj[prop]
-            if record and record[prop] and before==record[prop][2] then return end
-            -- Remember the latest external change before reapplying the effect.
-            obj[prop] = value
-            record = record or {}
-            changes[obj] = record
-            record[prop] = {before,obj[prop]}
-        end)
-    end
-    local function restore(obj,record)
-        for prop,v in pairs(record) do
-            pcall(function() if obj[prop]==v[2] then obj[prop]=v[1] end end)
+    local function build()
+        local function add(kind, props, parent)
+            props.Archivable=false
+            local obj = fxNew(kind, props, parent)
+            h.objs[#h.objs+1] = obj
+            return obj
         end
-        changes[obj]=nil
-    end
-    local overlays={}
-    local function hairName(name)
-        local n=string.lower(name or "")
-        if n:find("hairclip",1,true) or n:find("hairband",1,true) or n:find("hairpin",1,true)
-            or n:match("hair[%s_%-]+clip") or n:match("hair[%s_%-]+band") then return false end
-        return n:match("%f[%a]hair") or (not n:find("chair",1,true) and n:match("hair%f[%A]")) or n:match("%f[%a]wig%f[%A]") or n:find("ponytail",1,true)
-            or n:match("%f[%a]bangs%f[%A]") or n:match("%f[%a]dreads%f[%A]")
-    end
-    local function paint(handle,seen,needed)
-        if seen[handle] then return end
-        seen[handle]=true
-        tint(handle,"Color",hairPink)
-        tint(handle,"Material",Enum.Material.Neon)
-        if handle:IsA("MeshPart") then
-            tint(handle,"TextureID","")
-            if handle.TextureID~="" then needed[handle]=true end
+        local function point(part,x,y,z)
+            return add("Attachment",{Position=Vector3.new(x,y,z)},part)
         end
-        for _,mesh in ipairs(handle:GetChildren()) do
-            if mesh:IsA("SpecialMesh") then
-                seen[mesh]=true
-                tint(mesh,"TextureId","")
-                tint(mesh,"VertexColor",Vector3.new(1,1,1))
-                if mesh.TextureId~="" then needed[handle]=true end
-            elseif mesh:IsA("SurfaceAppearance") then
-                -- Dark PBR maps multiply the tint away. Overlay only this visible mesh.
-                needed[handle]=true
-            end
+        local scale = math.clamp(c.hrp.Size.Y/2,.6,1.65)
+        local low = UIAPI.lowEnd and UIAPI.lowEnd()
+        local function mist(a,rate,size,speed,from,to,opacity,glow,depth,dust)
+            local w = size*scale
+            local e = add("ParticleEmitter",{
+                Texture = dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
+                LockedToPart=true, LightInfluence=0, LightEmission=glow, ZOffset=depth*scale,
+                Color=ColorSequence.new(from,to),
+                Size=NumberSequence.new({key(0,w*.53),key(.32,w),key(.73,w*.83),key(1,w*.25)}),
+                Transparency=NumberSequence.new({key(0,1),key(.13,1-opacity),key(.62,1-opacity*.87),key(1,1)}),
+                Rate=rate*(low and .55 or 1), Lifetime=NumberRange.new(.56,.83),
+                Speed=NumberRange.new(speed*.7*scale,speed*scale), SpreadAngle=Vector2.new(13,13),
+                Rotation=NumberRange.new(-50,50), RotSpeed=NumberRange.new(-95,95),
+                Acceleration=Vector3.new(0,scale*1.85,0),
+            },a)
+            emitters[#emitters+1]=e
+            e:Emit(2)
         end
-    end
-    local function hair()
-        local seen,needed,scanned={},{},{}
-        local function scan(model)
-            if not model or scanned[model] then return end
-            scanned[model]=true
-            for _,acc in ipairs(model:GetChildren()) do
-                if acc:IsA("Accessory") or acc:IsA("Hat") then
-                    local handle=acc:FindFirstChild("Handle")
-                    local kind=acc:IsA("Accessory") and acc.AccessoryType
-                    if handle and handle:IsA("BasePart") and (kind==Enum.AccessoryType.Hair or
-                        ((not kind or kind==Enum.AccessoryType.Unknown) and handle:FindFirstChild("HairAttachment")) or
-                        ((not kind or kind==Enum.AccessoryType.Unknown or kind==Enum.AccessoryType.Hat)
-                            and (hairName(acc.Name) or hairName(handle.Name)))) then
-                        paint(handle,seen,needed)
-                    end
-                elseif acc:IsA("BasePart") and hairName(acc.Name) then
-                    paint(acc,seen,needed)
+        local crimson, wine = rgb(222,0,64), rgb(54,0,25)
+        local purple, pink = rgb(130,21,244), rgb(255,102,220)
+        local function shell(a,width,rise)
+            -- Depth sort the larger scarlet skirt behind the dark rolling interior.
+            mist(a,14,width,rise,crimson,rgb(183,0,57),.95,.04,-1.25)
+            mist(a,16,width*.78,rise*.92,rgb(99,0,56),wine,.94,0,-1)
+        end
+        local function core(a,width,rise)
+            mist(a,14,width,rise,purple,rgb(200,37,244),.71,.42,-.65)
+            mist(a,9,width*.6,rise*.86,rgb(226,172,255),pink,.52,.85,-.38)
+            mist(a,5,.29,rise,rgb(255,250,255),pink,.97,1,.05,true)
+        end
+        local ring = {}
+        local count = low and 5 or 8
+        for i=1,count do
+            local a = point(c.hrp,0,0,0)
+            ring[i]=a
+            shell(a,2.4,4.7)
+        end
+        local crown = point(c.hrp,0,scale,0)
+        shell(crown,3.15,3.95)
+        core(crown,2.65,3.6)
+        core(point(c.hrp,0,-1.1*scale,0),3.9,4.4)
+        for _,side in ipairs({"Left","Right"}) do
+            for _,limb in ipairs({"Hand","Foot"}) do
+                local part = c.char:FindFirstChild(side..limb) or c.char:FindFirstChild(side..(limb=="Hand" and " Arm" or " Leg"))
+                if part then
+                    local a = point(part,0,-part.Size.Y*.34,0)
+                    local rise = limb=="Hand" and 1.85 or 3.5
+                    shell(a,2.1,rise)
+                    core(a,1.8,rise)
                 end
             end
         end
-        scan(c.char)
-        if c.player and c.player==plr then
-            scan(plr.Character)
-            if UIAPI.roseOriginal then scan(UIAPI.roseOriginal()) end
+        local light = add("PointLight",{Color=rgb(206,78,255),Range=6*scale,Brightness=.7,Shadows=false},c.hrp)
+        add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,FillColor=pink,
+            FillTransparency=.94,OutlineColor=rgb(255,205,249),OutlineTransparency=.24},c.char)
+
+        -- Track only properties this instance actually changed. Other avatar edits win.
+        local changes, hairPink = {}, rgb(255,137,188)
+        local function tint(obj,prop,value)
+            local record = changes[obj]
+            pcall(function()
+                local before = obj[prop]
+                if record and record[prop] and before==record[prop][2] then return end
+                -- Remember the latest external change before reapplying the effect.
+                obj[prop] = value
+                record = record or {}
+                changes[obj] = record
+                record[prop] = {before,obj[prop]}
+            end)
         end
-        for obj,record in pairs(changes) do if not seen[obj] then restore(obj,record) end end
-        for part,glow in pairs(overlays) do
-            if not needed[part] then glow:Destroy(); overlays[part]=nil end
+        local function restore(obj,record)
+            for prop,v in pairs(record) do
+                pcall(function() if obj[prop]==v[2] then obj[prop]=v[1] end end)
+            end
+            changes[obj]=nil
         end
-        for part in pairs(needed) do
-            if not overlays[part] then
-                overlays[part]=fxNew("Highlight",{Adornee=part,DepthMode=Enum.HighlightDepthMode.Occluded,
-                    FillColor=hairPink,FillTransparency=.18,OutlineTransparency=1},part)
+        local overlays={}
+        local function hairName(name)
+            local n=string.lower(name or "")
+            if n:find("hairclip",1,true) or n:find("hairband",1,true) or n:find("hairpin",1,true)
+                or n:match("hair[%s_%-]+clip") or n:match("hair[%s_%-]+band") then return false end
+            return n:match("%f[%a]hair") or (not n:find("chair",1,true) and n:match("hair%f[%A]")) or n:match("%f[%a]wig%f[%A]") or n:find("ponytail",1,true)
+                or n:match("%f[%a]bangs%f[%A]") or n:match("%f[%a]dreads%f[%A]")
+        end
+        local function paint(handle,seen,needed)
+            if seen[handle] then return end
+            seen[handle]=true
+            tint(handle,"Color",hairPink)
+            tint(handle,"Material",Enum.Material.Neon)
+            if handle:IsA("MeshPart") then
+                tint(handle,"TextureID","")
+                if handle.TextureID~="" then needed[handle]=true end
+            end
+            for _,mesh in ipairs(handle:GetChildren()) do
+                if mesh:IsA("SpecialMesh") then
+                    seen[mesh]=true
+                    tint(mesh,"TextureId","")
+                    tint(mesh,"VertexColor",Vector3.new(1,1,1))
+                    if mesh.TextureId~="" then needed[handle]=true end
+                elseif mesh:IsA("SurfaceAppearance") then
+                    -- Dark PBR maps multiply the tint away. Overlay only this visible mesh.
+                    needed[handle]=true
+                end
             end
         end
-    end
-    function h.destroy()
-        for _,glow in pairs(overlays) do glow:Destroy() end
-        for obj,record in pairs(changes) do restore(obj,record) end
-    end
-    local nextScan=0
-    function h.step(t)
-        local phase=(t%.805)*2*math.pi/.805
-        for i,a in ipairs(ring) do
-            local angle=(i-1)*2*math.pi/count
-            local wave=phase+angle*3
-            local r=1.62+.22*math.sin(wave)+.12*math.cos(2*phase-angle)
-            a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
+        local function hair()
+            local seen,needed,scanned={},{},{}
+            local function scan(model)
+                if not model or scanned[model] then return end
+                scanned[model]=true
+                for _,acc in ipairs(model:GetChildren()) do
+                    if acc:IsA("Accessory") or acc:IsA("Hat") then
+                        local handle=acc:FindFirstChild("Handle")
+                        local kind=acc:IsA("Accessory") and acc.AccessoryType
+                        if handle and handle:IsA("BasePart") and (kind==Enum.AccessoryType.Hair or
+                            ((not kind or kind==Enum.AccessoryType.Unknown) and handle:FindFirstChild("HairAttachment")) or
+                            ((not kind or kind==Enum.AccessoryType.Unknown or kind==Enum.AccessoryType.Hat)
+                                and (hairName(acc.Name) or hairName(handle.Name)))) then
+                            paint(handle,seen,needed)
+                        end
+                    elseif acc:IsA("BasePart") and hairName(acc.Name) then
+                        paint(acc,seen,needed)
+                    end
+                end
+            end
+            scan(c.char)
+            if c.player and c.player==plr then
+                scan(plr.Character)
+                if UIAPI.roseOriginal then scan(UIAPI.roseOriginal()) end
+            end
+            for obj,record in pairs(changes) do if not seen[obj] then restore(obj,record) end end
+            for part,glow in pairs(overlays) do
+                if not needed[part] then glow:Destroy(); overlays[part]=nil end
+            end
+            for part in pairs(needed) do
+                if not overlays[part] then
+                    overlays[part]=fxNew("Highlight",{Archivable=false,Adornee=part,DepthMode=Enum.HighlightDepthMode.Occluded,
+                        FillColor=hairPink,FillTransparency=.18,OutlineTransparency=1},part)
+                end
+            end
         end
-        crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
-        light.Brightness=.7+.16*math.cos(phase)
-        if t>=nextScan then nextScan=t+.5; hair() end
+        function h.destroy()
+            dispose()
+            for _,glow in pairs(overlays) do pcall(function() glow:Destroy() end) end
+            for obj,record in pairs(changes) do restore(obj,record) end
+        end
+        local nextScan=0
+        function h.step(t)
+            local phase=(t%.805)*2*math.pi/.805
+            for i,a in ipairs(ring) do
+                local angle=(i-1)*2*math.pi/count
+                local wave=phase+angle*3
+                local r=1.62+.22*math.sin(wave)+.12*math.cos(2*phase-angle)
+                a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
+            end
+            crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
+            light.Brightness=.7+.16*math.cos(phase)
+            if t>=nextScan then nextScan=t+.5; hair() end
+        end
+        local ok = pcall(h.step,0)
+        if not ok then nextScan=0 end
+        return h
     end
-    local ok = pcall(h.step,0)
-    if not ok then nextScan=0 end
-    return h
+    local ok,result=pcall(build)
+    if not ok then
+        dispose()
+        error(result,0)
+    end
+    return result
 end, {ownColors=true})
 
 Aura.register("fire", "Flames around the body", function(c)
@@ -36332,8 +36351,12 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         -- A personal selection only replaces that layer. Keep every shared assignment.
         local previous = Cfg.myAura
         local shared = AuraSync.shared[tostring(plr.UserId)] or {}
-        if previous and previous ~= id and shared[previous] == nil then Aura.remove(plr, previous) end
         Cfg.myAura = id
+        if previous and previous ~= id and shared[previous] == nil then Aura.remove(plr, previous) end
+        if id ~= "rose_inferno" and previous ~= "rose_inferno" and shared.rose_inferno == nil then
+            local active = Aura.state[plr.UserId]
+            if active and active.rose_inferno then Aura.remove(plr,"rose_inferno") end
+        end
         cfgSave()
         if id and not (Aura.state[plr.UserId] or {})[id] then return Aura.apply(plr, id) end
         return true
@@ -36433,6 +36456,13 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
                         b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundColor3 = PAL.CARD }):Play() end)
                         b.MouseButton1Click:Connect(function()
+                            if entry.id=="rose_inferno" and Cfg.myAura==entry.id then
+                                selected=nil
+                                L.wearSelf(nil)
+                                mark()
+                                status.Text="Aura off"
+                                return
+                            end
                             selected = entry.id
                             mark()
                             local okW, why = L.wearSelf(entry.id)
@@ -37862,6 +37892,7 @@ end)()
         {id="reaper_blue", color=Color3.fromRGB(18, 139, 255), core=Color3.fromRGB(185, 221, 255)},
         {id="reaper_indigo", color=Color3.fromRGB(75, 49, 255), core=Color3.fromRGB(202, 194, 255)},
         {id="reaper_violet", color=Color3.fromRGB(207, 49, 255), core=Color3.fromRGB(241, 194, 255)},
+        {id="reaper_crimson", color=Color3.fromRGB(185, 0, 60), core=Color3.fromRGB(255, 93, 146)},
     }
     Aura.reaperColors = {}
     for _,v in ipairs(Aura.reaperVariants) do Aura.reaperColors[v.id]=v.color end

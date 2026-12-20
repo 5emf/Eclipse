@@ -229,7 +229,7 @@ assert(hum.WalkSpeed==16 and remoteWalk.WeightTarget==.6 and original.WeightTarg
 assert(starts==1 and rs.stateConn and j.Transform==env.CFrame.identity)
 for k in pairs(pre) do assert(type(k)~="function") end
 local function testColors(fallback)
-    assert(#env.Aura.reaperVariants==7)
+    assert(#env.Aura.reaperVariants==8)
     for _,variant in ipairs(env.Aura.reaperVariants) do
         local id=variant.id
         owner,granted=false,false
@@ -256,7 +256,7 @@ local function testColors(fallback)
             assert(received[id] and not received.reaper and peer.reaperMode(remote)==mode,id)
         end
     end
-    print("Seven palettes, permissions and poses passed",fallback and "atlas" or "mesh")
+    print("Eight palettes, permissions and poses passed",fallback and "atlas" or "mesh")
 end
 testColors(false)
 -- A wearer already playing a manual clip on equip must keep it even if its name matches a state.
