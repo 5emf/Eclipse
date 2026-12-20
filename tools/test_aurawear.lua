@@ -78,6 +78,13 @@ check(moves == 1 and math.abs(w.CFrame.x - 10) < 1e-9, "each frame one BulkMoveT
 env.os.clock = function() return math.pi / 2 end
 h.step(env.os.clock())
 check(math.abs(r.CFrame.yaw - math.pi / 2) < 1e-9 and math.abs(r.CFrame.z + 1) < 1e-6, "spinning parts turn around their pivot")
+check(not h.stale(), "stable rig keeps its model")
+local replacement = inst("Part", "Torso")
+replacement.Parent, replacement.CFrame = char, cf(20,3,0)
+char.kids[1] = replacement
+check(h.stale(), "detect replaced torso even when root is unchanged")
+local restored = wear(template, {char=char})
+check(not restored.stale() and restored.objs[1].kids[1].CFrame.x == 20, "model rebinds to replacement")
 torso.Parent = nil
 local before = moves
 h.step(env.os.clock())

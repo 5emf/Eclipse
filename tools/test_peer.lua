@@ -278,3 +278,37 @@ env.session="paired"
 reply={}
 assert(poll() and sent.op=="auraSync" and sent.uid=="2" and sent.session=="paired" and sent.wear)
 print("Unpaired mobile polling, expiry and transition to paired publishing passed")
+
+-- Exercise the real maintenance loop when the root stays but the attachment goes.
+do
+    local stale, builds, cleaned = false, 0, 0
+    render.peerDefs.summer_lovin={build=function()
+        builds=builds+1
+        stale=false
+        return {stale=function() return stale end,destroy=function() cleaned=cleaned+1 end}
+    end}
+    local root={Parent=fresh,IsDescendantOf=function() return true end}
+    wearer.Character=fresh
+    function fresh:FindFirstChild() return root end
+    function fresh:FindFirstChildOfClass() end
+    local e=setmetatable({Aura=render,Tags={gui={},defFor=function() end},
+        UIAPI={visibleChar=function() end},Cfg={},plr=viewer,
+        Players={GetPlayers=function() return {wearer} end},
+        game={GetService=function() return {GetChildren=function()return {}end} end},
+        os={clock=function() return clock end},tried={},names={}}, {__index=_G})
+    local keep=assert(load(slice("    local function keep()", "    task.spawn(function()") ..
+        "return keep","maintenance","t",e))()
+    assert(render.apply(wearer,"summer_lovin"))
+    keep()
+    assert(builds==1)
+    stale=true
+    keep()
+    assert(builds==2 and cleaned==1)
+    clock=clock+3
+    keep()
+    assert(builds==2)
+    render.remove(wearer,"summer_lovin")
+    keep()
+    assert(builds==2 and cleaned==2)
+    print("Summer Lovin: same-root repair, stable playback and final removal passed")
+end

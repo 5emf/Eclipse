@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-302" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-303" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -26366,6 +26366,8 @@ end)()
             local target, onBody
             if pn.limb and char then
                 target, onBody = limbOf(char, pn.limb), true
+                h.bindings = h.bindings or {}
+                h.bindings[pn.limb] = target
             elseif pn.limb then -- a body effect played at a spot: see-through stand-in limbs
                 local r = X.R6[pn.limb] or X.R6.Torso
                 target = newPart(h, { size = { r[4], r[5], r[6] }, look = { Transparency = 1 } }, folder)
@@ -26522,6 +26524,13 @@ end)()
         for _, r in ipairs(h.emitters) do
             local n = r.count > 0 and math.max(1, math.floor(r.count * (low and 0.5 or 1) + 0.5)) or 0
             r.n = n
+            -- Keep sparse continuous layers visible under the low-effects budget.
+            if low and h.sharedAura and r.on and n == 0 and not r.loop and r.rate then
+                local life = r.p.Lifetime and tonumber(r.p.Lifetime[1])
+                if life and life > 0 then
+                    r.e.Rate = math.min(r.rate, math.max(r.rate * 0.5, 1.4 / life))
+                end
+            end
             if r.loop then
                 r.next = os.clock() + r.delay
             elseif n > 0 then
@@ -26735,6 +26744,28 @@ end)()
 
     ------------------------------------------------------------------ shared through the aura system
     -- "vfx_<id>" names: registered the first time anything asks (a shared auras.json entry, `aura vfx_...`)
+    function X.sharedHandle(h)
+        h.sharedAura = true
+        X.start(h, false)
+        -- Only track surviving body objects. Invalid beam endpoints are discarded during build.
+        local mounted = {}
+        for i = 2, #h.objs do
+            local obj = h.objs[i]
+            if obj.Parent then mounted[obj] = obj.Parent end
+        end
+        return {objs=h.objs, destroy=function() h.dead=true end, stale=function()
+            if h.dead or not h.folder.Parent then return true end
+            for obj, parent in pairs(mounted) do
+                if obj.Parent ~= parent then return true end
+            end
+            if h.bindings then
+                for limb, target in pairs(h.bindings) do
+                    if limbOf(h.char, limb) ~= target then return true end
+                end
+            end
+            return false
+        end}
+    end
     function X.auraName(id) return "vfx_" .. id end
     function X.auraDef(name)
         local id = type(name) == "string" and name:match("^vfx_([%w_]+)$")
@@ -26757,9 +26788,7 @@ end)()
                 return nil
             end
             local h = X.build(eff, { char = ctx.char })
-            h.sharedAura = true
-            X.start(h, false)
-            return { objs = h.objs }
+            return X.sharedHandle(h)
         end, { ownColors = true })
         return Aura.defs[name]
     end
@@ -26813,9 +26842,7 @@ end)()
             end
             if not data[id] then return nil end
             local h = X.build(data[id], {char=ctx.char})
-            h.sharedAura = true
-            X.start(h,false)
-            return {objs=h.objs, destroy=function() h.dead=true end}
+            return X.sharedHandle(h)
         end}
     end
     if UserInputService.TouchEnabled or not (getcustomasset or getsynasset) then
@@ -36314,15 +36341,19 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         copy.Name = "EclipseModelAura"
         for _, d in ipairs(copy:GetDescendants()) do if d:IsA("Sound") then pcall(UIAPI.groupSound, d, "aura") end end
         local parts, targets, offsets, spins, bursts = {}, {}, {}, {}, {}
+        local bindings = {}
+        local function resolve(limb)
+            for _, candidate in ipairs(BODY[limb] or BODY.Torso) do
+                local target = c.char:FindFirstChild(candidate)
+                if target then return target end
+            end
+            return c.hrp
+        end
         for _, p in ipairs(copy:GetDescendants()) do
             if p:IsA("BasePart") then
-                local limbName = p:GetAttribute("EclipseOn")
-                local target
-                for _, candidate in ipairs(BODY[limbName] or BODY.Torso) do
-                    target = c.char:FindFirstChild(candidate)
-                    if target then break end
-                end
-                target = target or c.hrp
+                local limbName = p:GetAttribute("EclipseOn") or "Torso"
+                local target = bindings[limbName] or resolve(limbName)
+                bindings[limbName] = target
                 local offset = p:GetAttribute("EclipseOffset") or CFrame.identity
                 p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
                 p.CFrame = target.CFrame * offset
@@ -36341,7 +36372,14 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         end
         copy.Parent = Aura.getFolder()
         local cfs = table.create and table.create(#parts) or {}
-        return { objs = { copy }, step = function(now)
+        local function stale()
+            if not copy.Parent then return true end
+            for limb, target in pairs(bindings) do
+                if resolve(limb) ~= target then return true end
+            end
+            return false
+        end
+        return { objs = { copy }, stale = stale, step = function(now)
             now = now or workspace:GetServerTimeNow()
             for _, s2 in ipairs(spins) do offsets[s2[1]] = s2[2] * CFrame.Angles(0, (now * s2[4]) % (math.pi * 2), 0) * s2[3] end
             local n = 0
@@ -40354,7 +40392,8 @@ end)()
                 if st then
                     for name, entry in pairs(st) do
                         local now = os.clock()
-                        if (not entry.h or entry.hrp ~= root) and now - (tried[entry] or 0) > 1.5 then
+                        if (not entry.h or entry.hrp ~= root or (entry.h.stale and entry.h.stale()))
+                            and now - (tried[entry] or 0) > 1.5 then
                             tried[entry] = now
                             pcall(Aura.build, p, char, name)
                         end

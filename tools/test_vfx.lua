@@ -479,10 +479,30 @@ for id,def in pairs(Aura.peerDefs) do
     for _,rig in ipairs({"R6","R15"}) do
         local char = body(rig)
         local ctx = {char=char}
+        X.cfg().low = id=="summer_lovin"
         local h = def.build(ctx) or def.build(ctx)
         assert(h and h.objs[1].Parent==Aura.folder, "failed model "..id.." "..rig)
         local effect = X.live[#X.live]
         assert(effect.sharedAura and effect.char==char)
+        assert(not h.stale(), "new effect already stale: "..id)
+        if id=="summer_lovin" then
+            local sun = effect.emitters[1]
+            assert(sun.e.Enabled and sun.e.Rate * sun.p.Lifetime[1] >= 1.39 and sun.e.Rate <= sun.rate)
+            local old = char:FindFirstChild("Head")
+            old:Destroy()
+            local replacement = new("Part","Head")
+            replacement.Parent=char
+            assert(h.stale(),"lost head attachment went undetected")
+            h.destroy()
+            for _,obj in ipairs(h.objs) do obj:Destroy() end
+            X.step()
+            h = def.build(ctx)
+            effect = X.live[#X.live]
+            assert(not h.stale() and effect.bindings.Head == replacement)
+            h.objs[2]:Destroy()
+            assert(h.stale(),"lost body attachment went undetected")
+            X.cfg().low = false
+        end
         X.stepOne(effect,os.clock())
         h.destroy()
         for _,obj in ipairs(h.objs) do obj:Destroy() end
