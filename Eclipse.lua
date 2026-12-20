@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-295" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-296" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1764,9 +1764,10 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
     local changes, hairPink = {}, rgb(255,137,188)
     local function tint(obj,prop,value)
         local record = changes[obj]
-        if record and record[prop] then return end
         pcall(function()
             local before = obj[prop]
+            if record and record[prop] and before==record[prop][2] then return end
+            -- Remember the latest external change before reapplying the effect.
             obj[prop] = value
             record = record or {}
             changes[obj] = record
@@ -1779,34 +1780,73 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
         end
         changes[obj]=nil
     end
+    local overlays={}
+    local function hairName(name)
+        local n=string.lower(name or "")
+        if n:find("hairclip",1,true) or n:find("hairband",1,true) or n:find("hairpin",1,true)
+            or n:match("hair[%s_%-]+clip") or n:match("hair[%s_%-]+band") then return false end
+        return n:match("%f[%a]hair") or (not n:find("chair",1,true) and n:match("hair%f[%A]")) or n:match("%f[%a]wig%f[%A]") or n:find("ponytail",1,true)
+            or n:match("%f[%a]bangs%f[%A]") or n:match("%f[%a]dreads%f[%A]")
+    end
+    local function paint(handle,seen,needed)
+        if seen[handle] then return end
+        seen[handle]=true
+        tint(handle,"Color",hairPink)
+        tint(handle,"Material",Enum.Material.Neon)
+        if handle:IsA("MeshPart") then
+            tint(handle,"TextureID","")
+            if handle.TextureID~="" then needed[handle]=true end
+        end
+        for _,mesh in ipairs(handle:GetChildren()) do
+            if mesh:IsA("SpecialMesh") then
+                seen[mesh]=true
+                tint(mesh,"TextureId","")
+                tint(mesh,"VertexColor",Vector3.new(1,1,1))
+                if mesh.TextureId~="" then needed[handle]=true end
+            elseif mesh:IsA("SurfaceAppearance") then
+                -- Dark PBR maps multiply the tint away. Overlay only this visible mesh.
+                needed[handle]=true
+            end
+        end
+    end
     local function hair()
-        local seen={}
-        for _,acc in ipairs(c.char:GetChildren()) do
-            if acc:IsA("Accessory") or acc:IsA("Hat") then
-                local handle=acc:FindFirstChild("Handle")
-                local kind=acc:IsA("Accessory") and acc.AccessoryType
-                if handle and handle:IsA("BasePart") and (kind==Enum.AccessoryType.Hair or
-                    ((not kind or kind==Enum.AccessoryType.Unknown) and handle:FindFirstChild("HairAttachment"))) then
-                    seen[handle]=true
-                    tint(handle,"Color",hairPink)
-                    tint(handle,"Material",Enum.Material.Neon)
-                    if handle:IsA("MeshPart") then tint(handle,"TextureID","") end
-                    for _,mesh in ipairs(handle:GetChildren()) do
-                        if mesh:IsA("SpecialMesh") then
-                            seen[mesh]=true
-                            tint(mesh,"TextureId","")
-                            tint(mesh,"VertexColor",Vector3.new(1,1,1))
-                        elseif mesh:IsA("SurfaceAppearance") then
-                            seen[mesh]=true
-                            tint(mesh,"Color",hairPink)
-                        end
+        local seen,needed,scanned={},{},{}
+        local function scan(model)
+            if not model or scanned[model] then return end
+            scanned[model]=true
+            for _,acc in ipairs(model:GetChildren()) do
+                if acc:IsA("Accessory") or acc:IsA("Hat") then
+                    local handle=acc:FindFirstChild("Handle")
+                    local kind=acc:IsA("Accessory") and acc.AccessoryType
+                    if handle and handle:IsA("BasePart") and (kind==Enum.AccessoryType.Hair or
+                        ((not kind or kind==Enum.AccessoryType.Unknown) and handle:FindFirstChild("HairAttachment")) or
+                        ((not kind or kind==Enum.AccessoryType.Unknown or kind==Enum.AccessoryType.Hat)
+                            and (hairName(acc.Name) or hairName(handle.Name)))) then
+                        paint(handle,seen,needed)
                     end
+                elseif acc:IsA("BasePart") and hairName(acc.Name) then
+                    paint(acc,seen,needed)
                 end
             end
         end
+        scan(c.char)
+        if c.player and c.player==plr then
+            scan(plr.Character)
+            if UIAPI.roseOriginal then scan(UIAPI.roseOriginal()) end
+        end
         for obj,record in pairs(changes) do if not seen[obj] then restore(obj,record) end end
+        for part,glow in pairs(overlays) do
+            if not needed[part] then glow:Destroy(); overlays[part]=nil end
+        end
+        for part in pairs(needed) do
+            if not overlays[part] then
+                overlays[part]=fxNew("Highlight",{Adornee=part,DepthMode=Enum.HighlightDepthMode.Occluded,
+                    FillColor=hairPink,FillTransparency=.18,OutlineTransparency=1},part)
+            end
+        end
     end
     function h.destroy()
+        for _,glow in pairs(overlays) do glow:Destroy() end
         for obj,record in pairs(changes) do restore(obj,record) end
     end
     local nextScan=0
@@ -39920,6 +39960,7 @@ end)()
 -- games, death and respawn.
 ------------------------------------------------------------------------
 ;(function()
+    function UIAPI.roseOriginal() return Reanim.active and Reanim.real or nil end
     function UIAPI.visibleChar(p)
         if p == plr and Reanim.active then return Reanim.clone end
         return nil

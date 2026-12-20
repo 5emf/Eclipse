@@ -63,3 +63,52 @@ for _,suffix in ipairs({"Hand"," Arm"}) do
     assert(mesh.TextureId=="old" and mesh.VertexColor=="base")
 end
 print("R6/R15 layers, hair, hats, late accessories, restore and ownership passed")
+
+-- Exercise self and peer paths with different accessory classifications.
+local old,oldPart=accessory(2,false)
+old.Name="Fluffy Hair"
+local fresh,freshPart=accessory(1,false)
+local hat,cap=accessory(2,false)
+hat.Name="Hair Clip"
+local function rig(list)
+    return {GetChildren=function() return list end,FindFirstChild=function()end}
+end
+local original,clone=rig({old,hat}),rig({fresh})
+env.plr.Character=original
+local function attach(player,char)
+    return env.Aura.defs[id].build({player=player,char=char,hrp={Size={Y=2}}})
+end
+local self=attach(env.plr,original)
+assert(oldPart.Material=="Neon" and cap.Material=="plastic")
+oldPart.TextureID="newTexture"
+oldPart.Color="newColor"
+self.step(.7)
+assert(oldPart.TextureID=="" and oldPart.Color[1]==255)
+self.destroy()
+assert(oldPart.TextureID=="newTexture" and oldPart.Color=="newColor")
+env.plr.Character=clone
+env.UIAPI.roseOriginal=function()return original end
+local dual=attach(env.plr,clone)
+assert(oldPart.Material=="Neon" and freshPart.Material=="Neon")
+dual.destroy()
+assert(oldPart.Material=="plastic" and freshPart.Material=="plastic")
+local peer=attach({},clone)
+assert(oldPart.Material=="plastic" and freshPart.Material=="Neon")
+peer.destroy()
+local pbr={IsA=function(_,k)return k=="SurfaceAppearance" end}
+oldPart.GetChildren=function()return {pbr} end
+local oldNew=env.fxNew
+local count=0
+env.fxNew=function(kind,props,parent)
+    if kind=="Highlight" and parent==oldPart then
+        count=count+1
+        props.Destroy=function()count=count-1 end
+    end
+    return oldNew(kind,props,parent)
+end
+local layered=attach(env.plr,original)
+layered.step(1)
+assert(count==1)
+layered.destroy()
+assert(count==0)
+print("Self, legacy hat hair, reset, clone, peer isolation and PBR cleanup passed")
