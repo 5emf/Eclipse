@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-299" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-300" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -36588,7 +36588,8 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                     if n < shown then
                         n = n + (1)
                         local hue = entry.color or Color3.fromHSV((n * 0.137) % 1, 0.55, 1)
-                        local b = make("TextButton", { LayoutOrder = n, BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, grid)
+                        local slot = make("Frame", { LayoutOrder = n, BackgroundTransparency = 1 }, grid)
+                        local b = make("TextButton", { Size = UDim2.fromScale(1,1), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, slot)
                         corner(b, 10)
                         cards[entry.id] = make("UIStroke", { Color = PAL.STROKE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
@@ -36626,7 +36627,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 .. "   |   " .. L.status
             mark()
         end
-        L.refresh = function() if f.Parent then fill() end end
+        L.refresh = function() if f.Parent and f.Visible then fill() end end
 
         search:GetPropertyChangedSignal("Text"):Connect(function() shown = 90; fill() end)
         L.showTab = function(which) tab, shown = which, 90; fill() end
@@ -36666,7 +36667,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             fill() -- who owns what may have changed since (tags / libraries read later)
             if #L.models == 0 and not L.loading then task.spawn(function() L.load(); fill() end) end
         end)
-        fill()
+        if f.Visible then fill() end
     end
 
     -- One "Auras" window (owner: "Merge Aura RNG and Aura Library into one ui"): tabs Roll (the RNG) and
@@ -40436,7 +40437,8 @@ end)()
         r.first = T.count(r.sku) == 0
         T.rolls, T.stock[r.sku] = r.rolls, r.n
         if r.n>0 and spent[r.sku] then spent[r.sku]=nil; saveSpent() end
-        if r.first and UIAPI.RNG then UIAPI.RNG.list = nil end
+        local rng = UIAPI.RNG
+        if r.first and rng and not (rng.byId and rng.byId[r.sku]) then rng.list = nil end
         return r
     end
 
@@ -41326,6 +41328,10 @@ end)()
             if rule and rule.odds then e.rarity = rule.odds end
             if (not rule and not e.optional) or (rule and rule.enabled) then active[#active+1] = e end
         end
+        G.byId = {}
+        for i,e in ipairs(list) do
+            G.byId[e.id], e.order = e, i
+        end
         G.collection = list -- owned cards stay wearable when a model leaves the roll
         list = active
         G.weights = {}
@@ -41343,11 +41349,11 @@ end)()
     end
     function G.entry(id)
         G.pool()
-        for _, e in ipairs(G.collection) do if e.id == id then return e end end
+        return G.byId[id]
     end
     -- pure: u in [0,1); luck above 1 flattens the odds towards the rare end
     function G.pick(list, u, luck)
-        -- The rolling strip samples the same distribution 54 times per roll.
+        -- Reuse cumulative weights across the reel and subsequent rolls.
         local weights = list == G.list and G.weights[luck]
         if not weights then
             weights = {}
@@ -41368,19 +41374,33 @@ end)()
 
     end
 
+    local sounds, channel = {}, 0
     local function sound(speed, volume)
-        local s = make("Sound", { SoundId = "rbxasset://sounds/electronicpingshort.wav", PlaybackSpeed = speed, Volume = volume or 0.4 },
-            game:GetService("SoundService"))
-        pcall(UIAPI.groupSound, s)
+        channel = channel % 3 + 1
+        local s = sounds[channel]
+        if not s then
+            s = make("Sound", { SoundId = "rbxasset://sounds/electronicpingshort.wav" }, game:GetService("SoundService"))
+            sounds[channel] = s
+            pcall(UIAPI.groupSound, s)
+        end
+        s:Stop()
+        s.PlaybackSpeed, s.Volume = speed, volume or 0.4
         s:Play()
-        task.delay(2, function() s:Destroy() end)
+    end
+
+    local revealGui, revealConn
+    local function clearReveal()
+        if revealConn then revealConn:Disconnect(); revealConn = nil end
+        if revealGui then revealGui:Destroy(); revealGui = nil end
     end
 
     -- the reveal: flash, turning light rays and falling confetti, bigger the rarer it is
     local function reveal(e)
+        clearReveal()
         local tier, level = tierOf(e.rarity)
         local gui = make("ScreenGui", { Name = "EclipseRoll", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60 },
             (gethui and gethui()) or plr:FindFirstChildOfClass("PlayerGui"))
+        revealGui = gui
         local shade = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0,
             BackgroundTransparency = level >= 4 and 0.35 or 1 }, gui)
         local hub = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1 }, gui)
@@ -41407,17 +41427,19 @@ end)()
         sound(0.6 + level * 0.18, 0.7)
         local hold = 1.2 + level * 0.45
         local t0 = os.clock()
-        local conn = RunService.RenderStepped:Connect(function()
+        revealConn = RunService.RenderStepped:Connect(function()
             local t = os.clock() - t0
             for i, r in ipairs(rays) do r.Rotation = i / #rays * 180 + t * 40 end
             if level == #TIERS then sub.TextColor3 = Color3.fromHSV((t * 0.6) % 1, 0.6, 1) end
         end)
         task.delay(hold, function()
-            conn:Disconnect()
+            if revealGui ~= gui then return end
+            revealConn:Disconnect()
+            revealConn = nil
             TweenService:Create(shade, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
             TweenService:Create(title, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
             task.wait(0.4)
-            gui:Destroy()
+            if revealGui == gui then clearReveal() end
         end)
     end
 
@@ -41437,114 +41459,251 @@ end)()
             BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
         make("UIGridLayout", { CellSize = UDim2.fromOffset(146, 46), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, owned)
 
-        local function card(parent, e, count)
-            local tier = tierOf(e.rarity)
-            local b = make("TextButton", { BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, AutoButtonColor = false, Text = "" }, parent)
+        -- Keep each card's text and theme connections for its whole lifetime.
+        -- A frame separates the button's parent listeners from the long-lived grid.
+        local function card(parent)
+            local frame = make("Frame", { BackgroundTransparency = 1 }, parent)
+            local b = make(parent == owned and "TextButton" or "Frame", {
+                Size = UDim2.fromScale(1,1), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0,
+            }, frame)
+            if parent == owned then b.Text, b.AutoButtonColor = "", false end
             corner(b, 10)
-            make("UIStroke", { Color = tier[3], Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
-            label(b, { Position = UDim2.fromOffset(6, 4), Size = UDim2.new(1, -12, 0.55, 0), Text = e.name .. (count and count > 1 and ("  x" .. count) or ""),
+            local stroke = make("UIStroke", { Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+            local title = label(b, { Position = UDim2.fromOffset(6, 4), Size = UDim2.new(1, -12, 0.55, 0), Text = "",
                 Font = Enum.Font.GothamBold, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center })
-            label(b, { Position = UDim2.new(0, 6, 0.6, 0), Size = UDim2.new(1, -12, 0.35, 0), Text = "1 in " .. commas(e.rarity) .. "   " .. T.price(e.id), TextSize = 10, TextScaled = true,
-                TextColor3 = tier[3], TextXAlignment = Enum.TextXAlignment.Center })
-            return b
+            local detail = label(b, { Position = UDim2.new(0, 6, 0.6, 0), Size = UDim2.new(1, -12, 0.35, 0), Text = "",
+                TextSize = 10, TextScaled = true, TextXAlignment = Enum.TextXAlignment.Center })
+            return {frame=frame, button=b, stroke=stroke, title=title, detail=detail}
         end
-        local function refresh()
-            local d = G.data()
-            for _, c in ipairs(owned:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-            local mine = {}
-            G.pool()
-            for _, e in ipairs(G.collection) do if T.count(e.id) > 0 then mine[#mine + 1] = e end end
-            for i = #mine, 1, -1 do
-                local e = mine[i]
-                local b = card(owned, e, T.count(e.id))
-                b.LayoutOrder = #mine - i
-                b.MouseButton1Click:Connect(function()
-                    L.wearSelf(e.id)
-                    result.Text = "Equipped " .. e.name
-                    refresh()
-                end)
-                if Cfg.myAura == e.id then b.BackgroundColor3 = PAL.ELEVATED end
+        local function paint(c, e, count)
+            if c.entry ~= e or c.values ~= T.values or c.samples ~= T.samples then
+                local tint = tierOf(e.rarity)[3]
+                c.stroke.Color, c.detail.TextColor3 = tint, tint
+                c.detail.Text = "1 in " .. commas(e.rarity) .. "   " .. T.price(e.id)
+                c.values, c.samples = T.values, T.samples
             end
-            local rolls = T.paired() and (T.rolls or 0) or d.rolls
-            stats.Text = (T.paired() and "Server rolls: " or "Local rolls: ") .. rolls .. "   |   Collected: " .. #mine .. " / " .. #G.collection .. "   |   next bonus roll in " .. (10 - rolls % 10) .. "   (click a card to wear it)"
+            if c.entry ~= e or c.count ~= count then
+                c.title.Text = e.name .. (count and count > 1 and ("  x" .. count) or "")
+            end
+            c.entry, c.count = e, count
         end
 
-        G.refresh = function() if f.Parent and f.Visible then refresh() end end
-        local autoBtn
-        function G.roll(quick)
-            if G.rolling then return end
-            G.rolling = true
+        local cards, total, collection, selected = {}, 0
+        local function selectCard()
+            if selected ~= Cfg.myAura and cards[selected] then cards[selected].button.BackgroundColor3 = PAL.PANEL end
+            selected = Cfg.myAura
+            if cards[selected] then cards[selected].button.BackgroundColor3 = PAL.ELEVATED end
+        end
+        local function update(e)
+            local id, count = e.id, T.count(e.id)
+            local c = cards[id]
+            if count <= 0 then
+                if c then c.frame:Destroy(); cards[id] = nil; total = total - 1 end
+                return
+            end
+            if not c then
+                c = card(owned)
+                cards[id], total = c, total + 1
+                c.button.MouseButton1Click:Connect(function()
+                    local ok, why = L.wearSelf(id)
+                    result.Text = ok and ("Equipped " .. c.entry.name) or tostring(why or "Aura unavailable")
+                    selectCard()
+                end)
+            end
+            c.frame.LayoutOrder = -e.order
+            paint(c, e, count)
+        end
+        local function refresh(changed)
+            if not f.Parent or not f.Visible or L.loading then return end
+            G.pool()
+            if changed and collection == G.collection and G.byId[changed] then
+                update(G.byId[changed])
+            else
+                for id,c in pairs(cards) do
+                    if not G.byId[id] then c.frame:Destroy(); cards[id] = nil; total = total - 1 end
+                end
+                for _,e in ipairs(G.collection) do update(e) end
+                collection = G.collection
+            end
+            selectCard()
+            local paired = T.paired()
+            local rolls = paired and (T.rolls or 0) or G.data().rolls
+            stats.Text = (paired and "Server rolls: " or "Local rolls: ") .. rolls .. "   |   Collected: " .. total .. " / " .. #collection .. "   |   next bonus roll in " .. (10 - rolls % 10) .. "   (click a card to wear it)"
+        end
+        G.refresh = function() refresh() end
+        local autoBtn, ticks, tween
+        local run, page, closed = 0, 0, false
+        local function visible()
+            return not closed and genv.EclipseActive == true and f.Parent and f.Visible
+        end
+        local function stopSpin()
+            if ticks then ticks:Disconnect(); ticks = nil end
+            if tween then tween:Cancel(); tween:Destroy(); tween = nil end
+        end
+        local function stopAuto()
+            run = run + 1
+            G.auto = false
+            if autoBtn and autoBtn.Parent then autoBtn.Text = "Auto roll: off" end
+        end
+        local function hide()
+            page = page + 1
+            stopAuto()
+            stopSpin()
+            clearReveal()
+            for _,s in ipairs(sounds) do s:Stop() end
+        end
+        table.insert(cleanups, function()
+            closed = true
+            hide()
+            for _,s in ipairs(sounds) do s:Destroy() end
+        end)
+
+        -- Circular buffer covers the viewport plus one card on either side.
+        local slots, sequence = {}, {}
+        local capacity = math.ceil((W - 24) / STEP) + 2
+        local function spin(list, winner, quick)
+            local land = quick and 17 or 46
+            for i = 1, land + capacity do
+                sequence[i] = i == land and winner or G.pick(list, math.random(), 5)
+            end
+            local half = (W - 24) / 2
+            local goal = -((land - 1) * STEP + CARD / 2 - half) + math.random(-45, 45)
+            local seconds = quick and 0.9 or 3.4
+            local first, lastSound = 0, 0
+            local function draw()
+                local left = math.max(1, math.floor(-strip.Position.X.Offset / STEP) + 1)
+                if left == first then return end
+                for i = left, left + capacity - 1 do
+                    local n = 1 + (i - 1) % capacity
+                    local c = slots[n]
+                    if not c then
+                        c = card(strip)
+                        c.frame.Size = UDim2.fromOffset(CARD, 88)
+                        slots[n] = c
+                    end
+                    if first == 0 or c.index ~= i then
+                        c.index = i
+                        c.frame.Position = UDim2.fromOffset((i - 1) * STEP, 8)
+                        paint(c, sequence[i])
+                    end
+                end
+                local now = os.clock()
+                if first ~= 0 and now - lastSound >= 0.065 then
+                    lastSound = now
+                    sound(2.2, 0.08)
+                end
+                first = left
+            end
+            strip.Position = UDim2.fromOffset(0, 0)
+            draw()
+            tween = TweenService:Create(strip, TweenInfo.new(seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(goal, 0) })
+            ticks = RunService.RenderStepped:Connect(draw)
+            tween:Play()
+            task.wait(seconds + 0.1)
+            if tween then strip.Position = UDim2.fromOffset(goal, 0); draw() end
+            stopSpin()
+        end
+
+        function G.roll(quick, token)
+            if G.rolling or not visible() then return end
+            G.rolling, G.quickSpin = true, quick
+            local stamp = page
+            local function current()
+                return stamp == page and visible() and (not quick or token == run)
+            end
             local ok, err = pcall(function()
-                if #L.models == 0 then result.Text = "Loading your auras..."; L.load() end
-                if not G.loaded and not G.pull() then result.Text = "Cannot load roll settings. Try again."; return end
+                if L.loading or #L.models == 0 then
+                    result.Text = "Loading your auras..."
+                    if not L.loading then L.load() end
+                    while L.loading and current() do task.wait(0.1) end
+                end
+                if not current() then return end
+                if not G.loaded and not G.pull() then
+                    if not current() then return end
+                    stopAuto()
+                    result.Text = "Cannot load roll settings. Try again."
+                    return
+                end
+                if not current() then return end
                 local list = G.pool()
-                if #list == 0 then result.Text = #L.models > 0 and "No auras enabled for rolling" or "No auras: " .. L.status; return end
+                if #list == 0 then
+                    stopAuto()
+                    result.Text = #L.models > 0 and "No auras enabled for rolling" or "No auras: " .. L.status
+                    return
+                end
                 local d = G.data()
-                local issued, why, e, bonus
+                local issued, why, e, bonus, new
                 if T.paired() then
                     issued, why = T.roll()
+                    if closed or not genv.EclipseActive then return end
                     if issued then e = G.entry(issued.sku) end
                     if not e then
-                        G.auto, autoBtn.Text = false, "Auto roll: off"
-                        result.Text = why or "Roll saved online. Update the model library to view it."
+                        if current() then
+                            stopAuto()
+                            result.Text = why or "Roll saved online. Update the model library to view it."
+                        end
                         return
                     end
-                    bonus = issued.rolls % 10 == 0
+                    new, bonus = issued.first, issued.rolls % 10 == 0
                 elseif d.importedBy == tostring(plr.UserId) then
-                    G.auto, autoBtn.Text, result.Text = false, "Auto roll: off", "Pair again in Trades for server rolls."
+                    stopAuto()
+                    result.Text = "Pair again in Trades for server rolls."
                     return
                 else
-                    d.rolls = d.rolls + 1
-                    bonus = d.rolls % 10 == 0
+                    bonus = (d.rolls + 1) % 10 == 0
                     e = G.pick(list, math.random(), bonus and 3 or 1)
+                    new = T.count(e.id) == 0
+                    -- Commit both fields before yielding so closing a page cannot lose the prize.
+                    d.rolls = d.rolls + 1
+                    d.owned[e.id] = (d.owned[e.id] or 0) + 1
+                    cfgSave()
                 end
-                for _, c in ipairs(strip:GetChildren()) do c:Destroy() end
-                local LAND = 46
-                for i = 1, 55 do
-                    local shown = i == LAND and e or G.pick(list, math.random(), 5)
-                    local b = card(strip, shown)
-                    b.Position, b.Size = UDim2.fromOffset((i - 1) * STEP, 8), UDim2.fromOffset(CARD, 88)
+                if current() then
+                    result.TextColor3, result.Text = PAL.TEXT, bonus and "BONUS ROLL (luck x3)" or "Rolling..."
+                    spin(list, e, quick)
                 end
-                strip.Position = UDim2.fromOffset(0, 0)
-                local half = (W - 24) / 2
-                local goal = -((LAND - 1) * STEP + CARD / 2 - half) + math.random(-45, 45)
-                local seconds = quick and 0.9 or 3.4
-                result.TextColor3, result.Text = PAL.TEXT, bonus and "BONUS ROLL (luck x3)" or "Rolling..."
-                local tween = TweenService:Create(strip, TweenInfo.new(seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(goal, 0) })
-                local lastCard = 0
-                local ticks = RunService.RenderStepped:Connect(function()
-                    local at = math.floor((half - strip.Position.X.Offset) / STEP)
-                    if at ~= lastCard then lastCard = at; sound(2.2, 0.08) end
-                end)
-                tween:Play()
-                task.wait(seconds + 0.1)
-                ticks:Disconnect()
+                if not current() then
+                    if visible() then refresh(e.id) end
+                    return
+                end
                 local tier, level = tierOf(e.rarity)
-                local new = issued and issued.first or (not issued and T.count(e.id) == 0)
-                if not issued then d.owned[e.id] = (d.owned[e.id] or 0) + 1 end
                 result.TextColor3, result.Text = tier[3], (new and "NEW  " or "") .. e.name .. "  -  " .. tier[2] .. "  1 in " .. commas(e.rarity)
                 local worn = Cfg.myAura and G.entry(Cfg.myAura)
                 if Cfg.rngAutoEquip ~= false and (not worn or e.rarity > worn.rarity) then L.wearSelf(e.id) end
-                if level >= 3 or not quick then reveal(e) else sound(1.4) end
-                cfgSave()
-                refresh()
+                if not current() then return end
+                refresh(e.id)
+                if not quick then reveal(e) else sound(level >= 3 and 1.8 or 1.4) end
             end)
-            G.rolling = false
-            if not ok then warn("[Eclipse] roll: " .. tostring(err)) end
+            stopSpin()
+            G.rolling, G.quickSpin = false, false
+            if not ok then
+                clearReveal()
+                stopAuto()
+                if visible() then result.Text = "Roll interrupted. Check your inventory."; pcall(refresh) end
+                warn("[Eclipse] roll: " .. tostring(err))
+            end
         end
 
         uiButton(f, "ROLL", UDim2.fromOffset(220, 46), UDim2.fromOffset(12, 196), function() task.spawn(G.roll, false) end)
         autoBtn = uiButton(f, "Auto roll: off", UDim2.fromOffset(150, 46), UDim2.fromOffset(240, 196), function()
-            G.auto = not G.auto
-            autoBtn.Text = "Auto roll: " .. (G.auto and "ON" or "off")
             if G.auto then
-                task.spawn(function()
-                    while G.auto and f.Parent and genv.EclipseActive == true do
-                        G.roll(true)
-                        task.wait(0.35)
-                    end
-                end)
+                stopAuto()
+                if G.quickSpin then stopSpin(); result.Text = "Auto roll stopped" end
+                return
             end
+            if not visible() then return end
+            run = run + 1
+            local token = run
+            G.auto, autoBtn.Text = true, "Auto roll: ON"
+            clearReveal()
+            task.spawn(function()
+                while token == run and G.auto and visible() do
+                    G.roll(true, token)
+                    if token ~= run then return end
+                    task.wait(0.35)
+                end
+                if token == run then stopAuto() end
+            end)
         end)
         local equipBtn
         equipBtn = uiButton(f, "Auto wear best: " .. (Cfg.rngAutoEquip ~= false and "ON" or "off"), UDim2.fromOffset(W - 410, 46), UDim2.fromOffset(398, 196), function()
@@ -41552,11 +41711,19 @@ end)()
             equipBtn.Text = "Auto wear best: " .. (Cfg.rngAutoEquip and "ON" or "off")
             cfgSave()
         end)
+        local function show()
+            local stamp = page
+            task.spawn(function()
+                if #L.models == 0 and not L.loading then L.load() end
+                while L.loading and stamp == page and visible() do task.wait(0.1) end
+                if stamp == page and visible() then refresh() end
+            end)
+        end
         f:GetPropertyChangedSignal("Visible"):Connect(function()
-            if not f.Visible then G.auto = false; autoBtn.Text = "Auto roll: off"; return end
-            task.spawn(function() if #L.models == 0 then L.load() end refresh() end)
+            if not f.Visible then hide(); result.Text = "Press ROLL"; return end
+            show()
         end)
-        task.spawn(function() if #L.models == 0 then L.load() end refresh() end)
+        if f.Visible then show() end
     end
 
     function G.open()
@@ -41564,7 +41731,6 @@ end)()
         if UIAPI.Library then UIAPI.Library.tab = "Roll" end
         if win then win.Visible = true; if UIAPI.Library.showPage then UIAPI.Library.showPage("Roll") end; UIAPI.sync() end
     end
-    table.insert(cleanups, function() G.auto = false end)
 end)()
 
 function H.trade() UIAPI.openAuras("Trades") end
