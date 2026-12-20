@@ -9,7 +9,7 @@
  "stagger": 0.06,
  "ring": {
   "style": "spin",
-  "speed": 120,
+  "speed": 410,
   "width": 3
  },
  "hover": "lift",
@@ -94,6 +94,19 @@
    "handle": "",
    "note": "Secondary Tester",
    "color": "#7D0000",
+   "image": "",
+   "profile": false,
+   "links": []
+  },
+  {
+   "kind": "person",
+   "hidden": false,
+   "userId": "10446152648",
+   "name": "Reddo",
+   "role": "Lunar Helper",
+   "handle": "",
+   "note": "Mobile Tester",
+   "color": "#0000FF",
    "image": "",
    "profile": false,
    "links": []
