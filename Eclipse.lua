@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-298" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-299" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4542,8 +4542,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "163225d5f1"
-local ENGINE_BYTES = 733481
+local ENGINE_VERSION = "74fe2025ec"
+local ENGINE_BYTES = 737062
 local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
@@ -5207,14 +5207,16 @@ function Pup.startCopy(target)
     local K = _G._pup_keyframeRecorder
     if type(K) ~= "table" or type(K.start) ~= "function" then return false, "Recorder not ready - open the panel again in a moment" end
     if Pup.copyRec and Pup.copyRec.active then return false, "Already recording " .. Pup.copyRec.player.DisplayName end
-    local s, err = K.start(target)
+    local called, s, err = pcall(K.start,target)
+    if not called then return false, tostring(s) end
     if not s then return false, tostring(err or "Could not start") end
     Pup.copyRec = s
     s.onStop = function(sess)
         local okB, kfs = pcall(sess.build)
         if not okB or type(kfs) ~= "table" or #kfs < 2 then note("Reanim", "Recording of " .. sess.player.DisplayName .. " was too short", RED); return end
         local name = (sess.player.Name .. " " .. os.date("%H-%M-%S")):gsub("[^%w %-_]", "")
-        local rec, why = K.save(name, kfs, { rig = sess.rig })
+        local saved, rec, why = pcall(K.save,name,kfs,{rig=sess.rig,player=sess.player.Name})
+        if not saved then note("Reanim", "Recording failed: " .. tostring(rec), RED); return end
         if not rec or type(rec.path) ~= "string" then note("Reanim", "Could not save: " .. tostring(why), RED); return end
         local okR, src = pcall(readfile, rec.path)
         if not okR or type(src) ~= "string" then note("Reanim", "Saved to " .. rec.path .. " but could not read it back", RED); return end
@@ -5223,7 +5225,10 @@ function Pup.startCopy(target)
             if not isfolder("Eclipse/custom/Copied") then makefolder("Eclipse/custom/Copied") end
         end)
         local dest = "Eclipse/custom/Copied/" .. tostring(rec.name or name) .. ".lua"
-        if not pcall(writefile, dest, src) then note("Reanim", "Could not write " .. dest, RED); return end
+        local copied = pcall(function()
+            assert(writefile(dest, src) ~= false and readfile(dest) == src)
+        end)
+        if not copied then note("Reanim", "Saved at " .. rec.path .. " but could not copy to Custom", RED); return end
         addToYourAnimations(tostring(rec.name or name), dest, "Copied")
         note("Reanim", "Saved " .. tostring(rec.name or name) .. " - in Library > Your animations", LIGHT)
     end
@@ -11739,7 +11744,7 @@ local function buildReanimPanel(screenGui)
         sectionTitle(body, add, "Copy another player")
         local who = uiBox(body, UDim2.fromOffset(12, add(36)), UDim2.fromOffset(IW, 28), "Player name or display name")
         local function target()
-            for _, p in ipairs(resolveTargets(who.Text)) do
+            for _, p in ipairs(resolveTargets(who.Text:match("^%s*(.-)%s*$"):gsub("^@", ""))) do
                 if p ~= plr then return p end
             end
             note("Reanim", "No player matches", RED)
@@ -11748,15 +11753,22 @@ local function buildReanimPanel(screenGui)
         local y = add(38)
         uiButton(body, "Sync to them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
             local p = target()
-            if p then call("setSyncTarget", p); call("startSync") end
+            if not p then return end
+            local rs = RS()
+            local active = rs and rs.isSyncing and rs.isSyncing()
+            call("setSyncTarget", p)
+            if not active then call("startSync") end
         end)
         uiButton(body, "Stop sync", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
             call("stopSync", "Sync off")
         end)
         y = add(38)
         uiButton(body, "Mimic them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
-            local p, api = target(), pupApi()
-            if p and api and api.mimic_start then local ok, err = pcall(api.mimic_start, p); if not ok then note("Reanim", tostring(err):sub(1, 80), RED) end end
+            local p, rs = target(), RS()
+            if not p then return end
+            if not rs or not rs.startMimic then note("Reanim", "Reanimate first", RED); return end
+            rs.mimicTarget = p
+            call("startMimic")
         end)
         uiButton(body, "Stop mimic", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
             local api = pupApi()
@@ -11794,8 +11806,9 @@ local function buildReanimPanel(screenGui)
             local rs, api = RS(), pupApi()
             local syncing = rs and type(rs.isSyncing) == "function" and rs.isSyncing()
             local mimic = api and api.mimic_active and api.mimic_active()
+            local following = mimic and api.mimic_target and api.mimic_target()
             copyLbl.Text = "Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
-                .. "    Mimic: " .. (mimic and "on" or "off")
+                .. "    Mimic: " .. (following and following.DisplayName or mimic and "on" or "off")
         end)
     end
 

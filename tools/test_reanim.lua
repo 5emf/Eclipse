@@ -232,6 +232,19 @@ attachR.click()
 check(last("setAttach")[3] == nil, "clicking again lets go")
 press("Let go all"); check(last("clearAttach") ~= nil, "let go all")
 
+-- Copy: use the same controller as the keybind and never double-start on retarget.
+local who=find(function(o)return o.placeholder=="Player name or display name" end)
+who.Text="  @Bob "
+rs.startMimic=rec("startMimic")
+press("Mimic them")
+check(last("startMimic") and rs.mimicTarget.Name=="Bob","Mimic target and controller")
+press("Sync to them")
+check(last("setSyncTarget")[2].Name=="Bob" and last("startSync"),"initial sync")
+local initial=last("startSync")
+rs.isSyncing=function()return true end
+press("Sync to them")
+check(last("startSync")==initial,"no double start while switching targets")
+rs.isSyncing=nil
 -- Copy: sync delay + pair mode
 sliderNamed("Sync delay").o.onChange(1.5); check(last("setSyncDelay")[2] == 1.5, "sync delay")
 sw("Pair mode", "setPairHost")
