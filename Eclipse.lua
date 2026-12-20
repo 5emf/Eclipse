@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-296" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-297" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2052,7 +2052,7 @@ end
 function Aura.apply(player, name, color, deferRender)
     if not Aura.lookup(name) then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
-    if (name=="reaper" or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
+    if (name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -3834,7 +3834,7 @@ do
     -- own the ones they roll (L.owned)
     function AuraSync.ownerOnly(id)
         if type(id) ~= "string" then return false end
-        return Aura.exclusive[id] ~= nil or SETTINGS.OwnerOnlyAuras[id] == true or id:sub(1, 2) == "r_"
+        return (Aura.reaperColors and Aura.reaperColors[id] ~= nil) or Aura.exclusive[id] ~= nil or SETTINGS.OwnerOnlyAuras[id] == true or id:sub(1, 2) == "r_"
     end
     -- who gives / takes them: the aura owner and everyone wearing the "Owner Tag" nametag
     -- (owner: "make it so all the owner tag users can use the command")
@@ -36308,7 +36308,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         -- taken out of the roll in build 245 were also taken OFF everyone who had rolled them before (L.enforce),
         -- so those players stopped sending them and nobody saw them any more. An aura you rolled stays yours;
         -- the roll just no longer gives it.
-        if id=="reaper" then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId,id) end
+        if id=="reaper" or (Aura.reaperColors and Aura.reaperColors[id]) then return AuraSync.isAuraOwner() or AuraSync.owns(plr.UserId,id) end
         if AuraSync.ownerOnly(id) then return AuraSync.isAuraOwner() or L.hasOwnerTag() or AuraSync.owns(plr.UserId, id) or L.rolled(id) end
         return L.whitelisted() or AuraSync.owns(plr.UserId, id) or L.rolled(id)
     end
@@ -36380,7 +36380,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 elseif not mine[id] and tab ~= "exclusive" then
                     local only = AuraSync.ownerOnly(id)
                     out[#out + 1] = { id = id, name = L.niceName(id) .. (only and "  (owner)" or ""), special = only,
-                        color = only and Color3.fromRGB(184, 206, 255) or nil }
+                        color = (Aura.reaperColors and Aura.reaperColors[id]) or (only and Color3.fromRGB(184, 206, 255) or nil) }
                 end
             end
             -- owner-only ones first
@@ -36427,7 +36427,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
                         corner(dot, 5)
                         label(b, {Position=UDim2.fromOffset(24,4), Size=UDim2.new(1,-30,0,16), TextSize=10,
-                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
+                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or (Aura.reaperColors and Aura.reaperColors[entry.id]) and "OWNER" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
                         label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
                             Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
@@ -37519,7 +37519,7 @@ end)()
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if not visual.book or not hum or not char.Parent or hum.Health <= 0 then return end
                 local stack = wearer and Aura.state[wearer.UserId]
-                if (stack and stack.reaper) or (UIAPI.poseBusy and UIAPI.poseBusy(isSelf, hum)) then return end
+                if (Aura.hasReaper and Aura.hasReaper(stack)) or (UIAPI.poseBusy and UIAPI.poseBusy(isSelf, hum)) then return end
                 if jointOwner ~= char then
                     jointCache, jointOwner = {}, char
                     for _, d in ipairs(char:GetDescendants()) do
@@ -37853,6 +37853,24 @@ end)()
     local V, C, A = Vector3.new, CFrame.new, CFrame.Angles
     local sin, cos, pi = math.sin, math.cos, math.pi
     local violet, white = Color3.fromRGB(157,46,255), Color3.fromRGB(255,217,255)
+    -- Order is stable so each variant has the same pose IDs on every client.
+    Aura.reaperVariants = {
+        {id="reaper_red", color=Color3.fromRGB(255, 34, 49), core=Color3.fromRGB(255, 190, 194)},
+        {id="reaper_orange", color=Color3.fromRGB(255, 113, 12), core=Color3.fromRGB(255, 213, 184)},
+        {id="reaper_yellow", color=Color3.fromRGB(255, 222, 15), core=Color3.fromRGB(255, 245, 184)},
+        {id="reaper_green", color=Color3.fromRGB(24, 255, 102), core=Color3.fromRGB(187, 255, 210)},
+        {id="reaper_blue", color=Color3.fromRGB(18, 139, 255), core=Color3.fromRGB(185, 221, 255)},
+        {id="reaper_indigo", color=Color3.fromRGB(75, 49, 255), core=Color3.fromRGB(202, 194, 255)},
+        {id="reaper_violet", color=Color3.fromRGB(207, 49, 255), core=Color3.fromRGB(241, 194, 255)},
+    }
+    Aura.reaperColors = {}
+    for _,v in ipairs(Aura.reaperVariants) do Aura.reaperColors[v.id]=v.color end
+    function Aura.hasReaper(stack)
+        if not stack then return false end
+        if stack.reaper then return true end
+        for id in pairs(Aura.reaperColors) do if stack[id] then return true end end
+        return false
+    end
     local cuts = {0,78,157,248}
     -- Indexed contours from the preview, in tenths of a drawing unit. Three hinged sections and the seal.
     local shapes = {
@@ -37951,8 +37969,8 @@ end)()
                 front[#front+1] = mesh:AddVertex(V(x,y,depth))
                 back[#back+1] = mesh:AddVertex(V(x,y,-depth))
             end
-            local dark = mesh:AddColor(Color3.fromRGB(13,6,24),1)
-            local rim = mesh:AddColor(Color3.fromRGB(191,133,255),1)
+            local dark = mesh:AddColor(Color3.fromRGB(17,12,24),1)
+            local rim = mesh:AddColor(Color3.new(1,1,1),1)
             local function face(a,b,c,color)
                 mesh:SetFaceColors(mesh:AddTriangle(a,b,c),{color,color,color})
             end
@@ -38005,12 +38023,12 @@ end)()
     end
 
     -- The fallback follows the same hinges. The front of a SurfaceGui reads in reverse on the opposite face.
-    local function panel(parent,i)
+    local function panel(parent,i,tint)
         local obj, offset
         if templates then
             obj, offset = templates[i].part:Clone(), templates[i].offset
             obj.Material = Enum.Material.Neon
-            obj.Color = Color3.new(1,1,1)
+            obj.Color = tint or Color3.fromRGB(191,133,255)
         else
             local x,w,h = 0,316,334
             obj = Instance.new("Part")
@@ -38027,7 +38045,7 @@ end)()
                 local gui = make("SurfaceGui",{Face=side,CanvasSize=Vector2.new(w,h),LightInfluence=0,
                     SizingMode=Enum.SurfaceGuiSizingMode.FixedSize},obj)
                 local left = side==Enum.NormalId.Back and x or 992-x-w
-                make("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Image=atlas,
+                make("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Image=atlas,ImageColor3=tint or Color3.new(1,1,1),
                     ImageRectOffset=i==4 and Vector2.new(0,688) or Vector2.new(left,0),
                     ImageRectSize=Vector2.new(w,h)},gui)
             end
@@ -38038,14 +38056,14 @@ end)()
         obj.Parent = parent
         return {part=obj,offset=offset,size=obj.Size}
     end
-    local function visuals(parent)
-        local rig = {seal=panel(parent,4)}
+    local function visuals(parent,tint)
+        local rig = {seal=panel(parent,4,tint)}
         for _, side in ipairs({-1,1}) do
-            rig[side] = {panel(parent,1),panel(parent,2),panel(parent,3)}
+            rig[side] = {panel(parent,1,tint),panel(parent,2,tint),panel(parent,3,tint)}
         end
         return rig
     end
-    local function fire(parent)
+    local function fire(parent,violet,white)
         local anchor = make("Part",{Name="Voidfire",Anchored=true,CanCollide=false,CanTouch=false,
             CastShadow=false,Transparency=1,Size=V(1.8,1.95,.09)},parent)
         anchor.CanQuery = false
@@ -38073,7 +38091,7 @@ end)()
         h.anchor.CFrame = back*C(0,.08,.08)
         h.light.Brightness = 1.3+2*pulse
         h.flames.Rate = 36+22*pulse
-        if not h.rig and (templates or atlas) then h.rig = visuals(h.folder) end
+        if not h.rig and (templates or atlas) then h.rig = visuals(h.folder,h.tint) end
         local rig = h.rig
         if not rig then return end
         local size = .934+.158*pulse
@@ -38264,7 +38282,7 @@ end)()
             local clip = remote and remote.clip or idle or moving
             if not (hum and clip) then return end
             local other = Aura.state[c.player.UserId] or {}
-            if other.reaper or other.gothic_tomes or UIAPI.poseBusy(mine,hum) or actionPlaying(playing(h.otherHum)) then
+            if Aura.hasReaper(other) or other.gothic_tomes or UIAPI.poseBusy(mine,hum) or actionPlaying(playing(h.otherHum)) then
                 release(); return
             end
             local mode = R.movement(hum,c.hrp,mine)
@@ -38453,7 +38471,7 @@ end)()
         end
     end
 
-    Aura.register("reaper","Reaper: articulated wings, a pulsing voidfire seal and movement poses (owner grants only)",function(c)
+    local function buildReaper(c,palette)
         local torso = c.char:FindFirstChild("UpperTorso") or c.char:FindFirstChild("Torso")
         local hum = c.char:FindFirstChildOfClass("Humanoid")
         if not (hum and torso) then return end
@@ -38474,7 +38492,8 @@ end)()
         prepare()
         h.folder = make("Folder",{Name="Reaper_"..c.player.UserId},Aura.getFolder())
         h.objs = {h.folder}
-        h.anchor,h.light,h.flames = fire(h.folder)
+        h.tint = palette and palette.color
+        h.anchor,h.light,h.flames = fire(h.folder,h.tint or violet,palette and palette.core or white)
         local conn = RunService.PreSimulation:Connect(function(dt)
             if h.root.Parent and hum.Parent then simulate(h,dt) end
         end)
@@ -38486,11 +38505,18 @@ end)()
             R.release(h)
         end
         return h
-    end,{ownColors=true})
+    end
+    local description = "Reaper: articulated wings, a pulsing voidfire seal and movement poses (owner grants only)"
+    Aura.register("reaper",description,buildReaper,{ownColors=true})
+    for _,v in ipairs(Aura.reaperVariants) do
+        Aura.register(v.id,description,function(c) return buildReaper(c,v) end,{ownColors=true})
+    end
     -- Shared assignments may have arrived before this registration.
     for _, p in ipairs(Players:GetPlayers()) do
         local set = AuraSync.shared[tostring(p.UserId)]
-        if set and set.reaper~=nil then Aura.apply(p,"reaper") end
+        for id in pairs(set or {}) do
+            if id=="reaper" or Aura.reaperColors[id] then Aura.apply(p,id) end
+        end
     end
 end)()
 
@@ -38526,16 +38552,21 @@ end)()
     local reaperCodes = {idle=BASE+SPAN+1,walk=BASE+SPAN+2,jump=BASE+SPAN+3,manual=BASE+SPAN+4}
     local reaperModes, reaperTracks = {}, setmetatable({}, {__mode="k"})
     local reaperSpeed = reaperCodes.idle
-    for mode, speed in pairs(reaperCodes) do reaperModes[speed]=mode end
+    local offsets, reaperNames = {reaper=0}, {}
+    for i,v in ipairs(Aura.reaperVariants or {}) do offsets[v.id]=4*i end
+    for id,offset in pairs(offsets) do
+        for mode,speed in pairs(reaperCodes) do
+            reaperModes[speed+offset],reaperNames[speed+offset]=mode,id
+        end
+    end
     local function setReaper(mode)
         reaperSpeed = reaperCodes[mode]
-        local s = sent.reaper
-        if s and s.speed~=reaperSpeed then
-            if pcall(s.track.AdjustSpeed,s.track,reaperSpeed) then
-                s.speed = reaperSpeed
-            else
-                -- The normal carrier poll will replace the stopped track.
-                pcall(function() s.track:Stop(0) end)
+        for id,offset in pairs(offsets) do
+            local s = sent[id]
+            local speed = reaperSpeed+offset
+            if s and s.speed~=speed then
+                if pcall(s.track.AdjustSpeed,s.track,speed) then s.speed=speed
+                else pcall(function() s.track:Stop(0) end) end
             end
         end
     end
@@ -38675,7 +38706,8 @@ end)()
         local worn = Aura.state[plr.UserId] or {}
         local names = {}
         for name in pairs(worn) do names[#names+1] = name end
-        local rank = {reaper=1, gothic_tomes=2, [DETAIL]=3}
+        local rank = {gothic_tomes=2, [DETAIL]=3}
+        for id in pairs(offsets) do rank[id]=1 end
         local detail = worn.gothic_tomes and UIAPI.Gothic and tomesCode(UIAPI.Gothic)
         local total = #names
         if detail then names[#names+1] = DETAIL end
@@ -38706,7 +38738,7 @@ end)()
         for _, item in pairs(sent) do used[item.id] = true end
         local count, starts = 0, 0
         for _,name in ipairs(names) do
-            local speed = name==DETAIL and detail or name=="reaper" and reaperSpeed or BASE+hash(name)
+            local speed = name==DETAIL and detail or offsets[name] and (reaperSpeed+offsets[name]) or BASE+hash(name)
             local s = sent[name]
             if s and s.speed ~= speed then
                 if pcall(s.track.AdjustSpeed,s.track,speed) then s.speed = speed else stop(name) end
@@ -38738,7 +38770,7 @@ end)()
                 local code = math.floor(speed + 0.5)
                 if code == MARK then mark = true
                 elseif reaperModes[code] then
-                    out.reaper, reaperTracks[char] = true, track
+                    out[reaperNames[code]], reaperTracks[char] = true, track
                 elseif code >= TOMES and code < TOMES + 65536*8 then
                     out.gothic_tomes = true
                     readTomes(char, code)
@@ -38773,7 +38805,7 @@ end)()
                 end
             end
             if char then
-                remoteModes[char] = found.reaper and row or nil
+                remoteModes[char] = (found.reaper or (Aura.hasReaper and Aura.hasReaper(found))) and row or nil
                 if found.gothic_tomes and row.tomes and not liveTomes then readTomes(char,TOMES+row.tomes) end
             end
         end
@@ -38847,7 +38879,7 @@ end)()
         end
         table.sort(ids)
         local data = {wear=ids}
-        if worn.reaper then data.pose=reaperModes[reaperSpeed] end
+        if worn.reaper or (Aura.hasReaper and Aura.hasReaper(worn)) then data.pose=reaperModes[reaperSpeed] end
         if worn.gothic_tomes and UIAPI.Gothic then data.tomes=tomesCode(UIAPI.Gothic)-TOMES end
         return data
     end

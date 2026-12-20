@@ -59,7 +59,11 @@ local stops, starts = 0,0
 function rs.stopCurrent() stops=stops+1; rs.reanimCurrentName=nil end
 function rs.stopStateLoop() rs.stateConn=nil;rs.stateLastState=nil end
 function rs.startStateLoop() starts=starts+1;rs.stateConn=true end
-local function make(_,o,parent) o.Parent=parent; return o end
+local lastImage
+local function make(kind,o,parent)
+    if kind=="ImageLabel" then lastImage=o end
+    o.Parent=parent; return o
+end
 local service = {}
 function service:CreateEditableMesh()
     local vertices={}
@@ -80,7 +84,7 @@ local env = setmetatable({
     Vector2={new=cf},Vector3={new=cf},CFrame={new=cf,Angles=function(...) local o=cf(...);o.rotation=true;return o end,identity=cf()},ColorSequence={new=cf},
     game={GetService=function()return service end},Content={fromObject=cf},Instance={new=function()return {}end},
     Enum={Material=named(),AnimationPriority=named(),HumanoidStateType=named(),NormalId=named(),SurfaceGuiSizingMode=named()},
-    UIAPI={},AuraSync={shared={}},Aura={order={"reaper"},state={{reaper={}}},getFolder=cf},
+    UIAPI={},AuraSync={shared={}},Aura={exclusive={},order={"reaper"},state={{reaper={}}},getFolder=cf},
     cleanups={},make=make,task={spawn=function(fn)fn()end,delay=noop},UDim2={fromScale=cf},
     urlImageAsset=function()return "atlas" end,SETTINGS={Auras={assetBase=""}},note=error,
 },{__index=_G})
@@ -96,8 +100,8 @@ owner=true
 assert(env.L.owned("reaper"))
 owner,granted=false,true
 assert(env.L.owned("reaper"))
-local build
-function env.Aura.register(id,_,fn) assert(id=="reaper");build=fn end
+local build,builders=nil,{}
+function env.Aura.register(id,_,fn) builders[id]=fn; if id=="reaper" then build=fn end end
 local code=block("-- Reaper. Each wearer","-- Peer auras:")
 run(code)
 env.UIAPI.peerAuras=run(block("    local BASE, SPAN, LIMIT","    local function marked(char)")..
@@ -224,6 +228,37 @@ mine.destroy();theirs.destroy()
 assert(hum.WalkSpeed==16 and remoteWalk.WeightTarget==.6 and original.WeightTarget==.7)
 assert(starts==1 and rs.stateConn and j.Transform==env.CFrame.identity)
 for k in pairs(pre) do assert(type(k)~="function") end
+local function testColors(fallback)
+    assert(#env.Aura.reaperVariants==7)
+    for _,variant in ipairs(env.Aura.reaperVariants) do
+        local id=variant.id
+        owner,granted=false,false
+        assert(not env.L.owned(id))
+        owner=true
+        assert(env.L.owned(id))
+        local h=builders[id]({player=plr,char=clone,hrp=root})
+        h.step()
+        assert(h.light.Color==variant.color and h.flames.Color.args[2]==variant.color)
+        if fallback then assert(lastImage.ImageColor3==variant.color)
+        else
+            assert(h.rig.seal.part.Color==variant.color)
+            for _,side in ipairs({-1,1}) do
+                for _,panel in ipairs(h.rig[side]) do assert(panel.part.Color==variant.color) end
+            end
+        end
+        h.destroy()
+        env.Aura.state[1]={[id]={}}
+        peer.send()
+        observer.tracks={sender.tracks[#sender.tracks]}
+        for _,mode in ipairs({"idle","walk","jump","manual"}) do
+            peer.setReaper(mode)
+            local received=peer.read(remote)
+            assert(received[id] and not received.reaper and peer.reaperMode(remote)==mode,id)
+        end
+    end
+    print("Seven palettes, permissions and poses passed",fallback and "atlas" or "mesh")
+end
+testColors(false)
 -- A wearer already playing a manual clip on equip must keep it even if its name matches a state.
 rs.stateLastState="idle";rs.reanimCurrentName="Quiet";rs.manualOverride=true
 service.CreateEditableMesh=error
@@ -233,6 +268,7 @@ pre:fire();flat.step()
 assert(flat.mode=="manual" and stops==1 and rs.stateConn and flat.rig[1][1].part.Transparency==1)
 checkJoins(flat,true)
 flat.destroy()
+testColors(true)
 -- Simulate a controller that needs exclusive ownership of the root motor.
 -- Motor translations, puppet links, anchored FX and disabled inputs must not drive the avatar.
 for _,active in ipairs({true,false}) do
