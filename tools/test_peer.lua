@@ -312,3 +312,61 @@ do
     assert(builds==2 and cleaned==2)
     print("Summer Lovin: same-root repair, stable playback and final removal passed")
 end
+
+-- Only the wearer's client still sees its own track. Remote lists retain presence.
+do
+    ids[#ids+1]="summer_lovin"
+    local avatar,source=rig()
+    wearer.Character=avatar
+    local sender,own=client(wearer)
+    local desktop,shown=client(viewer)
+    local mobile,seen=client(viewer,true)
+    own.summer_lovin={}
+    sender.send()
+    local signal,marker
+    for _,t in ipairs(source.tracks) do
+        if t.Speed==1000000+sender.hash("summer_lovin") then signal=t end
+        if t.Speed==999983 then marker=t end
+    end
+    assert(signal and marker)
+    local remote={Speed=signal.Speed,IsPlaying=true}
+    local visible={marker,remote}
+    function source:GetPlayingAnimationTracks() return visible end
+    local plays,play=0,signal.Play
+    function signal:Play(...)
+        plays=plays+1
+        play(self,...)
+        remote={Speed=self.Speed,IsPlaying=true}
+        visible={marker,remote}
+    end
+    desktop.receive();mobile.receive()
+    local a,b=shown.summer_lovin,seen.summer_lovin
+    assert(a and b)
+    local count=#source.tracks
+    for i=1,40 do
+        if i%10==1 then visible={marker}; remote.Speed=1 end
+        clock=clock+1
+        sender.send();desktop.receive();mobile.receive()
+        assert(shown.summer_lovin==a and seen.summer_lovin==b,"lost a still-equipped Summer Lovin at "..i)
+    end
+    assert(plays>=5 and plays<=11 and #source.tracks==count,"unbounded or missing signal refresh")
+    own.summer_lovin=nil
+    sender.send()
+    remote.IsPlaying=false
+    desktop.receive();mobile.receive()
+    clock=clock+1.2
+    desktop.receive();mobile.receive()
+    assert(not shown.summer_lovin and not seen.summer_lovin)
+    local row={wear={"summer_lovin"},ttl=12000}
+    desktop.acceptPeers({["1"]=row},clock)
+    desktop.receive()
+    local old=shown.summer_lovin
+    assert(old)
+    desktop.acceptPeers({},clock+3)
+    for i=1,10 do clock=clock+1;desktop.receive();assert(shown.summer_lovin==old) end
+    desktop.acceptPeers({["1"]={wear={},ttl=12000}},clock)
+    desktop.receive()
+    clock=clock+1.2;desktop.receive()
+    assert(not shown.summer_lovin)
+    print("Summer Lovin: intermittent multi-viewer loss, bounded refresh and relay gaps passed")
+end

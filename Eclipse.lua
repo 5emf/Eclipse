@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-303" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-304" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -38855,7 +38855,11 @@ end)()
     local snapshots, remoteModes = {}, setmetatable({}, {__mode="k"})
     local relayStatus = "unpaired"
     local function acceptPeers(rows, started, guest)
-        snapshots = {}
+        -- A partial reply may omit a wearer. Never extend the original deadline.
+        if not rows then snapshots = {} end
+        for uid, old in pairs(snapshots) do
+            if old.deadline <= started then snapshots[uid] = nil end
+        end
         local n = 0
         for uid,row in pairs(rows or {}) do
             if type(row)=="table" and type(row.wear)=="table" and type(row.ttl)=="number" then
@@ -38957,7 +38961,7 @@ end)()
         track.Priority, track.Looped = Enum.AnimationPriority.Core, true
         track:Play(0, 0.001, speed)
         checkCarrier(track, id)
-        return {track=track, animator=animator, speed=speed, id=id}
+        return {track=track, animator=animator, speed=speed, id=id, announced=os.clock()}
     end
     local function alive(s, animator)
         return s.animator == animator and s.track.IsPlaying and not badCarrier[s.id]
@@ -38967,6 +38971,23 @@ end)()
         if markSent then
             pcall(function() markSent.track:Stop(0); markSent.track:Destroy() end)
             markSent = nil
+        end
+    end
+    -- A locally playing track can vanish on other clients. Replay the same
+    -- carrier before receivers expire it, rotating the budget across large stacks.
+    local cursor = 0
+    local function refresh(names, budget)
+        local now = os.clock()
+        for _ = 1, #names do
+            if budget <= 0 then break end
+            cursor = cursor % #names + 1
+            local name = names[cursor]
+            local s = sent[name]
+            if s and now - s.announced >= GRACE / 2 then
+                budget = budget - 1
+                s.announced = now
+                if not pcall(s.track.Play, s.track, 0, 0.001, s.speed) then stop(name) end
+            end
         end
     end
     local status, lastAnimator = "starting", nil
@@ -39034,6 +39055,7 @@ end)()
             end
             if sent[name] and name~=DETAIL then count = count + 1 end
         end
+        refresh(names, LIMIT - starts)
         status = "sending " .. count .. "/" .. total .. (hum.Health <= 0 and " (waiting for respawn)" or "")
     end
 
@@ -39049,11 +39071,22 @@ end)()
     end
     local function rememberTrack(o, track)
         if o.known[track] then return end
+        -- A replay can arrive as a new track while the old one still reports
+        -- IsPlaying. Keep only the latest instance of each replicated signal.
+        local ok, speed = pcall(function() return track.Speed end)
+        local code = ok and type(speed)=="number" and speed>=MARK-.5 and math.floor(speed+.5)
+        if code then
+            for i, old in pairs(o.recent) do
+                if old.code == code then
+                    o.recent[i], o.known[old.track] = nil, nil
+                end
+            end
+        end
         o.index = o.index % 64 + 1
         local old = o.recent[o.index]
         if old then o.known[old.track] = nil end
         o.known[track] = true
-        o.recent[o.index] = {track=track, time=os.clock()}
+        o.recent[o.index] = {track=track, time=os.clock(), code=code}
     end
     local function observe(uid, char)
         if not (UserInputService and UserInputService.TouchEnabled) then return end
@@ -39081,13 +39114,13 @@ end)()
             local code = math.floor(speed + 0.5)
             if code == MARK then mark = true
             elseif reaperModes[code] then
-                out[reaperNames[code]], reaperTracks[char] = true, track
+                out[reaperNames[code]], reaperTracks[char] = track, track
             elseif code >= TOMES and code < TOMES + 65536*8 then
-                out.gothic_tomes = true
+                out.gothic_tomes = track
                 readTomes(char, code)
             elseif code >= BASE and code < BASE + SPAN then
                 local name = byHash[code - BASE]
-                if name then out[name] = true else unknown = true end
+                if name then out[name] = track else unknown = true end
             end
             return true
         end
@@ -39124,7 +39157,8 @@ end)()
         local ok, found, unknown, mark = pcall(read,char,observer)
         if not ok then found,unknown,mark={},false,false end
         local row = snapshots[tostring(uid)]
-        if row and row.deadline>now then
+        local relayed = row and row.deadline>now
+        if relayed then
             local liveTomes = found.gothic_tomes
             found, unknown, mark = {}, false, true
             for _,id in ipairs(row.wear) do
@@ -39153,10 +39187,13 @@ end)()
                 mine[name] = nil -- another source owns the current entry
             elseif found[name] then
                 item.last, item.missing = now, nil
+                item.track = not relayed and found[name] or nil
             else
-                -- A healthy marker and two consistent snapshots indicate an unequip.
-                -- Give a missing animator, respawn or marker a longer recovery window.
-                if mark and char == item.char and not unknown then
+                -- Presence alone cannot confirm an unequip on a partial scan.
+                -- Explicit relay changes and stopped tracks can clear sooner.
+                local readable, playing = pcall(function() return item.track and item.track.IsPlaying end)
+                local stopped = readable and playing == false
+                if mark and char == item.char and not unknown and (relayed or stopped) then
                     item.missing = item.missing or now
                 else item.missing = nil end
                 if now - item.last >= GRACE or (item.missing and now - item.missing >= 1) then
@@ -39184,7 +39221,8 @@ end)()
                     end
                 end
             elseif not st[name] and not (shared and shared[name] ~= nil) and Aura.apply(p,name,nil,true) then
-                mine[name] = {entry=Aura.state[uid][name], last=now, char=char}
+                mine[name] = {entry=Aura.state[uid][name], last=now, char=char,
+                    track=not relayed and found[name] or nil}
             end
         end
         applied[uid] = next(mine) and mine or nil
