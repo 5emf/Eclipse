@@ -249,3 +249,32 @@ assert(disconnected and drawn.fire,"respawn or humanoid fallback failed")
 phone.detach(1)
 assert(not next(phone.observers))
 print("Unpaired mobile events, throttling, malformed tracks, model IDs, respawn and cleanup passed")
+
+-- Exercise the actual polling and request code with no animation transport.
+wearer.Character,viewer.Character=blank(),blank()
+local mobile,visible=client(viewer,true)
+local sent,reply
+local env=setmetatable({
+    UIAPI={peerAuras=mobile},uid="2",os={clock=function()return clock end},
+    game={PlaceId=123,JobId="aaaaaaaa"},
+    HttpService={JSONEncode=function(_,v)return v end,JSONDecode=function(_,v)return v end},
+    TagSync={request=function(r)
+        sent=r.Body
+        return {StatusCode=200,Body={peers=reply}}
+    end}
+},{__index=_G})
+local poll=assert(load(slice("    local function requestTrade(op, data)", "    task.defer(function()") ..
+    "return heartbeat","heartbeat","t",env))()
+reply={["1"]=msg}
+assert(poll())
+assert(sent.action=="playerTrade" and sent.op=="auraView" and sent.room=="123:aaaaaaaa")
+for k in pairs(sent) do assert(k=="action" or k=="op" or k=="room",k) end
+mobile.receive()
+for _,id in ipairs(ids) do assert(visible[id],"guest missing "..id) end
+clock=clock+13
+mobile.receive()
+assert(not next(visible))
+env.session="paired"
+reply={}
+assert(poll() and sent.op=="auraSync" and sent.uid=="2" and sent.session=="paired" and sent.wear)
+print("Unpaired mobile polling, expiry and transition to paired publishing passed")

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-301" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-302" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -38816,7 +38816,7 @@ end)()
     -- supply frame-sensitive poses and remain the fallback for unpaired users.
     local snapshots, remoteModes = {}, setmetatable({}, {__mode="k"})
     local relayStatus = "unpaired"
-    local function acceptPeers(rows, started)
+    local function acceptPeers(rows, started, guest)
         snapshots = {}
         local n = 0
         for uid,row in pairs(rows or {}) do
@@ -38826,7 +38826,7 @@ end)()
                 n = n + 1
             end
         end
-        relayStatus = rows and ("paired, " .. n .. " peers") or "animation fallback"
+        relayStatus = rows and ((guest and "read-only, " or "paired, ") .. n .. " peers") or "animation fallback"
     end
     local function reaperMode(char)
         local track = reaperTracks[char]
@@ -40454,8 +40454,13 @@ end)()
     local function requestTrade(op, data)
         if closed then return nil, "Trading closed" end
         data = data or {}
-        data.uid, data.action, data.op = uid, "playerTrade", op
-        if op ~= "values" and op ~= "pair" then data.session = session end
+        if op == "auraView" then
+            data = {room = data.room}
+        else
+            data.uid = uid
+            if op ~= "values" and op ~= "pair" then data.session = session end
+        end
+        data.action, data.op = "playerTrade", op
         local res = TagSync.request({ Url = "https://eclipsedmoments.pages.dev/api/eclipse-github", Method = "POST",
             Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(data) })
         local ok, body = pcall(function() return HttpService:JSONDecode(res.Body) end)
@@ -40468,14 +40473,14 @@ end)()
     -- Independent of inventory polling, refresh generations and trade mutations.
     local function heartbeat()
         local peer = UIAPI.peerAuras
-        if not peer or not session or game.JobId == "" then return end
+        if not peer or game.JobId == "" then return end
         local ticket, started = session, os.clock()
-        local data = peer.snapshot()
+        local data = ticket and peer.snapshot() or {}
         data.room = tostring(game.PlaceId) .. ":" .. game.JobId
-        local result = requestTrade("auraSync",data)
+        local result = requestTrade(ticket and "auraSync" or "auraView",data)
         if closed or ticket~=session then return end
         if result and type(result.peers)=="table" then
-            peer.acceptPeers(result.peers,started)
+            peer.acceptPeers(result.peers,started,not ticket)
             return true
         end
         peer.unavailable()
