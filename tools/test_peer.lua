@@ -28,7 +28,7 @@ local function rig()
 end
 local body,tracks=rig()
 local wearer, viewer={UserId=1,Character=body},{UserId=2}
-local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","reaper","gothic_tomes"}
+local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes"}
 local function client(player)
     local aura={order=ids,state={{},{}}}
     local shared,queue={},{}
@@ -120,7 +120,7 @@ print("Independent presence, single aura visibility and removal passed")
 
 -- Run the real render lifecycle with a slow model and a viewer with no copies.
 local pending,disposed={},0
-local render={state={},defs={fire={build=function()
+local render={exclusive={},state={},defs={fire={build=function()
     coroutine.yield()
     return {destroy=function() disposed=disposed+1 end}
 end}}}

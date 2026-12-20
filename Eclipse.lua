@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.19-293" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.19-294" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1692,6 +1692,62 @@ function Aura.texture(file, auraName)
     return nil
 end
 
+-- Exclusive library grants. Keep these out of general whitelist and RNG ownership.
+Aura.exclusive = { rose_inferno = "Rosé Inferno" }
+Aura.register("rose_inferno", "Violet corona surrounded by rising crimson fire", function(c)
+    local objs, rim = {}, {}
+    local function add(kind, props, parent)
+        local obj = fxNew(kind, props, parent)
+        objs[#objs+1] = obj
+        return obj
+    end
+    local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
+    local function flame(anchor, texture, rate, width, speed, startColor, finishColor, emission)
+        local emitter = add("ParticleEmitter", {
+            Texture = "rbxasset://textures/particles/" .. texture .. "_main.dds",
+            Color = ColorSequence.new(startColor, finishColor),
+            Size = NumberSequence.new({key(0,width*.48),key(.34,width),key(.8,width*.67),key(1,0)}),
+            Transparency = NumberSequence.new({key(0,1),key(.17,.22),key(.67,.49),key(1,1)}),
+            Rate = rate, Lifetime = NumberRange.new(.58,.85), Speed = NumberRange.new(speed*.72,speed),
+            SpreadAngle = Vector2.new(12,12), Acceleration = Vector3.new(0,3,0),
+            LightEmission = emission, LightInfluence = 0, LockedToPart = true,
+            Rotation = NumberRange.new(-24,24), RotSpeed = NumberRange.new(-48,48),
+        },anchor)
+        emitter:Emit(3)
+    end
+    local function point(part,x,y,z)
+        return add("Attachment",{Position=Vector3.new(x,y,z)},part)
+    end
+    -- A dark outer silhouette behind the torso and a tighter luminous core.
+    for i=-2,2 do
+        local anchor = point(c.hrp,i*1.16,-2,1.05)
+        rim[#rim+1] = anchor
+        local speed = 9.6-math.abs(i)*1.75
+        flame(anchor,"smoke",11,2.7,speed,rgb(135,0,51),rgb(28,0,16),.04)
+        flame(anchor,"fire",15,2.35,speed,rgb(255,0,87),rgb(171,0,39),.34)
+        if math.abs(i)<2 then
+            flame(point(c.hrp,i*1.14,-2,.38),"fire",19,2.65,speed*.94,rgb(117,29,255),rgb(255,68,217),.84)
+        end
+    end
+    for _,side in ipairs({"Left","Right"}) do
+        local hand = c.char:FindFirstChild(side.."Hand") or c.char:FindFirstChild(side.." Arm")
+        if hand then
+            flame(point(hand,0,-hand.Size.Y*.32,0),"sparkles",10,.64,2.4,rgb(255,218,255),rgb(148,42,255),1)
+        end
+    end
+    local light = add("PointLight",{Color=rgb(200,70,255),Range=7,Brightness=.8,Shadows=false},c.hrp)
+    add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,
+        FillTransparency=1,OutlineColor=rgb(245,181,255),OutlineTransparency=.35},c.char)
+    return {objs=objs,step=function(t)
+        local phase = t*math.pi*2/.805
+        light.Brightness = .84+.26*math.sin(phase)
+        for j,a in ipairs(rim) do
+            local i = j-3
+            a.Position = Vector3.new(i*(1.16+.09*math.sin(phase)), -2+.18*math.cos(phase+i),1.05)
+        end
+    end}
+end, {ownColors=true})
+
 Aura.register("fire", "Flames around the body", function(c)
     return { objs = { fxNew("Fire", {
         Color = c.color,
@@ -1877,7 +1933,7 @@ end
 function Aura.apply(player, name, color, deferRender)
     if not Aura.lookup(name) then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
-    if name=="reaper" and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
+    if (name=="reaper" or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -3659,7 +3715,7 @@ do
     -- own the ones they roll (L.owned)
     function AuraSync.ownerOnly(id)
         if type(id) ~= "string" then return false end
-        return SETTINGS.OwnerOnlyAuras[id] == true or id:sub(1, 2) == "r_"
+        return Aura.exclusive[id] ~= nil or SETTINGS.OwnerOnlyAuras[id] == true or id:sub(1, 2) == "r_"
     end
     -- who gives / takes them: the aura owner and everyone wearing the "Owner Tag" nametag
     -- (owner: "make it so all the owner tag users can use the command")
@@ -36115,6 +36171,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     function L.hasOwnerTag() return AuraSync.hasOwnerTag() end
     -- "gothic_tomes" -> "Gothic Tomes"
     function L.niceName(id)
+        if Aura.exclusive[id] then return Aura.exclusive[id] end
         return (tostring(id):gsub("_", " "):gsub("(%a)([%w]*)", function(a, b) return a:upper() .. b end))
     end
     function L.rolled(id)
@@ -36124,6 +36181,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     function L.owned(id)
         if not id or (UIAPI.Trades and UIAPI.Trades.spent(id)) then return false end
+        if Aura.exclusive[id] then return AuraSync.libHas(AuraSync.lib.owners, plr.UserId, id) end
         if UIAPI.Trades and (UIAPI.Trades.stock[id] or 0) > 0 then return true end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
         -- owner tag not sharp"), everyone else once the aura owner gave it to them
@@ -36170,7 +36228,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         -- (build 237, owner: "It is not appearing in the library": the page only ever showed the "models"
         -- list and nothing switched to the others, so Gothic Tomes / the built-in auras could never show)
         local tab, selected, shown = "all", nil, 90
-        local CHIPS = { { "all", "All" }, { "special", "Special" }, { "models", "Auras" }, { "rarity", "Rarity" } }
+        local CHIPS = { { "all", "All" }, { "special", "Special" }, { "exclusive", "Exclusive" }, { "models", "Auras" }, { "rarity", "Rarity" } }
         local CW = 72
         local search = uiBox(f, UDim2.fromOffset(12, 44), UDim2.fromOffset(W - 24 - #CHIPS * (CW + 4), 28), "Search auras")
         local chipBtns = {}
@@ -36196,7 +36254,11 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             for _, m in ipairs(L.models) do mine[m.id] = true end
             for _, m in ipairs(L.rarity) do mine[m.id] = true end
             for _, id in ipairs(Aura.order) do
-                if not mine[id] then
+                if Aura.exclusive[id] then
+                    if tab == "all" or tab == "exclusive" then
+                        out[#out+1] = {id=id, name=L.niceName(id), special=true, color=Color3.fromRGB(255,65,160)}
+                    end
+                elseif not mine[id] and tab ~= "exclusive" then
                     local only = AuraSync.ownerOnly(id)
                     out[#out + 1] = { id = id, name = L.niceName(id) .. (only and "  (owner)" or ""), special = only,
                         color = only and Color3.fromRGB(184, 206, 255) or nil }
@@ -36209,7 +36271,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
         local function all()
             if tab == "models" then return L.models end
             if tab == "rarity" then return L.rarity end
-            if tab == "special" then return special() end
+            if tab == "special" or tab == "exclusive" then return special() end
             local out = special()
             for _, m in ipairs(L.models) do out[#out + 1] = m end
             for _, m in ipairs(L.rarity) do out[#out + 1] = m end
@@ -36246,7 +36308,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
                         corner(dot, 5)
                         label(b, {Position=UDim2.fromOffset(24,4), Size=UDim2.new(1,-30,0,16), TextSize=10,
-                            TextColor3=GOLD, Text=UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
+                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
                         label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
                             Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
@@ -36266,7 +36328,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 more.LayoutOrder = n + 1
             end
             paintChips()
-            status.Text = (L.whitelisted() and (total .. " auras (you see every aura)")
+            status.Text = (tab == "exclusive" and (total == 0 and "No matching exclusive grants" or "Exclusive grants • Not tradeable") or L.whitelisted() and (total .. " available auras")
                 or (total == 0 and "Your aura library is empty: auras given to you and ones you roll show here" or (total .. " auras in your library")))
                 .. "   |   " .. L.status
             mark()

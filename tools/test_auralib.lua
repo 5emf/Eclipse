@@ -69,9 +69,9 @@ do -- build 245: the eight removed RNG auras and every rarity aura are given onl
     local SETTINGS = {}
     assert(load("local SETTINGS = ...\n" .. src:match("SETTINGS%.OwnerOnlyAuras = %b{}"), "o", "t", {}))(SETTINGS)
     local AuraSync = {}
-    assert(load("local AuraSync, SETTINGS = ...\n" .. src:sub(a, b + 8), "oo", "t", { type = type }))(AuraSync, SETTINGS)
+    assert(load("local AuraSync, SETTINGS = ...\n" .. src:sub(a, b + 8), "oo", "t", { type = type, Aura = {exclusive={rose_inferno="Rosé Inferno"}} }))(AuraSync, SETTINGS)
     local all = true
-    for _, id in ipairs({ "accurate_archangel", "infinite_reality", "universal_keys", "solar_eclipse", "lunar_eclipse", "sun_necromancer", "apostolos", "incognito", "gothic_tomes", "reaper", "r_voltage" }) do
+    for _, id in ipairs({ "accurate_archangel", "infinite_reality", "universal_keys", "solar_eclipse", "lunar_eclipse", "sun_necromancer", "apostolos", "incognito", "gothic_tomes", "reaper", "rose_inferno", "r_voltage" }) do
         all = all and AuraSync.ownerOnly(id)
     end
     ok(all and not AuraSync.ownerOnly("sonar_star") and not AuraSync.ownerOnly(nil), "the eight removed auras, Gothic Tomes and rarity auras are owner-only; others are not")
@@ -114,12 +114,12 @@ ok(src:find('Aura.register(GT.ID,', 1, true) and src:find('if entry.h and entry.
     "Gothic Tomes is an aura (peer-synced like every aura) and cleans up through its destroy hook")
 -- build 237: the page can reach every list
 ok(src:find('local tab, selected, shown = "all", nil, 90', 1, true) and src:find('{ "special", "Special" }', 1, true)
-    and src:find('if tab == "special" then return special() end', 1, true), "the Library opens on All (special + model + rarity auras) with list buttons")
+    and src:find('if tab == "special" or tab == "exclusive" then return special() end', 1, true), "the Library opens on All (special + model + rarity auras) with list buttons")
 do
     local a1 = assert(src:find("    function L.niceName(id)", 1, true))
     local b1 = assert(src:find("\n    end\n", a1, true))
     local L = {}
-    assert(load("local L = ...\n" .. src:sub(a1, b1 + 8), "nice", "t", _G))(L)
+    assert(load("local L = ...\n" .. src:sub(a1, b1 + 8), "nice", "t", {Aura={exclusive={}}, tostring=tostring}))(L)
     ok(L.niceName("gothic_tomes") == "Gothic Tomes", "gothic_tomes reads as Gothic Tomes")
 end
 -- The two-client test exercises both kinds of carrier and their expiration.

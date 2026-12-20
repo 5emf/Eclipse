@@ -80,6 +80,7 @@ local env=setmetatable({
 },{__index=_G})
 local client=assert(load(block("-- Aura trade client.","-- AURA RNG:"),"trades","t",env))
 client()
+env.Aura={exclusive={}}
 assert(load(block("    function L.rolled(id)","    -- the library is only as wide"),"library","t",env))()
 local T=env.UIAPI.Trades
 assert(not T.paired() and not L.owned("reaper"))
@@ -126,7 +127,7 @@ print("PASS trade UI, prices, review, offer, cancellation, paired rolls, recover
 
 -- Permanent access and local copies cannot restore an exchanged last copy.
 local removed={}
-env.Aura={remove=function(_,id) removed[id]=true end}
+env.Aura={exclusive={},remove=function(_,id) removed[id]=true end}
 env.AuraSync.owns=function() return true end
 L.whitelisted=function() return true end
 env.Cfg.myAura="reaper"
