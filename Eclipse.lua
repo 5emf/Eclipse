@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.19-294" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-295" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1694,58 +1694,137 @@ end
 
 -- Exclusive library grants. Keep these out of general whitelist and RNG ownership.
 Aura.exclusive = { rose_inferno = "Rosé Inferno" }
-Aura.register("rose_inferno", "Violet corona surrounded by rising crimson fire", function(c)
-    local objs, rim = {}, {}
+Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimson curls", function(c)
+    local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
+    local h = {objs={}}
     local function add(kind, props, parent)
         local obj = fxNew(kind, props, parent)
-        objs[#objs+1] = obj
+        h.objs[#h.objs+1] = obj
         return obj
-    end
-    local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
-    local function flame(anchor, texture, rate, width, speed, startColor, finishColor, emission)
-        local emitter = add("ParticleEmitter", {
-            Texture = "rbxasset://textures/particles/" .. texture .. "_main.dds",
-            Color = ColorSequence.new(startColor, finishColor),
-            Size = NumberSequence.new({key(0,width*.48),key(.34,width),key(.8,width*.67),key(1,0)}),
-            Transparency = NumberSequence.new({key(0,1),key(.17,.22),key(.67,.49),key(1,1)}),
-            Rate = rate, Lifetime = NumberRange.new(.58,.85), Speed = NumberRange.new(speed*.72,speed),
-            SpreadAngle = Vector2.new(12,12), Acceleration = Vector3.new(0,3,0),
-            LightEmission = emission, LightInfluence = 0, LockedToPart = true,
-            Rotation = NumberRange.new(-24,24), RotSpeed = NumberRange.new(-48,48),
-        },anchor)
-        emitter:Emit(3)
     end
     local function point(part,x,y,z)
         return add("Attachment",{Position=Vector3.new(x,y,z)},part)
     end
-    -- A dark outer silhouette behind the torso and a tighter luminous core.
-    for i=-2,2 do
-        local anchor = point(c.hrp,i*1.16,-2,1.05)
-        rim[#rim+1] = anchor
-        local speed = 9.6-math.abs(i)*1.75
-        flame(anchor,"smoke",11,2.7,speed,rgb(135,0,51),rgb(28,0,16),.04)
-        flame(anchor,"fire",15,2.35,speed,rgb(255,0,87),rgb(171,0,39),.34)
-        if math.abs(i)<2 then
-            flame(point(c.hrp,i*1.14,-2,.38),"fire",19,2.65,speed*.94,rgb(117,29,255),rgb(255,68,217),.84)
-        end
+    local scale = math.clamp(c.hrp.Size.Y/2,.6,1.65)
+    local low = UIAPI.lowEnd and UIAPI.lowEnd()
+    local function mist(a,rate,size,speed,from,to,opacity,glow,depth,dust)
+        local w = size*scale
+        local e = add("ParticleEmitter",{
+            Texture = dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
+            LockedToPart=true, LightInfluence=0, LightEmission=glow, ZOffset=depth*scale,
+            Color=ColorSequence.new(from,to),
+            Size=NumberSequence.new({key(0,w*.53),key(.32,w),key(.73,w*.83),key(1,w*.25)}),
+            Transparency=NumberSequence.new({key(0,1),key(.13,1-opacity),key(.62,1-opacity*.87),key(1,1)}),
+            Rate=rate*(low and .55 or 1), Lifetime=NumberRange.new(.56,.83),
+            Speed=NumberRange.new(speed*.7*scale,speed*scale), SpreadAngle=Vector2.new(13,13),
+            Rotation=NumberRange.new(-50,50), RotSpeed=NumberRange.new(-95,95),
+            Acceleration=Vector3.new(0,scale*1.85,0),
+        },a)
+        e:Emit(2)
     end
+    local crimson, wine = rgb(222,0,64), rgb(54,0,25)
+    local purple, pink = rgb(130,21,244), rgb(255,102,220)
+    local function shell(a,width,rise)
+        -- Depth sort the larger scarlet skirt behind the dark rolling interior.
+        mist(a,14,width,rise,crimson,rgb(183,0,57),.95,.04,-1.25)
+        mist(a,16,width*.78,rise*.92,rgb(99,0,56),wine,.94,0,-1)
+    end
+    local function core(a,width,rise)
+        mist(a,14,width,rise,purple,rgb(200,37,244),.71,.42,-.65)
+        mist(a,9,width*.6,rise*.86,rgb(226,172,255),pink,.52,.85,-.38)
+        mist(a,5,.29,rise,rgb(255,250,255),pink,.97,1,.05,true)
+    end
+    local ring = {}
+    local count = low and 5 or 8
+    for i=1,count do
+        local a = point(c.hrp,0,0,0)
+        ring[i]=a
+        shell(a,2.4,4.7)
+    end
+    local crown = point(c.hrp,0,scale,0)
+    shell(crown,3.15,3.95)
+    core(crown,2.65,3.6)
+    core(point(c.hrp,0,-1.1*scale,0),3.9,4.4)
     for _,side in ipairs({"Left","Right"}) do
-        local hand = c.char:FindFirstChild(side.."Hand") or c.char:FindFirstChild(side.." Arm")
-        if hand then
-            flame(point(hand,0,-hand.Size.Y*.32,0),"sparkles",10,.64,2.4,rgb(255,218,255),rgb(148,42,255),1)
+        for _,limb in ipairs({"Hand","Foot"}) do
+            local part = c.char:FindFirstChild(side..limb) or c.char:FindFirstChild(side..(limb=="Hand" and " Arm" or " Leg"))
+            if part then
+                local a = point(part,0,-part.Size.Y*.34,0)
+                local rise = limb=="Hand" and 1.85 or 3.5
+                shell(a,2.1,rise)
+                core(a,1.8,rise)
+            end
         end
     end
-    local light = add("PointLight",{Color=rgb(200,70,255),Range=7,Brightness=.8,Shadows=false},c.hrp)
-    add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,
-        FillTransparency=1,OutlineColor=rgb(245,181,255),OutlineTransparency=.35},c.char)
-    return {objs=objs,step=function(t)
-        local phase = t*math.pi*2/.805
-        light.Brightness = .84+.26*math.sin(phase)
-        for j,a in ipairs(rim) do
-            local i = j-3
-            a.Position = Vector3.new(i*(1.16+.09*math.sin(phase)), -2+.18*math.cos(phase+i),1.05)
+    local light = add("PointLight",{Color=rgb(206,78,255),Range=6*scale,Brightness=.7,Shadows=false},c.hrp)
+    add("Highlight",{Adornee=c.char,DepthMode=Enum.HighlightDepthMode.Occluded,FillColor=pink,
+        FillTransparency=.94,OutlineColor=rgb(255,205,249),OutlineTransparency=.24},c.char)
+
+    -- Track only properties this instance actually changed. Other avatar edits win.
+    local changes, hairPink = {}, rgb(255,137,188)
+    local function tint(obj,prop,value)
+        local record = changes[obj]
+        if record and record[prop] then return end
+        pcall(function()
+            local before = obj[prop]
+            obj[prop] = value
+            record = record or {}
+            changes[obj] = record
+            record[prop] = {before,obj[prop]}
+        end)
+    end
+    local function restore(obj,record)
+        for prop,v in pairs(record) do
+            pcall(function() if obj[prop]==v[2] then obj[prop]=v[1] end end)
         end
-    end}
+        changes[obj]=nil
+    end
+    local function hair()
+        local seen={}
+        for _,acc in ipairs(c.char:GetChildren()) do
+            if acc:IsA("Accessory") or acc:IsA("Hat") then
+                local handle=acc:FindFirstChild("Handle")
+                local kind=acc:IsA("Accessory") and acc.AccessoryType
+                if handle and handle:IsA("BasePart") and (kind==Enum.AccessoryType.Hair or
+                    ((not kind or kind==Enum.AccessoryType.Unknown) and handle:FindFirstChild("HairAttachment"))) then
+                    seen[handle]=true
+                    tint(handle,"Color",hairPink)
+                    tint(handle,"Material",Enum.Material.Neon)
+                    if handle:IsA("MeshPart") then tint(handle,"TextureID","") end
+                    for _,mesh in ipairs(handle:GetChildren()) do
+                        if mesh:IsA("SpecialMesh") then
+                            seen[mesh]=true
+                            tint(mesh,"TextureId","")
+                            tint(mesh,"VertexColor",Vector3.new(1,1,1))
+                        elseif mesh:IsA("SurfaceAppearance") then
+                            seen[mesh]=true
+                            tint(mesh,"Color",hairPink)
+                        end
+                    end
+                end
+            end
+        end
+        for obj,record in pairs(changes) do if not seen[obj] then restore(obj,record) end end
+    end
+    function h.destroy()
+        for obj,record in pairs(changes) do restore(obj,record) end
+    end
+    local nextScan=0
+    function h.step(t)
+        local phase=(t%.805)*2*math.pi/.805
+        for i,a in ipairs(ring) do
+            local angle=(i-1)*2*math.pi/count
+            local wave=phase+angle*3
+            local r=1.62+.22*math.sin(wave)+.12*math.cos(2*phase-angle)
+            a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
+        end
+        crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
+        light.Brightness=.7+.16*math.cos(phase)
+        if t>=nextScan then nextScan=t+.5; hair() end
+    end
+    local ok = pcall(h.step,0)
+    if not ok then nextScan=0 end
+    return h
 end, {ownColors=true})
 
 Aura.register("fire", "Flames around the body", function(c)
@@ -38420,9 +38499,27 @@ end)()
             end
         end
     end
+    -- Paired snapshots are authoritative for equipped IDs. Existing tracks still
+    -- supply frame-sensitive poses and remain the fallback for unpaired users.
+    local snapshots, remoteModes = {}, setmetatable({}, {__mode="k"})
+    local relayStatus = "unpaired"
+    local function acceptPeers(rows, started)
+        snapshots = {}
+        local n = 0
+        for uid,row in pairs(rows or {}) do
+            if type(row)=="table" and type(row.wear)=="table" and type(row.ttl)=="number" then
+                row.deadline = started + math.min(row.ttl,12000)/1000
+                snapshots[tostring(uid)] = row
+                n = n + 1
+            end
+        end
+        relayStatus = rows and ("paired, " .. n .. " peers") or "animation fallback"
+    end
     local function reaperMode(char)
         local track = reaperTracks[char]
         if track and track.IsPlaying then return reaperModes[math.floor(track.Speed+.5)] end
+        local row = remoteModes[char]
+        if row and row.deadline>os.clock() then return row.pose end
     end
     -- Secondary Tomes signal also keeps the scene alive if the primary animation drops.
     -- All codes fit exactly in a float32. Store the lamp start at 20 Hz modulo 3276.8s.
@@ -38622,7 +38719,29 @@ end)()
     local libraryTry, unknownSince, lastLearn = -math.huge, nil, -math.huge
     local function reconcile(p, now)
         local uid, char = p.UserId, p.Character
-        local found, unknown, mark = read(char)
+        local ok, found, unknown, mark = pcall(read,char)
+        if not ok then found,unknown,mark={},false,false end
+        local row = snapshots[tostring(uid)]
+        if row and row.deadline>now then
+            local liveTomes = found.gothic_tomes
+            found, unknown, mark = {}, false, true
+            for _,id in ipairs(row.wear) do
+                if not Aura.lookup(id) then
+                    unknown=true
+                else
+                    found[id]=true
+                end
+            end
+            if char then
+                remoteModes[char] = found.reaper and row or nil
+                if found.gothic_tomes and row.tomes and not liveTomes then readTomes(char,TOMES+row.tomes) end
+            end
+        end
+        if Aura.exclusive then
+            for id in pairs(found) do
+                if Aura.exclusive[id] and not AuraSync.libHas(AuraSync.lib.owners,uid,id) then found[id]=nil end
+            end
+        end
         if mark then seenAt[uid] = now end
         local mine = applied[uid] or {}
         local shared = AuraSync.shared[tostring(uid)]
@@ -38681,9 +38800,20 @@ end)()
         end
     end
 
+    local function snapshot()
+        local worn, ids = Aura.state[plr.UserId] or {}, {}
+        for id in pairs(worn) do
+            if type(id)=="string" and id:match("^[a-z0-9_]+$") and #id<=96 then ids[#ids+1]=id end
+        end
+        table.sort(ids)
+        local data = {wear=ids}
+        if worn.reaper then data.pose=reaperModes[reaperSpeed] end
+        if worn.gothic_tomes and UIAPI.Gothic then data.tomes=tomesCode(UIAPI.Gothic)-TOMES end
+        return data
+    end
     -- peeraura: what this copy sends and what it reads from everyone else (written to Eclipse/peer_auras_log.txt)
     local function report()
-        local lines = { "Sending: " .. status, "Carrier: " .. tostring(goodCarrier or "none yet") }
+        local lines = { "Relay: " .. relayStatus, "Sending: " .. status, "Carrier: " .. tostring(goodCarrier or "none yet") }
         local bad = {}
         for id in pairs(badCarrier) do bad[#bad + 1] = id end
         if #bad > 0 then lines[#lines + 1] = "Carriers that did not load (skipped): " .. table.concat(bad, ", ") end
@@ -38715,6 +38845,10 @@ end)()
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr then
                 local found = p.Character and read(p.Character) or {}
+                local row = snapshots[tostring(p.UserId)]
+                if row and row.deadline>os.clock() then
+                    lines[#lines+1] = p.Name .. " relay: " .. (#row.wear>0 and table.concat(row.wear,", ") or "unequipped")
+                end
                 local names = {}
                 for name in pairs(found) do names[#names + 1] = name end
                 local mine = applied[p.UserId] or {}
@@ -38730,7 +38864,9 @@ end)()
         pcall(function() writefile("Eclipse/peer_auras_log.txt", table.concat(lines, "\n")) end)
         return lines
     end
-    UIAPI.peerAuras = { tomes = tomes, setReaper = setReaper, reaperMode = reaperMode, read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
+    UIAPI.peerAuras = { snapshot=snapshot, acceptPeers=acceptPeers,
+        unavailable=function() relayStatus="unavailable, falling back on expiry" end,
+        tomes = tomes, setReaper = setReaper, reaperMode = reaperMode, read = read, hash = hash, learn = learn, marked = marked, MARK = MARK, report = report, GRACE = GRACE, receive = function() return receive() end,
         status = function()
             if unknownSince then
                 local L = UIAPI.Library
@@ -38741,6 +38877,7 @@ end)()
     genv.EclipsePeerAuras = UIAPI.peerAuras
 
     table.insert(conns, Players.PlayerRemoving:Connect(function(p)
+        snapshots[tostring(p.UserId)] = nil
         applied[p.UserId], seenAt[p.UserId] = nil, nil
         local st = Aura.state[p.UserId]
         local shared = AuraSync.shared[tostring(p.UserId)]
@@ -39938,6 +40075,27 @@ end)()
         end
         return body
     end
+    -- Independent of inventory polling, refresh generations and trade mutations.
+    local function heartbeat()
+        local peer = UIAPI.peerAuras
+        if not peer or not session or game.JobId == "" then return end
+        local ticket, started = session, os.clock()
+        local data = peer.snapshot()
+        data.room = tostring(game.PlaceId) .. ":" .. game.JobId
+        local result = requestTrade("auraSync",data)
+        if closed or ticket~=session then return end
+        if result and type(result.peers)=="table" then
+            peer.acceptPeers(result.peers,started)
+            return true
+        end
+        peer.unavailable()
+    end
+    task.defer(function()
+        while not closed and genv.EclipseActive do
+            local ok, online = pcall(heartbeat)
+            task.wait(ok and online and 3 or 6)
+        end
+    end)
     local function repaint()
         if L.refresh then L.refresh() end
         if UIAPI.RNG and UIAPI.RNG.refresh then UIAPI.RNG.refresh() end
@@ -39961,6 +40119,7 @@ end)()
         return true
     end
     function T.forget()
+        if UIAPI.peerAuras then UIAPI.peerAuras.acceptPeers(nil,0) end
         generation = generation + 1
         session, T.rolls, T.state, T.review, T.stock = nil, nil, nil, nil, {}
         if UIAPI.RNG then UIAPI.RNG.list = nil end

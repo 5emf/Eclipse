@@ -25,13 +25,41 @@ local id="rose_inferno"
 assert(env.L.owned(id) and env.L.niceName(id)=="Rosé Inferno")
 env.plr.UserId=111
 assert(not env.L.owned(id),"whitelist and stock cannot confer exclusive access")
+env.math=setmetatable({clamp=function(x,a,b)return math.max(a,math.min(x,b))end},{__index=math})
+env.Vector3={new=function(x,y,z)return setmetatable({x,y,z},{__mul=function(v,s)return {v[1]*s,v[2]*s,v[3]*s} end})end}
+env.Enum.AccessoryType={Hair=1,Hat=2,Unknown=0}
+env.Enum.Material={Neon="Neon"}
+local function accessory(kind,legacy)
+    local mesh={TextureId="old",VertexColor="base",IsA=function(_,k)return k=="SpecialMesh" end}
+    local handle={Color="black",TextureID="original",Material="plastic",
+        IsA=function(_,k)return k=="BasePart" or k=="MeshPart" end,
+        FindFirstChild=function()return legacy end,GetChildren=function()return {mesh} end}
+    return {AccessoryType=kind,IsA=function(_,k)return k=="Accessory" end,
+        FindFirstChild=function()return handle end},handle,mesh
+end
 for _,suffix in ipairs({"Hand"," Arm"}) do
-    local char={FindFirstChild=function(_,key) if key:find(suffix,1,true) then return {Size={Y=1}} end end}
-    local h=env.Aura.defs[id].build({char=char,hrp={}})
-    assert(#h.objs==27)
-    h.step(0)
+    local hat,cap=accessory(2,true)
+    local hair,part,mesh=accessory(1,false)
+    local extra,late=accessory(0,true)
+    local children={hat,hair}
+    local char={GetChildren=function()return children end,FindFirstChild=function(_,key)
+        if key:find(suffix,1,true) then return {Size={Y=1}} end end}
+    env.UIAPI.lowEnd=function()return suffix==" Arm" end
+    local h=env.Aura.defs[id].build({char=char,hrp={Size={Y=2}}})
     local initial=h.objs[1].Position[1]
+    assert(part.Material=="Neon" and part.Color[1]==255 and mesh.TextureId=="" and part.TextureID=="")
+    assert(cap.Material=="plastic" and cap.Color=="black")
+    children[3]=extra
     h.step(.2)
     assert(initial~=h.objs[1].Position[1])
+    h.step(.6)
+    assert(late.Material=="Neon")
+    children[3]=nil
+    h.step(1.2)
+    assert(late.Material=="plastic")
+    part.Color="changed"
+    h.destroy()
+    assert(part.Material=="plastic" and part.Color=="changed" and part.TextureID=="original")
+    assert(mesh.TextureId=="old" and mesh.VertexColor=="base")
 end
-print("Exclusive access, display name, R6 and R15 particle rigs and pulse passed")
+print("R6/R15 layers, hair, hats, late accessories, restore and ownership passed")

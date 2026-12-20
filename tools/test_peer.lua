@@ -5,7 +5,7 @@ local function slice(a,b)
     return src:sub(i,assert(src:find(b,i,true))-1)
 end
 local code = slice("    local BASE, SPAN, LIMIT","    -- peeraura:") .. [[
-    return {read=read,send=send,receive=receive,tomes=tomes,learn=learn,mode=setReaper}
+    return {snapshot=snapshot,acceptPeers=acceptPeers,read=read,send=send,receive=receive,tomes=tomes,learn=learn,mode=setReaper}
 ]]
 local clock, server = 0, 1800020034.5
 local function rig()
@@ -30,7 +30,7 @@ local body,tracks=rig()
 local wearer, viewer={UserId=1,Character=body},{UserId=2}
 local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes"}
 local function client(player)
-    local aura={order=ids,state={{},{}}}
+    local aura={order=ids,lookup=function(id) return true end,state={{},{}}}
     local shared,queue={},{}
     local g={settings={book=false,light=true},walking=true,replayAt=server-1.5}
     local env=setmetatable({
@@ -44,7 +44,7 @@ local function client(player)
     function aura.remove(p,id) aura.state[p.UserId][id]=nil end
     local peer=assert(load(code,"peer","t",env))()
     peer.learn()
-    return peer,aura.state[1],shared,g,queue
+    return peer,aura.state[1],shared,g,queue,aura.state[2]
 end
 local tx,worn,_,settings,queue=client(wearer)
 local rx,shown,shared=client(viewer)
@@ -158,3 +158,35 @@ clock=clock+3
 idle.send()
 assert(early.dead and lateRig.tracks[#lateRig.tracks].Animation.AnimationId=="idle")
 print("Late second animation recovered")
+
+-- Neither rig exposes an Animator. Exchange the real snapshots in both directions.
+local function blank() return {FindFirstChildOfClass=function()end} end
+wearer.Character,viewer.Character=blank(),blank()
+local left,own,_,_,_,reverseDisplay=client(wearer)
+local right,remote,_,_,_,otherOwn=client(viewer)
+for _,id in ipairs(ids) do own[id]={} end
+left.mode("jump")
+local msg=left.snapshot()
+assert(msg.pose=="jump" and msg.tomes and #msg.wear==#ids)
+msg.ttl=12000
+right.acceptPeers({["1"]=msg},clock)
+right.receive()
+for _,id in ipairs(ids) do assert(remote[id],"relay missing "..id) end
+assert(right.tomes(wearer.Character).light)
+otherOwn.rose_inferno={}
+local back=right.snapshot()
+back.ttl=12000
+left.acceptPeers({["2"]=back},clock)
+left.receive()
+assert(reverseDisplay.rose_inferno,"reverse direction missing")
+right.acceptPeers({["1"]={wear={},ttl=12000}},clock)
+right.receive()
+clock=clock+1.1
+right.receive()
+assert(next(remote)==nil,"explicit unequip")
+right.acceptPeers({["1"]=msg},clock)
+right.receive()
+clock=clock+13
+right.receive()
+assert(next(remote)==nil,"stale relay state")
+print("No Animator: complete stack, pose data, explicit empty and expiry passed")
