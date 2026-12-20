@@ -90,3 +90,71 @@ local page,flipping,t=gt.pageAt(9,0,1,10,2.5,7)
 assert(page==1 and flipping and t==1.5)
 assert(gt.pageAt(80,0,1,10,2.5,7)==2)
 print("Peer stack, Tomes redundancy and phase, swaps, grants, respawn, cleanup passed")
+
+-- A viewer may only see one playing track for a given asset.
+local fresh,source=rig()
+wearer.Character=fresh
+local sender,inventory=client(wearer)
+local receiver,display=client(viewer)
+inventory.fire={}
+sender.send()
+local snapshot={}
+for _,track in ipairs(source.tracks) do
+    if track.IsPlaying and track.Speed>1 then
+        local key=track.Animation.AnimationId
+        snapshot[key]=snapshot[key] or track
+    end
+end
+local visible={}
+for _,track in pairs(snapshot) do visible[#visible+1]=track end
+function source:GetPlayingAnimationTracks() return visible end
+receiver.receive()
+assert(display.fire,"aura lost behind presence on a shared animation asset")
+inventory.fire=nil
+sender.send()
+receiver.receive()
+clock=clock+1.2
+receiver.receive()
+assert(not display.fire,"last copy removed")
+print("Independent presence, single aura visibility and removal passed")
+
+-- Run the real render lifecycle with a slow model and a viewer with no copies.
+local pending,disposed={},0
+local render={state={},defs={fire={build=function()
+    coroutine.yield()
+    return {destroy=function() disposed=disposed+1 end}
+end}}}
+function render.lookup(name) return render.defs[name] end
+local env=setmetatable({
+    Aura=render, plr=viewer, genv={EclipseActive=true},
+    UIAPI={Trades={spent=function() return true end}},
+    task={defer=function(f) pending[#pending+1]=f end}
+},{__index=_G})
+assert(load(slice("local function auraDestroyObjs(entry)","-- All repeating aura effects"),"render","t",env))()
+function fresh:FindFirstChild() return {Parent=self} end
+assert(not render.apply(viewer,"fire"),"own spent copy must stay locked")
+assert(render.apply(wearer,"fire",nil,true),"viewer inventory must not gate peer display")
+render.remove(wearer,"fire")
+pending[1]()
+assert(render.apply(wearer,"fire",nil,true))
+local job=coroutine.create(pending[2])
+assert(coroutine.resume(job))
+assert(coroutine.status(job)=="suspended")
+render.remove(wearer,"fire")
+assert(coroutine.resume(job))
+assert(disposed==1 and not render.state[1].fire,"late asset survived unequip")
+print("Deferred rendering, inventory isolation, late cleanup passed")
+
+local late,lateRig=rig()
+local second=table.remove(lateRig.tracks)
+wearer.Character=late
+local idle,copies=client(wearer)
+copies.fire={}
+idle.send()
+local early=lateRig.tracks[2]
+assert(early.IsPlaying)
+table.insert(lateRig.tracks,second)
+clock=clock+3
+idle.send()
+assert(early.dead and lateRig.tracks[#lateRig.tracks].Animation.AnimationId=="idle")
+print("Late second animation recovered")

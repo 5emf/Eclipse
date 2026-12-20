@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.18-292" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.19-293" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1845,6 +1845,7 @@ Aura.register("lightning", "Pink lightning charge at your feet (animated)", func
 end, { ownColors = true })
 
 local function auraDestroyObjs(entry)
+    entry.buildTicket = nil
     if entry.h and entry.h.destroy then pcall(entry.h.destroy) end
     if entry.h and entry.h.objs then
         for _, o in ipairs(entry.h.objs) do pcall(function() o:Destroy() end) end
@@ -1861,13 +1862,19 @@ function Aura.build(player, char, name)
     if UIAPI.visibleChar then char = UIAPI.visibleChar(player) or char end
     local root = char:FindFirstChild("HumanoidRootPart")
     if not root then return end
+    local ticket = {}
+    entry.buildTicket = ticket
     local ok, h = pcall(def.build, { player = player, char = char, hrp = root, head = char:FindFirstChild("Head") or root, color = entry.color })
     if ok and h then
+        if st[name] ~= entry or Aura.state[player.UserId] ~= st or not root.Parent or entry.buildTicket ~= ticket then
+            auraDestroyObjs({h=h})
+            return
+        end
         entry.h, entry.hrp = h, root
     end
 end
 
-function Aura.apply(player, name, color)
+function Aura.apply(player, name, color, deferRender)
     if not Aura.lookup(name) then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
     if name=="reaper" and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
@@ -1878,7 +1885,15 @@ function Aura.apply(player, name, color)
     if Aura.defs[name].ownColors then fallback = nil end
     st[name] = { color = color or fallback }
     if player == plr and Aura.changed then Aura.changed() end
-    if player.Character then Aura.build(player, player.Character, name) end
+    if deferRender then
+        -- Record the peer immediately. A slow asset must not hold up the next player.
+        local expected = st[name]
+        task.defer(function()
+            if genv.EclipseActive and not expected.buildTicket and st[name] == expected and Aura.state[player.UserId] == st and player.Character then
+                Aura.build(player, player.Character, name)
+            end
+        end)
+    elseif player.Character then Aura.build(player, player.Character, name) end
     return true
 end
 
@@ -38377,7 +38392,7 @@ end)()
     -- stops, so others lose the signal: prefer an animation the Animator is ALREADY playing (it loaded), never
     -- reuse an id whose track stayed empty (badCarrier), and keep the same carrier while it works.
     local badCarrier, goodCarrier = {}, nil
-    local function carrier(char, animator, avoid)
+    local function carrier(char, animator, avoid, used)
         if goodCarrier and not avoid and not badCarrier[goodCarrier] then return goodCarrier end
         local ids = {}
         for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
@@ -38395,13 +38410,16 @@ end)()
                 if anim and anim.AnimationId ~= "" then ids[#ids + 1] = anim.AnimationId end
             end
         end
+        local fallback
         for _, id in ipairs(ids) do
             if badCarrier[id] and os.clock() >= badCarrier[id] then badCarrier[id] = nil end
             if id ~= avoid and not badCarrier[id] then
                 if not avoid then goodCarrier = id end
-                return id
+                if not used or not used[id] then return id end
+                fallback = fallback or id
             end
         end
+        if fallback then return fallback end
         if avoid and not badCarrier[avoid] then return avoid end
     end
     -- Temporarily skip unloaded carriers. Ignore late checks after swaps and respawns.
@@ -38472,10 +38490,21 @@ end)()
         end
         local id = carrier(real, animator)
         if not id then status = "waiting for a loaded animation"; return end
+        -- Rigs may expose only idle until the wearer first moves.
+        if markSent and markSent.id == id and total > 0 and os.clock() >= (markSent.retry or 0) then
+            markSent.retry = os.clock() + 2
+            local alternate = carrier(real, animator, id)
+            if alternate and alternate ~= id then clearMark() end
+        end
         if not markSent then
-            local ok, m = pcall(start, animator, id, MARK)
+            -- Keep presence off the primary aura asset when the rig allows.
+            local markerId = carrier(real, animator, id) or id
+            local ok, m = pcall(start, animator, markerId, MARK)
             if ok then markSent = m end
         end
+        local used = {}
+        if markSent then used[markSent.id] = true end
+        for _, item in pairs(sent) do used[item.id] = true end
         local count, starts = 0, 0
         for _,name in ipairs(names) do
             local speed = name==DETAIL and detail or name=="reaper" and reaperSpeed or BASE+hash(name)
@@ -38484,9 +38513,15 @@ end)()
                 if pcall(s.track.AdjustSpeed,s.track,speed) then s.speed = speed else stop(name) end
             end
             if not sent[name] and starts < LIMIT then
-                local asset = name==DETAIL and carrier(real,animator,id) or id
+                local primary = sent.gothic_tomes
+                local asset = id
+                if name == DETAIL and primary then
+                    asset = carrier(real, animator, primary.id, used) or id
+                elseif used[id] then
+                    asset = carrier(real, animator, markSent and markSent.id or id, used) or id
+                end
                 local ok, item = pcall(start, animator, asset, speed)
-                if ok then sent[name] = item; starts = starts + 1 end
+                if ok then sent[name] = item; used[asset] = true; starts = starts + 1 end
             end
             if sent[name] and name~=DETAIL then count = count + 1 end
         end
@@ -38552,7 +38587,7 @@ end)()
             local item = mine[name]
             if item then
                 item.char = char
-            elseif not st[name] and not (shared and shared[name] ~= nil) and Aura.apply(p,name) then
+            elseif not st[name] and not (shared and shared[name] ~= nil) and Aura.apply(p,name,nil,true) then
                 mine[name] = {entry=Aura.state[uid][name], last=now, char=char}
             end
         end
@@ -38622,7 +38657,9 @@ end)()
                 for name in pairs(found) do names[#names + 1] = name end
                 local mine = applied[p.UserId] or {}
                 local shown = {}
-                for name, item in pairs(mine) do shown[#shown + 1] = name .. (item.missing and " (confirming)" or "") end
+                for name, item in pairs(mine) do
+                    shown[#shown + 1] = name .. (item.missing and " (confirming)" or not item.entry.h and " (waiting for render)" or "")
+                end
                 lines[#lines + 1] = p.Name .. ": Eclipse " .. tostring(p.Character and marked(p.Character) or false) .. " | reads: "
                     .. (#names > 0 and table.concat(names, ", ") or "-") .. " | drawn from signal: " .. (#shown > 0 and table.concat(shown, ", ") or "-")
                     .. " | " .. (p.Character and rawTracks(p.Character) or "no character")
