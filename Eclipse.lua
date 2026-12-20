@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-297" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-298" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -519,11 +519,19 @@ do
     -- properly upon exit"). That used to count as an empty file, so the reader wrote back ALL its own
     -- values (an alt's stale theme over the one you just picked) or started on the default theme.
     local function readDisk()
-        if not (isfile and readfile) then return nil end
-        local okE, exists = pcall(isfile, SETTINGS.ConfigFile)
-        if not okE then return nil, true end
-        if not exists then return {} end
-        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(SETTINGS.ConfigFile)) end)
+        if not readfile then return nil end
+        if isfile then
+            local okE, exists = pcall(isfile, SETTINGS.ConfigFile)
+            if not okE then return nil, true end
+            if not exists then return {} end
+        end
+        local read, raw = pcall(readfile, SETTINGS.ConfigFile)
+        if not read and not isfile then
+            local reason = tostring(raw):lower()
+            if reason:find("not found",1,true) or reason:find("no such file",1,true) or reason:find("does not exist",1,true) then return {} end
+        end
+        if not read then return nil, true end
+        local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
         if ok and type(data) == "table" then return data end
         return nil, true
     end
@@ -535,7 +543,12 @@ do
     local function write()
         pending = false
         local disk, busy = readDisk()
-        if busy and tries < 20 then -- unreadable right now: try again shortly instead of writing blind
+        if busy and tries >= 20 then
+            tries = 0
+            warn("[Eclipse] Settings unreadable. Preserving existing file.")
+            return
+        end
+        if busy then -- unreadable right now: try again shortly instead of writing blind
             tries = tries + 1
             pending = true
             if task and task.delay then task.delay(0.25, function() if pending then write() end end) else pending = false end
@@ -546,7 +559,7 @@ do
         local out = {}
         for k, v in pairs(disk) do out[k] = v end -- keys this build does not know stay in the file
         for k in pairs(EXTRA) do
-            if Cfg[k] == nil and base[k] ~= nil then out[k] = nil; base[k] = nil end -- cleared here: clear it in the file
+            if Cfg[k] == nil and base[k] ~= nil then out[k] = nil end -- cleared here: clear it in the file
         end
         for k, v in pairs(Cfg) do
             local s = enc(v)
@@ -565,19 +578,29 @@ do
             end -- else unchanged here: the file's value (maybe set by another client) stays
         end
         local s = enc(out)
-        local ok = s ~= nil and pcall(writefile, SETTINGS.ConfigFile, s)
+        local ok = s ~= nil and pcall(function()
+            assert(writefile(SETTINGS.ConfigFile, s) ~= false)
+            if readfile then assert(readfile(SETTINGS.ConfigFile) == s) end
+        end)
         if ok then
             -- only a write that went through counts as saved; a failed one (file busy) is tried again
+            for k in pairs(EXTRA) do if Cfg[k] == nil then base[k] = nil end end
             for k, v in pairs(newBase) do base[k] = v end
             tries = 0
         elseif tries < 20 and task and task.delay then
             tries = tries + 1
             pending = true
             task.delay(0.25, function() if pending then write() end end)
+        else
+            tries = 0
+            warn("[Eclipse] Could not verify settings write. Check file access.")
         end
     end
     cfgSave = function(now)
-        if not writefile then return end
+        if not writefile then
+            if now == true then warn("[Eclipse] File writes unavailable. Key changes are session-only.") end
+            return
+        end
         if now == true or genv.EclipseActive == false or not (task and task.delay) then write(); return end
         if pending then return end
         pending = true
@@ -4722,6 +4745,112 @@ function Pup.stylePanel(panel)
     table.insert(Theme.listeners, function() pcall(apply) end)
 end
 
+-- Keep the engine's name -> key format. Older engines ignore the nested path map.
+function Pup.installKeyStore(rs)
+    if not rs or rs.eclipseKeys or not rs.REANIM_KEYBINDS_FILE or not rs.savedReanimKeybinds then return end
+    rs.eclipseKeys = true
+    local jobs = {}
+    local function save(path, data)
+        local job = {}
+        jobs[path] = job
+        local function attempt(n)
+            if jobs[path] ~= job or _G._pup_reanimState ~= rs then return end
+            local ok = pcall(function()
+                if makefolder and isfolder and not isfolder("Eclipse") then makefolder("Eclipse") end
+                local text = HttpService:JSONEncode(data)
+                assert(writefile(path, text) ~= false)
+                if readfile then assert(readfile(path) == text) end
+            end)
+            if not ok and jobs[path] == job then
+                if n < 3 and writefile then
+                    task.delay(.2*n, function() attempt(n+1) end)
+                else
+                    note("Keys", "Could not save " .. path .. ". Changes are session-only.", RED)
+                end
+            end
+        end
+        attempt(1)
+    end
+    local function read(path)
+        if not readfile then return {} end
+        for i = 1, 3 do
+            local ok, data = pcall(function()
+                if isfile and not isfile(path) then return {} end
+                return HttpService:JSONDecode(readfile(path))
+            end)
+            if ok and type(data) == "table" then return data end
+            if i < 3 then task.wait(.05) end
+        end
+        return {}
+    end
+    local function valid(key)
+        return type(key)=="string" and key~="" and key~="Unknown" and key:sub(1,5)~="Mouse"
+    end
+    for action,key in pairs(read(rs.PLAY_BINDS_FILE)) do
+        if rs.playBinds[action] ~= nil and valid(key) then rs.playBinds[action]=key end
+    end
+    if #rs.speedBinds == 0 then
+        for _,row in ipairs(read(rs.SPEED_BINDS_FILE)) do
+            local speed=type(row)=="table" and tonumber(row.speed)
+            if speed then
+                table.insert(rs.speedBinds,{key=valid(row.key) and row.key~="None" and row.key or nil,
+                    speed=math.clamp(math.floor(speed+.5),1,30)})
+            end
+        end
+    end
+    rs.savePlayBinds = function() save(rs.PLAY_BINDS_FILE,rs.playBinds) end
+    rs.saveSpeedBinds = function()
+        local rows={}
+        for _,row in ipairs(rs.speedBinds) do
+            if not row.fresh then rows[#rows+1]={key=row.key or "None",speed=row.speed} end
+        end
+        save(rs.SPEED_BINDS_FILE,rows)
+    end
+
+    local data=read(rs.REANIM_KEYBINDS_FILE)
+    local paths=type(data.__eclipsePaths)=="table" and data.__eclipsePaths or {}
+    local pending=rs.savedReanimKeybinds
+    local function localPath(path)
+        return type(path)=="string" and path:match("^Eclipse/") and not path:find("..",1,true)
+            and not path:find("\\",1,true)
+    end
+    for name,key in pairs(data) do
+        if type(name)=="string" and valid(key) and key~="None" then
+            pending[name]=key
+            local path=paths[name]
+            -- Legacy preloaded entries used the display name, but filenames use underscores.
+            if path==nil and not rs.favKeybinds[key] and name:match("^[%w _%-()]+$") then
+                path="Eclipse/preloaded/"..name:gsub(" ","_")..".lua"
+            end
+            if localPath(path) then
+                local ok,exists=pcall(function()
+                    if isfile then return isfile(path) end
+                    return readfile and type(readfile(path))=="string"
+                end)
+                if ok and exists then rs.favKeybinds[key]={name=name,url=path} end
+            end
+        end
+    end
+    -- Only unresolved names should be rebound when a late folder scan adds items.
+    for _,bind in pairs(rs.favKeybinds) do pending[bind.name]=nil end
+    rs.saveReanimKeybinds=function()
+        local out,used={},{}
+        for key,bind in pairs(rs.favKeybinds) do
+            out[bind.name],used[key]=key,true
+            paths[bind.name]=localPath(bind.url) and bind.url or nil
+        end
+        for _,list in ipairs({rs.customItems,rs.favsItems,rs.globalItems}) do
+            for _,item in ipairs(list) do if item.name then pending[item.name]=nil end end
+        end
+        for name,key in pairs(pending) do
+            if used[key] or out[name] then pending[name]=nil else out[name]=key end
+        end
+        for name in pairs(paths) do if not out[name] then paths[name]=nil end end
+        if next(paths) then out.__eclipsePaths=paths end
+        save(rs.REANIM_KEYBINDS_FILE,out)
+    end
+end
+
 -- Builds the Reanimate panel on first use.
 function Pup.ensure()
     if typeof(_G._reanimPanel) == "Instance" then return true end
@@ -4744,6 +4873,7 @@ function Pup.ensure()
     local initStart = os.clock()
     local okInit, err = pcall(Pup.init)
     local rs = _G._pup_reanimState
+    if okInit and type(rs)=="table" then Pup.installKeyStore(rs) end
     if type(rs) == "table" and rs.bumpReanimSpeed and not rs.eclipseSteps then
         local bump = rs.bumpReanimSpeed
         rs.bumpReanimSpeed = function(direction)
@@ -7155,7 +7285,7 @@ function H.barkey(a)
     if not k then note("Command bar", "Unknown key - try F2, Semicolon, MouseButton3 or off", RED); return end
     if k ~= "" and k == Cfg.uiKey then note("Command bar", k .. " already shows/hides the whole UI", RED); return end
     Cfg.barKey = k
-    cfgSave()
+    cfgSave(true)
     if UIAPI.barKeyChanged then pcall(UIAPI.barKeyChanged) end
     note("Command bar", k ~= "" and (k .. " now shows/hides the command bar") or "Command bar key off", LIGHT)
 end
@@ -7169,7 +7299,7 @@ function H.uikey(a)
     if not a[1] then note("UI Key", Cfg.uiKey); return end
     if not kc then note("UI Key", "Unknown key", RED); return end
     Cfg.uiKey = kc.Name
-    cfgSave()
+    cfgSave(true)
     note("UI Key", kc.Name, LIGHT)
 end
 
@@ -11836,6 +11966,7 @@ local function buildReanimPanel(screenGui)
             if not (rs and type(rs.favKeybinds) == "table") then return end
             local b = rs.favKeybinds[k]
             rs.favKeybinds[k] = nil
+            if b and rs.savedReanimKeybinds then rs.savedReanimKeybinds[b.name]=nil end
             call("saveReanimKeybinds")
             note("Reanim", k .. " no longer plays " .. tostring(b and b.name or "anything"):sub(1, 24))
             akSig = nil
@@ -19349,7 +19480,7 @@ end)()
         UIAPI.keyCapture(kb, function() return Cfg.rewindKey end, function(name)
             if name == "" or name:sub(1, 5) == "Mouse" then note("Rewind", "Pick a keyboard key", RED); return end
             Cfg.rewindKey = name
-            cfgSave()
+            cfgSave(true)
         end, function(v) return tostring(v or "R") end, false)
         uiSlider(f, "How far back", UDim2.fromOffset(16, 124), IW, {
             min = 5, max = 180, step = 5, value = math.clamp(tonumber(Cfg.rewindSeconds) or 60, 5, 180),
@@ -20876,7 +21007,7 @@ end)()
         { "Top-speed FOV", "maxFov", 60, 120, 1, "%.0f" }, { "Strafe tilt (degrees)", "tiltDeg", 0, 15, 0.5, "%.1f" },
         { "View bob (degrees)", "bobAmount", 0, 4, 0.1, "%.1f" },
     }
-    local function setKey(k, v) Cfg.evade = Cfg.evade or {}; Cfg.evade[k] = v; cfgSave() end
+    local function setKey(k, v) Cfg.evade = Cfg.evade or {}; Cfg.evade[k] = v; cfgSave(true) end
     function UIAPI.buildEvadePanel(screenGui)
         local W, HGT = 380, 580
         local f = uiWindow(screenGui, "evade", "Evade movement", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
@@ -21417,7 +21548,7 @@ end)()
     function S.cfg() return cfgOf("space", S.DEFAULTS) end
     function I.cfg() return cfgOf("ifly", I.DEFAULTS) end
     function S.setKey(k, v) if type(Cfg.space) ~= "table" then Cfg.space = {} end; Cfg.space[k] = v; cfgSave() end
-    function I.setKey(k, v) if type(Cfg.ifly) ~= "table" then Cfg.ifly = {} end; Cfg.ifly[k] = v; cfgSave() end
+    function I.setKey(k, v) if type(Cfg.ifly) ~= "table" then Cfg.ifly = {} end; Cfg.ifly[k] = v; cfgSave(true) end
 
     -- The shared system is 50,000 studs above the map. Fog hides the ground.
     S.VOID = { up = 50000, fogStart = 25000, fogEnd = 40000 }
@@ -33802,7 +33933,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
     local placeKey = tostring(game.PlaceId)
     local function wps() local t = Cfg.hubWaypoints[placeKey]; if not t then t = {}; Cfg.hubWaypoints[placeKey] = t end return t end
     Hub.waypoints = wps
-    local function changed() cfgSave(); if Hub.refresh then Hub.refresh() end end
+    local function changed(now) cfgSave(now); if Hub.refresh then Hub.refresh() end end
     local function wp(name)
         name = need(name and name:lower(), "Which waypoint?")
         local v = need(wps()[name], "No waypoint called " .. name)
@@ -34355,12 +34486,12 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         local found
         for _, k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:lower() == key:lower() then found = k.Name end end
         Cfg.hubBinds[need(found, "No key called " .. key)] = need(join(a, 2), "Which command?")
-        changed(); say(found .. " runs: " .. join(a, 2))
+        changed(true); say(found .. " runs: " .. join(a, 2))
     end)
     reg("unbind", {}, "Binds", "<key>", "Remove a key bind", function(a)
         local key = need(a[1], "Which key?"):lower()
         for k in pairs(Cfg.hubBinds) do if k:lower() == key then Cfg.hubBinds[k] = nil end end
-        changed()
+        changed(true)
     end)
     table.insert(conns, UserInputService.InputBegan:Connect(function(i, busy)
         local line = not busy and Cfg.hubBinds[i.KeyCode.Name]
@@ -42355,7 +42486,7 @@ local function createUI()
         if name:find("MouseButton", 1, true) then note("UI Key", "Pick a keyboard key for the whole UI", RED); return end
         if name == Cfg.barKey then note("UI Key", name .. " already shows/hides the command bar", RED); return end
         Cfg.uiKey = name
-        cfgSave()
+        cfgSave(true)
         note("UI Key", name, LIGHT)
     end, function(name) return "Whole UI: " .. tostring(name) .. "   (click to change)" end, false)
 
