@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-307" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-308" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1788,7 +1788,18 @@ do
         return sheet.uri
     end
     -- Depth-tested, transparent sheets. Keep the native layers until the image loads.
-    function Aura.flipbook(parent,id,size,y,z)
+    -- Switch the entire native effect alongside its billboard, per texture.
+    -- Disabling an emitter alone leaves previously spawned particles alive.
+    function Aura.nativeLayers(emitters,beams)
+        return function(enabled)
+            for _,e in ipairs(emitters) do
+                e.Enabled=enabled
+                if not enabled then e:Clear() end
+            end
+            for _,beam in ipairs(beams or {}) do beam.Enabled=enabled end
+        end
+    end
+    function Aura.flipbook(parent,id,size,y,z,setNative)
         local sheet=sheets[id]
         local uri=resolve(sheet)
         -- Built-in sprites also cover clients without local file support.
@@ -1799,9 +1810,10 @@ do
         local image
         if uri then
             image=fxNew("ImageLabel",{BackgroundTransparency=1,Size=UDim2.fromScale(1,1),
-                Image=uri,ImageRectSize=Vector2.new(cell,cell)},board)
+                Image=uri,ImageTransparency=1,ImageRectSize=Vector2.new(cell,cell)},board)
         end
         local last=-1
+        local detailed=false
         local layers={}
         local function smoke(w,h,r,g,b,alpha)
             layers[#layers+1]=fxNew("ImageLabel",{BackgroundTransparency=1,
@@ -1823,21 +1835,25 @@ do
         end
         return board,function(cycle,strength)
             local i=math.floor(cycle%1*16)
-            local loaded=image and image.IsLoaded
-            if loaded and #layers>0 then
-                for _,layer in ipairs(layers) do layer:Destroy() end
-                layers={}
+            local loaded=image~=nil and image.IsLoaded==true
+            if loaded~=detailed then
+                if setNative then setNative(not loaded) end
+                for _,layer in ipairs(layers) do layer.Visible=not loaded end
+                image.ImageTransparency=loaded and 0 or 1
+                detailed=loaded
             end
             if i~=last then
                 if image then image.ImageRectOffset=Vector2.new(i%4*cell,math.floor(i/4)*cell) end
                 last=i
             end
-            for j,layer in ipairs(layers) do
-                layer.Rotation=(id=="rose" and 12 or 46)*math.sin(cycle*math.pi*2+j*.57)
+            if not detailed then
+                for j,layer in ipairs(layers) do
+                    layer.Rotation=(id=="rose" and 12 or 46)*math.sin(cycle*math.pi*2+j*.57)
+                end
             end
             if strength then
                 board.Enabled=strength>.025
-                if image then image.ImageTransparency=1-strength end
+                if detailed then image.ImageTransparency=1-strength end
                 if board.Enabled then board.Size=UDim2.fromScale(size*strength,size*strength) end
             end
             return loaded
@@ -2011,19 +2027,21 @@ Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimso
             for _,glow in pairs(overlays) do pcall(function() glow:Destroy() end) end
             for obj,record in pairs(changes) do restore(obj,record) end
         end
-        local board,frame=Aura.flipbook(c.hrp,"rose",9.8*scale,.55*scale,-1.45*scale)
+        local board,frame=Aura.flipbook(c.hrp,"rose",9.8*scale,.55*scale,-1.45*scale,Aura.nativeLayers(emitters))
         if board then h.objs[#h.objs+1]=board end
         local nextScan=0
         function h.step(t)
-            if frame then frame(t/spec.period) end
+            local detailed=frame and frame(t/spec.period)
             local phase=(t%spec.period)*2*math.pi/spec.period
-            for i,a in ipairs(ring) do
-                local angle=(i-1)*2*math.pi/count
-                local wave=phase+angle*3
-                local r=spec.radius+spec.wave*math.sin(wave)+spec.curl*math.cos(2*phase-angle)
-                a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
+            if not detailed then
+                for i,a in ipairs(ring) do
+                    local angle=(i-1)*2*math.pi/count
+                    local wave=phase+angle*3
+                    local r=spec.radius+spec.wave*math.sin(wave)+spec.curl*math.cos(2*phase-angle)
+                    a.Position=Vector3.new(math.cos(angle)*r,-1.2+.42*math.cos(wave),math.sin(angle)*r*.73)*scale
+                end
+                crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
             end
-            crown.Position=Vector3.new(.22*math.sin(phase),1+.14*math.cos(phase),0)*scale
             light.Brightness=.7+.16*math.cos(phase)
             if t>=nextScan then nextScan=t+.5; hair() end
         end
@@ -38824,13 +38842,15 @@ end)()
                 local s=orb.side
                 local color,hot=rgb(table.unpack(orb.color)),rgb(table.unpack(orb.hot))
                 local body=ball(color,spec.diameter)
-                local _,frame=Aura.flipbook(body,s<0 and "red" or "blue",spec.diameter*1.75,0,0)
+                local emitters,ribbons={},{}
+                local _,frame=Aura.flipbook(body,s<0 and "red" or "blue",spec.diameter*1.75,0,0,
+                    Aura.nativeLayers(emitters,ribbons))
                 local o={body=body,side=s,rings={},frame=frame,offset=cf(table.unpack(orb.position))}
                 orbs[#orbs+1]=o
                 fxNew("PointLight",{Color=color,Brightness=.72,Range=5,Shadows=false},body)
                 for j=1,2 do
                     local dust=j==2
-                    fxNew("ParticleEmitter",{Texture=dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
+                    emitters[j]=fxNew("ParticleEmitter",{Texture=dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
                         Color=ColorSequence.new(hot,color),LightEmission=dust and .85 or .15,LightInfluence=0,
                         Size=NumberSequence.new(dust and .13 or 1.9,dust and .01 or .8),
                         Shape=Enum.ParticleEmitterShape.Sphere,ShapeStyle=Enum.ParticleEmitterShapeStyle.Surface,
@@ -38848,6 +38868,7 @@ end)()
                         if k>1 then
                             local ribbon=beam(ring[k-1],ring[k],hot,.009+.033*math.sin((k-1.5)*math.pi/8))
                             ribbon.Width1=ribbon.Width0
+                            ribbons[#ribbons+1]=ribbon
                         end
                     end
                 end
@@ -38931,12 +38952,15 @@ end)()
             local phase=t*2*math.pi/spec.period
             for _,o in ipairs(orbs) do
                 o.body.CFrame=root*o.offset
-                if o.frame then o.body.Transparency=o.frame(t*1.25) and 1 or .64 end
-                for j,ring in ipairs(o.rings) do
-                    for k,a in ipairs(ring) do
-                        local theta=o.side*(phase*3+(j-1)*math.pi/2+(k-1)*4.3/8)
-                        local r=1.47+.14*math.sin(3*theta+phase)
-                        a.Position=V(r*math.cos(theta),.48*r*math.sin(theta)+.32*math.cos(theta)+.7*((j-1)%2-.5),-r*math.sin(theta))
+                local detailed=o.frame and o.frame(t*1.25)
+                o.body.Transparency=detailed and 1 or .64
+                if not detailed then
+                    for j,ring in ipairs(o.rings) do
+                        for k,a in ipairs(ring) do
+                            local theta=o.side*(phase*3+(j-1)*math.pi/2+(k-1)*4.3/8)
+                            local r=1.47+.14*math.sin(3*theta+phase)
+                            a.Position=V(r*math.cos(theta),.48*r*math.sin(theta)+.32*math.cos(theta)+.7*((j-1)%2-.5),-r*math.sin(theta))
+                        end
                     end
                 end
             end

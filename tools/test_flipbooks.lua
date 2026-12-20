@@ -16,12 +16,14 @@ function e.writefile(path,png) files[path]=png;writes=writes+1 end
 function e.getcustomasset(path)return path end
 for _,id in ipairs({"red","blue","violet","rose"}) do
     obj={}
-    local gui,advance=e.Aura.flipbook({},id,4,0,0)
+    local emitter={Enabled=true,clears=0,Clear=function(self) self.clears=self.clears+1 end}
+    local beam={Enabled=true}
+    local gui,advance=e.Aura.flipbook({},id,4,0,0,e.Aura.nativeLayers({emitter},{beam}))
     local image=obj[2]
     local file=assert(io.open("assets/exclusive/"..id..".png","rb"))
     assert(files[image.Image]==file:read("a"))
     file:close()
-    assert(not advance(0) and not obj[3].dead)
+    assert(not advance(0) and emitter.Enabled and beam.Enabled and image.ImageTransparency==1)
     image.IsLoaded=true
     local cell=image.ImageRectSize[1]
     for i=0,31 do
@@ -29,7 +31,12 @@ for _,id in ipairs({"red","blue","violet","rose"}) do
         assert(image.ImageRectOffset[1]==i%4*cell and image.ImageRectOffset[2]==math.floor(i%16/4)*cell)
     end
     advance(.2,0)
-    assert(not gui.Enabled and obj[3].dead)
+    assert(not gui.Enabled and not obj[3].Visible and not emitter.Enabled and not beam.Enabled)
+    assert(emitter.clears==1)
+    image.IsLoaded=false
+    assert(not advance(.3,1) and image.ImageTransparency==1 and obj[3].Visible and emitter.Enabled and beam.Enabled)
+    image.IsLoaded=true
+    assert(advance(.4,1) and not obj[3].Visible and emitter.clears==2 and image.ImageTransparency==0)
     e.Aura.flipbook({},id,4,0,0)
 end
 assert(writes==4)

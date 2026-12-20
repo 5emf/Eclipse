@@ -9,9 +9,14 @@ mt.__mul,mt.__add,mt.__sub=val,val,val
 mt.__index={Cross=val,Dot=function()return .1 end,Lerp=val,Inverse=val,Unit=val(),UpVector=val(),LookVector=val(),Rotation=val()}
 local ctor={new=val,identity=val(),fromAxisAngle=val,fromRGB=val}
 local now,busy,mode,callback,low=0,false,"idle",nil,false
-local effects,parts={},{}
+local effects,parts,images,emitters={},{},{},{}
 local function create(type,p)
     p.ClassName=type
+    if type=="ParticleEmitter" then
+        p.Enabled=true
+        p.Clear=function(self) self.cleared=true end
+        emitters[#emitters+1]=p
+    elseif type=="ImageLabel" and p.ImageRectSize then images[#images+1]=p end
     if type=="Beam" then effects[#effects+1]=p end
     return p
 end
@@ -32,7 +37,13 @@ assert(load(part("Aura.exclusive =", 'Aura.register("the_strongest"')..
     part("    function UIAPI.strongest(","    -- If sustained walk input"),"strongest","t",env))()
 for _,r15 in ipairs({false,true}) do
     low=not r15
-    parts,effects={},{}
+    parts,effects,images,emitters={},{},{},{}
+    if r15 then
+        env.UDim2={fromScale=val}
+        env.Vector2=ctor
+        env.writefile=function()end
+        env.getcustomasset=function(path)return path end
+    end
     local rig={}
     local joint={Name="Shoulder",Enabled=true,Parent=rig,Part0={Name="Torso",Parent=rig},Part1={Name=r15 and "RightUpperArm" or "Right Arm",Parent=rig},C0=val(),IsA=function(_,k)return k=="Motor6D"end}
     function rig:GetDescendants()return {joint}end
@@ -43,7 +54,17 @@ for _,r15 in ipairs({false,true}) do
     assert(#parts==3 and parts[3].Transparency==1)
     for i=1,192 do
         now=i/24
+        if r15 and i==2 then images[1].IsLoaded=true end
+        if r15 and i==3 then images[2].IsLoaded=true end
         callback(1/24);h.step(now)
+        if r15 and i==2 then
+            assert(parts[1].Transparency==1 and parts[2].Transparency<1)
+            assert(not emitters[1].Enabled and emitters[2].cleared and emitters[3].Enabled)
+            assert(effects[1].Enabled==false and effects[33].Enabled~=false)
+        end
+        if r15 and i==3 then
+            assert(parts[2].Transparency==1 and emitters[4].cleared and effects[33].Enabled==false)
+        end
         if i==96 then
             assert(parts[3].Transparency<.5 and effects[#effects].Enabled and joint.Transform~=ctor.identity)
             busy=true;callback(.1);h.step(now)

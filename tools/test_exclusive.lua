@@ -86,6 +86,34 @@ env.plr.Character=original
 local function attach(player,char)
     return env.Aura.defs[id].build({player=player,char=char,hrp={Size={Y=2}}})
 end
+do
+    local sheet,particles=nil,{}
+    local create=env.fxNew
+    env.UDim2={fromScale=tuple}
+    env.writefile=function()end
+    env.getcustomasset=function(path)return path end
+    env.fxNew=function(kind,props,parent)
+        if kind=="ImageLabel" and props.ImageRectSize then sheet=props end
+        if kind=="ParticleEmitter" then
+            props.Enabled=true
+            props.Clear=function(self)self.cleared=true end
+            particles[#particles+1]=props
+        end
+        return create(kind,props,parent)
+    end
+    local active=attach(env.plr,original)
+    assert(#particles>0 and particles[1].Enabled)
+    sheet.IsLoaded=true
+    active.step(.2)
+    for _,e in ipairs(particles) do assert(not e.Enabled and e.cleared) end
+    assert(oldPart.Material=="Neon")
+    sheet.IsLoaded=false
+    active.step(.4)
+    for _,e in ipairs(particles) do assert(e.Enabled) end
+    active.destroy()
+    env.fxNew,env.UDim2=create,nil
+    print("Rose fallback emitters cleared, hair retained and reload recovered")
+end
 local self=attach(env.plr,original)
 assert(oldPart.Material=="Neon" and cap.Material=="plastic")
 oldPart.TextureID="newTexture"
