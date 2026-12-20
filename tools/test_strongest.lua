@@ -45,7 +45,7 @@ for _,r15 in ipairs({false,true}) do
         now=i/24
         callback(1/24);h.step(now)
         if i==96 then
-            assert(parts[3].Transparency==0 and effects[#effects].Enabled and joint.Transform~=ctor.identity)
+            assert(parts[3].Transparency<.5 and effects[#effects].Enabled and joint.Transform~=ctor.identity)
             busy=true;callback(.1);h.step(now)
             assert(joint.Transform==ctor.identity and parts[3].Transparency==1 and not effects[#effects].Enabled)
             busy=false

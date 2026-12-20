@@ -22,8 +22,25 @@ for name in ("the_strongest", "rose_inferno"):
     encoded = base64.b64encode(raw).decode()
     lines.append(f'        {name} = "{encoded}",\n')
 packed = "".join(lines)
+result = head + begin + packed + end + tail
+
+import hashlib
+import struct
+begin = "    -- BEGIN EXCLUSIVE PNG\n"
+end = "    -- END EXCLUSIVE PNG"
+head, rest = result.split(begin)
+_, tail = rest.split(end)
+lines = []
+for name in ("red", "blue", "violet", "rose"):
+    png = (root / "assets/exclusive" / (name + ".png")).read_bytes()
+    w, h = struct.unpack(">II", png[16:24])
+    assert w == h and w <= 1024 and w % 4 == 0
+    tag = hashlib.sha256(png).hexdigest()[:12]
+    data = base64.b64encode(png).decode()
+    lines.append(f'        {name} = {{cell={w//4},bytes={len(png)},file="{name}-{tag}",data="{data}"}},\n')
+result = head + begin + "".join(lines) + end + tail
 if args.check:
-    if packed != old:
+    if result != src:
         raise SystemExit("Embedded aura data needs regeneration")
 else:
-    script.write_text(head + begin + packed + end + tail)
+    script.write_text(result)
