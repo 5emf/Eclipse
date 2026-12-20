@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-304" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-305" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1716,7 +1716,10 @@ function Aura.texture(file, auraName)
 end
 
 -- Exclusive library grants. Keep these out of general whitelist and RNG ownership.
-Aura.exclusive = { rose_inferno = "Rosé Inferno" }
+Aura.exclusive = { rose_inferno = "Rosé Inferno", the_strongest = "The Strongest" }
+Aura.register("the_strongest", "Twin orbs and a crackling violet palm charge", function(c)
+    return UIAPI.strongest(c)
+end, {ownColors=true})
 Aura.register("rose_inferno", "Rosé fire with a violet corona and rising crimson curls", function(c)
     local rgb, key = Color3.fromRGB, NumberSequenceKeypoint.new
     local h, emitters = {objs={}}, {}
@@ -36645,7 +36648,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
             for _, id in ipairs(Aura.order) do
                 if Aura.exclusive[id] then
                     if tab == "all" or tab == "exclusive" then
-                        out[#out+1] = {id=id, name=L.niceName(id), special=true, color=Color3.fromRGB(255,65,160)}
+                        out[#out+1] = {id=id, name=L.niceName(id), special=true, color=id=="the_strongest" and Color3.fromRGB(171,94,255) or Color3.fromRGB(255,65,160)}
                     end
                 elseif not mine[id] and tab ~= "exclusive" then
                     local only = AuraSync.ownerOnly(id)
@@ -36704,7 +36707,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
                         b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundColor3 = PAL.CARD }):Play() end)
                         b.MouseButton1Click:Connect(function()
-                            if entry.id=="rose_inferno" and Cfg.myAura==entry.id then
+                            if Aura.exclusive[entry.id] and Cfg.myAura==entry.id then
                                 selected=nil
                                 L.wearSelf(nil)
                                 mark()
@@ -38672,6 +38675,172 @@ end)()
             if v.X*v.X+v.Z*v.Z>1 then return "walk" end
         end
         return "idle"
+    end
+    -- The Strongest. Orb positions are in root space. Only their surface layers swirl.
+    function UIAPI.strongest(c)
+        local V, rgb, cf = Vector3.new, Color3.fromRGB, CFrame.new
+        local mine = c.player == plr
+        local hum = c.char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        local h = {objs={},maps={jointMap(c.char)}}
+        local low = UIAPI.lowEnd()
+        local orbs, arcs = {}, {}
+        local conn, blend, lastTick = nil, 0, -1
+        local function dispose()
+            if conn then conn:Disconnect(); conn=nil end
+            clearPose(h)
+        end
+        h.destroy=dispose
+        local function ball(color,diameter)
+            local o=fxPart({Shape=Enum.PartType.Ball,Material=Enum.Material.Neon,Color=color,
+                Size=V(1,1,1)*diameter,Transparency=.27,CFrame=c.hrp.CFrame})
+            h.objs[#h.objs+1]=o
+            return o
+        end
+        local function node(parent) return fxNew("Attachment",{},parent) end
+        local function beam(a,b,color,width)
+            return fxNew("Beam",{Attachment0=a,Attachment1=b,Width0=width,Width1=width*.55,
+                Color=ColorSequence.new(color),LightEmission=1,LightInfluence=0,FaceCamera=true,Segments=1},a)
+        end
+        local violet=rgb(166,54,255)
+        local charge, light
+        local function create()
+            for _,s in ipairs({-1,1}) do
+                local color = s<0 and rgb(255,6,64) or rgb(0,121,255)
+                local hot = s<0 and rgb(255,42,149) or rgb(45,237,255)
+                local body=ball(color,2.62)
+                local o={body=body,side=s,rings={}}
+                orbs[#orbs+1]=o
+                fxNew("PointLight",{Color=color,Brightness=1.45,Range=6,Shadows=false},body)
+                for j=1,2 do
+                    local dust=j==2
+                    fxNew("ParticleEmitter",{Texture=dust and "rbxasset://textures/particles/sparkles_main.dds" or "rbxasset://textures/particles/smoke_main.dds",
+                        Color=ColorSequence.new(hot,color),LightEmission=.91,LightInfluence=0,
+                        Size=NumberSequence.new(dust and .13 or 1.9,dust and .01 or .8),
+                        Shape=Enum.ParticleEmitterShape.Sphere,ShapeStyle=Enum.ParticleEmitterShapeStyle.Surface,
+                        LockedToPart=true,Speed=NumberRange.new(.18,dust and 1.35 or .48),
+                        Lifetime=NumberRange.new(.45,1.05),Rate=low and 16 or 36,
+                        Rotation=NumberRange.new(-180,180),RotSpeed=NumberRange.new(80*s),
+                        Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),
+                            NumberSequenceKeypoint.new(.24,dust and .05 or .35),NumberSequenceKeypoint.new(1,1)})},body)
+                end
+                for j=1,(low and 2 or 4) do
+                    local ring={}
+                    o.rings[j]=ring
+                    for k=1,9 do
+                        ring[k]=node(body)
+                        if k>1 then
+                            local ribbon=beam(ring[k-1],ring[k],hot,.026+.17*math.sin((k-1.5)*math.pi/8))
+                            ribbon.Width1=ribbon.Width0
+                        end
+                    end
+                end
+            end
+            charge=ball(violet,.8)
+            charge.Transparency=1
+            light=fxNew("PointLight",{Color=violet,Range=7,Brightness=0},charge)
+            for j=1,(low and 4 or 8) do
+                local a={nodes={node(charge)},lines={}}
+                arcs[j]=a
+                for k=2,9 do
+                    a.nodes[k]=node(charge)
+                    local line=beam(a.nodes[k-1],a.nodes[k],k%3==0 and rgb(252,209,255) or rgb(185,96,255),.039)
+                    line.Enabled=false
+                    a.lines[k-1]=line
+                end
+            end
+        end
+        local function smooth(x)
+            x=math.clamp(x,0,1)
+            return x*x*(3-2*x)
+        end
+        local down=V(0,-1,0)
+        local function orient(v)
+            v=v.Unit
+            return CFrame.fromAxisAngle(down:Cross(v).Unit,math.acos(math.clamp(down:Dot(v),-1,1)))
+        end
+        local map=h.maps[1]
+        local function pose(name,rot)
+            local j=map[name]
+            if j and j.motor.Parent and j.motor.Enabled then
+                j.last=CFrame.identity:Lerp(j.inv*rot*j.rot,blend)
+                j.motor.Transform=j.last
+            end
+        end
+        local function animate(dt)
+            local stack=Aura.state[c.player.UserId] or {}
+            if not c.hrp.Parent or not hum.Parent or Aura.hasReaper(stack) or stack.gothic_tomes
+                or UIAPI.poseBusy(mine,hum) or R.movement(hum,c.hrp,mine)~="idle" then
+                if blend>0 then clearPose(h) end
+                blend=0
+                return
+            end
+            blend=math.min(1,blend+dt*6)
+            local t=workspace:GetServerTimeNow()%8
+            local q=smooth((t-2)/1.65)*(1-smooth((t-6)/1.65))
+            for _,s in ipairs({-1,1}) do
+                local side=s<0 and "Right" or "Left"
+                local shoulder=V(.99*s,.54,0)
+                local elbow=V(1.23*s,-.28,-.53):Lerp(s<0 and V(-1.29,.39,-1.08) or V(1.13,-.23,-.6),q)
+                local wrist=V(.16*s,.32,-1.04):Lerp(s<0 and V(-1.54,.44,-2.26) or V(.28,.68,-1.14),q)
+                local upper,lower=orient(elbow-shoulder),orient(wrist-elbow)
+                pose(side.."UpperArm",upper)
+                pose(side.."LowerArm",upper:Inverse()*lower)
+                pose(side.."Hand",lower:Inverse()*orient(V(-.06,1-(s<0 and q or 0),-.03-(s<0 and q or 0))))
+                pose(side.." Arm",orient(wrist-shoulder))
+            end
+        end
+        h.step=function(now)
+            local root=c.hrp.CFrame
+            local t=now%8
+            local phase=t*math.pi/4
+            for _,o in ipairs(orbs) do
+                o.body.CFrame=root*cf(o.side*3.28,.62,1.18)
+                for j,ring in ipairs(o.rings) do
+                    for k,a in ipairs(ring) do
+                        local theta=o.side*(phase*3+(j-1)*math.pi/2+(k-1)*4.3/8)
+                        local r=1.47+.14*math.sin(3*theta+phase)
+                        a.Position=V(r*math.cos(theta),.48*r*math.sin(theta)+.32*math.cos(theta)+.7*((j-1)%2-.5),-r*math.sin(theta))
+                    end
+                end
+            end
+            local q=blend*smooth((t-2)/1.65)*(1-smooth((t-6)/1.65))
+            local hand=c.char:FindFirstChild("RightHand") or c.char:FindFirstChild("Right Arm")
+            local on=hand~=nil and q>.025
+            charge.Transparency=on and 1-q or 1
+            light.Brightness=on and q*(3+.6*math.sin(now*21)) or 0
+            if on then
+                charge.CFrame=cf(hand.Position+root.UpVector*.58+root.LookVector*(hand.Name=="Right Arm" and 1 or .24))
+                charge.Size=V(1,1,1)*q*(.85+.08*math.sin(now*21))
+            end
+            local tickId=on and math.floor(now*12) or -1
+            if lastTick==tickId then return end
+            local toggle=lastTick==-1 or not on
+            lastTick=tickId
+            for j,a in ipairs(arcs) do
+                local angle=j*math.pi*2/#arcs+phase
+                local len=q*(1.46+.56*math.noise(j,tickId*.31,.3))
+                for k,line in ipairs(a.lines) do
+                    if toggle then line.Enabled=on end
+                    if on then
+                        local r=k/8*len
+                        a.nodes[k+1].Position=V(math.cos(angle)*r+.27*math.noise(k,j,tickId+.3),
+                            math.sin(angle)*r+.31*math.noise(j,k,tickId+.6),.44*math.sin(j*13)*r)
+                    end
+                end
+            end
+        end
+        local ok,err=pcall(function()
+            create()
+            h.step(workspace:GetServerTimeNow())
+            conn=RunService.PreSimulation:Connect(animate)
+        end)
+        if not ok then
+            dispose()
+            for _,obj in ipairs(h.objs) do obj:Destroy() end
+            error(err)
+        end
+        return h
     end
     -- If sustained walk input produces no horizontal travel, yield the joints and
     -- resume the normal state loop. Do not force velocity or alter game movement settings.

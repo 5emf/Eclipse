@@ -22,6 +22,7 @@ assert(load(part("function Aura.register(","-- a registered aura")..
     part("    function AuraSync.libHas(","    --// AURALIB-END")..
     part("    function L.niceName(","    -- the library is only as wide"),"exclusive","t",env))()
 local id="rose_inferno"
+assert(env.Aura.defs.the_strongest and env.L.niceName("the_strongest")=="The Strongest" and not env.L.owned("the_strongest"))
 assert(env.L.owned(id) and env.L.niceName(id)=="Rosé Inferno")
 env.plr.UserId=111
 assert(not env.L.owned(id),"whitelist and stock cannot confer exclusive access")
@@ -146,7 +147,7 @@ for _,mode in ipairs({"off","swap","stale","tap"}) do
     if mode=="stale" then env.Cfg.myAura=nil end
     if mode=="tap" then
         env.entry,env.mark,env.status={id=id},function()end,{}
-        assert(load(part('if entry.id=="rose_inferno"','                            selected = entry.id'),"tap","t",env))()
+        assert(load(part('if Aura.exclusive[entry.id]','                            selected = entry.id'),"tap","t",env))()
     else
         env.L.wearSelf(mode=="swap" and "reaper_red" or nil)
     end
