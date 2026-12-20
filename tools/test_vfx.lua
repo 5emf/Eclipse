@@ -155,7 +155,7 @@ local env = setmetatable({
     readfile = function(p) local f = assert(io.open(dir .. p:match("[^/]+$"))); local s = f:read("a"); f:close(); files[#files + 1] = p; return s end,
     writefile = function() end,
     HttpService = { JSONDecode = function(_, s) return decode(s) end },
-    RunService = { RenderStepped = renders, Heartbeat = signal(), PreSimulation = presim }, UserInputService = { InputBegan = signal() },
+    RunService = { RenderStepped = renders, Heartbeat = signal(), PreSimulation = presim }, UserInputService = { InputBegan = signal(), TouchEnabled = true },
     workspace = workspace, Aura = Aura, AuraSync = AuraSync, canEditTags = function() return tagManager end,
     genv = { EclipseActive = true }, note = function(t, m) notes[#notes + 1] = m end, RED = 1, LIGHT = 2,
     task = { spawn = function(f, ...) f(...) end, delay = function() end, defer = function(f, ...) f(...) end, wait = function() end },
@@ -472,4 +472,25 @@ check(X.worn.mike_solar ~= nil, "an effect worn through the engine (the black ho
 H.vfx({ "off" })
 check(next(X.worn) == nil, "vfx off takes everything off")
 
+-- Mobile model rendering without GetObjects or custom asset registration.
+local built, firstRead = 0, #files
+for id,def in pairs(Aura.peerDefs) do
+    assert(not Aura.defs[id], "receiver-only model leaked into library: "..id)
+    for _,rig in ipairs({"R6","R15"}) do
+        local char = body(rig)
+        local ctx = {char=char}
+        local h = def.build(ctx) or def.build(ctx)
+        assert(h and h.objs[1].Parent==Aura.folder, "failed model "..id.." "..rig)
+        local effect = X.live[#X.live]
+        assert(effect.sharedAura and effect.char==char)
+        X.stepOne(effect,os.clock())
+        h.destroy()
+        for _,obj in ipairs(h.objs) do obj:Destroy() end
+        X.step()
+        assert(effect.dead and not h.objs[1].Parent)
+        built = built+1
+    end
+end
+assert(built==232 and #files-firstRead==19)
+print("Mobile model fallback: "..built.." R6/R15 builds, 19 shared packs")
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

@@ -108,10 +108,11 @@ env.UIAPI.peerAuras=run(block("    local BASE, SPAN, LIMIT","    local function 
     "return {setReaper=setReaper,reaperMode=reaperMode,send=send,read=read,learn=learn}")
 local peer=env.UIAPI.peerAuras
 sender.tracks[1]={Speed=1,Length=1,Animation={AnimationId="loaded"}}
+sender.tracks[2]={Speed=1,Length=1,Animation={AnimationId="walk"}}
 peer.learn()
 peer.send()
-assert(#sender.tracks==3,"mark and aura should both use the original rig")
-observer.tracks={sender.tracks[3]}
+assert(#sender.tracks==4 and sender.tracks[3].Animation.AnimationId~=sender.tracks[4].Animation.AnimationId,"mark and aura should both use the original rig")
+observer.tracks={sender.tracks[4]}
 assert(peer.read(remote).reaper)
 local priority = env.Enum.AnimationPriority
 priority.Idle,priority.Movement,priority.Action = {Value=0},{Value=1},{Value=2}
@@ -203,7 +204,7 @@ for _,mode in ipairs({"walk","jump","idle","manual","walk"}) do
         assert(hum.WalkSpeed==16 and idle.WeightTarget==.8 and walk.WeightTarget==1 and original.WeightTarget==.7)
         assert(j.Transform==custom and rj.Transform==env.CFrame.identity,"manual control")
     end
-    assert(stops==1 and #sender.tracks==4,"no interrupted playback or duplicate carrier")
+    assert(stops==1 and #sender.tracks==5,"no interrupted playback or duplicate carrier")
 end
 for _,field in ipairs({"syncOn","liveActive"}) do
     rs[field]=true

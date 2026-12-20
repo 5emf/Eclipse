@@ -5,7 +5,7 @@ local function slice(a,b)
     return src:sub(i,assert(src:find(b,i,true))-1)
 end
 local code = slice("    local BASE, SPAN, LIMIT","    -- peeraura:") .. [[
-    return {snapshot=snapshot,acceptPeers=acceptPeers,read=read,send=send,receive=receive,tomes=tomes,learn=learn,mode=setReaper}
+    return {detach=detach,observers=observers,hash=hash,snapshot=snapshot,acceptPeers=acceptPeers,read=read,send=send,receive=receive,tomes=tomes,learn=learn,mode=setReaper}
 ]]
 local clock, server = 0, 1800020034.5
 local function rig()
@@ -29,12 +29,13 @@ end
 local body,tracks=rig()
 local wearer, viewer={UserId=1,Character=body},{UserId=2}
 local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes"}
-local function client(player)
+local function client(player,touch)
     local aura={order=ids,lookup=function(id) return true end,state={{},{}}}
+    if touch then aura.peerDefs={mobile_only={}} end
     local shared,queue={},{}
     local g={settings={book=false,light=true},walking=true,replayAt=server-1.5}
     local env=setmetatable({
-        plr=player,Players={GetPlayers=function()return {wearer,viewer} end},Aura=aura,AuraSync={shared=shared},
+        plr=player,UserInputService={TouchEnabled=touch},Players={GetPlayers=function()return {wearer,viewer} end},Aura=aura,AuraSync={shared=shared},
         UIAPI={Gothic=g}, workspace={GetServerTimeNow=function()return server end},
         Reanim={isClone=function()return false end},Instance={new=function()return {}end},
         Enum={AnimationPriority={Core=0}}, os={clock=function()return clock end},
@@ -140,9 +141,20 @@ assert(render.apply(wearer,"fire",nil,true))
 local job=coroutine.create(pending[2])
 assert(coroutine.resume(job))
 assert(coroutine.status(job)=="suspended")
+local ticket=render.state[1].fire.buildTicket
+local pinned=render.state[1].fire.pendingRoot
+function fresh:FindFirstChild()return pinned end
+render.build(wearer,fresh,"fire")
+assert(render.state[1].fire.buildTicket==ticket,"maintenance restarted a pending build")
 render.remove(wearer,"fire")
 assert(coroutine.resume(job))
 assert(disposed==1 and not render.state[1].fire,"late asset survived unequip")
+render.peerDefs={portable={ownColors=true,build=function()return {objs={}}end}}
+assert(not render.apply(viewer,"portable"),"remote definitions must not grant personal access")
+assert(render.apply(wearer,"portable",nil,true))
+pending[#pending]()
+assert(render.state[1].portable.h,"mobile remote model missing")
+render.remove(wearer,"portable")
 print("Deferred rendering, inventory isolation, late cleanup passed")
 
 local late,lateRig=rig()
@@ -152,11 +164,15 @@ local idle,copies=client(wearer)
 copies.fire={}
 idle.send()
 local early=lateRig.tracks[2]
-assert(early.IsPlaying)
+assert(early.IsPlaying and #lateRig.tracks==2)
+local single,one=client(viewer,true)
+single.receive()
+assert(one.fire,"single asset hidden behind presence")
 table.insert(lateRig.tracks,second)
 clock=clock+3
 idle.send()
-assert(early.dead and lateRig.tracks[#lateRig.tracks].Animation.AnimationId=="idle")
+assert(early.IsPlaying and lateRig.tracks[#lateRig.tracks].Animation.AnimationId=="idle")
+assert(lateRig.tracks[#lateRig.tracks].Speed==999983,"separate presence did not resume")
 print("Late second animation recovered")
 
 -- Neither rig exposes an Animator. Exchange the real snapshots in both directions.
@@ -190,3 +206,46 @@ clock=clock+13
 right.receive()
 assert(next(remote)==nil,"stale relay state")
 print("No Animator: complete stack, pose data, explicit empty and expiry passed")
+
+-- No trade session. The phone receives a track between throttled scans.
+local phone,drawn=client(viewer,true)
+local avatar,animator=rig()
+wearer.Character=avatar
+local listener,disconnected
+animator.AnimationPlayed={Connect=function(_,fn)
+    listener=fn
+    return {Disconnect=function()disconnected=true end}
+end}
+phone.receive()
+assert(listener and not next(drawn))
+local eventTrack={Speed=1,IsPlaying=true}
+listener(eventTrack)
+phone.receive()
+eventTrack.Speed=1000000+phone.hash("mobile_only")
+clock=clock+1
+phone.receive()
+assert(drawn.mobile_only,"mobile model not learned before native library")
+local original=drawn.mobile_only
+local broken=setmetatable({},{__index=function()error("stale track")end})
+local extra={Speed=1000000+phone.hash("smoke"),IsPlaying=true}
+function animator:GetPlayingAnimationTracks()return {broken,extra}end
+phone.receive()
+assert(drawn.smoke,"one invalid track hid all other tracks")
+function animator:GetPlayingAnimationTracks()error("animator unavailable")end
+clock=clock+10
+phone.receive()
+assert(drawn.mobile_only==original and drawn.smoke,"mobile throttling dropped playing tracks")
+eventTrack.IsPlaying=false
+extra.IsPlaying=false
+clock=clock+9
+phone.receive()
+assert(not next(drawn),"stopped mobile tracks survived expiry")
+local hum={FindFirstChildOfClass=function()end,GetPlayingAnimationTracks=function()
+    return {{IsPlaying=true,Speed=1000000+phone.hash("fire")}}
+end}
+wearer.Character={Parent=true,FindFirstChildOfClass=function()return hum end}
+phone.receive()
+assert(disconnected and drawn.fire,"respawn or humanoid fallback failed")
+phone.detach(1)
+assert(not next(phone.observers))
+print("Unpaired mobile events, throttling, malformed tracks, model IDs, respawn and cleanup passed")

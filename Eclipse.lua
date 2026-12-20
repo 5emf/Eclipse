@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-300" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-301" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2062,7 +2062,7 @@ Aura.register("lightning", "Pink lightning charge at your feet (animated)", func
 end, { ownColors = true })
 
 local function auraDestroyObjs(entry)
-    entry.buildTicket = nil
+    entry.buildTicket, entry.pendingRoot = nil, nil
     if entry.h and entry.h.destroy then pcall(entry.h.destroy) end
     if entry.h and entry.h.objs then
         for _, o in ipairs(entry.h.objs) do pcall(function() o:Destroy() end) end
@@ -2073,15 +2073,18 @@ end
 function Aura.build(player, char, name)
     local st = Aura.state[player.UserId]
     local entry = st and st[name]
-    local def = Aura.lookup(name)
+    local def = Aura.lookup(name) or (player ~= plr and Aura.peerDefs and Aura.peerDefs[name])
     if not entry or not def then return end
-    auraDestroyObjs(entry)
     if UIAPI.visibleChar then char = UIAPI.visibleChar(player) or char end
     local root = char:FindFirstChild("HumanoidRootPart")
+    if entry.pendingRoot and entry.pendingRoot == root and os.clock() - entry.started < 15 then return end
+    auraDestroyObjs(entry)
     if not root then return end
+    entry.pendingRoot, entry.started = root, os.clock()
     local ticket = {}
     entry.buildTicket = ticket
     local ok, h = pcall(def.build, { player = player, char = char, hrp = root, head = char:FindFirstChild("Head") or root, color = entry.color })
+    if entry.buildTicket == ticket then entry.pendingRoot, entry.lastError = nil, not ok and tostring(h):sub(1,100) or nil end
     if ok and h then
         if st[name] ~= entry or Aura.state[player.UserId] ~= st or not root.Parent or entry.buildTicket ~= ticket then
             auraDestroyObjs({h=h})
@@ -2092,14 +2095,15 @@ function Aura.build(player, char, name)
 end
 
 function Aura.apply(player, name, color, deferRender)
-    if not Aura.lookup(name) then return false end
+    local def = Aura.lookup(name) or (player ~= plr and Aura.peerDefs and Aura.peerDefs[name])
+    if not def then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
     if (name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
     local fallback = Aura.defaultColor
-    if Aura.defs[name].ownColors then fallback = nil end
+    if def.ownColors then fallback = nil end
     st[name] = { color = color or fallback }
     if player == plr and Aura.changed then Aura.changed() end
     if deferRender then
@@ -26759,6 +26763,67 @@ end)()
         end, { ownColors = true })
         return Aura.defs[name]
     end
+    -- Receiver only. Do not register these in Aura.defs or change the player's grants.
+    local packs = {
+    -- BEGIN PEER FX
+        ["peer_3ae785a13716.json"] = "sonar_star accurate_archangel apostolos",
+        ["peer_7da161000a02.json"] = "digital chromantic_remedy",
+        ["peer_ba3aefd8d1ef.json"] = "chain_god devil_s_beam green_power crystal_determination bass pure_vessel",
+        ["peer_b1d44406ea93.json"] = "aurora_borealis battleship corruption_revised red_ring_of_death dark_oracle deadly_orbital_strike summer_lovin poison celestial_body omega",
+        ["peer_4539558bba3e.json"] = "coin_rain cool_vapor plague_fumes cinder speed_state bee_swarm red_king zodiac dutchman malware sweetwave psychic",
+        ["peer_df53d552d354.json"] = "mui fiery_ritual_of_hallownest unnamed_1 awakening ssjb",
+        ["peer_f087bf834072.json"] = "gravity_god star_burst electrical_charge flame_barrage infinite_reality beast revamp_blackhole",
+        ["peer_72af08ea4583.json"] = "ssjg_by_zironthederg north_star mutants_rage",
+        ["peer_897b15b7d6de.json"] = "heaven blue_heat beam pure_darkness_revamp hanma",
+        ["peer_c52c853e9783.json"] = "armageddon cryogen",
+        ["peer_0f4632d6a32b.json"] = "ultimate_evil sandevistan_of_santo psychic_orbs",
+        ["peer_b595211edebb.json"] = "cloak_of_lightning fire_eyes street_demon incognito lunar_eclipse high_gravity solar_eclipse roar_of_the_jungle_dragon sun_necromancer",
+        ["peer_d72eecea8b29.json"] = "universal_keys midnight_blues blue_lock infinite_vortex nano crimson_moon demonic_drive",
+        ["peer_3fbb86165750.json"] = "heaven_rings hellish_orb wano shadow_s_wrath hellzone_champion super_sonic obsidian_heart",
+        ["peer_5ea56e05d8f9.json"] = "radiance honoring_flame stardust_fragment wormhole luipislipophobia_revamp angel heavenly solar_flare manifestation_of_chaos fart fart_2",
+        ["peer_04b344416057.json"] = "fart_3 ultra_ego omega_2 avatar one_winged_angel insanity wisp corvus",
+        ["peer_d2311cb898ae.json"] = "north_star_2 daemon_of_cards five_stars whirl_blade raiment magic_circle rainfall z_energy",
+        ["peer_ff5aefe49f28.json"] = "clockwork sakura cloud_hand unnamed_2 dark dark_slashes",
+        ["peer_1097603a69a2.json"] = "fireworks frontal_flame",
+    -- END PEER FX
+    }
+    Aura.peerDefs = {}
+    local function peerEffect(file, id)
+        return {ownColors=true, build=function(ctx)
+            local data = X.packs[file]
+            if not data then
+                if not X.loading[file] then
+                    X.need(file, function(loaded)
+                        task.defer(function()
+                            if not genv.EclipseActive then return end
+                            for uid, st in pairs(Aura.state) do
+                                if uid ~= plr.UserId then
+                                    for name, entry in pairs(st) do
+                                        if loaded[name] and not entry.h then
+                                            local p = Players:GetPlayerByUserId(uid)
+                                            if p and p.Character then task.defer(Aura.build,p,p.Character,name) end
+                                        end
+                                    end
+                                end
+                            end
+                        end)
+                    end)
+                end
+                return nil
+            end
+            if not data[id] then return nil end
+            local h = X.build(data[id], {char=ctx.char})
+            h.sharedAura = true
+            X.start(h,false)
+            return {objs=h.objs, destroy=function() h.dead=true end}
+        end}
+    end
+    if UserInputService.TouchEnabled or not (getcustomasset or getsynasset) then
+        for file, names in pairs(packs) do
+            for id in names:gmatch("%S+") do Aura.peerDefs[id] = peerEffect(file,id) end
+        end
+    end
+
     UIAPI.VfxAura = X.auraDef
     function UIAPI.vfxIds() -- for peer auras: every effect id in the pack index
         if not X.index() then X.need(X.INDEX, function() end) end
@@ -38718,6 +38783,7 @@ end)()
         return h
     end
     local function learn()
+        for name in pairs(Aura.peerDefs or {}) do byHash[hash(name)] = name end
         for _, name in ipairs(Aura.order) do byHash[hash(name)] = name end
         if UIAPI.vfxIds then
             for _, id in ipairs(UIAPI.vfxIds()) do byHash[hash("vfx_" .. id)] = "vfx_" .. id end
@@ -38897,17 +38963,15 @@ end)()
         end
         local id = carrier(real, animator)
         if not id then status = "waiting for a loaded animation"; return end
-        -- Rigs may expose only idle until the wearer first moves.
-        if markSent and markSent.id == id and total > 0 and os.clock() >= (markSent.retry or 0) then
-            markSent.retry = os.clock() + 2
-            local alternate = carrier(real, animator, id)
-            if alternate and alternate ~= id then clearMark() end
-        end
+        -- Some receivers report only one track per asset. An aura itself
+        -- proves presence, so reserve the sole loaded animation for it.
+        if total > 0 and markSent and markSent.id == id then clearMark() end
         if not markSent then
-            -- Keep presence off the primary aura asset when the rig allows.
             local markerId = carrier(real, animator, id) or id
-            local ok, m = pcall(start, animator, markerId, MARK)
-            if ok then markSent = m end
+            if total == 0 or markerId ~= id then
+                local ok, m = pcall(start, animator, markerId, MARK)
+                if ok then markSent = m end
+            end
         end
         local used = {}
         if markSent then used[markSent.id] = true end
@@ -38935,28 +38999,79 @@ end)()
         status = "sending " .. count .. "/" .. total .. (hum.Health <= 0 and " (waiting for respawn)" or "")
     end
 
-    -- Read the marker and every aura from the same Animator snapshot.
-    local function read(char)
-        local animator = animatorOf(char)
+    -- Mobile can throttle the playing-track list between scans. Observe starts too,
+    -- keeping a bounded set of references only while the remote rig is current.
+    local observers = {}
+    local function detach(uid)
+        local o = observers[uid]
+        if o then
+            observers[uid] = nil
+            if o.conn then o.conn:Disconnect() end
+        end
+    end
+    local function rememberTrack(o, track)
+        if o.known[track] then return end
+        o.index = o.index % 64 + 1
+        local old = o.recent[o.index]
+        if old then o.known[old.track] = nil end
+        o.known[track] = true
+        o.recent[o.index] = {track=track, time=os.clock()}
+    end
+    local function observe(uid, char)
+        if not (UserInputService and UserInputService.TouchEnabled) then return end
+        local animator, hum = animatorOf(char)
+        local source = animator or hum
+        local old = observers[uid]
+        if old and old.source == source and old.char == char then return old end
+        detach(uid)
+        if not source then return end
+        local o = {source=source, char=char, recent={}, known={}, index=0}
+        observers[uid] = o
+        pcall(function()
+            o.conn = source.AnimationPlayed:Connect(function(track)
+                rememberTrack(o,track)
+            end)
+        end)
+        return o
+    end
+    local function read(char, observer)
+        local animator, hum = animatorOf(char)
         local out, unknown, mark = {}, false, false
-        if not animator then return out, unknown, mark end
-        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+        local function decode(track)
             local speed = track.Speed
-            if type(speed) == "number" and track.IsPlaying ~= false then
-                local code = math.floor(speed + 0.5)
-                if code == MARK then mark = true
-                elseif reaperModes[code] then
-                    out[reaperNames[code]], reaperTracks[char] = true, track
-                elseif code >= TOMES and code < TOMES + 65536*8 then
-                    out.gothic_tomes = true
-                    readTomes(char, code)
-                elseif code >= BASE and code < BASE + SPAN then
-                    local name = byHash[code - BASE]
-                    if name then out[name] = true else unknown = true end
+            if type(speed) ~= "number" or speed < MARK - .5 or track.IsPlaying == false then return end
+            local code = math.floor(speed + 0.5)
+            if code == MARK then mark = true
+            elseif reaperModes[code] then
+                out[reaperNames[code]], reaperTracks[char] = true, track
+            elseif code >= TOMES and code < TOMES + 65536*8 then
+                out.gothic_tomes = true
+                readTomes(char, code)
+            elseif code >= BASE and code < BASE + SPAN then
+                local name = byHash[code - BASE]
+                if name then out[name] = true else unknown = true end
+            end
+            return true
+        end
+        if observer then
+            for i,item in pairs(observer.recent) do
+                local ok, signal = pcall(decode,item.track)
+                if not ok or (not signal and os.clock()-item.time > 1) then
+                    observer.recent[i], observer.known[item.track] = nil, nil
                 end
             end
         end
-        return out, unknown, mark
+        local function tracks(source) return source:GetPlayingAnimationTracks() end
+        local ok, list = false, nil
+        if animator then ok,list=pcall(tracks,animator) end
+        if (not ok or type(list)~="table" or (observer and #list==0)) and hum then ok,list=pcall(tracks,hum) end
+        if ok and type(list)=="table" then
+            for _,track in ipairs(list) do
+                local valid,signal = pcall(decode,track)
+                if observer and valid and signal then rememberTrack(observer,track) end
+            end
+        end
+        return out, unknown, mark or next(out) ~= nil
     end
     local function marked(char)
         local _,_,mark = read(char)
@@ -38967,14 +39082,15 @@ end)()
     local libraryTry, unknownSince, lastLearn = -math.huge, nil, -math.huge
     local function reconcile(p, now)
         local uid, char = p.UserId, p.Character
-        local ok, found, unknown, mark = pcall(read,char)
+        local observer = observe(uid,char)
+        local ok, found, unknown, mark = pcall(read,char,observer)
         if not ok then found,unknown,mark={},false,false end
         local row = snapshots[tostring(uid)]
         if row and row.deadline>now then
             local liveTomes = found.gothic_tomes
             found, unknown, mark = {}, false, true
             for _,id in ipairs(row.wear) do
-                if not Aura.lookup(id) then
+                if not Aura.lookup(id) and not (Aura.peerDefs and Aura.peerDefs[id]) then
                     unknown=true
                 else
                     found[id]=true
@@ -39016,6 +39132,19 @@ end)()
             local item = mine[name]
             if item then
                 item.char = char
+                -- Streaming may deliver a character without its root. Retry after
+                -- the root arrives even if the tag/UI maintenance loop is unavailable.
+                if observer and char and Aura.build and now >= (item.retryAt or 0) then
+                    local root = char:FindFirstChild("HumanoidRootPart")
+                    local entry = item.entry
+                    if root and (not entry.h or entry.hrp ~= root) then
+                        item.retryAt = now + 2
+                        task.defer(function()
+                            if genv.EclipseActive and p.Character == char and st[name] == entry
+                                and (not entry.h or entry.hrp ~= root) then Aura.build(p,char,name) end
+                        end)
+                    end
+                end
             elseif not st[name] and not (shared and shared[name] ~= nil) and Aura.apply(p,name,nil,true) then
                 mine[name] = {entry=Aura.state[uid][name], last=now, char=char}
             end
@@ -39032,6 +39161,9 @@ end)()
                 if ok and unknown then relearn = true end
                 if seenAt[p.UserId] and now - seenAt[p.UserId] < GRACE then users[p.UserId] = true end
             end
+        end
+        for uid,o in pairs(observers) do
+            if not o.char.Parent then detach(uid) end
         end
         for id in pairs(seenAt) do if not users[id] then seenAt[id] = nil end end
         if Presence and Presence.setPeers then pcall(Presence.setPeers, users) end
@@ -39061,7 +39193,8 @@ end)()
     end
     -- peeraura: what this copy sends and what it reads from everyone else (written to Eclipse/peer_auras_log.txt)
     local function report()
-        local lines = { "Relay: " .. relayStatus, "Sending: " .. status, "Carrier: " .. tostring(goodCarrier or "none yet") }
+        local lines = { "Receiver: " .. (UserInputService.TouchEnabled and "touch + animation events" or "desktop"),
+            "Relay: " .. relayStatus, "Sending: " .. status, "Carrier: " .. tostring(goodCarrier or "none yet") }
         local bad = {}
         for id in pairs(badCarrier) do bad[#bad + 1] = id end
         if #bad > 0 then lines[#lines + 1] = "Carriers that did not load (skipped): " .. table.concat(bad, ", ") end
@@ -39076,7 +39209,9 @@ end)()
             local animator = animatorOf(char)
             if not animator then return "no Animator" end
             local all, odd = 0, {}
-            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            local okList, tracks = pcall(function() return animator:GetPlayingAnimationTracks() end)
+            if not okList or type(tracks) ~= "table" then return "track list unavailable" end
+            for _, track in ipairs(tracks) do
                 all = all + 1
                 local okW, w = pcall(function() return track.WeightTarget end)
                 local sp = track.Speed
@@ -39092,7 +39227,11 @@ end)()
         lines[#lines + 1] = ""
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr then
-                local found = p.Character and read(p.Character) or {}
+                local observer = observers[p.UserId]
+                local found = p.Character and read(p.Character,observer) or {}
+                if UserInputService.TouchEnabled then
+                    lines[#lines+1] = p.Name .. " receiver: " .. (not observer and "waiting for rig" or observer.conn and "listening" or "polling only")
+                end
                 local row = snapshots[tostring(p.UserId)]
                 if row and row.deadline>os.clock() then
                     lines[#lines+1] = p.Name .. " relay: " .. (#row.wear>0 and table.concat(row.wear,", ") or "unequipped")
@@ -39102,7 +39241,7 @@ end)()
                 local mine = applied[p.UserId] or {}
                 local shown = {}
                 for name, item in pairs(mine) do
-                    shown[#shown + 1] = name .. (item.missing and " (confirming)" or not item.entry.h and " (waiting for render)" or "")
+                    shown[#shown + 1] = name .. (item.missing and " (confirming)" or item.entry.lastError and (" ("..item.entry.lastError..")") or not item.entry.h and " (waiting for render)" or "")
                 end
                 lines[#lines + 1] = p.Name .. ": Eclipse " .. tostring(p.Character and marked(p.Character) or false) .. " | reads: "
                     .. (#names > 0 and table.concat(names, ", ") or "-") .. " | drawn from signal: " .. (#shown > 0 and table.concat(shown, ", ") or "-")
@@ -39125,6 +39264,7 @@ end)()
     genv.EclipsePeerAuras = UIAPI.peerAuras
 
     table.insert(conns, Players.PlayerRemoving:Connect(function(p)
+        detach(p.UserId)
         snapshots[tostring(p.UserId)] = nil
         applied[p.UserId], seenAt[p.UserId] = nil, nil
         local st = Aura.state[p.UserId]
@@ -39137,6 +39277,7 @@ end)()
     table.insert(cleanups, function()
         for name in pairs(sent) do stop(name) end
         clearMark()
+        for uid in pairs(observers) do detach(uid) end
         Aura.changed, genv.EclipsePeerAuras = nil, nil
     end)
     local queued = false
