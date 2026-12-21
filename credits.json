@@ -9,7 +9,7 @@
  "stagger": 0.06,
  "ring": {
   "style": "spin",
-  "speed": 410,
+  "speed": -60,
   "width": 3
  },
  "hover": "lift",
@@ -81,19 +81,6 @@
    "handle": "",
    "note": "Original Tester",
    "color": "#FF0000",
-   "image": "",
-   "profile": false,
-   "links": []
-  },
-  {
-   "kind": "person",
-   "hidden": false,
-   "userId": "458665443",
-   "name": "Flow",
-   "role": "Lunar Helper",
-   "handle": "",
-   "note": "Secondary Tester",
-   "color": "#7D0000",
    "image": "",
    "profile": false,
    "links": []
