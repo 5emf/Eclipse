@@ -39883,7 +39883,7 @@ local V,F,A=Vector3.new,CFrame.new,CFrame.Angles
 local pi,sin,cos,abs,max,min,sqrt=math.pi,math.sin,math.cos,math.abs,math.max,math.min,math.sqrt
 local tau=2*pi
 local dry,rose,jet,bone,coal,poppy,wine=0x571423,0xba2435,0x1b1220,0xffdfb6,0x281521,0xf04541,0x800f27
-local skin=0xac714f
+local skin=0x976043
 local function rgb(c) return math.floor(c/65536),math.floor(c/256)%256,c%256 end
 local function tint(a,b,k)
     local r,g,z=rgb(a)
