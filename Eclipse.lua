@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-312" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.21-313" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2272,8 +2272,9 @@ end
 function Aura.apply(player, name, color, deferRender)
     local def = Aura.lookup(name) or (player ~= plr and Aura.peerDefs and Aura.peerDefs[name])
     if not def then return false end
+    if name=="the_girl_dressed_in_blood" and (not Aura.bloodOwner or not Aura.bloodOwner(player)) then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
-    if (name=="pierce_the_heavens" or name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
+    if (name=="the_girl_dressed_in_blood" or name=="pierce_the_heavens" or name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -3187,7 +3188,7 @@ SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
 SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
 -- build 245 (owner): eight AURAS.rbxm auras left the RNG and are owner-given only, like Gothic Tomes
-SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, pierce_the_heavens = true, reaper = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
+SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, pierce_the_heavens = true, the_girl_dressed_in_blood = true, reaper = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
 SETTINGS.OwnerTag = "Owner Tag" -- tags.json tag: its wearers have the owner-only auras and may give / take them
 
 local function canEditTags()
@@ -3918,6 +3919,7 @@ do
 
     -- uids: UserIds; color: {r,g,b} or nil. Returns how many changed.
     function AuraSync.give(uids, name, color)
+        if name=="the_girl_dressed_in_blood" then return 0 end
         local new = HttpService:JSONDecode(HttpService:JSONEncode(AuraSync.shared))
         for _, id in ipairs(uids) do
             local k = tostring(id)
@@ -4078,6 +4080,7 @@ do
     -- may run aura / giveaura / takeaura / unaura for this aura: tag managers, and owner-tag users for owner-only auras
     function AuraSync.mayGive(id) return canEditTags() or (AuraSync.ownerOnly(id) and AuraSync.isAuraOwner()) end
     function AuraSync.libSet(uids, id, on)
+        if on and id=="the_girl_dressed_in_blood" then return false,"This morph follows Owner access automatically",0 end
         if AuraSync.ownerOnly(id) and not AuraSync.isAuraOwner() then return false, "Only the owner can give or take " .. id, 0 end
         if not AuraSync.mayGive(id) then return false, "Only tag managers can change aura libraries", 0 end
         if not TagSync.token() then return false, "Needs the GitHub token (Settings > Tag sync)", 0 end
@@ -7041,6 +7044,11 @@ function H.aura(a)
     if not name then note("Aura", "Usage: aura [name] [players] [color] - see 'auras'"); return end
     if not Aura.lookup(name) then note("Aura", "Unknown aura '" .. name .. "' - see 'auras' (VFX effects: vfx_<id>)", RED); return end
     if AuraSync.ownerOnly(name) and not AuraSync.isAuraOwner() then note("Aura", "Only the owner can give " .. name, RED); return end
+    if name=="the_girl_dressed_in_blood" then
+        if a[2] and a[2]:lower()~="me" then note("Aura","This morph follows Owner access automatically",RED);return end
+        if UIAPI.Library then UIAPI.Library.wearSelf(name) end
+        return
+    end
     local r, g, b = parseColorArgs(a, 3)
     local color = r and { r, g, b } or nil
     local who = a[2] or "me"
@@ -7086,6 +7094,10 @@ function H.takeaura(a)
 end
 
 function H.unaura(a)
+    if a and a[1] and a[1]:lower()=="the_girl_dressed_in_blood" then
+        if UIAPI.Library and Cfg.myAura=="the_girl_dressed_in_blood" then UIAPI.Library.wearSelf(nil) end
+        return
+    end
     local name = a[1] and a[1]:lower()
     if not AuraSync.mayGive(name) then note("Aura", "Only tag managers can remove auras", RED); return end
     if not name then note("Aura", "Usage: unaura [name|all] [players]"); return end
@@ -36824,7 +36836,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     function L.owned(id)
         if not id or (UIAPI.Trades and UIAPI.Trades.spent(id)) then return false end
-        if id=="pierce_the_heavens" then return AuraSync.isAuraOwner() end
+        if id=="pierce_the_heavens" or id=="the_girl_dressed_in_blood" then return AuraSync.isAuraOwner() end
         if Aura.exclusive[id] then return AuraSync.libHas(AuraSync.lib.owners, plr.UserId, id) end
         if UIAPI.Trades and (UIAPI.Trades.stock[id] or 0) > 0 then return true end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
@@ -36909,7 +36921,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                 elseif not mine[id] and tab ~= "exclusive" then
                     local only = AuraSync.ownerOnly(id)
                     out[#out + 1] = { id = id, name = L.niceName(id) .. (only and "  (owner)" or ""), special = only,
-                        color = (Aura.reaperColors and Aura.reaperColors[id]) or (only and Color3.fromRGB(184, 206, 255) or nil) }
+                        color = id=="the_girl_dressed_in_blood" and Color3.fromRGB(211,39,53) or (Aura.reaperColors and Aura.reaperColors[id]) or (only and Color3.fromRGB(184, 206, 255) or nil) }
                 end
             end
             -- owner-only ones first
@@ -36957,12 +36969,19 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
                         corner(dot, 5)
                         label(b, {Position=UDim2.fromOffset(24,4), Size=UDim2.new(1,-30,0,16), TextSize=10,
-                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or (entry.id=="pierce_the_heavens" or Aura.reaperColors and Aura.reaperColors[entry.id]) and "OWNER" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
+                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or (entry.id=="the_girl_dressed_in_blood" or entry.id=="pierce_the_heavens" or Aura.reaperColors and Aura.reaperColors[entry.id]) and "OWNER" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
                         label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
                             Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
                         b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), { BackgroundColor3 = PAL.CARD }):Play() end)
                         b.MouseButton1Click:Connect(function()
+                            if entry.id=="the_girl_dressed_in_blood" and Cfg.myAura==entry.id then
+                                L.wearSelf(nil)
+                                selected=nil
+                                mark()
+                                status.Text="Aura off"
+                                return
+                            end
                             if Aura.exclusive[entry.id] and (Cfg.myAura==entry.id or
                                 (entry.id=="rose_inferno" and (Aura.state[plr.UserId] or {})[entry.id]
                                 and (AuraSync.shared[tostring(plr.UserId)] or {})[entry.id]==nil)) then
@@ -39856,6 +39875,744 @@ table.insert(cleanups,shutdown)
 Aura.register("pierce_the_heavens","Pierce The Heavens • astral fire, twin-spire visor and a flowing scarlet mantle",build,{ownColors=true})
 end)()
 
+;(function()
+-- The Girl Dressed In Blood | a thread for two
+-- Bind-space is in studs, Y up, forward -Z. Each ring follows one joint.
+local B={}
+local V,F,A=Vector3.new,CFrame.new,CFrame.Angles
+local pi,sin,cos,abs,max,min,sqrt=math.pi,math.sin,math.cos,math.abs,math.max,math.min,math.sqrt
+local tau=2*pi
+local dry,rose,jet,bone,coal,poppy,wine=0x571423,0xba2435,0x1b1220,0xffdfb6,0x281521,0xf04541,0x800f27
+local skin=0xac714f
+local function rgb(c) return math.floor(c/65536),math.floor(c/256)%256,c%256 end
+local function tint(a,b,k)
+    local r,g,z=rgb(a)
+    local R,G,Z=rgb(b)
+    return math.floor(r+(R-r)*k)*65536+math.floor(g+(G-g)*k)*256+math.floor(z+(Z-z)*k)
+end
+local function hash(x)
+    local n=sin(x*13.413)*43758.554
+    return n-math.floor(n)
+end
+local function sp(x,k) return (x<0 and -1 or 1)*abs(x)^k end
+-- Pale compressed fibres, water lines and oxidized edges. All marks stay
+-- registered to the cloth as it flexes. No external images or asset IDs.
+local function stain(base,u,v,seed)
+    local n=hash(u*361+v*757+seed)
+    local pool=.28*sin(u*29+seed)+.19*cos(u*58-4*v)+.09*sin(v*33+u*19)+v
+    local a=tint(base,bone,.085+.255*n^4)
+    if pool>.99 or n<.045 then a=tint(a,0x370f1a,.65+.18*n)
+    elseif pool>.9 then a=tint(a,0x69211c,.53) end
+    return a
+end
+local locks={}
+for i=1,15 do
+    local x=(i-8)/7
+    locks[i]={x=x*.94,z=.25+.39*cos(1.57*x),len=2.48+.85*cos(1.4*x)+.55*hash(i),w=.17+.11*hash(i+9)}
+end
+local function joint(i,j) return i*10+j end
+local function pose(t,w,air,vy,stride,land)
+    local f={}
+    local breath=sin(2.35*t)
+    local hurt=math.exp(-9*(1+cos(2.35*t)))
+    local ph=stride+.29*sin(stride)
+    local rise=math.clamp(vy/34,-1,1)
+    local sway=.042*sin(1.5*t)+.12*w*sin(ph-.55)
+    local hip=F(-.075+sway,1.99+.025*breath-.075*hurt-.14*land+w*(.068*abs(sin(ph))-.08-.057*cos(ph)),.025)
+    f.hip=hip*A(0,.14*w*cos(ph),-.055+.036*breath)
+    local chest=hip*A(-.146-.042*breath-.1*hurt-.1*w-.21*air-.28*land,.13-.2*w*cos(ph),.105-.05*w*sin(ph))
+    f.chest=chest
+    local head=chest*F(0,1.58,0)*A(-.088-.045*sin(t*2.35-.5)-.15*hurt+.19*air*rise,.19*sin(t*1.41)+.09,.105*sin(t*1.79)-.12)*F(0,.655,0)
+    f.head=head
+    f.arrow=head*F(.17,.478,-.278)*A(0,.13,-.318)
+    f.collar=chest*F(0,1.51,0)
+    local shiver=sin(t*25)*.019*(1+hurt)
+    for side=-1,1,2 do
+        local hipX=side*.411
+        local swing=side*cos(ph)*w
+        local bend=side==1 and .63 or .27
+        local lift=(max(0,side*sin(ph))^1.6)*w*(side==1 and .28 or .14)
+        local back=side==1 and .14 or -.11
+        local foot=V(hipX+side*.06,.25+lift+air*(bend-.09*rise),back-swing*(side==1 and .47 or .58)+air*side*.36)
+        local start=(hip*F(hipX,0,0)).Position
+        local half=(start+foot)*.5
+        local knee=half+V(side*.04,0,-sqrt(max(.01,.81-((foot-start).Magnitude*.5)^2)))
+        local function between(p,q)
+            local v=p-q
+            return F((p+q)*.5)*A(math.atan2(v.Z,v.Y),0,-math.atan2(v.X,v.Y))
+        end
+        f["thigh"..side]=between(start,knee)
+        f["leg"..side]=between(knee,foot)
+        f["boot"..side]=F(foot)*A(.04+lift*.65+.48*air,side*-.09,0)
+        local hurtSide=side==1
+        local shoulder=chest*F(side*1.011,1.28,0)
+        local upper,lower
+        if hurtSide then
+            upper=shoulder*A(.25+.27*w*sin(ph)-.52*air+shiver,.06,.30+.18*air+.07*breath)
+            lower=upper*F(0,-.82,0)*A(.13+.08*breath+.35*air,0,-.067)
+        else
+            upper=shoulder*A(.61+.09*breath+.115*air,-.04,-.12)
+            lower=upper*F(0,-.82,0)*A(.56,-.14,1.44+.08*breath+.15*hurt)
+        end
+        f["arm"..side]=upper
+        f["sleeve"..side]=lower
+        f["hand"..side]=lower*F(0,-.77,0)*A(.1,.17,-side*.11)
+    end
+    f.drip=f.hand1*F(.09,-.415,-.105)
+    for i,l in ipairs(locks) do
+        for j=0,6 do
+            local u=j/6
+            local drift=sin(3.1*t-4*u+i*.47)
+            local x=l.x*(.91+.32*sin(pi*u))-.41*u*u+.28*drift*u
+            local y=.41-u*l.len+.165*u*u*sin(3*t-5*u+i*.4)+u*u*(.45*w+.6*air)
+            local z=l.z+u*(.94+w*.9+air*.95)+.19*u*sin(4.2*t-5*u+i*.33)
+            local p=(head*F(x,y,z)).Position
+            local q=chest:PointToWorldSpace(V(x,2.62+y-.36,z+.15))
+            f[joint(i,j)]=F(p:Lerp(q,min(1,u*2.55)))*A(-.18-.15*w,l.x*.65,.06*drift)
+        end
+    end
+    for i=1,2 do
+        local prev=f.collar*F(-.49,.02,.38)
+        for j=0,12 do
+            local u=j/12
+            local b=i==1 and 1 or -1
+            local p=prev.Position+V(-u*(3.34-.77*w+.41*b),-.62*u+u*(.47*b+.44*sin(3.4*t-6*u+i)+.32*air),u*(1.76+w*2.12+.55*sin(t*2.7-5*u+i)))
+            f[200+i*20+j]=F(p)*A(.22*sin(4*t-6*u),.4+.38*w,.09+.21*cos(3*t-7*u+i))
+        end
+    end
+    for i=1,3 do
+        for j=0,9 do
+            local u=j/9
+            local k=u*(i==1 and 1 or i==2 and .89 or .43)
+            f[300+i*10+j]=F(hip.Position+V(k*(-.12+.176*sin(2.7*t-3*k)),-1.47*k+.08+k*k*(.105*sin(t*2.6-3*k)+.11*w+.28*air),k*k*(.11+.29*w+.42*air)))*
+                A(-.025+.055*k*sin(t*3-2*k)+k*w*.094*cos(ph),.09*sin(t*1.68-2*k)+.14*w*cos(ph-1.3*k),-.055+.08*k*sin(t*2.1-4*k))
+        end
+    end
+    return f
+end
+B.pose=pose
+
+-- One topology for all poses. The second representation works without mesh permission.
+local function garment()
+    local m={vertices={},faces={},blocks={},bands={}}
+    local function vertex(k,p,col)
+        m.vertices[#m.vertices+1]={k,p,col}
+        return #m.vertices
+    end
+    local function tri(a,b,c) m.faces[#m.faces+1]={a,b,c} end
+    local function quad(a,b,c,d) tri(a,b,c);tri(a,c,d) end
+    local function grit(first,count,seed)
+        -- Preserve a torn pulp surface at any camera angle. Each tiny facet
+        -- is pinned to a source triangle, including on the moving scarf.
+        local endFace=#m.faces
+        for i=1,count do
+            local k=i+seed*910
+            local t=m.faces[first+math.floor(hash(k)*(endFace-first+1))]
+
+            local u=.1+.74*hash(k+329)
+            local v=(.91-u)*hash(k+491)
+            local h=hash(k+775)
+            local col=h<.42 and 0x60101a or h<.55 and 0x360d18 or h<.87 and 0xdb8970 or 0xffc69a
+            local radius=h<.55 and .125+.31*hash(k+48)^4 or .079
+            local function mark(du,dv)
+                local X=u+du
+                local Y=v+dv
+                return vertex(false,{t[1],t[2],t[3],X,Y},col)
+            end
+            tri(mark(-radius*.46,0),mark(radius*.53,-radius*.38),mark(0,radius*(h>.55 and 1.67 or .52)))
+        end
+    end
+    local function loft(rows,n,power,paint,shell)
+        local last
+        for j,row in ipairs(rows) do
+            local ring={}
+            for i=1,n do
+                local u=(i-1)/n
+                local ang=tau*u
+                local x,y,z=sp(sin(ang),power)*row[3],0,-sp(cos(ang),power)*row[4]
+                local color=row[5]
+                if paint then x,y,z,color=paint(x,y,z,color,u,(j-1)/(#rows-1),i,j) end
+                ring[i]=vertex(row[1],row[2]*V(x,y,z),color)
+            end
+            if last then
+                for i=1,n do local a=i%n+1;quad(last[i],last[a],ring[a],ring[i]) end
+            end
+            if not shell and (j==1 or j==#rows) then
+                for i=3,n do
+                    if j==1 then tri(ring[1],ring[i],ring[i-1]) else tri(ring[1],ring[i-1],ring[i]) end
+                end
+            end
+            last=ring
+        end
+    end
+    local function box(k,cf,x,y,z,col,round)
+        m.blocks[#m.blocks+1]={k,cf,V(x,y,z),col}
+        local a,b=x*.5,z*.5
+        if round then
+            loft({{k,cf*F(0,y*.5,0),a*.87,b*.87,col},{k,cf*F(0,y*.39,0),a,b,col},
+                {k,cf*F(0,-y*.39,0),a,b,col},{k,cf*F(0,-y*.5,0),a*.88,b*.88,col}},12,round)
+        else
+            local t={}
+            for _,yy in ipairs({1,-1}) do
+                for _,v in ipairs({{-1,-1},{1,-1},{1,1},{-1,1}}) do
+                    t[#t+1]=vertex(k,cf*V(a*v[1],yy*y*.5,b*v[2]),col)
+                end
+            end
+            quad(t[1],t[4],t[3],t[2]);quad(t[5],t[6],t[7],t[8])
+            for i=1,4 do local p=i%4+1;quad(t[i],t[p],t[p+4],t[i+4]) end
+        end
+    end
+    local function band(a,p,b,q,width,depth,col)
+        m.bands[#m.bands+1]={a,p,b,q,width,depth,col}
+    end
+    -- Structured bodice, narrow black stays and small X-shaped stitches.
+    box("chest",F(0,.78,0),1.52,1.47,.91,dry,.31)
+    box("chest",F(0,1.12,-.018),1.63,.72,.96,rose,.36)
+    box("chest",F(0,.44,-.02),1.59,.8,.97,coal,.26)
+    box("chest",F(0,.125,0),1.73,.22,1.09,wine,.25)
+    for i=1,4 do
+        for side=-1,1,2 do
+            box("chest",F(0,.207+i*.147,-.528)*A(0,0,side*.36),.44,.028,.035,0xd09673)
+        end
+    end
+    for side=-1,1,2 do
+        box("chest",F(side*.37,.535,-.51)*A(0,0,-side*.11),.044,.65,.04,rose)
+        box("chest",F(side*.32,1.14,-.498)*A(0,0,side*.68),.83,.122,.07,wine)
+        local k="arm"..side
+        box(k,F(0,-.32,0),.65,1.03,.76,wine,.33)
+        box(k,F(0,-.06,0),.74,.52,.84,rose,.44)
+        box(k,F(0,-.625,0),.68,.087,.75,coal)
+        k="sleeve"..side
+        box(k,F(0,-.32,0),.56,.84,.64,dry,.32)
+        box(k,F(0,-.63,0),.638,.245,.73,rose,.28)
+        box(k,F(0,-.771,0),.62,.079,.69,coal)
+        k="hand"..side
+        box(k,F(0,-.165,0),.444,.465,.48,skin,.38)
+        box(k,F(-side*.206,-.147,-.086)*A(.31,0,-side*.24),.14,.24,.19,skin)
+        box(k,F(0,-.043,0)*A(0,0,.14),.487,.084,.52,0xffdcb0)
+        if side==1 then
+            box(k,F(.012,-.355,0),.458,.125,.491,wine,.34)
+            box(k,F(.055,-.192,-.252)*A(0,0,-.29),.116,.324,.037,rose)
+        end
+        box("thigh"..side,F(),.563,1.025,.66,coal,.3)
+        k="leg"..side
+        box(k,F(),.586,1.08,.645,0x251d27,.32)
+        box(k,F(0,.14,0),.65,.18,.715,wine,.33)
+        for j=1,3 do box(k,F(0,.18-j*.146,-.317)*A(0,0,.18*(-1)^j),.323,.035,.039,0xb55b4a) end
+        k="boot"..side
+        box(k,F(0,0,-.104),.637,.426,.904,coal,.29)
+        box(k,F(0,-.171,-.104),.663,.148,.94,jet,.28)
+    end
+    -- Long twin mantles of hair. The outside strands travel further.
+    box("head",F(0,-.077,0),1.47,1.178,1.295,skin,.42)
+    for side=-1,1,2 do
+        box("head",F(.726*side,-.18,-.137),.21,.334,.235,skin,.69)
+    end
+    box("head",F(0,.352,.025),1.594,.618,1.391,0x701322,.55)
+    local function streak(x,y,z,col,u,v)
+        local k=.17+.23*sin(19*u+v)+.12*sin(61*u)
+        return x,y,z,tint(col,k<0 and 0x3a0c20 or 0xe74642,abs(k))
+    end
+    -- Overlapping parted locks round the crown and fall into the back curtain.
+    for i=-5,5 do
+        local x=i/5
+        local rows={}
+        local key=hash(20+i)
+        for j=0,6 do
+            local u=j/6
+            local a=pi*(u*.984-.421)
+            local X=x*(.69+.164*abs(sin(a)))+.124*cos(a)
+            local Y=cos(a)*(.75+.048*key)-x*x*.235
+            local Z=.71*sin(a)
+            local col=tint(0x8b1021,0xe33939,(.48+.28*key)*(.57+.43*cos(a*2)))
+            rows[#rows+1]={"head",F(X,Y,Z)*A(a-pi/2,0,0),.165,.116+.025*key,col}
+        end
+        loft(rows,6,.81,streak)
+    end
+    for i,l in ipairs(locks) do
+        local rows={}
+        for j=0,6 do
+            local u=j/6
+            local r=l.w*(1+.24*sin(u*6))*(1-u^5)+.007
+            local col=tint(i%3==0 and 0x8a1824 or 0xb71b2b,0x400b22,u^.85)
+            rows[#rows+1]={joint(i,j),F(),r,r*.87,col}
+            if j>0 and i%2==1 then band(joint(i,j-1),V(),joint(i,j),V(),r*1.64+.14,r*1.2+.119,col) end
+        end
+        loft(rows,6,1,streak)
+    end
+    -- Scalloped fringe, deep widow's peak and two long cheek locks.
+    for i=-5,5 do
+        local x=i*.155
+        local long=abs(i)>3
+        local l=long and (1.73+hash(i)*.62) or (.41+hash(i+17)*.39)
+        local rows={}
+        for j=0,4 do
+            local u=j/4
+            local dx=x*(.79+.31*sin(2.2*u))+.16*cos(4*u)+.08
+            local z=-.31-.491*sin(u*2.05)+.15*x*x
+            rows[j+1]={"head",F(dx,.658-u*l,z),.012+.22*(1-u^4),.01+.199*(1-u^2),tint(0xc62a31,0x640d24,u)}
+            if j==3 then band("head",rows[2][2].Position,"head",V(dx,.63-l,z),.238,.148,0x95172c) end
+        end
+        loft(rows,6,1,streak)
+    end
+    -- Three independently delayed skirts, binding the gathered waist to a ragged hem.
+    for k=1,3 do
+        local rows={}
+        for j=0,9 do
+            local u=j/9
+            local r=(.905+(k==3 and .55 or .685)*u^.9)*(k==1 and .924 or 1)
+            local col=(k==1 and 0x430e21 or k==2 and 0x971522 or 0xad2330)
+            if j==8 then col=k==2 and 0x873329 or 0x68172a end
+            if j==9 then col=(k==1 and 0x251320 or k==2 and 0x791624 or 0x86242a) end
+            rows[j+1]={300+k*10+j,F(),r,r*(.706+.132*u),col}
+        end
+        local first=#m.faces+1
+        loft(rows,56,.84,function(x,y,z,col,u,v,i,j)
+            local fold=cos(u*tau*14+.25*sin(v*6))
+            local r=1+.064*fold+.027*sin(31*u)
+            y=y+(.052*sin(14*u)+.05*cos(8*u))*v
+            y=y+.315*max(0,cos(u*tau))^3*v*v
+            if j==10 then y=y-.246*hash(i+14*k)-.119*(i%2) end
+            local base=tint(col,fold<0 and 0x260b19 or poppy,abs(fold)*.35)
+            return x*r,y,z*r,stain(base,u,v,k)
+        end,true)
+        grit(first,k==1 and 98 or 271,k)
+        for i=1,18 do
+            local a=i*tau/18
+            for j=1,3 do
+                local p,q=rows[(j-1)*3+1],rows[j*3+1]
+                local function v(r) return V(sin(a)*r[3],0,-cos(a)*r[4]) end
+                local col=stain(q[5],i/18,j/3,k)
+                if j==3 and k~=3 then band(p[1],v(p),q[1],v(q)-V(0,hash(i)*.29-.28*max(0,cos(a))^3,0),.665,.14,col)
+                elseif k~=1 then band(p[1],v(p),q[1],v(q),.59,.18,col) end
+            end
+        end
+    end
+    for j=0,2 do
+        box("collar",F(0,j*.114,0)*A(0,0,.092*(-1)^j),1.81,.279,1.38,j==1 and 0xaa142b or 0xce2d32,.52)
+    end
+    -- The knot holds a small heart.
+    box("collar",F(-.566,.024,-.586)*A(0,0,.36),.485,.44,.309,wine,.41)
+    for side=-1,1,2 do
+        box("collar",F(-.566+side*.046,.041,-.746)*A(0,0,-side*.70),.136,.208,.035,bone,.45)
+    end
+    for i=1,2 do
+        local first=#m.faces+1
+        local prev
+        for j=0,12 do
+            local ids={}
+            local key=200+i*20+j
+            local h=(i==1 and .32 or .193)*(1-.27*(j/12)^3)
+            for k=0,6 do
+                local x=(j==12 and -.36*hash(k+i) or 0)
+                local y=h*(2*k/6-1)
+                local z=.046*cos(k*1.3+j*.44)
+                local col=stain(k==1 and 0xe17764 or i==1 and 0xc51b2c or 0x8f1127,k/6,j/12,5)
+                ids[k]=vertex(key,V(x,y,z),col)
+                if prev and k>0 then quad(prev[k-1],prev[k],ids[k],ids[k-1]) end
+            end
+            if prev then band(key-1,V(),key,V(),h*2,.095,i==1 and 0xd01c30 or 0x951327) end
+            prev=ids
+        end
+        grit(first,135,i+4)
+    end
+    return m
+end
+function B.deform(m,f,p)
+    for i,v in ipairs(m.vertices) do
+        if v[1] then p[i]=f[v[1]]*v[2]
+        else
+            local a=v[2]
+            local x=p[a[1]]
+            local u,w=p[a[2]]-x,p[a[3]]-x
+            local n=u:Cross(w)
+            p[i]=x+u*a[4]+w*a[5]+n*(.005/max(n.Magnitude,.00001))
+        end
+    end
+    return p
+end
+B.garment=garment
+
+local function along(p,q,thick,width,emit,color,light,pad)
+    local l=(p-q).Magnitude
+    if l>.0001 then emit(CFrame.lookAt((p+q)*.5,q),V(width,thick,l+(pad or .012)),color,light) end
+end
+-- The opaque veil lies over the blank brown head. The original face stays hidden.
+function B.effects(f,t,emit)
+    local beat=(.5+.5*cos(5.55*t))^7+.38*(.5+.5*cos(5.55*t-1.46))^14
+    local flare=tint(0x8a081e,0xff4147,min(1,beat))
+    for i=1,13 do
+        local y=(i-7)*.069
+        local jitter=hash(i+math.floor(t*14)*19)-.5
+        local split=(sin(t*4.5+i*.77)>.66)
+        local dx=jitter*(split and .68 or .19)
+        local cf=f.head*F(dx,y+.026,-.704-.046*hash(i))
+        emit(cf,V(1.41+abs(dx),.088,.136),i%4==0 and 0x22101b or 0x0d0712)
+        if i%3==1 then
+            emit(cf*F(dx*1.61,.019,-.077),V(.29+abs(dx)*2,.014,.022),split and 0xf32236 or 0x691122,split)
+        end
+    end
+    -- Blood-red broadhead, split fletching and a double heartbeat.
+    local a=f.arrow
+    emit(a,V(4.44,.077,.079),0x390e18)
+    emit(a*F(0,0,-.039),V(4.42,.029+.066*beat,.025),flare,true)
+    for sign=-1,1,2 do
+        emit(a*F(2.20,sign*.124,0)*A(0,0,-sign*.49),V(.64,.084+.038*beat,.10),flare,true)
+        for i=0,3 do
+            emit(a*F(-1.84-i*.115,sign*.105,0)*A(0,0,-sign*.67),V(.35,.076,.056),i==2 and bone or flare,i~=2)
+        end
+    end
+    emit(a*F(2.158,0,0),V(.31,.174,.138),wine)
+    for i=1,4 do
+        local k=.068+.085*hash(i)+beat*.042
+        emit(a*F(1.29+.175*i,-k*.48,0),V(.079,k,.08),0x9b031b,false,"Ball")
+    end
+    -- One continuous string, tied at the wrist, unspooling around the body.
+    local last
+    for i=0,58 do
+        local u=i/58
+        local theta=(u-.14)*tau*1.53+.34*sin(1.45*t)+1.77
+        local radius=2.04+.51*sin(7*u+1.7*t)+u*.36
+        local p=V(radius*sin(theta),1.77+u*1.29+.91*sin(theta*1.42+t*1.4),radius*cos(theta))
+        if i<=9 then
+            local h=f.hand1*V(.309*cos(i*.84),-.057+.024*i,.347*sin(i*.84))
+            p=h:Lerp(p,(i/9)^3)
+        end
+        if last then
+            local w=.018+.009*sin(pi*u)+beat*.007
+            along(last,p,w,w,emit,i%21==math.floor(t*17)%21 and 0xff7660 or 0xff0e29,true)
+        end
+        last=p
+    end
+    emit(F(last),V(.098,.098,.098),0xff5339,true,"Ball")
+end
+
+-- Falling drops use swept raycasts, including during jumps. Marks are world
+-- space, have a hard count limit, and expire even if the player teleports.
+function B.rain(state,t,dt,hand,velocity,scale,gravity,cast,emit)
+    local falls,marks=state.falls,state.marks
+    if t>=(state.next or 0) then
+        state.next=t+.35+.21*hash(math.floor(t*10))
+        if #falls<8 then
+            falls[#falls+1]={p=hand,v=velocity*.34+V(0,-.7,0),born=t}
+        end
+    end
+    local waitTime=max(0,state.next-t)
+    local bead=scale*(.047+.085*max(0,1-2.1*waitTime))
+    emit(F(hand),V(bead,bead*1.59,bead),0xc40720,false,"Ball")
+    for i=#falls,1,-1 do
+        local drop=falls[i]
+        local shift=(drop.v-V(0,gravity*.5*dt,0))*dt
+        local hit=cast(drop.p,shift)
+        if hit or t-drop.born>1.6 then
+            table.remove(falls,i)
+            if hit and hit.Normal.Y>.18 then
+                local n=hit.Normal
+                local x=n:Cross(V(0,0,1)).Unit
+                local surface=CFrame.fromMatrix(hit.Position+n*.013,x,n,x:Cross(n))*A(0,(t*7)%tau,0)
+                if #marks==8 then table.remove(marks,1) end
+                marks[#marks+1]={cf=surface,born=t}
+            end
+        else
+            drop.p=drop.p+shift
+            drop.v=drop.v-V(0,gravity*dt,0)
+            emit(F(drop.p),V(.118,.189,.118)*scale,0xc70724,false,"Ball")
+        end
+    end
+    for i=#marks,1,-1 do
+        local mark=marks[i]
+        local age=t-mark.born
+        if age>=3.18 then table.remove(marks,i)
+        else
+            local radius=scale*(.19+.57*min(1,age*5)^.5)*(1-.55*math.clamp(age-2.18,0,1))
+            local alpha=math.clamp((age-2.12)/1.06,0,1)
+            for j=0,3 do
+                local theta=j*2.41
+                local d=radius*(j==0 and 1 or .48)
+                local p=j==0 and V() or V(.348*radius*cos(theta),.003*j,.313*radius*sin(theta))
+                emit(mark.cf*F(p),V(d,.024,d*.82),j==0 and 0x810b20 or 0x930f20,false,"Ball",alpha)
+            end
+            if age<.34 then
+                local a=age/.34
+                for j=1,8 do
+                    local theta=j*2.39
+                    local r=(.09+a*(.38+.47*hash(j)))*scale
+                    local p=mark.cf*F(r*cos(theta),(.018+(1.15+1.05*hash(j))*a*(1-a))*scale,r*sin(theta))
+                    emit(p,V(.069,.125,.069)*scale,0xcb1022,false,"Ball",a^3)
+                end
+            end
+        end
+    end
+end
+function B.fallback(m,f,emit)
+    for _,b in ipairs(m.blocks) do emit(f[b[1]]*b[2],b[3],b[4]) end
+    for _,b in ipairs(m.bands) do
+        local p,q=f[b[1]]*b[2],f[b[3]]*b[4]
+        local side=(q-p).Unit
+        local normal=side:Cross(type(b[1])=="number" and b[1]>=310 and (p-f.hip.Position)*V(1,0,1) or V(0,0,1))
+        if normal.Magnitude<.001 then normal=side:Cross(V(1,0,0)) end
+        normal=normal.Unit
+        if type(b[1])=="number" and b[1]>=220 and b[1]<310 then
+            local lateral=f[b[1]].UpVector
+            normal=(lateral-side*lateral:Dot(side)).Unit
+        end
+        emit(CFrame.fromMatrix((p+q)*.5,normal,side,normal:Cross(side)),V(b[5],(q-p).Magnitude+.118,b[6]),b[7])
+    end
+end
+function B.motion(st,t,dt,speed,air,vy)
+    local function ease(a,b,k) return a+(b-a)*(1-math.exp(-k*dt)) end
+    if st.airborne and not air then st.land=1 end
+    st.airborne=air
+    st.air=ease(st.air or 0,air and 1 or 0,air and 17 or 12)
+    st.land=ease(st.land or 0,0,7)
+    st.walk=ease(st.walk or 0,min(1,speed/6)*(1-st.air),11)
+    st.phase=(st.phase or 0)+dt*min(11,3.6+speed*.25)*st.walk
+    return pose(t,st.walk,st.air,vy,st.phase,st.land)
+end
+-- end of the shared rig
+
+local blueprint
+local function dye(code)
+    return Color3.fromRGB(rgb(code))
+end
+local function decor(p)
+    p.Anchored=true
+    p.Massless=true
+    p.CanCollide=false
+    p.CanTouch=false
+    p.CanQuery=false
+    p.CastShadow=false
+    return p
+end
+local function tailor(m,out)
+    local service=game:GetService("AssetService")
+    local mesh=assert(service:CreateEditableMesh(),"no editable mesh memory")
+    out.mesh=mesh
+    local pts=B.deform(m,pose(0,0,0,0,0,0),{})
+    local ids,colors,palette={},{},{}
+    local low,high=pts[1],pts[1]
+    for _,p in ipairs(pts) do low,high=low:Min(p),high:Max(p) end
+    local center=(low+high)*.5
+    for i,p in ipairs(pts) do
+        ids[i]=mesh:AddVertex(p-center)
+        local code=m.vertices[i][3]
+        if not palette[code] then palette[code]=mesh:AddColor(dye(code),1) end
+        colors[i]=palette[code]
+    end
+    for i,face in ipairs(m.faces) do
+        local a,b,d=face[1],face[2],face[3]
+        mesh:SetFaceColors(mesh:AddTriangle(ids[a],ids[b],ids[d]),{colors[a],colors[b],colors[d]})
+        -- Back faces on fabrics. UV-free vertex dye is identical on both sides.
+        local key=m.vertices[a][1]
+        if key==false or (type(key)=="number" and key>=220) then
+            mesh:SetFaceColors(mesh:AddTriangle(ids[d],ids[b],ids[a]),{colors[d],colors[b],colors[a]})
+        end
+        if i%1500==0 then task.wait() end
+    end
+    local body=service:CreateMeshPartAsync(Content.fromObject(mesh))
+    out.body=body
+    decor(body)
+    body.Name="Parchment"
+    body.Material=Enum.Material.SmoothPlastic
+    body.Color=Color3.new(1,1,1)
+    body.CastShadow=true
+    out.center,out.ids,out.pts=center,ids,pts
+end
+local function dispose(out)
+    if out.body then out.body:Destroy();out.body=nil end
+    if out.mesh then out.mesh:Destroy();out.mesh=nil end
+end
+-- Build an independent visual skeleton. No forces, welds, Anchored writes
+-- or animation-track changes ever touch the gameplay character.
+function B.build(c)
+    local char,root=c.char,c.hrp
+    local hum=assert(char:FindFirstChildOfClass("Humanoid"),"waiting for Humanoid")
+    local classic=char:FindFirstChild("Torso")~=nil
+    local torso=assert(char:FindFirstChild(classic and "Torso" or "UpperTorso"),"waiting for torso")
+    local leg=classic and char:FindFirstChild("Left Leg")
+    local height=math.clamp(root.Size.Y*.5+hum.HipHeight+(leg and leg.Size.Y or 0),1.45,6.15)
+    local scale=height/3
+    if not blueprint then blueprint=garment() end
+    local m=blueprint
+    local out={}
+    local folder=Instance.new("Folder")
+    folder.Name="TheGirlDressedInBlood_"..tostring(c.player.UserId)
+    local hidden,st,rain,parts={},{},{falls={},marks={}},{ }
+    local disposed,connection,visible=false,nil,false
+    local function destroy()
+        if disposed then return end
+        disposed=true
+        if connection then connection:Disconnect() end
+        for obj,old in pairs(hidden) do
+            if obj.Parent and obj.LocalTransparencyModifier==1 then obj.LocalTransparencyModifier=old end
+        end
+        dispose(out)
+        folder:Destroy()
+    end
+    local function hide(obj)
+        if (obj:IsA("BasePart") or obj:IsA("Decal")) and obj~=root and not obj:FindFirstAncestorOfClass("Tool") then
+            if hidden[obj]==nil then hidden[obj]=obj.LocalTransparencyModifier end
+            obj.LocalTransparencyModifier=1
+        end
+    end
+    local function setup()
+        local ok,err=pcall(tailor,m,out)
+        if not ok then
+            dispose(out)
+            folder:SetAttribute("NativeCloth",true)
+            folder:SetAttribute("DetailError",string.sub(tostring(err),1,128))
+        else
+            out.body.Size=out.body.Size*scale
+            out.body.Parent=folder
+        end
+        local used,origin=0,F()
+        local function draw(cf,size,col,light,shape,alpha)
+            used=used+1
+            local item=parts[used]
+            if not item then
+                local part=decor(Instance.new("Part"))
+                part.Name="Threadwork"
+                part.Parent=folder
+                item={part=part}
+                parts[used]=item
+            end
+            local p=item.part
+            if item.col~=col then p.Color=dye(col);item.col=col end
+            local material=light and Enum.Material.Neon or Enum.Material.SmoothPlastic
+            if material~=item.material then p.Material=material;item.material=material end
+            if item.shape~=shape then p.Shape=shape and Enum.PartType.Ball or Enum.PartType.Block;item.shape=shape end
+            if item.size~=size then p.Size=size;item.size=size end
+            p.CFrame=cf
+            p.Transparency=alpha or 0
+        end
+        local function localDraw(cf,size,col,light,shape,alpha)
+            draw(origin*(F(cf.Position*scale)*cf.Rotation),size*scale,col,light,shape,alpha)
+        end
+        local ray=RaycastParams.new()
+        ray.FilterType=Enum.RaycastFilterType.Exclude
+        ray.FilterDescendantsInstances={char,folder, c.player.Character or char}
+        ray.RespectCanCollide=true
+        ray.IgnoreWater=true
+        local function cast(start,delta)
+            if delta.Magnitude<.0001 then return nil end
+            local hit=workspace:Raycast(start,delta,ray)
+            if hit and hit.Instance.Parent and hit.Instance.Parent:FindFirstChildOfClass("Humanoid") then return nil end
+            return hit
+        end
+        local last,meshAt,lastFrame,lastPose
+        local function step(t,dt)
+            if disposed then return end
+            if not root.Parent or not char.Parent or not hum.Parent or hum.Health<=0 then destroy();return end
+            origin=root.CFrame*F(0,-height,0)
+            local camera=workspace.CurrentCamera
+            local distance=camera and (camera.CFrame.Position-root.Position).Magnitude or 0
+            local far=distance>80
+            local delta=math.clamp((last and t-last) or dt or 1/60,.001,.09)
+            local v=root.AssemblyLinearVelocity
+            local mode=hum:GetState()
+            local air=mode==Enum.HumanoidStateType.Jumping or mode==Enum.HumanoidStateType.Freefall
+            local speed=sqrt(v.X*v.X+v.Z*v.Z)/scale
+            if lastFrame and delta<.09 then
+                local diff=root.Position-lastFrame
+                local actual=sqrt(diff.X*diff.X+diff.Z*diff.Z)/delta/scale
+                if actual<60 then speed=max(speed,actual) end
+            end
+            lastFrame=root.Position
+            last=t
+            local due=not meshAt or t<meshAt or t-meshAt>=(far and .095 or .039)
+            local f
+            if due or not lastPose then
+                local elapsed=math.clamp(meshAt and t-meshAt or delta,.001,.14)
+                f=B.motion(st,t,elapsed,speed,air,v.Y/scale)
+                -- Leave manually played actions and keybinds in charge of the arms.
+                if c.busy and c.busy(hum) then
+                    for side=-1,1,2 do
+                        local prefix=side==1 and "Right" or "Left"
+                        local arm=char:FindFirstChild(classic and prefix.." Arm" or prefix.."UpperArm")
+                        local fore=classic and arm or char:FindFirstChild(prefix.."LowerArm")
+                        local hand=classic and arm or char:FindFirstChild(prefix.."Hand")
+                        local function jointFrame(part,offset)
+                            local cf=origin:ToObjectSpace(part.CFrame)
+                            return F(cf.Position/scale)*cf.Rotation*F(0,offset,0)
+                        end
+                        if arm and fore and hand then
+                            f["arm"..side]=jointFrame(arm,classic and 1 or .4)
+                            f["sleeve"..side]=jointFrame(fore,classic and .18 or .38)
+                            f["hand"..side]=jointFrame(hand,classic and -.59 or .18)
+                        end
+                    end
+                    f.drip=f.hand1*F(.09,-.415,-.105)
+                end
+                meshAt,lastPose=t,f
+            else f=lastPose end
+            if out.body then
+                out.body.CFrame=origin*F(out.center*scale)
+                if due then
+                    local pts=B.deform(m,f,out.pts)
+                    for i,p in ipairs(pts) do out.mesh:SetPosition(out.ids[i],p-out.center) end
+                end
+            end
+            used=0
+            if not out.body then B.fallback(m,f,localDraw) end
+            B.effects(f,t,localDraw)
+            B.rain(rain,t,delta,origin*(f.drip.Position*scale),v,scale,math.clamp(workspace.Gravity*.31,25,75),cast,draw)
+            for i=used+1,#parts do parts[i].part.Transparency=1 end
+            if not visible then
+                -- Delay the swap until the caller has accepted this build ticket.
+                folder.Parent=c.parent()
+                for _,obj in ipairs(char:GetDescendants()) do hide(obj) end
+                connection=char.DescendantAdded:Connect(hide)
+                visible=true
+            end
+            for obj,old in pairs(hidden) do
+                if not obj:IsDescendantOf(char) then
+                    if obj.Parent and obj.LocalTransparencyModifier==1 then obj.LocalTransparencyModifier=old end
+                    hidden[obj]=nil
+                elseif obj.LocalTransparencyModifier~=1 then obj.LocalTransparencyModifier=1 end
+            end
+            local firstPerson=c.isLocal and camera and (camera.Focus.Position-camera.CFrame.Position).Magnitude<.86
+            if firstPerson and folder.Parent then folder.Parent=nil
+            elseif not firstPerson and not folder.Parent then folder.Parent=c.parent() end
+        end
+        local function safeStep(t,dt)
+            if disposed then return end
+            local worked,why=pcall(step,t,dt)
+            if not worked then
+                destroy()
+                warn("The Girl Dressed In Blood: "..tostring(why))
+            end
+        end
+        return {destroy=destroy,step=safeStep}
+    end
+    local ok,h=pcall(setup)
+    if not ok then destroy();error(h) end
+    return h
+end
+
+function Aura.bloodOwner(player)
+    if player==plr then return AuraSync.isAuraOwner() end
+    local tag=Tags.byUser and Tags.byUser[tostring(player.UserId)]
+    return player.UserId==SETTINGS.AuraOwner or (tag and tostring(tag.name):lower()==tostring(SETTINGS.OwnerTag or "Owner Tag"):lower()) or false
+end
+Aura.register("the_girl_dressed_in_blood","The Girl Dressed In Blood • a thread for two",function(c)
+    if not Aura.bloodOwner(c.player) then return end
+    c.parent=Aura.getFolder
+    c.isLocal=c.player==plr
+    c.busy=function(h) return UIAPI.poseBusy and UIAPI.poseBusy(c.isLocal,h) end
+    local h=B.build(c)
+    local step=h.step
+    local checkAt=0
+    h.step=function(t,dt)
+        if t>=checkAt then
+            checkAt=t+1
+            if not Aura.bloodOwner(c.player) then Aura.remove(c.player,"the_girl_dressed_in_blood");return end
+        end
+        step(t,dt)
+    end
+    return h
+end,{ownColors=true})
+end)()
+
 -- Peer auras: every copy of the script in a server sees what the others wear, with no server and no
 -- token. Your own character's animation tracks replicate to everyone, so each worn aura plays one
 -- invisible track whose speed carries the aura's name (as a hash); other copies read those speeds.
@@ -40243,6 +41000,7 @@ end)()
             end
         end
         if mark then seenAt[uid] = now end
+        if found.the_girl_dressed_in_blood and not Aura.bloodOwner(p) then found.the_girl_dressed_in_blood=nil end
         local mine = applied[uid] or {}
         local shared = AuraSync.shared[tostring(uid)]
         local st = Aura.state[uid] or {}
@@ -41912,7 +42670,7 @@ end)()
         local function choices(s,items,own)
             clear(s)
             local ids={}
-            for id,n in pairs(items) do if n>0 then table.insert(ids,id) end end
+            for id,n in pairs(items) do if id~="the_girl_dressed_in_blood" and n>0 then table.insert(ids,id) end end
             table.sort(ids)
             if #ids==0 then line(s,"No tradeable copies",0,0,half-12,30) end
             for i,id in ipairs(ids) do
