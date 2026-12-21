@@ -29,13 +29,13 @@ end
 local body,tracks=rig()
 local wearer, viewer={UserId=1,Character=body},{UserId=2}
 local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes","pierce_the_heavens"}
-local function client(player,touch)
+local function client(player,touch,presence)
     local aura={order=ids,lookup=function(id) return true end,state={{},{}}}
     if touch then aura.peerDefs={mobile_only={}} end
     local shared,queue={},{}
     local g={settings={book=false,light=true},walking=true,replayAt=server-1.5}
     local env=setmetatable({
-        plr=player,UserInputService={TouchEnabled=touch},Players={GetPlayers=function()return {wearer,viewer} end},Aura=aura,AuraSync={shared=shared},
+        Presence=presence,plr=player,UserInputService={TouchEnabled=touch},Players={GetPlayers=function()return {wearer,viewer} end},Aura=aura,AuraSync={shared=shared},
         UIAPI={Gothic=g}, workspace={GetServerTimeNow=function()return server end},
         Reanim={isClone=function()return false end},Instance={new=function()return {}end},
         Enum={AnimationPriority={Core=0}}, os={clock=function()return clock end},
@@ -369,4 +369,38 @@ do
     clock=clock+1.2;desktop.receive()
     assert(not shown.summer_lovin)
     print("Summer Lovin: intermittent multi-viewer loss, bounded refresh and relay gaps passed")
+end
+
+-- A newcomer has no aura and no trade session. The original marker was sent
+-- before either viewer arrived, and is still playing only on the sender.
+do
+    clock=math.ceil(clock)
+    local avatar,source=rig()
+    wearer.Character=avatar
+    local sender=client(wearer)
+    sender.send()
+    local track=assert(source.tracks[3])
+    assert(#source.tracks==3 and track.Speed==999983)
+    local plays,play,remote=0,track.Play,{}
+    function track:Play(...)
+        plays=plays+1
+        play(self,...)
+        remote={{Speed=self.Speed,IsPlaying=true}}
+    end
+    function source:GetPlayingAnimationTracks() return remote end
+    local pc,phone
+    local desktop=client(viewer,false,{setPeers=function(s) pc=s[wearer.UserId] end})
+    local mobile=client(viewer,true,{setPeers=function(s) phone=s[wearer.UserId] end})
+    desktop.receive(); mobile.receive()
+    assert(not pc and not phone)
+    for _=1,8 do clock=clock+.5; sender.send() end
+    desktop.receive(); mobile.receive()
+    assert(plays==1 and pc and phone,"no-aura users must be announced to late viewers")
+    for _=1,40 do clock=clock+.5; sender.send() end
+    assert(plays==6 and #source.tracks==3,"reuse the presence track, once per four seconds")
+    remote={}
+    mobile.acceptPeers({["1"]={ttl=12000,wear={}}},clock)
+    clock=clock+9; mobile.receive()
+    assert(phone,"paired user with no aura lost presence")
+    print("Aura-free first run, late desktop and mobile viewers, bounded marker replay and empty paired snapshot passed")
 end

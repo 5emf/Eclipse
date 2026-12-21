@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-311" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-312" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2462,8 +2462,9 @@ end
 
 function Tags.reindex()
     Tags.byUser = {}
+    local default = Tags.defaultDef()
     for _, def in ipairs(Cfg.tagDefs) do
-        if not def.isDefault then
+        if def ~= default and not def.isDefault then
             for _, uid in ipairs(def.members) do Tags.byUser[tostring(uid)] = def end
         end
     end
@@ -2514,8 +2515,8 @@ function Tags.ensureDefault()
     return def
 end
 
--- Custom tag first; otherwise the default tag, but only while that player is
--- running the script (they stop showing it when they kill it).
+-- The local client is already running Eclipse before the first peer scan.
+-- Other players need a current or remembered signal. A custom tag takes priority.
 function Tags.defFor(player)
     if player.Name:lower() == "warsha5052" then
         Tags.luablox = Tags.luablox or Tags.normalize({
@@ -2543,10 +2544,18 @@ function Tags.defFor(player)
         for _, n in ipairs(only) do if tostring(n):lower() == me then listed = true; break end end
         if not listed then return nil end
     end
-    if SETTINGS.UserTagForAll == true or (Presence and Presence.isActive(player.UserId)) then
+    if SETTINGS.UserTagForAll == true or (player == plr and not Presence) or (Presence and Presence.isActive(player.UserId)) then
         return Tags.defaultDef() or Tags.builtinDefault
     end
     return nil
+end
+
+function Tags.defaultMembers()
+    local members = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if Tags.isDefaultTag(Tags.defFor(p)) then members[#members + 1] = p.UserId end
+    end
+    return members
 end
 
 function Tags.findDef(name)
@@ -2604,15 +2613,15 @@ function Tags.asset(src, onReady)
     src = tostring(src or "")
     if src == "" then return nil end
     local tex = Tags.assets[src]
-    if tex then return tex ~= false and tex or nil end
+    if tex ~= nil then return tex or nil end
     if Tags.pending[src] then
         table.insert(Tags.pending[src], onReady)
     else
         -- queued before the spawn: a cached image resolves without yielding
         Tags.pending[src] = { onReady }
         task.spawn(function()
-            local resolved = resolveImageSource(src, "tag")
-            Tags.assets[src] = resolved or false
+            local ok, resolved = pcall(resolveImageSource, src, "tag")
+            Tags.assets[src] = ok and resolved or false
             local waiting = Tags.pending[src]
             Tags.pending[src] = nil
             for _, fn in ipairs(waiting) do pcall(fn) end
@@ -2703,7 +2712,10 @@ function Tags.build(player, char)
         return src ~= "" and (Tags.assets[src] ~= false or (a and Tags.assets[a.sheet] ~= false))
     end
     local pfpTex
-    if pf.mode == "avatar" then
+    -- A first-time viewer can be at picture-only distance with no image cache.
+    -- Keep an avatar visible until the shared picture resolves, even if it fails.
+    local defaultPicture = pf.mode == "custom" and Tags.isDefaultTag(def)
+    if pf.mode == "avatar" or defaultPicture then
         pfpTex = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
     elseif pf.mode == "custom" and willLoad(pf) then
         pfpTex = "" -- filled by fill() below
@@ -2753,7 +2765,7 @@ function Tags.build(player, char)
             BackgroundTransparency = 1, Image = pfpTex, ScaleType = Enum.ScaleType.Crop, ZIndex = 2,
         }, card)
         make("UICorner", { CornerRadius = pf.round and UDim.new(1, 0) or UDim.new(0, 6) }, picture)
-        if pf.mode == "custom" then fill(picture, pf, true) end
+        if pf.mode == "custom" and willLoad(pf) then fill(picture, pf, not defaultPicture) end
     end
 
     -- Text the way the original tags did it: a scale-sized area filling the
@@ -2821,7 +2833,7 @@ function Tags.build(player, char)
     Tags.anims[player.UserId] = anims -- pictures that arrive later add their flipbook to this list
     -- what Tags.step needs to switch between the full tag and the picture only
     Tags.view[player.UserId] = {
-        g = g, head = head, card = card, area = area, picture = picture, pic = pic,
+        g = g, def = def, head = head, card = card, area = area, picture = picture, pic = pic,
         fullSize = g.Size, picPos = picture and picture.Position, cardTr = card.BackgroundTransparency,
         backdrop = card:FindFirstChild("BackdropImage"), compact = false,
     }
@@ -2849,7 +2861,7 @@ end
 function Tags.refreshAll()
     for uid in pairs(Tags.gui) do Tags.destroy(uid) end
     for _, p in ipairs(Players:GetPlayers()) do
-        if p.Character then Tags.build(p, p.Character) end
+        if p.Character then pcall(Tags.build, p, p.Character) end
     end
 end
 
@@ -3085,15 +3097,16 @@ end
 function Tags.deleteDef(def)
     local idx = table.find(Cfg.tagDefs, def)
     if not idx then return end
+    local wasDefault = Tags.isDefaultTag(def)
     table.remove(Cfg.tagDefs, idx)
     Tags.save()
-    if def.isDefault then Tags.refreshAll() return end -- back to the built-in default look
+    if wasDefault then Tags.refreshAll() return end -- back to the built-in default look
     for _, uid in ipairs(def.members) do Tags.refresh(uid) end
 end
 
 -- uids: UserIds (numbers or strings). Someone already in another tag moves here.
 function Tags.addMembers(def, uids)
-    if def.isDefault then return 0 end -- the default tag follows the script users, not a list
+    if Tags.isDefaultTag(def) then return 0 end -- the default tag follows the script users, not a list
     local added = 0
     for _, uid in ipairs(uids) do
         local key = tostring(uid)
@@ -3358,8 +3371,10 @@ do
         -- same content as what is already here (e.g. our own last push): nothing to redo
         if js == HttpService:JSONEncode(TagSync.sanitize(Cfg.tagDefs) or {}) then TagSync.lastJson = js; return true end
         TagSync.lastJson = js
+        local keepDefault = Tags.ui.current and Tags.isDefaultTag(Tags.ui.current)
         Cfg.tagDefs = list
-        if Tags.ui.current and not table.find(Cfg.tagDefs, Tags.ui.current) then Tags.ui.current = nil end
+        if keepDefault then Tags.ui.current = Tags.defaultDef() or Tags.builtinDefault
+        elseif Tags.ui.current and not table.find(Cfg.tagDefs, Tags.ui.current) then Tags.ui.current = nil end
         Tags.save(true)
         Tags.refreshAll()
         if UIAPI.syncFns.taglist then pcall(UIAPI.syncFns.taglist) end
@@ -3651,6 +3666,7 @@ do
     function Presence.remember(uid)
         uid = tonumber(uid)
         if not uid or uid <= 0 then return end
+        if Tags and Tags.byUser and Tags.byUser[tostring(uid)] then return end
         Cfg.userTagSeen = type(Cfg.userTagSeen) == "table" and Cfg.userTagSeen or {}
         local key = tostring(uid)
         local fresh = Cfg.userTagSeen[key] == nil
@@ -3686,11 +3702,11 @@ do
         Presence.peers = set
         local changed = false
         for id in pairs(old) do
-            if not set[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
+            if not set[id] then changed = true; if not Tags.byUser[tostring(id)] then pcall(Tags.refresh, id) end end
         end
         for id in pairs(set) do
             Presence.remember(id)
-            if not old[id] then changed = true; if not Tags.byUser[tostring(id)] then Tags.refresh(id) end end
+            if not old[id] then changed = true; if not Tags.byUser[tostring(id)] then pcall(Tags.refresh, id) end end
         end
         if changed and UIAPI.syncFns.taglist then pcall(UIAPI.syncFns.taglist) end
         return changed
@@ -3733,7 +3749,7 @@ do
         for id in pairs(old) do if not now[id] then changed[id] = true end end
         for id in pairs(now) do if not old[id] then changed[id] = true end end
         for id in pairs(changed) do
-            if not Tags.byUser[tostring(id)] then Tags.refresh(id) end -- custom tags never depend on presence
+            if not Tags.byUser[tostring(id)] then pcall(Tags.refresh, id) end -- custom tags never depend on presence
         end
         if next(changed) and UIAPI.syncFns.taglist then pcall(UIAPI.syncFns.taglist) end
     end
@@ -3764,6 +3780,14 @@ do
     end)
 end
 
+-- Self-rendering must not wait for a repository request, a trade session,
+-- an Animator, or Watch.start at the end of the script.
+Presence.remember(plr.UserId)
+task.defer(function()
+    if genv.EclipseActive and plr.Character and not Tags.gui[plr.UserId] then
+        pcall(Tags.refresh, plr.UserId)
+    end
+end)
 Presence.start()
 
 ------------------------------------------------------------------------
@@ -7244,9 +7268,11 @@ function H.taglist(a)
     local sub = a[1] and a[1]:lower()
     if not sub then
         local dflt = Tags.defaultDef() or Tags.builtinDefault
-        local lines = { "Default  \"" .. (dflt.text or "") .. "\"  -  everyone running the script without a custom tag" }
+        local users = {}
+        for _, uid in ipairs(Tags.defaultMembers()) do users[#users + 1] = Tags.memberName(uid) end
+        local lines = { dflt.name .. "  -  " .. (#users > 0 and table.concat(users, ", ") or "no Eclipse users here without a custom tag") }
         for _, def in ipairs(Cfg.tagDefs) do
-            if not def.isDefault then
+            if not Tags.isDefaultTag(def) then
                 local names = {}
                 for _, uid in ipairs(def.members) do table.insert(names, Tags.memberName(uid)) end
                 table.insert(lines, def.name .. "  \"" .. (def.text or "") .. "\"  -  " .. (#names > 0 and table.concat(names, ", ") or "no members"))
@@ -7278,6 +7304,7 @@ function H.taglist(a)
             if def then last = k; break end
         end
         if not def then note("Tags", "No tag named '" .. tostring(a[2]) .. "'", RED); return end
+        if Tags.isDefaultTag(def) then note("Tags", "User Tag membership updates automatically", LIGHT); return end
         local tokens = { table.unpack(a, last + 1) }
         if #tokens == 0 then note("Tags", "taglist " .. sub .. " <tag> <names or UserIds>", RED); return end
         task.spawn(function()
@@ -10480,7 +10507,7 @@ local function buildTagPanel(screenGui)
     local function load(def)
         Tags.ui.current = def
         local d = def or Tags.normalize({ name = "" })
-        tagLbl.Text = (def and def.isDefault and "Default tag: script users without a custom tag")
+        tagLbl.Text = (def and Tags.isDefaultTag(def) and "Default tag: script users without a custom tag")
             or (def and ("Tag: " .. def.name .. "  (" .. #def.members .. " members)")) or "Tag: new (Save creates it)"
         nameBox.Text = def and def.name or ""
         textBox.Text = d.text or ""
@@ -10519,8 +10546,9 @@ local function buildTagPanel(screenGui)
         if mode == "custom" and pfpImageBox.Text:match("^%s*$") then note("Tags", "Enter a custom picture or pick another mode", RED); return end
         local def = Tags.ui.current
         local wanted = nameBox.Text:match("^%s*(.-)%s*$"):sub(1, 30)
-        if def and def.isDefault then
-            def, wanted = Tags.ensureDefault(), "Default"
+        if def and Tags.isDefaultTag(def) then
+            def = Tags.ensureDefault()
+            wanted = def.name
         else
             if wanted == "" then wanted = text end
             local clash = Tags.findDef(wanted)
@@ -10539,10 +10567,10 @@ local function buildTagPanel(screenGui)
         }
         def.pfp = { mode = mode, image = pfImage, round = pfpRoundSw.get(), anim = Tags.cleanAnim(oldPf.anim, pfImage) }
         Tags.save()
-        if def.isDefault then Tags.refreshAll() else for _, uid in ipairs(def.members) do Tags.refresh(uid) end end
+        if Tags.isDefaultTag(def) then Tags.refreshAll() else for _, uid in ipairs(def.members) do Tags.refresh(uid) end end
         load(def)
         if UIAPI.syncFns.taglist then UIAPI.syncFns.taglist() end
-        note("Tags", "Saved '" .. def.name .. "'" .. ((not def.isDefault and #def.members == 0) and " - add players in taglist" or ""), LIGHT)
+        note("Tags", "Saved '" .. def.name .. "'" .. ((not Tags.isDefaultTag(def) and #def.members == 0) and " - add players in taglist" or ""), LIGHT)
     end)
     uiButton(body, "Members...", UDim2.fromOffset((IW - 8) / 2, 32), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
         local p = UIAPI.panels.taglist -- builds it if needed (sets tagListSelect)
@@ -10555,10 +10583,11 @@ local function buildTagPanel(screenGui)
         if not tagGuard() then return end
         local def = Tags.ui.current
         if not def then note("Tags", "Nothing saved yet"); return end
+        local wasDefault = Tags.isDefaultTag(def)
         Tags.deleteDef(def)
         load(nil)
         if UIAPI.syncFns.taglist then UIAPI.syncFns.taglist() end
-        note("Tags", def.isDefault and "Default tag reset to the built-in look" or ("Deleted '" .. def.name .. "'"))
+        note("Tags", wasDefault and "Default tag reset to the built-in look" or ("Deleted '" .. def.name .. "'"))
     end, true)
 
     f:GetPropertyChangedSignal("Visible"):Connect(function()
@@ -10634,11 +10663,11 @@ local function buildTagListPanel(screenGui)
         if cur and cur ~= Tags.builtinDefault and not table.find(Cfg.tagDefs, cur) then cur = nil; Tags.ui.current = nil end
         clear(tagsList)
         local dflt = Tags.defaultDef() or Tags.builtinDefault
-        row(tagsList, "* Default tag   \"" .. (dflt.text or "") .. "\"   script users without a custom tag", 0, cur == dflt,
+        row(tagsList, "* " .. dflt.name .. " (default)   \"" .. (dflt.text or "") .. "\"   script users without a custom tag", 0, cur == dflt,
             function() select(dflt) end)
         local custom = 0
         for i, def in ipairs(Cfg.tagDefs) do
-            if not def.isDefault then
+            if not Tags.isDefaultTag(def) then
                 custom = custom + 1
                 row(tagsList, def.name .. "   \"" .. (def.text or "") .. "\"   " .. #def.members .. " member" .. (#def.members == 1 and "" or "s"),
                     i, def == cur, function() select(def) end)
@@ -10647,13 +10676,11 @@ local function buildTagListPanel(screenGui)
         if custom == 0 then row(tagsList, "No custom tags yet - press New tag", 1000, false, nil) end
         clear(memberList)
         selLbl.Text = cur and ("Members of '" .. cur.name .. "'") or "Members (pick a tag above)"
-        if cur and cur.isDefault then
-            local n = 0
-            for _, p in ipairs(Players:GetPlayers()) do
-                if not Tags.byUser[tostring(p.UserId)] and Presence and Presence.isActive(p.UserId) then
-                    n = n + 1
-                    row(memberList, Tags.memberName(p.UserId) .. "   (running the script)", n, false, nil)
-                end
+        if Tags.isDefaultTag(cur) then
+            local members = Tags.defaultMembers()
+            local n = #members
+            for i, uid in ipairs(members) do
+                row(memberList, Tags.memberName(uid), i, false, nil)
             end
             if n == 0 then row(memberList, "Shown on script users here without a custom tag", 1, false, nil) end
         elseif cur then
@@ -10683,7 +10710,7 @@ local function buildTagListPanel(screenGui)
     local function addTo(uids, missing)
         local cur = Tags.ui.current
         if not cur then note("Tags", "Pick a tag first", RED); return end
-        if cur.isDefault then note("Tags", "The default tag goes on script users by itself - pick a custom tag", RED); return end
+        if Tags.isDefaultTag(cur) then note("Tags", "The default tag goes on script users by itself - pick a custom tag", RED); return end
         if #uids == 0 then note("Tags", "Nobody to add" .. (#missing > 0 and (": not found " .. table.concat(missing, ", ")) or ""), RED); return end
         local n = Tags.addMembers(cur, uids)
         note("Tags", "Added " .. n .. " to '" .. cur.name .. "'" .. (#missing > 0 and ("; not found: " .. table.concat(missing, ", ")) or ""), LIGHT)
@@ -10723,10 +10750,11 @@ local function buildTagListPanel(screenGui)
         if not tagGuard() then return end
         local cur = Tags.ui.current
         if not cur then note("Tags", "Pick a tag first"); return end
+        local wasDefault = Tags.isDefaultTag(cur)
         Tags.deleteDef(cur)
         Tags.ui.current = nil
         refresh()
-        note("Tags", cur.isDefault and "Default tag reset to the built-in look" or ("Deleted '" .. cur.name .. "'"))
+        note("Tags", wasDefault and "Default tag reset to the built-in look" or ("Deleted '" .. cur.name .. "'"))
     end, true)
 
     UIAPI.syncFns.taglist = function() if f.Visible then refresh() end end
@@ -40084,6 +40112,13 @@ end)()
             end
             if sent[name] and name~=DETAIL then count = count + 1 end
         end
+        -- A new user with no equipped aura has only the presence marker.
+        -- Reannounce it on the same cadence as the aura tracks for late joiners.
+        if markSent and os.clock() - markSent.announced >= GRACE / 2 and starts < LIMIT then
+            markSent.announced = os.clock()
+            starts = starts + 1
+            if not pcall(markSent.track.Play, markSent.track, 0, 0.001, MARK) then clearMark() end
+        end
         refresh(names, LIMIT - starts)
         status = "sending " .. count .. "/" .. total .. (hum.Health <= 0 and " (waiting for respawn)" or "")
     end
@@ -41428,9 +41463,12 @@ end)()
         -- one tag per player: any other tag billboard is a leftover and would sit on the real one
         local mineNow = {}
         for _, g in pairs(Tags.gui) do mineNow[g] = true end
-        for _, g in ipairs(game:GetService("CoreGui"):GetChildren()) do
-            if g.Name == "EclipseTag" and not mineNow[g] then g:Destroy() end
-        end
+        -- Restricted CoreGui enumeration must not block repairs in PlayerGui.
+        pcall(function()
+            for _, g in ipairs(game:GetService("CoreGui"):GetChildren()) do
+                if g.Name == "EclipseTag" and not mineNow[g] then g:Destroy() end
+            end
+        end)
         -- the aura you chose is put back whenever it is missing (reload, respawn)
         local mine = Cfg.myAura
         if mine and Aura.defs[mine] and not (Aura.state[plr.UserId] and Aura.state[plr.UserId][mine]) then
@@ -41440,9 +41478,15 @@ end)()
             local char = UIAPI.visibleChar(p) or p.Character
             local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
             if head and head:IsDescendantOf(workspace) then
-                if Tags.defFor(p) then
-                    local g = Tags.gui[p.UserId]
-                    if not g or not g.Parent or g.Adornee ~= head then pcall(Tags.build, p, char) end
+                local wanted = Tags.defFor(p)
+                local g = Tags.gui[p.UserId]
+                if wanted then
+                    local view = Tags.view and Tags.view[p.UserId]
+                    if not g or not g.Parent or g.Adornee ~= head or not view or view.def ~= wanted then
+                        pcall(Tags.build, p, char)
+                    end
+                elseif g then
+                    Tags.destroy(p.UserId)
                 end
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 local tag = Tags.gui[p.UserId]

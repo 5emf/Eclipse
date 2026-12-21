@@ -6,6 +6,10 @@ local path = arg[1] or "Eclipse.lua"
 local src = assert(io.open(path)):read("a")
 local a = assert(src:find("--// TAGANIM-BEGIN", 1, true))
 local b = assert(src:find("--// TAGANIM-END", a, true))
+-- Tag sync shares the production decoder with the embedded aura profiles.
+local decoder = assert(src:match('(local B64 = "[^"]+"%s+function Aura%.decode64.-)    local profiles ='))
+local Aura = {}
+assert(load(decoder, "decode64", "t", setmetatable({Aura=Aura}, {__index=_G})))()
 local fails = 0
 local function check(c, m) print((c and "ok   " or "FAIL ") .. m) if not c then fails = fails + 1 end end
 
@@ -77,6 +81,7 @@ local def = { text = "Pup", sub = "", color = { 255, 255, 255 }, size = 20, offs
     backdrop = { on = true, color = { 0, 0, 0 }, transparency = 0.3, image = "", imageTransparency = 0.1, round = true },
     pfp = { mode = "custom", image = "https://x/still.png", round = true, anim = good } }
 function Tags.defFor() return def end
+function Tags.isDefaultTag() return false end
 local benv = setmetatable({
     Tags = Tags, Cfg = { tagsHidden = false, tagClickTp = false }, Hide = { map = {} }, SETTINGS = { TagView = { renderDistance = 500, fullDistance = 300 } },
     UIAPI = {}, -- build 189: Tags.build asks UIAPI.visibleChar for the body you see
@@ -204,7 +209,7 @@ do
             :gsub("%d%d%d?%d?%d?%d?", function(x) if #x < 6 then return "" end local c = 0 for i = 1, 6 do c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0) end return B:sub(c + 1, c + 1) end)
             .. ({ "", "==", "=" })[#data % 3 + 1])
     end
-    local tenv = setmetatable({
+    local tenv = setmetatable({ Aura = Aura,
         SETTINGS = { TagSync = { owner = "o", repo = "r", branch = "main", path = "tags.json", tokenFile = "tok", pushDelay = 0, pollSeconds = 30 } },
         isfile = function() return tokenFile ~= nil end, readfile = function() return tokenFile end,
         note = function(_, text) notes[#notes + 1] = text end, RED = "red", GREY = "grey", LIGHT = "light",
@@ -251,7 +256,7 @@ do
     local te = assert(src:find("\nTags.onChange = TagSync.changed", ts, true))
     local calls, newsV2 = {}, '{"posts":[{"id":"b","title":"New"}]}'
     local SHA = "abcdef1234567890abcdef1234567890abcdef12"
-    local tenv = setmetatable({
+    local tenv = setmetatable({ Aura = Aura,
         SETTINGS = { TagSync = { owner = "o", repo = "r", branch = "main", path = "tags.json", tokenFile = "tok", pushDelay = 0, pollSeconds = 30 } },
         isfile = function() return false end, readfile = function() return nil end,
         note = function() end, RED = "red", GREY = "grey", LIGHT = "light",
@@ -301,6 +306,17 @@ do
     check(pfp.Image == "rbxasset://late" and Tags.gui[7] == g0, "the picture is set in place when it arrives, the tag is not rebuilt")
     local z = Tags.depthOrder({ { key = "near", depth = 5 }, { key = "far", depth = 80 }, { key = "mid", depth = 20 } })
     check(z.near == 3 and z.mid == 2 and z.far == 1, "the tag nearer the camera draws on top")
+end
+-- An unavailable default picture must still leave a visible compact tag.
+do
+    Tags.isDefaultTag = function(d) return d == def end
+    def.pfp = {mode="custom",image="https://x/missing.png"}
+    Tags.assets[def.pfp.image]=false
+    made={}
+    Tags.build(player,char)
+    local image
+    for _,o in ipairs(made) do if o.Name=="Pfp" then image=o end end
+    check(image and image.Image:find("AvatarHeadShot&id=7",1,true), "uncached User Tag falls back to the user's avatar")
 end
 print(fails == 0 and "all tag animation checks passed" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
