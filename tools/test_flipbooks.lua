@@ -9,12 +9,12 @@ local e=setmetatable({Aura={},Vector2={new=tuple},Vector3={new=tuple},Color3={fr
         return p
     end},{__index=_G})
 assert(load(s:sub(s:find("Aura.exclusive =",1,true),s:find('Aura.register("the_strongest"',1,true)-1),"sheets","t",e))()
-local board,step=e.Aura.flipbook({},"rose",9.8,.55,-1.45)
-assert(#obj==4 and not step(.3) and obj[3].Rotation and not board.AlwaysOnTop)
+local board,step=e.Aura.flipbook({},"red",4,0,0)
+assert(#obj==5 and not step(.3) and obj[3].Rotation and not board.AlwaysOnTop)
 local writes=0
 function e.writefile(path,png) files[path]=png;writes=writes+1 end
 function e.getcustomasset(path)return path end
-for _,id in ipairs({"red","blue","violet","rose"}) do
+for _,id in ipairs({"red","blue","violet"}) do
     obj={}
     local emitter={Enabled=true,clears=0,Clear=function(self) self.clears=self.clears+1 end}
     local beam={Enabled=true}
@@ -39,8 +39,8 @@ for _,id in ipairs({"red","blue","violet","rose"}) do
     assert(advance(.4,1) and not obj[3].Visible and emitter.clears==2 and image.ImageTransparency==0)
     e.Aura.flipbook({},id,4,0,0)
 end
-assert(writes==4)
-print("Four embedded PNGs byte-verified, all frame offsets, fallback, load transition, caching and hide passed")
+assert(writes==3)
+print("Three embedded PNGs byte-verified, all frame offsets, fallback, load transition, caching and hide passed")
 
 -- A render-driven client never starts a fully transparent request.
 local function reset()
@@ -59,9 +59,9 @@ e.getcustomasset=function(path)
     return path
 end
 local _,tick=e.Aura.flipbook({},"red",4,0,0)
-assert(not tick(0) and writes==5)
+assert(not tick(0) and writes==4)
 t=2
-assert(not tick(.1) and count==2 and writes==6)
+assert(not tick(.1) and count==2 and writes==5)
 local label=obj[#obj]
 assert(label.ImageRectSize and label.ImageTransparency==0)
 label.IsLoaded=label.ImageTransparency<1

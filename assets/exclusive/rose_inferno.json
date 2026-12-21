@@ -1,6 +1,6 @@
 {
   "id":"rose_inferno","version":1,
-  "period":0.805,"ringCount":8,"lowRingCount":5,"radius":1.62,"wave":0.22,"curl":0.12,
+  "period":0.805,
   "hair":[255,137,188],"light":[206,78,255],"fill":[255,102,220],"outline":[255,205,249],
   "shell":[
     {"rate":14,"width":1,"rise":1,"from":[222,0,64],"to":[183,0,57],"opacity":0.95,"glow":0.04,"depth":-1.25},

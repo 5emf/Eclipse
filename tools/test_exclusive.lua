@@ -79,7 +79,8 @@ local fresh,freshPart=accessory(1,false)
 local hat,cap=accessory(2,false)
 hat.Name="Hair Clip"
 local function rig(list)
-    return {GetChildren=function() return list end,FindFirstChild=function()end}
+    local torso={Size={X=2,Y=2,Z=1}}
+    return {GetChildren=function() return list end,FindFirstChild=function(_,name) if name=="Torso" then return torso end end}
 end
 local original,clone=rig({old,hat}),rig({fresh})
 env.plr.Character=original
@@ -87,32 +88,47 @@ local function attach(player,char)
     return env.Aura.defs[id].build({player=player,char=char,hrp={Size={Y=2}}})
 end
 do
-    local sheet,particles=nil,{}
     local create=env.fxNew
-    env.UDim2={fromScale=tuple}
-    env.writefile=function()end
-    env.getcustomasset=function(path)return path end
-    env.fxNew=function(kind,props,parent)
-        if kind=="ImageLabel" and props.ImageRectSize then sheet=props end
-        if kind=="ParticleEmitter" then
-            props.Enabled=true
-            props.Clear=function(self)self.cleared=true end
-            particles[#particles+1]=props
+    for _,r15 in ipairs({false,true}) do
+        local char=rig({old})
+        local body,counts,particles={},{},{}
+        local function limb(name,h)
+            body[name]={Name=name,Size={X=1,Y=h,Z=1}}
         end
-        return create(kind,props,parent)
+        limb("Head",1)
+        if r15 then limb("UpperTorso",1);limb("LowerTorso",1) else limb("Torso",2) end
+        for _,side in ipairs({"Left","Right"}) do
+            for _,suffix in ipairs(r15 and {"UpperArm","LowerArm","Hand","UpperLeg","LowerLeg","Foot"} or {" Arm"," Leg"}) do
+                limb(side..suffix,r15 and 1 or 2)
+            end
+        end
+        function char:FindFirstChild(name)return body[name] end
+        env.fxNew=function(kind,props,parent)
+            assert(kind~="BillboardGui" and kind~="ImageLabel","full-body image must not be created")
+            props.Parent=parent
+            if kind=="ParticleEmitter" then
+                assert(props.LockedToPart)
+                local part=parent.Parent
+                assert(part and body[part.Name]==part)
+                counts[part]=(counts[part] or 0)+1
+                props.Clear=function(self) self.cleared=true end
+                particles[#particles+1]=props
+            end
+            return create(kind,props,parent)
+        end
+        local active=attach(env.plr,char)
+        assert(not active.stale())
+        for _,part in pairs(body) do assert(counts[part]>=5,part.Name) end
+        assert(#particles==(r15 and 75 or 55))
+        limb(r15 and "LeftHand" or "Right Arm",1)
+        assert(active.stale())
+        active.destroy()
+        active.step(3)
+        assert(oldPart.Material=="plastic" and #active.objs==0)
+        for _,e in ipairs(particles) do assert(not e.Enabled and e.cleared) end
     end
-    local active=attach(env.plr,original)
-    assert(#particles>0 and particles[1].Enabled)
-    sheet.IsLoaded=true
-    active.step(.2)
-    for _,e in ipairs(particles) do assert(not e.Enabled and e.cleared) end
-    assert(oldPart.Material=="Neon")
-    sheet.IsLoaded=false
-    active.step(.4)
-    for _,e in ipairs(particles) do assert(e.Enabled) end
-    active.destroy()
-    env.fxNew,env.UDim2=create,nil
-    print("Rose fallback emitters cleared, hair retained and reload recovered")
+    env.fxNew=create
+    print("R6 and R15: separate locked layers, limb replacements, no billboard and no late restart passed")
 end
 local self=attach(env.plr,original)
 assert(oldPart.Material=="Neon" and cap.Material=="plastic")
@@ -175,17 +191,22 @@ assert(load(part("local function auraDestroyObjs(","function Aura.build(")..
 local st=env.Aura.state[env.plr.UserId]
 env.L.owned=function()return true end
 st.reaper_red={}
-for _,mode in ipairs({"off","swap","stale","tap"}) do
+for _,mode in ipairs({"off","swap","stale","tap","firstTap","otherTap"}) do
     st[id]={h=attach(env.plr,original)}
     assert(live>0 and oldPart.Material=="Neon")
     env.Cfg.myAura=id
     if mode=="stale" then env.Cfg.myAura=nil end
-    if mode=="tap" then
+    if mode=="firstTap" then env.Cfg.myAura=nil end
+    if mode=="otherTap" then env.Cfg.myAura="reaper_red" end
+    local handle=st[id].h
+    if mode=="tap" or mode=="firstTap" or mode=="otherTap" then
         env.entry,env.mark,env.status={id=id},function()end,{}
         assert(load(part('if Aura.exclusive[entry.id]','                            selected = entry.id'),"tap","t",env))()
     else
         env.L.wearSelf(mode=="swap" and "reaper_red" or nil)
     end
+    if mode=="otherTap" then assert(env.Cfg.myAura=="reaper_red") end
+    handle.step(4)
     assert(not st[id] and st.reaper_red and live==0 and cleared==emitted and oldPart.Material=="plastic")
 end
-print("Rose partial build, switch, off, stale state and second tap cleanup passed")
+print("Rose partial build, switch, off, stale state and first tap cleanup passed")

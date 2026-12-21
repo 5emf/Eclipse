@@ -42,54 +42,9 @@ def sphere(n,t,side):
         pen.point((n/2+r*cos(a),n/2+r*sin(a)),(254,207,255,205))
     return im
 
-def flame(n,t):
-    # The body is deliberately absent. The wearer's actual rig occludes this layer.
-    p=t*2*pi
-    rand=random.Random(93)
-    points=[]
-    for j in range(8):
-        a=j*pi/4
-        u=p+3*a
-        r=1.62+.22*sin(u)+.12*cos(2*p-a)
-        points.append((r*cos(a),-1.2+.42*cos(u),4.7,2.4))
-    points.append((.22*sin(p),1+.14*cos(p),3.95,3.15))
-    for s in (-1,1):
-        points.extend([(s*1.54,-.55,1.85,2.1),(s*.65,-2.6,3.5,2.1)])
-    blobs=[]
-    for x,y,sp,w in points:
-        for j in range(11):
-            q=(t+rand.random())%1
-            blobs.append((x+rand.uniform(-.4,.4)*q,y+sp*.68*q+.45*q*q,w*.456*sin(pi*q)**.44))
-    out=Image.new('RGBA',(n,n))
-    def layer(arr,size,col,blur,opacity):
-        m=Image.new('L',(n,n))
-        d=ImageDraw.Draw(m)
-        for x,y,r in arr:
-            x=(.5+x/9.8)*n
-            y=(.5+(.55-y)/9.8)*n
-            r*=size*n/9.8
-            d.ellipse((x-r,y-r,x+r,y+r),opacity)
-        f=Image.new('RGBA',(n,n),col)
-        f.putalpha(m.filter(ImageFilter.GaussianBlur(blur*n/660)))
-        out.alpha_composite(f)
-    layer(blobs,1.09,'#a20758',21,143)
-    layer(blobs,1,'#c30743',4,248)
-    layer(blobs,.79,'#480322',5,255)
-    core=[(0,1.52,.97),(0,.12,1.22)]+[(s*x,y,r) for s in (-1,1) for x,y,r in
-        [(1.32,.08,.76),(.54,-1.24,.78),(.58,-2.36,.7)]]
-    layer(core,1.36,'#9000c7',28,245)
-    layer(core,1.08,'#9917ff',17,250)
-    layer(core,.92,'#ebafff',12,239)
-    d=ImageDraw.Draw(out)
-    for j in range(170):
-        x,y,sp,w=rand.choice(points)
-        q=(rand.random()+t)%1
-        d.point(((.5+(x+rand.uniform(-1,1))/9.8)*n,(.5+(.55-y-q*sp*.8)/9.8)*n),(255,197,255,230))
-    return out
-
-for name,side,size in [('red',-1,192),('blue',1,192),('violet',0,128),('rose',None,240)]:
+for name,side,size in [('red',-1,192),('blue',1,192),('violet',0,128)]:
     sheet=Image.new('RGBA',(size*4,size*4))
     for k in range(16):
-        f=flame(size,k/16) if side is None else sphere(size,k/16,side)
+        f=sphere(size,k/16,side)
         sheet.paste(f,(k%4*size,k//4*size))
     sheet.quantize(256,method=Image.Quantize.FASTOCTREE).save(root/(name+'.png'),optimize=True)

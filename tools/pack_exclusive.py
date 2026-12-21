@@ -31,7 +31,7 @@ end = "    -- END EXCLUSIVE PNG"
 head, rest = result.split(begin)
 _, tail = rest.split(end)
 lines = []
-for name in ("red", "blue", "violet", "rose"):
+for name in ("red", "blue", "violet"):
     png = (root / "assets/exclusive" / (name + ".png")).read_bytes()
     w, h = struct.unpack(">II", png[16:24])
     assert w == h and w <= 1024 and w % 4 == 0
