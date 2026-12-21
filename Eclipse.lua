@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-308" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-309" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1761,27 +1761,22 @@ do
     -- END EXCLUSIVE PNG
     }
     local function resolve(sheet)
-        if sheet.uri~=nil then return sheet.uri end
+        if sheet.uri then return sheet.uri end
         local register=type(getcustomasset)=="function" and getcustomasset or getsynasset
         if type(register)~="function" or type(writefile)~="function" then return end
         local path="Eclipse-"..sheet.file..".png"
         local ok,uri=pcall(function()
-            local cached=type(isfile)=="function" and isfile(path) and type(readfile)=="function"
-                and readfile(path)
             local png
-            if cached and #cached==sheet.bytes and cached:sub(1,8)=="\137PNG\r\n\26\n" then
-                png=cached
-            else
-                if buffer and buffer.fromstring then
-                    local decoded,result=pcall(function()
-                        return buffer.tostring(game:GetService("EncodingService"):Base64Decode(buffer.fromstring(sheet.data)))
-                    end)
-                    if decoded then png=result end
-                end
-                png=png or Aura.decode64(sheet.data)
-                assert(#png==sheet.bytes and png:sub(1,8)=="\137PNG\r\n\26\n")
-                writefile(path,png)
+            if buffer and buffer.fromstring then
+                local decoded,result=pcall(function()
+                    return buffer.tostring(game:GetService("EncodingService"):Base64Decode(buffer.fromstring(sheet.data)))
+                end)
+                if decoded then png=result end
             end
+            png=png or Aura.decode64(sheet.data)
+            assert(#png==sheet.bytes and png:sub(1,8)=="\137PNG\r\n\26\n")
+            local read,cached=pcall(function() return isfile(path) and readfile(path) end)
+            if not read or cached~=png then writefile(path,png) end
             return register(path)
         end)
         sheet.uri=ok and type(uri)=="string" and uri~="" and uri or false
@@ -1807,11 +1802,26 @@ do
         local board=fxNew("BillboardGui",{Adornee=parent,AlwaysOnTop=false,LightInfluence=0,
             Size=UDim2.fromScale(size,size),StudsOffset=Vector3.new(0,y,z)},parent)
         local cell=sheet.cell
-        local image
-        if uri then
+        -- Request the real image at renderable opacity. Some clients skip
+        -- fully transparent images, so IsLoaded must never gate the request.
+        local image,preloaded,observed
+        local function requestImage()
             image=fxNew("ImageLabel",{BackgroundTransparency=1,Size=UDim2.fromScale(1,1),
-                Image=uri,ImageTransparency=1,ImageRectSize=Vector2.new(cell,cell)},board)
+                Image=uri,ImageTransparency=0,ImageRectSize=Vector2.new(cell,cell)},board)
+            if task and task.defer then
+                task.defer(function()
+                    if not image.Parent then return end
+                    pcall(function()
+                        game:GetService("ContentProvider"):PreloadAsync({image},function(_,status)
+                            preloaded=status==Enum.AssetFetchStatus.Success
+                        end)
+                    end)
+                end)
+            end
         end
+        if uri then requestImage() end
+        local retryAt=uri==false and os.clock()+2 or nil
+        local attempts=1
         local last=-1
         local detailed=false
         local layers={}
@@ -1835,11 +1845,20 @@ do
         end
         return board,function(cycle,strength)
             local i=math.floor(cycle%1*16)
-            local loaded=image~=nil and image.IsLoaded==true
+            if retryAt and os.clock()>=retryAt then
+                attempts=attempts+1
+                uri=resolve(sheet)
+                retryAt=nil
+                if uri then
+                    requestImage()
+                    last=-1
+                elseif attempts<3 then retryAt=os.clock()+4 end
+            end
+            if image and image.IsLoaded then observed=true end
+            local loaded=image~=nil and (image.IsLoaded==true or (not observed and preloaded==true))
             if loaded~=detailed then
                 if setNative then setNative(not loaded) end
                 for _,layer in ipairs(layers) do layer.Visible=not loaded end
-                image.ImageTransparency=loaded and 0 or 1
                 detailed=loaded
             end
             if i~=last then
@@ -1853,7 +1872,7 @@ do
             end
             if strength then
                 board.Enabled=strength>.025
-                if detailed then image.ImageTransparency=1-strength end
+                if image then image.ImageTransparency=board.Enabled and 1-strength or 0 end
                 if board.Enabled then board.Size=UDim2.fromScale(size*strength,size*strength) end
             end
             return loaded
@@ -26256,6 +26275,67 @@ end)()
 ;(function()
     local X = { live = {}, packs = {}, byId = {}, loading = {}, worn = {}, skySaved = nil }
     UIAPI.Vfx = X
+    -- Trusted Studio exports only. Templates remain unparented until cloned.
+    local embedded = {
+        -- BEGIN STUDIO VFX
+        -- END STUDIO VFX
+    }
+    local templates = {}
+    local closed = false
+    function X.cloneEmbedded(id)
+        if closed or not embedded[id] then return nil, "No embedded template" end
+        if not templates[id] then
+            local ok,roots=pcall(function()
+                local raw=Aura.decode64(embedded[id])
+                return game:GetService("SerializationService"):DeserializeInstancesAsync(buffer.fromstring(raw))
+            end)
+            if not ok or type(roots)~="table" then return nil,"Studio deserialization unavailable" end
+            local root=roots[1]
+            local valid=not closed and #roots==1 and root.Archivable and (root:IsA("Model") or root:IsA("BasePart"))
+            if valid and not templates[id] then
+                for _,obj in ipairs(root:GetDescendants()) do
+                    if obj:IsA("LuaSourceContainer") then valid=false; break end
+                end
+            end
+            if not valid or templates[id] then
+                for _,obj in ipairs(roots) do obj:Destroy() end
+                if not valid then return nil,"Invalid or expired template" end
+            else
+                templates[id]=root
+            end
+        end
+        return templates[id]:Clone()
+    end
+    function X.playEmbedded(id,target,lifetime)
+        local clone,err=X.cloneEmbedded(id)
+        if not clone then return nil,err end
+        local ok,why=pcall(function()
+            local nodes=clone:GetDescendants()
+            nodes[#nodes+1]=clone
+            for _,obj in ipairs(nodes) do
+                if obj:IsA("BasePart") then
+                    obj.Anchored=true
+                    obj.CanCollide,obj.CanTouch,obj.CanQuery=false,false,false
+                end
+            end
+            if clone:IsA("Model") then clone:PivotTo(target) else clone.CFrame=target end
+            clone.Parent=Aura.getFolder()
+            game:GetService("Debris"):AddItem(clone,lifetime or 3)
+            for _,obj in ipairs(nodes) do
+                if obj:IsA("ParticleEmitter") then
+                    obj:Emit(tonumber(obj:GetAttribute("EmitCount")) or 15)
+                end
+            end
+        end)
+        if not ok then clone:Destroy(); return nil,why end
+        return clone
+    end
+    table.insert(cleanups,function()
+        closed=true
+        for _,root in pairs(templates) do root:Destroy() end
+        templates={}
+    end)
+    -- End Studio template runtime
     local Lighting = game:GetService("Lighting")
     local TweenService = game:GetService("TweenService")
     X.HOLD, X.BURST_EVERY = 3, 2.5
@@ -26758,6 +26838,13 @@ end)()
     local function root() local ch = plr.Character; return ch and ch:FindFirstChild("HumanoidRootPart"), ch end
     -- where = "me" (on you), "front" (8 studs ahead of you) or a CFrame
     function X.play(id, where)
+        if embedded[id] then
+            local hrp=root()
+            if not hrp then return end
+            local target=typeof(where)=="CFrame" and where or (where=="me" and hrp.CFrame or hrp.CFrame*CFrame.new(0,0,-8))
+            local clone=X.playEmbedded(id,target,X.HOLD)
+            if clone or closed then return clone end
+        end
         X.effect(id, function(eff)
             local hrp, ch = root()
             if not hrp then return end

@@ -1,0 +1,5 @@
+# Embedded VFX
+
+Use Studio serialization for new VFX templates. Group the effect as one script-free Model or BasePart with its pivot at the trigger origin. Set optional numeric EmitCount attributes on ParticleEmitters. Run tools/export_vfx_studio.luau in the Studio edit-mode Command Bar with that root selected. Copy the complete StringValue into assets/serialized_vfx/<id>.b64 using a lowercase effect ID. Run `python3 tools/pack_vfx.py` and verify with `python3 tools/pack_vfx.py --check`. Only embed reviewed Studio exports.
+
+X.play uses this template first for one-shot effects and falls back to a matching legacy pack where available. X.playEmbedded(id, targetCFrame, lifetime) returns a clone and defaults to three seconds. For a persistent effect call X.cloneEmbedded(id), attach the clone in its aura builder and include it in the aura cleanup list. Serialized instances retain asset references. Keep referenced textures available on the client. SerializationService availability depends on the Roblox runtime and permissions.

@@ -23,7 +23,7 @@ for _,id in ipairs({"red","blue","violet","rose"}) do
     local file=assert(io.open("assets/exclusive/"..id..".png","rb"))
     assert(files[image.Image]==file:read("a"))
     file:close()
-    assert(not advance(0) and emitter.Enabled and beam.Enabled and image.ImageTransparency==1)
+    assert(not advance(0) and emitter.Enabled and beam.Enabled and image.ImageTransparency==0)
     image.IsLoaded=true
     local cell=image.ImageRectSize[1]
     for i=0,31 do
@@ -34,10 +34,49 @@ for _,id in ipairs({"red","blue","violet","rose"}) do
     assert(not gui.Enabled and not obj[3].Visible and not emitter.Enabled and not beam.Enabled)
     assert(emitter.clears==1)
     image.IsLoaded=false
-    assert(not advance(.3,1) and image.ImageTransparency==1 and obj[3].Visible and emitter.Enabled and beam.Enabled)
+    assert(not advance(.3,1) and image.ImageTransparency==0 and obj[3].Visible and emitter.Enabled and beam.Enabled)
     image.IsLoaded=true
     assert(advance(.4,1) and not obj[3].Visible and emitter.clears==2 and image.ImageTransparency==0)
     e.Aura.flipbook({},id,4,0,0)
 end
 assert(writes==4)
 print("Four embedded PNGs byte-verified, all frame offsets, fallback, load transition, caching and hide passed")
+
+-- A render-driven client never starts a fully transparent request.
+local function reset()
+    obj={}
+    assert(load(s:sub(s:find("Aura.exclusive =",1,true),s:find('Aura.register("the_strongest"',1,true)-1),"sheets","t",e))()
+end
+reset()
+local t=0
+e.os={clock=function()return t end}
+e.isfile=function()return true end
+e.readfile=function(path)return files[path]:sub(1,-2).."!" end
+local count=0
+e.getcustomasset=function(path)
+    count=count+1
+    if count==1 then error("busy") end
+    return path
+end
+local _,tick=e.Aura.flipbook({},"red",4,0,0)
+assert(not tick(0) and writes==5)
+t=2
+assert(not tick(.1) and count==2 and writes==6)
+local label=obj[#obj]
+assert(label.ImageRectSize and label.ImageTransparency==0)
+label.IsLoaded=label.ImageTransparency<1
+assert(tick(.2) and not obj[2].Visible)
+reset()
+local defer
+e.task={defer=function(f)defer=f end}
+e.Enum={AssetFetchStatus={Success="success"}}
+e.game={GetService=function()return {PreloadAsync=function(_,images,cb)
+    assert(images[1].ImageTransparency==0)
+    cb("uri","success")
+end}end}
+local _,show=e.Aura.flipbook({},"violet",4,0,0)
+obj[2].Parent=obj[1]
+assert(not show(0,0))
+defer()
+assert(show(.5,1) and obj[2].ImageTransparency==0 and not obj[3].Visible)
+print("Visibility-driven load, damaged cache, registration retry and preload passed")
