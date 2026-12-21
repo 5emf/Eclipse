@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.20-310" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.20-311" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2273,7 +2273,7 @@ function Aura.apply(player, name, color, deferRender)
     local def = Aura.lookup(name) or (player ~= plr and Aura.peerDefs and Aura.peerDefs[name])
     if not def then return false end
     if player==plr and UIAPI.Trades and UIAPI.Trades.spent(name) then return false end
-    if (name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
+    if (name=="pierce_the_heavens" or name=="reaper" or (Aura.reaperColors and Aura.reaperColors[name]) or Aura.exclusive[name]) and player==plr and not (UIAPI.Library and UIAPI.Library.owned(name)) then return false end
     local st = Aura.state[player.UserId]
     if not st then st = {}; Aura.state[player.UserId] = st end
     if st[name] then auraDestroyObjs(st[name]) end
@@ -3174,7 +3174,7 @@ SETTINGS.AuditViewers = {}
 -- auras only this account may give out (build 232, owner: "Gothic Tomes ... that i and only i can grant to people")
 SETTINGS.AuraOwner = 11506817656 -- InternetPuppyboy
 -- build 245 (owner): eight AURAS.rbxm auras left the RNG and are owner-given only, like Gothic Tomes
-SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, reaper = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
+SETTINGS.OwnerOnlyAuras = { gothic_tomes = true, pierce_the_heavens = true, reaper = true, accurate_archangel = true, apostolos = true, incognito = true, infinite_reality = true, lunar_eclipse = true, solar_eclipse = true, sun_necromancer = true, universal_keys = true }
 SETTINGS.OwnerTag = "Owner Tag" -- tags.json tag: its wearers have the owner-only auras and may give / take them
 
 local function canEditTags()
@@ -36796,6 +36796,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
     end
     function L.owned(id)
         if not id or (UIAPI.Trades and UIAPI.Trades.spent(id)) then return false end
+        if id=="pierce_the_heavens" then return AuraSync.isAuraOwner() end
         if Aura.exclusive[id] then return AuraSync.libHas(AuraSync.lib.owners, plr.UserId, id) end
         if UIAPI.Trades and (UIAPI.Trades.stock[id] or 0) > 0 then return true end
         -- owner-only auras: everyone wearing the "Owner Tag" nametag has them (owner: "Make it anyone with the
@@ -36928,7 +36929,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
                         local dot = make("Frame", { Name = "EclipseSwatch", Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = hue, BorderSizePixel = 0 }, b)
                         corner(dot, 5)
                         label(b, {Position=UDim2.fromOffset(24,4), Size=UDim2.new(1,-30,0,16), TextSize=10,
-                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or (Aura.reaperColors and Aura.reaperColors[entry.id]) and "OWNER" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
+                            TextColor3=GOLD, Text=Aura.exclusive[entry.id] and "EXCLUSIVE" or (entry.id=="pierce_the_heavens" or Aura.reaperColors and Aura.reaperColors[entry.id]) and "OWNER" or UIAPI.Trades.price(entry.id), TextXAlignment=Enum.TextXAlignment.Right})
                         label(b, { Position = UDim2.fromOffset(8, 20), Size = UDim2.new(1, -16, 1, -24), Text = entry.name, TextWrapped = true,
                             Font = Enum.Font.GothamBold, TextSize = 12, TextYAlignment = Enum.TextYAlignment.Center })
                         b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = PAL.ELEVATED }):Play() end)
@@ -39235,6 +39236,596 @@ end)()
             if id=="reaper" or Aura.reaperColors[id] then Aura.apply(p,id) end
         end
     end
+end)()
+
+;(function()
+-- Pierce The Heavens • mesh source and articulated cloth
+-- Model space: +Z faces the viewer. Bind points are the centers of the R15 segments.
+local P = {}
+local sin,cos,pi,abs = math.sin,math.cos,math.pi,math.abs
+local ice,glow,foam,blue,abyss,teal,shade = 0xe4ffff,0x62fff6,0x29eadf,0x0ba7e2,0x071538,0x046979,0x103e67
+local red,hot,ruby,wine = 0xf40c36,0xff5362,0xbf0332,0x660628
+local function point(m,x,y,z)
+    local v=m.v
+    v[#v+1]={x,y,z}
+    return #v
+end
+local function tri(m,a,b,c,r,s,t)
+    local f=m.f
+    f[#f+1]={a,b,c,r,s or r,t or r}
+end
+local function quad(m,a,b,c,d,r,s,t,u)
+    tri(m,a,b,c,r,s,t)
+    tri(m,a,c,d,r,t,u)
+end
+local function collar(m,x,z,rows)
+    local last
+    for j,v in ipairs(rows) do
+        local y,w,d,col,dx,dz=table.unpack(v)
+        local h,k=x+(dx or 0),z+(dz or 0)
+        local cut=v[7] or .68
+        local a={}
+        for i,p in ipairs({{-cut,1},{cut,1},{1,cut},{1,-cut},{cut,-1},{-cut,-1},{-1,-cut},{-1,cut}}) do
+            a[i]=point(m,h+w*p[1],y,k+d*p[2])
+        end
+        for i=1,8 do
+            local b=i%8+1
+            local function tint(c) return type(c)=="table" and c[i] or c end
+            local c=tint(col)
+            if last then
+                local l=tint(rows[j-1][4])
+                quad(m,last[i],last[b],a[b],a[i],l,l,c,c)
+            end
+            if (j==1 or j==#rows) and i>1 and i<8 then
+                if j==1 then tri(m,a[1],a[b],a[i],c) else tri(m,a[1],a[i],a[b],c) end
+            end
+        end
+        last=a
+    end
+end
+local function gem(m,x,y,z,w,h,c)
+    quad(m,point(m,x-w,y,z),point(m,x,y-h,z),point(m,x+w,y,z),point(m,x,y+h,z),c)
+end
+-- Cut a polygon into horizontal strips. This also lets the insignia follow the
+-- folds of the cloth, including concave edges, without external textures.
+local function cutout(m,p,project,col,step)
+    local ys={}
+    for _,q in ipairs(p) do ys[#ys+1]=q[2] end
+    table.sort(ys)
+    for j=2,#ys do
+        local a,b=ys[j-1],ys[j]
+        local n=math.ceil((b-a)/(step or 1000))
+        for k=1,n do
+            local y0,y1=a+(b-a)*(k-1)/n,a+(b-a)*k/n
+            local row={}
+            for i,q in ipairs(p) do
+                local w=p[i%#p+1]
+                local y=(y0+y1)*.5
+                if (q[2]>y)~=(w[2]>y) then
+                    local slope=(w[1]-q[1])/(w[2]-q[2])
+                    row[#row+1]={q[1]+(y0-q[2])*slope,q[1]+(y1-q[2])*slope}
+                end
+            end
+            table.sort(row,function(l,r) return l[1]+l[2]<r[1]+r[2] end)
+            for i=1,#row,2 do
+                local l,r=row[i],row[i+1]
+                local count=math.max(1,math.ceil(math.max(r[1]-l[1],r[2]-l[2])/(step or 1000)))
+                local function at(s,t) return project(l[t]+(r[t]-l[t])*s/count,t==1 and y0 or y1) end
+                for s=1,count do
+                    local a1,b1,c1,d1=at(s-1,1),at(s,1),at(s,2),at(s-1,2)
+                    if r[1]-l[1]>.00001 then tri(m,a1,b1,c1,col) end
+                    if r[2]-l[2]>.00001 then tri(m,a1,c1,d1,col) end
+                end
+            end
+        end
+    end
+end
+-- A traveling field deforms both the core and the outer wisps. Anchors carry
+-- zero amplitude, so the lenses and collar stay rigid while the body burns.
+function P.flow(m,t,write)
+    local phase=t*2*pi
+    for i,v in ipairs(m.v) do
+        if v[4] then
+            local a=phase*.8-v[2]*4+v[5]
+            local b=phase*1.4-v[2]*7.5+v[5]*1.7
+            local r=v[4]
+            local x=v[1]+r*(sin(a)*.6+.32*sin(b))
+            local y=v[2]+r*(.65*sin(a+.6)+.43*cos(b*.5))
+            local z=v[3]+r*(.4*cos(a)+.19*cos(b))
+            write(i,x,y,z)
+        end
+    end
+end
+function P.tint(key,t)
+    if key<16777216 then return key end
+    local a=(key-16777216)*pi/12+t*pi*1.6
+    local pulse=(sin(a)+1)*.5
+    local k=pulse^3
+    return math.floor(16+158*k)*65536+math.floor(165+90*pulse)*256+math.floor(192+62*pulse)
+end
+function P.curl(m,x,y,z,r,s)
+    local l,h
+    for j=0,34 do
+        local f=j/34
+        local a=f*9.1
+        local function at(radius)
+            local u=radius*cos(a)
+            m.v[#m.v+1]={x+s*u,y+radius*sin(a),z-u*u,.05,1.3*s}
+            return #m.v
+        end
+        local b=at(f*r)
+        local c=at(f*r+.043*(1-f*.54))
+        if j>0 then quad(m,l,h,c,b,ice,glow,glow,ice) end
+        l,h=b,c
+    end
+end
+function P.model()
+    local meshes={}
+    local function bind(name,x,y,z,parent,off,length)
+        local m={name=name,origin={x,y,z},classic=parent,offset=off,span=length,v={},f={}}
+        meshes[#meshes+1]=m
+        return m
+    end
+    local seed=193
+    local function random() seed=(seed*16807)%2147483647; return seed/2147483647 end
+    local function flame(m,x,y,z,r,phase)
+        m.v[#m.v+1]={x,y,z,r,phase}
+        return #m.v
+    end
+    local night,lagoon,mint,sky=0x021331,0x00798f,0x83ffd7,0x00dbfa
+    -- Rounded, tapering eddies overlap across joints. Warp the color boundaries
+    -- around the limb instead of installing cuffs or hard surface panels.
+    local function body(m,x,z,rows,density)
+        local seedAngle=2*pi*random()
+        local N=16
+        local last,colors
+        for j,row in ipairs(rows) do
+            local y,w,d=row[1],row[2],row[3]
+            local ring,band={},{}
+            for i=1,N do
+                local a=(i-1)*2*pi/N
+                local h=sin(3*a+seedAngle+y*3)
+                local b=a+.18*sin(y*5+seedAngle)+.12*h
+                local radius=1+.048*h+.034*cos(a*5+y*9)
+                local yy=y+.058*sin(2*a+4*y+seedAngle)+.044*h
+                local u,v=x+(row[4] or 0)+w*radius*sin(b),z+(row[5] or 0)+d*radius*cos(b)
+                ring[i]=flame(m,u,yy,v,.044,seedAngle+.4*sin(b))
+                local hollow=cos(b*2+.95*sin(y*4))+.46*cos(4*b-6*y+seedAngle)+.28*h
+                local c=hollow>1.05 and night or hollow>.64 and 0x04506c or hollow>.15 and 0x00b6da or hollow>-.35 and foam or glow
+                if j==1 or j==#rows then c=sky end
+                if c~=night and c~=0x04506c then c=16777216+math.floor((-yy*6+3*h+sin(b)*4)%24) end
+                band[i]=c
+                if hollow>.4 and random()<.63 then
+                    local r=.006+random()*.016
+                    gem(m,u+sin(b)*.025,yy,v+cos(b)*.033,r,r*1.6,ice)
+                end
+            end
+            if last then
+                for i=1,N do
+                    local a=i%N+1
+                    quad(m,last[i],last[a],ring[a],ring[i],colors[i],colors[a],band[a],band[i])
+                end
+            end
+            if j==1 or j==#rows then
+                for i=2,N-1 do tri(m,ring[1],ring[i],ring[i+1],teal) end
+            end
+            last,colors=ring,band
+        end
+        -- Broad twisting flame ribbons taper into a flickering tip. Each one
+        -- starts inside the core, curls outwards and sheds a glowing cinder.
+        local h=rows[#rows][1]-rows[1][1]
+        for i=1,density do
+            local a=2*pi*i/density+random()*.23
+            local b=seedAngle+random()*5
+            local n=math.floor(random()*(#rows-2))+2
+            local row=rows[n]
+            local height=(.33+random()*.73)*math.min(1.25,h+.22)
+            local spread=.09+random()*.24
+            local width=.14+random()*.29
+            local lastL,lastR,lastC
+            local c=i%5==0 and night or i%3==0 and sky or foam
+            local rim=i%4==0 and ice or mint
+            for j=0,8 do
+                local f=j/8
+                local ang=a+f*.53+.24*sin(f*5+b)
+                local r=spread*f
+                local w=width*(1-f)^.78+.002
+                local function at(offset)
+                    local rad=.93+f*.22
+                    return flame(m,x+(row[4] or 0)+(row[2]*rad+r)*sin(ang+offset),
+                        row[1]+f*height,z+(row[5] or 0)+(row[3]*rad+r)*cos(ang+offset)-.25*f*f,.035+.16*f^1.7,b)
+                end
+                local l,k=at(-w),at(w)
+                local col=j>=6 and glow or c
+                if j>0 then quad(m,lastL,lastR,k,l,lastC,rim,rim,col) end
+                lastL,lastR,lastC=l,k,col
+            end
+        end
+    end
+    local m=bind("UpperTorso",0,.35,0,"Torso",.35,1.3)
+    body(m,0,0,{{-.48,.68,.4},{-.27,.71,.45},{-.1,.79,.45},{.13,.91,.52},{.37,1.05,.56},{.64,1.11,.52},{.87,1.02,.45},{1.05,.55,.39}},14)
+    -- Raised folded mantle and turned-up split lapels
+    collar(m,0,-.09,{{.73,1.04,.55,wine},{.85,1.21,.66,ruby},{1,1.19,.7,red},{1.05,1.12,.65,hot},{1.16,1.14,.67,ruby},{1.22,1.05,.58,red}})
+    for _,s in ipairs({-1,1}) do
+        local a,b,c,d=point(m,0,.63,.63),point(m,s*1.24,.94,.42),point(m,s*1.3,1.31,.04),point(m,s*.42,1.05,.62)
+        quad(m,a,b,c,d,wine,red,hot,ruby)
+        tri(m,a,d,point(m,s*.9,1.04,.5),red,hot,ruby)
+        gem(m,s*.74,.89,.59,.088,.115,ice)
+    end
+    m=bind("LowerTorso",0,-.65,0,"Torso",-.65,.7)
+    body(m,0,0,{{-1.16,.69,.33},{-1.03,.87,.48},{-.84,.88,.48},{-.61,.76,.44},{-.39,.73,.42},{-.19,.71,.39}},7)
+    m=bind("Head",0,1.55,0,"Head",0,1)
+    body(m,0,0,{{1.02,.32,.38},{1.22,.49,.5},{1.41,.546,.52},{1.65,.613,.53},{1.86,.55,.49},{2.09,.46,.4},{2.28,.22,.24}},6)
+    -- The crown is fire, not modeled hair. Long tongues roll towards the back.
+    for i=1,17 do
+        local a=i*2.4
+        local r=.5*math.sqrt(i/17)
+        local h=1.75-1.36*r+random()*.52
+        local b=2*pi*random()
+        local last
+        for j=0,7 do
+            local f=j/7
+            local radius=r+f*(r*.81)+.073*sin(f*7+b)
+            local x,z=radius*cos(a),radius*sin(a)-.58*f*f
+            local y=1.68+f*h
+            local w=.008+.29*(1-f)^.83
+            local row={}
+            for k=1,5 do
+                local q=k*2*pi/5
+                row[k]=flame(m,x+w*sin(q),y,z+w*.79*cos(q),.038+.245*f*f,b)
+            end
+            if last then
+                for k=1,5 do
+                    local l=k%5+1
+                    local c=j>5 and glow or (k==2 or k==5) and sky or i%4==0 and lagoon or foam
+                    quad(m,last[k],last[l],row[l],row[k],c,c,j==7 and ice or c,c)
+                end
+            end
+            last=row
+        end
+    end
+    local lens={{0,.01},{.22,.2},{.23,.255},{.154,.306},{.154,1.047},{.327,.31},{.317,.224},{.381,.15},{1.78,.578},{.548,-.294},{.318,-.267},{.313,-.304},{.624,-.63},{.13,-.346},{.105,-.28},{.12,-.258},{0,-.197}}
+    local function depth(x) return .877-.148*abs(x) end
+    for _,s in ipairs({-1,1}) do
+        local function face(x,y) return point(m,s*x,1.72+y,depth(x)) end
+        cutout(m,lens,face,red,.29)
+        for i,q in ipairs(lens) do
+            local p=lens[i%#lens+1]
+            local function back(v) return point(m,s*v[1],1.72+v[2],depth(v[1])-.073) end
+            quad(m,face(q[1],q[2]),face(p[1],p[2]),back(p),back(q),ruby,wine,wine,wine)
+        end
+        local function shine(x,y) return point(m,s*x,1.72+y,depth(x)+.016) end
+        tri(m,shine(.37,.15),shine(1.76,.57),shine(.49,.094),0xff8d7d,hot,red)
+        tri(m,shine(.157,1.04),shine(.165,.31),shine(.216,.34),ice,hot,ruby)
+        tri(m,shine(.52,-.259),shine(1.68,.51),shine(.27,-.18),wine,ruby,red)
+        gem(m,s*.41,1.83,.858,.027,.086,ice)
+    end
+    for _,s in ipairs({-1,1}) do
+        local side=s<0 and "Right" or "Left"
+        local arm,leg=side.." Arm",side.." Leg"
+        local x=1.5*s
+        m=bind(side.."UpperArm",x,.5,0,arm,.5,1)
+        body(m,x,0,{{-.18,.35,.35},{.01,.421,.39},{.24,.46,.46},{.46,.53,.51},{.7,.59,.55},{.91,.52,.51},{1.08,.38,.38},{1.15,.2,.2}},11)
+        m=bind(side.."LowerArm",x,-.37,0,arm,-.37,.74)
+        body(m,x,0,{{-.88,.32,.34},{-.7,.37,.38},{-.55,.416,.44},{-.32,.49,.45},{-.13,.45,.44},{.09,.38,.4}},9)
+        P.curl(m,x,-.377,.506,.25,s)
+        m=bind(side.."Hand",x,-.96,0,arm,-.96,.44)
+        body(m,x,0,{{-1.25,.25,.29},{-1.14,.38,.401},{-.99,.406,.42},{-.82,.364,.38},{-.66,.32,.34}},5)
+        x=.51*s
+        m=bind(side.."UpperLeg",x,-1.48,0,leg,.52,.96)
+        body(m,x,0,{{-2.09,.37,.38},{-1.9,.42,.43},{-1.7,.45,.47},{-1.49,.48,.49},{-1.26,.51,.5},{-1.1,.53,.48},{-.91,.417,.42}},9)
+        m=bind(side.."LowerLeg",x,-2.36,0,leg,-.36,.8)
+        body(m,x,0,{{-2.88,.345,.37},{-2.7,.37,.4},{-2.49,.43,.46},{-2.31,.49,.47},{-2.08,.461,.43},{-1.91,.398,.437},{-1.81,.36,.36}},10)
+        P.curl(m,x,-2.34,.527,.273,s)
+        m=bind(side.."Foot",x,-2.91,.1,leg,-.91,.38)
+        body(m,x,.1,{{-3.09,.38,.616},{-3.022,.431,.693},{-2.9,.412,.59},{-2.81,.37,.514,0,-.07},{-2.62,.317,.333,0,-.1}},5)
+    end
+    return meshes
+end
+-- A chain per pleat. Angles travel outwards and down with a phase delay.
+-- Integrate links of fixed length from the mantle instead of translating a plane.
+local W,H=48,16
+function P.pose(t,gust)
+    local grid={}
+    for i=0,W do
+        local u=i*2/W-1
+        local a=abs(u)
+        local rag=.28*sin(83*i)+.17*cos(i*7.6)+.23*sin(15*u)-((i%7==2) and .28 or 0)
+        local length=4.13+a*.64
+        local x,y,z=u*1.065,1.04-.13*a,-.722+.079*a
+        for j=0,H do
+            local v=j/H
+            if j>0 then
+                local wave=t*2.51327-v*5.1+u*1.85
+                local lift=.26+.42*v+.16*a+.29*sin(wave)+.45*gust+.12*sin(3*u+t*1.256637)
+                local sweep=u*(.65+.16*v+.13*cos(t*1.256637-2*v))+.19*sin(wave+v*1.6)*v
+                local d=length/H+(j>H-3 and rag/3 or 0)
+                x=x+d*sin(sweep)
+                y=y-d*cos(sweep)*cos(lift)
+                z=z-d*cos(sweep)*sin(lift)
+            end
+            local fold=.15*cos(pi*4*u+.52*sin(t*2.51327-3*v))*(.12+v)
+            grid[j*(W+1)+i+1]={x,y,z+fold}
+        end
+    end
+    return grid
+end
+function P.cloth()
+    local m={v={},f={}}
+    local function color(i,j)
+        local c={0x800125,0x990721,0xd0091e,0xf9202a,0xff4a43,0xf02736,0xc60921,0x970325}
+        if j==0 then return wine end
+        if j==H then return i%3==0 and 0xff9992 or 0xff505a end
+        return c[math.floor(i*8/12+.5)%8+1]
+    end
+    for j=0,H do
+        for i=0,W do
+            local n=point(m,i,j,0)
+            if i>0 and j>0 then
+                quad(m,n-W-2,n-W-1,n,n-1,color(i-1,j-1),color(i,j-1),color(i,j),color(i-1,j))
+            end
+        end
+    end
+    -- Silver flame-skull, scaled in cloth coordinates. Vertices sample the same
+    -- triangles as the red fabric, so no rigid decal floats off the back.
+    local function paint(poly,col,d)
+        cutout(m,poly,function(x,y)
+            return point(m,W*(.5+x*.306),H*(.135+y*.51),d)
+        end,col,.111)
+    end
+    paint({{-.5,.51},{-.48,.38},{-.32,.17},{-.31,.31},{-.23,.38},{-.16,.37},{-.13,.3},{-.2,.15},{-.11,.22},{-.02,.19},{.03,.105},{0,0},{.12,.074},{.15,.15},{.11,.242},{.135,.282},{.21,.293},{.235,.22},{.22,.17},{.31,.23},{.36,.32},{.34,.41},{.42,.39},{.49,.34},{.47,.455},{.38,.62},{.38,.74},{.295,.83},{.214,.834},{.22,.89},{.135,.963},{.058,.978},{.056,.918},{.018,.918},{.02,.99},{-.053,.99},{-.06,.92},{-.094,.91},{-.104,.976},{-.186,.94},{-.227,.88},{-.204,.83},{-.296,.834},{-.388,.779},{-.42,.668}},0xb394ec,-.028)
+    paint({{-.626,.476},{0,.637},{.626,.476},{.164,.824},{0,.728},{-.164,.824}},0xfff7ff,-.054)
+    paint({{0,.789},{.067,.855},{0,.84},{-.067,.855}},ruby,-.062)
+    return m
+end
+function P.drape(m,grid)
+    local points={}
+    for i,p in ipairs(m.v) do
+        if grid[i] then points[i]=grid[i]
+        else
+            local x,y=math.floor(p[1]),math.floor(p[2])
+            local u,v=p[1]-x,p[2]-y
+            local k=y*(W+1)+x+1
+            local a,b,c=grid[k],grid[u>=v and k+1 or k+W+1],grid[k+W+2]
+            local f,g,h=1-math.max(u,v),abs(u-v),math.min(u,v)
+            points[i]={a[1]*f+b[1]*g+c[1]*h,a[2]*f+b[2]*g+c[2]*h,a[3]*f+b[3]*g+c[3]*h+p[3]}
+        end
+    end
+    return points
+end
+function P.orbit()
+    local m={v={},f={}}
+    for arc=0,5 do
+        local r=arc<3 and 2.04 or 2.48
+        local last
+        for i=0,23 do
+            local a=arc*2*pi/3+i*.076+arc*.13
+            local w=.046*sin(pi*i/23)+.003
+            local y=-3.04+.19*sin(a*2+arc)
+            local n=point(m,(r-w)*cos(a),y-w*.64,(r-w)*sin(a))
+            point(m,(r+w)*cos(a),y+w*.64,(r+w)*sin(a))
+            if last then quad(m,last,last+1,n+1,n,arc<3 and ice or glow) end
+            last=n
+        end
+    end
+    for i=1,53 do
+        local a,r=i*2.4,2.47+.61*cos(i*4.76)
+        local x,z=r*cos(a),r*sin(a)
+        local y=-3+((i*79)%43)*.13
+        local d=.014+.019*(1+sin(i*13))
+        local n=point(m,x-d,y,z)
+        point(m,x+d,y,z)
+        point(m,x+d*2,y+d*3,z+d)
+        point(m,x,y-.8*d,z-d)
+        tri(m,n,n+1,n+2,i%3==0 and hot or glow,ice,foam)
+        tri(m,n+1,n,n+3,blue)
+    end
+    return m
+end
+function P.sky(t)
+    return t*1.2566370614,.1+.15*sin(t*2.513274)
+end
+-- End of shared geometry
+local function vec(p)
+    return Vector3.new(-p[1],p[2],-p[3])
+end
+local function dispose(list)
+    for i=#list,1,-1 do
+        list[i]:Destroy()
+        list[i]=nil
+    end
+end
+-- Center each mesh once. Cloth vertices keep this bind-space origin for the
+-- lifetime of the part, even when the asymmetric hem changes its bounds.
+local function buildMesh(m,positions,resources)
+    local service=game:GetService("AssetService")
+    local mesh=assert(service:CreateEditableMesh(),"Pierce The Heavens needs EditableMesh memory")
+    resources[#resources+1]=mesh
+    local low,high=vec(positions[1]),vec(positions[1])
+    for _,p in ipairs(positions) do
+        local v=vec(p)
+        low,high=low:Min(v),high:Max(v)
+    end
+    local center=(low+high)*.5
+    local ids,colors={},{}
+    for i,p in ipairs(positions) do ids[i]=mesh:AddVertex(vec(p)-center) end
+    local function color(rgb)
+        if not colors[rgb] then
+            local col=P.tint(rgb,0)
+            colors[rgb]=mesh:AddColor(Color3.fromRGB(math.floor(col/65536),math.floor(col/256)%256,col%256),1)
+        end
+        return colors[rgb]
+    end
+    for _,f in ipairs(m.f) do
+        local a,b,c=ids[f[1]],ids[f[2]],ids[f[3]]
+        local l,r,u=color(f[4]),color(f[5]),color(f[6])
+        mesh:SetFaceColors(mesh:AddTriangle(a,b,c),{l,r,u})
+        -- Thin cloth and facets must also work where DoubleSided is read-only.
+        mesh:SetFaceColors(mesh:AddTriangle(c,b,a),{u,r,l})
+    end
+    local part=service:CreateMeshPartAsync(Content.fromObject(mesh))
+    resources[#resources+1]=part
+    part.Anchored,part.CanCollide,part.CanTouch,part.CanQuery=true,false,false,false
+    part.CastShadow,part.Massless=false,true
+    part.Color=Color3.new(1,1,1)
+    part.Material=Enum.Material.SmoothPlastic
+    part.Name=m.name or "Mantle"
+    return {part=part,mesh=mesh,center=center,ids=ids,colors=colors}
+end
+
+-- All wearers share one server-timed fire simulation. Each cape uses its own
+-- editable vertex buffer. Keep it all offstage until every part has loaded.
+local templates,loading,closed
+local function acquire()
+    while loading and not closed do task.wait() end
+    assert(not closed,"Pierce The Heavens was unloaded")
+    if not templates then
+        loading=true
+        local cache={resources={},pieces={},users=0}
+        local ok,err=pcall(function()
+            for _,m in ipairs(P.model()) do
+                assert(not closed)
+                local item=buildMesh(m,m.v,cache.resources)
+                item.bind=m
+                m.f=nil
+                cache.pieces[#cache.pieces+1]=item
+            end
+            local sky=P.orbit()
+            cache.ring=buildMesh(sky,sky.v,cache.resources)
+            cache.ring.part.Name="Orbit"
+            cache.ring.part.Material=Enum.Material.Neon
+            cache.cloth=P.cloth()
+            assert(not closed)
+        end)
+        loading=false
+        if not ok then dispose(cache.resources); error(err) end
+        templates=cache
+    end
+    templates.users=templates.users+1
+    return templates
+end
+local function release(cache)
+    cache.users=cache.users-1
+    if cache.users==0 then
+        task.delay(12,function()
+            if cache==templates and cache.users==0 then
+                templates=nil
+                dispose(cache.resources)
+            end
+        end)
+    end
+end
+local function shutdown()
+    closed=true
+    if templates then dispose(templates.resources); templates=nil end
+end
+local function build(c)
+    local char,root=c.char,c.hrp
+    local classic=char:FindFirstChild("Torso")~=nil
+    local torso=assert(char:FindFirstChild(classic and "Torso" or "UpperTorso"),"Torso missing")
+    local cache=acquire()
+    local resources,hidden,links={},{},{}
+    local folder,connection,disposed
+    local function destroy()
+        if disposed then return end
+        disposed=true
+        if connection then connection:Disconnect() end
+        if folder then folder:Destroy() end
+        for obj,value in pairs(hidden) do
+            if obj.Parent and obj.LocalTransparencyModifier==1 then obj.LocalTransparencyModifier=value end
+        end
+        dispose(resources)
+        release(cache)
+    end
+    local function hide(obj)
+        if (obj:IsA("BasePart") or obj:IsA("Decal")) and obj~=root and not obj:FindFirstAncestorOfClass("Tool") then
+            if hidden[obj]==nil then hidden[obj]=obj.LocalTransparencyModifier end
+            obj.LocalTransparencyModifier=1
+        end
+    end
+    local function setup()
+        folder=Instance.new("Folder")
+        folder.Name="PierceTheHeavens_"..c.player.UserId
+        local scale=math.clamp(torso.Size.X/2,.58,1.85)
+        for _,item in ipairs(cache.pieces) do
+            local m=item.bind
+            local bone=assert(char:FindFirstChild(classic and m.classic or m.name),m.name.." missing")
+            local part=item.part:Clone()
+            part.Parent=folder
+            local y=classic and bone.Size.Y/(m.classic=="Head" and 1 or 2) or bone.Size.Y/m.span
+            if m.name=="Head" then y=scale end
+            local ratio=Vector3.new(scale,y,scale)
+            local offset=(item.center-vec(m.origin))*ratio
+            if classic then offset=offset+Vector3.new(0,m.offset*y,0) end
+            part.Size=part.Size*ratio
+            links[#links+1]={part=part,bone=bone,offset=CFrame.new(offset)}
+        end
+        local ring=cache.ring.part:Clone()
+        ring.Parent=folder
+        ring.Size=ring.Size*scale
+        local cloth=cache.cloth
+        local cape=buildMesh(cloth,P.drape(cloth,P.pose(0,0)),resources)
+        cape.part.Size=cape.part.Size*scale
+        cape.part.Parent=folder
+        local anchor=CFrame.new(cape.center*scale+Vector3.new(0,torso.Size.Y*.5-scale,0))
+        local last,gust,visible=0,0,false
+        local function step(t,dt)
+            if disposed or not torso.Parent then return end
+            for _,link in ipairs(links) do
+                link.part.CFrame=link.bone.CFrame*link.offset
+            end
+            -- Mesh clones reference the same EditableMesh. Update each source
+            -- once per clock tick even when multiple peers wear this morph.
+            local camera=workspace.CurrentCamera
+            local far=camera and (camera.CFrame.Position-root.Position).Magnitude>85
+            if not cache.tick or t-cache.tick>=(far and .099 or .032) or t<cache.tick then
+                for _,item in ipairs(cache.pieces) do
+                    for key,cid in pairs(item.colors) do
+                        if key>=16777216 then
+                            local col=P.tint(key,t)
+                            item.mesh:SetColor(cid,Color3.fromRGB(math.floor(col/65536),math.floor(col/256)%256,col%256))
+                        end
+                    end
+                    P.flow(item.bind,t,function(i,x,y,z)
+                        item.mesh:SetPosition(item.ids[i],Vector3.new(-x,y,-z)-item.center)
+                    end)
+                end
+                cache.tick=t
+            end
+            local spin,up=P.sky(t)
+            ring.CFrame=root.CFrame*CFrame.Angles(0,spin,0)*CFrame.new((cache.ring.center+Vector3.new(0,up,0))*scale)
+            cape.part.CFrame=torso.CFrame*anchor
+            if t-last>=(far and .099 or .032) or t<last then
+                local speed=math.min(1,root.AssemblyLinearVelocity.Magnitude/25)
+                gust=gust+(speed-gust)*math.min(1,math.abs(t-last)*5)
+                local pts=P.drape(cloth,P.pose(t,gust))
+                for i,p in ipairs(pts) do cape.mesh:SetPosition(cape.ids[i],vec(p)-cape.center) end
+                last=t
+            end
+            if not visible then
+                -- Aura.build has already checked the build ticket by the first
+                -- step. A cancelled async equip never gets to hide the avatar.
+                for _,obj in ipairs(char:GetDescendants()) do hide(obj) end
+                connection=char.DescendantAdded:Connect(hide)
+                folder.Parent=Aura.getFolder()
+                visible=true
+            end
+            for obj in pairs(hidden) do
+                if not obj:IsDescendantOf(char) then
+                    if obj.Parent and obj.LocalTransparencyModifier==1 then obj.LocalTransparencyModifier=hidden[obj] end
+                    hidden[obj]=nil
+                elseif obj.LocalTransparencyModifier~=1 then obj.LocalTransparencyModifier=1 end
+            end
+        end
+        return {destroy=destroy,step=step}
+    end
+    local ok,result=pcall(setup)
+    if not ok then destroy(); error(result) end
+    return result
+end
+-- Eclipse binding
+table.insert(cleanups,shutdown)
+Aura.register("pierce_the_heavens","Pierce The Heavens • astral fire, twin-spire visor and a flowing scarlet mantle",build,{ownColors=true})
 end)()
 
 -- Peer auras: every copy of the script in a server sees what the others wear, with no server and no

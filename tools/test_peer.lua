@@ -28,7 +28,7 @@ local function rig()
 end
 local body,tracks=rig()
 local wearer, viewer={UserId=1,Character=body},{UserId=2}
-local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes"}
+local ids={"fire","sparkles","smoke","glow","trail","orbs","halo","pulse","ring","lightning","r_voltage","sonar_star","vfx_mike_solar","rose_inferno","reaper","gothic_tomes","pierce_the_heavens"}
 local function client(player,touch)
     local aura={order=ids,lookup=function(id) return true end,state={{},{}}}
     if touch then aura.peerDefs={mobile_only={}} end
