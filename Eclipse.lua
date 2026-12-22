@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.21-313" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.22-314" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -9381,7 +9381,8 @@ end
         local k = M.factor()
         local scales = type(Cfg.windowScales) == "table" and Cfg.windowScales or {}
         for ui, e in pairs(M.windows) do
-            if ui.Parent then pcall(function() ui.Scale = (tonumber(scales[e.key]) or 1) * k end) end
+            if e.key=="voice" and UIAPI.fitVoice then UIAPI.fitVoice()
+            elseif ui.Parent then pcall(function() ui.Scale = (tonumber(scales[e.key]) or 1) * k end) end
         end
         for ui in pairs(M.roots) do
             if ui.Parent then pcall(function() ui.Scale = k end) end
@@ -9487,7 +9488,7 @@ do
     function UIAPI.makeResizable(f, key)
         if type(Cfg.windowScales) ~= "table" then Cfg.windowScales = {} end
         local Mob = UIAPI.Mobile
-        local function k() return Mob and Mob.factor() or 1 end
+        local function k() return key=="voice" and 1 or Mob and Mob.factor() or 1 end
         local uiScale = make("UIScale", { Scale = math.clamp(tonumber(Cfg.windowScales[key]) or 1, MIN_SCALE, MAX_SCALE) * k() }, f)
         if Mob then Mob.register(f, uiScale, key) end
         local gs = (Mob and Mob.on()) and 30 or 18 -- a bigger grip for fingers
@@ -9517,12 +9518,14 @@ do
                 dragging = false
                 Cfg.windowScales[key] = math.floor(uiScale.Scale / k() * 100 + 0.5) / 100
                 cfgSave()
+                if key=="voice" and UIAPI.fitVoice then UIAPI.fitVoice() end
                 if Mob then pcall(Mob.clamp, f) end -- a window scaled past the screen edge comes back
             end
         end))
         local function reset()
             uiScale.Scale = k()
             Cfg.windowScales[key] = nil
+            if key=="voice" and UIAPI.fitVoice then UIAPI.fitVoice() end
             cfgSave()
         end
         grip.MouseButton2Click:Connect(reset)
@@ -12613,8 +12616,11 @@ local function buildPerformancePanel(screenGui)
         local MODES, NAMES = { "auto", "on", "off" }, { "Low-end PC mode: auto (under 45 FPS)", "Low-end PC mode: on", "Low-end PC mode: off" }
         local idx = 1
         for i, m in ipairs(MODES) do if Cfg.lowEnd == m then idx = i end end
-        uiDropdown(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), NAMES, idx, function(i)
+        local modePicker = uiDropdown(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), NAMES, idx, function(i)
             H.lowend({ MODES[i] })
+        end)
+        table.insert(syncers,function()
+            for i,mode in ipairs(MODES) do if Cfg.lowEnd==mode then modePicker.set(i) end end
         end)
     end
     switch("Unlock FPS", function() return Pup.pupL ~= nil and Pup.pupL.unlockFpsEnabled == true end,
@@ -17004,6 +17010,7 @@ local function buildPanels(screenGui)
     B.hub = function() UIAPI.buildHubPanel(screenGui) end
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
+    B.voice = function() UIAPI.buildVoicePanel(screenGui) end
     B.news = function() UIAPI.buildNewsPanel(screenGui) end
     B.menu = function() UIAPI.buildMenuPanel(screenGui) end
     B.logs = function() UIAPI.buildLogsPanel(screenGui) end
@@ -35652,6 +35659,7 @@ function H.lowend(a)
     if w ~= "on" and w ~= "off" and w ~= "auto" then w = UIAPI.lowEnd() and "off" or "on" end
     Cfg.lowEnd = w
     cfgSave()
+    if UIAPI.syncFns.performance then UIAPI.syncFns.performance() end
     local fps = UIAPI.lowSample and UIAPI.lowSample.fps
     note("Performance", "Low-end PC mode: " .. w .. (w == "auto" and (" (now " .. (UIAPI.lowEnd() and "on" or "off") .. (fps and (", last measured " .. math.floor(fps + 0.5) .. " FPS") or "") .. ")") or "")
         .. " - sky sun, nametag effects, auras, player list rings and polling " .. (UIAPI.lowEnd() and "slowed down" or "at full speed"), LIGHT)
@@ -42068,7 +42076,7 @@ end)()
         end
     end)
     local key = UserInputService.InputBegan:Connect(function(input)
-        if input.KeyCode == Enum.KeyCode.Tab and not UserInputService:GetFocusedTextBox() then PL.show(not gui.Enabled) end
+        if input.KeyCode == Enum.KeyCode.Tab and not UserInputService:GetFocusedTextBox() and not (UIAPI.voiceFocus and UIAPI.voiceFocus()) then PL.show(not gui.Enabled) end
     end)
 
     table.insert(cleanups, function()
@@ -43800,6 +43808,1248 @@ cmdDocs.roll = "roll - Roll for one of your auras"
 
 
 
+-- BEGIN ECLIPSE VOICE & ACCESS
+-- Everything personal belongs to this run. No config, chat, telemetry or trade writes.
+;(function()
+    local C, A, V = {}, {}, {}
+    local s = {
+        tab="Voice", page={Voice="Controls", Access="Notes", Speak="Studio", Social="Contacts"},
+        drafts={}, scroll={}, events={}, counts={}, mic="Off", status="Type a command or turn on listening.",
+        caption="", captions=true, note="", queue={}, voices={}, stars={}, rules={}, phrases={},
+        contacts={}, journal={}, plans={}, prefs={}, seq=0, filter="", sort=false,
+    }
+    local function now() return os.clock() end
+    local function alive() return not s.closed and genv.EclipseActive==true end
+    local function trim(t) return (t:gsub("^%s+",""):gsub("%s+$","")) end
+    local function length(t) return utf8.len(t) or math.huge end
+    local function cut(t,n)
+        if length(t)<=n then return t end
+        if not utf8.len(t) then return "" end
+        return t:sub(1,(utf8.offset(t,n+1) or #t+1)-1)
+    end
+    local function nextId() s.seq=s.seq+1; return s.seq end
+    local function stamp() return os.date("%b %d  %H:%M:%S") end
+    local function remove(list,id)
+        for i,v in ipairs(list) do if v.id==id then return table.remove(list,i) end end
+    end
+    local function event(kind,words)
+        table.insert(s.events,1,{stamp=stamp(),kind=kind,words=words})
+        if #s.events>24 then table.remove(s.events) end
+    end
+    local function measure(t,words)
+        local total=0
+        for i=#s.counts,1,-1 do
+            local v=s.counts[i]
+            if t-v.at>=60 then table.remove(s.counts,i) else total=total+v.words end
+        end
+        if words then
+            local v=s.counts[#s.counts]
+            if v and math.floor(t)==math.floor(v.at) then v.words=v.words+words
+            else table.insert(s.counts,{at=t,words=words}) end
+        end
+        return total+(words or 0)
+    end
+
+    local voices=s.voices
+    for i,name in ipairs({"UK male","UK female","US male 1","US female 1","US male 2","US female 2",
+            "Australian male","Australian female","Retro 1","Retro 2","Host"}) do
+        voices[i]={id=tostring(i),name=name,lang="en"}
+    end
+    for i,lang in ipairs({"es Spanish","de German","it Italian","fr French","zh Mandarin","hi Hindi",
+            "ja Japanese","ar Arabic","ko Korean","pt Portuguese"}) do
+        for j,sex in ipairs({"male","female"}) do
+            table.insert(voices,{id=tostring(100*i+j),name=lang:sub(4).." "..sex,lang=lang:sub(1,2)})
+        end
+    end
+    local profiles={Standard={4,100,65,20,false,10},Podcast={11,95,75,22,true,12},Clear={2,80,80,28,true,15}}
+    local function syncLanguage(id)
+        local current=s.drafts.lang
+        if not current or current=="" or (s.voice and current==voices[s.voice].lang) then
+            s.drafts.lang=voices[id].lang
+        end
+    end
+    function C.profile(name,save)
+        if save then profiles[name]={s.voice,s.speed,s.volume,s.size,s.contrast,s.seconds} end
+        syncLanguage(profiles[name][1])
+        s.voice,s.speed,s.volume,s.size,s.contrast,s.seconds=table.unpack(profiles[name])
+        s.profile=name
+    end
+    C.profile("Standard")
+
+    -- Only exact phrases dispatch. Typed commands can omit the wake word.
+    local actions={
+        ["settings"]="settings", ["open settings"]="settings",
+        ["enable performance mode"]="eco", ["performance mode on"]="eco",
+        ["disable performance mode"]="normal", ["performance mode off"]="normal",
+        ["hide interface"]="hide", ["show interface"]="show", ["open eclipse"]="show",
+        ["conversation mode"]="talk", ["enable conversation mode"]="talk", ["exit conversation mode"]="show",
+        ["reset my audio settings"]="reset", ["reset audio settings"]="reset",
+        ["start dictation"]="dictate", ["stop dictation"]="finish",
+        ["captions on"]="captions", ["captions off"]="silent", ["clear captions"]="clear",
+        ["stop listening"]="off", ["stop playback"]="quiet", ["cancel timer"]="cancel", ["stop timer"]="cancel",
+        ["open voice"]="Voice", ["open accessibility"]="Access", ["open speak"]="Speak", ["open social"]="Social",
+    }
+    for name in pairs(profiles) do
+        actions["switch to my "..name:lower().." profile"]=name
+        actions[name:lower().." profile"]=name
+    end
+    local amounts={a=1,an=1,one=1,two=2,three=3,four=4,five=5,six=6,seven=7,eight=8,nine=9,
+        ten=10,eleven=11,twelve=12,thirteen=13,fourteen=14,fifteen=15,sixteen=16,seventeen=17,
+        eighteen=18,nineteen=19,twenty=20,thirty=30,forty=40,fifty=50,sixty=60}
+    local units={s=1,sec=1,secs=1,second=1,seconds=1,m=60,min=60,mins=60,minute=60,minutes=60,h=3600,hour=3600,hours=3600}
+    local function duration(text)
+        local total,rest,previous=0,text,3601
+        repeat
+            local n,unit,tail=rest:match("^(%d+) *(%a+)(.*)$")
+            if n then n=tonumber(n) else
+                local a,b,c,d=rest:match("^(%a+) (%a+) (%a+)(.*)$")
+                if a and amounts[a] and amounts[a]>=20 and amounts[b] and amounts[b]<10 and b~="a" and b~="an" then
+                    n,unit,tail=amounts[a]+amounts[b],c,d
+                else
+                    a,unit,tail=rest:match("^(%a+) (%a+)(.*)$")
+                    n=amounts[a]
+                end
+            end
+            local factor=units[unit]
+            if not n or n<1 or not factor or factor>=previous then return end
+            previous=factor
+            total=total+n*factor
+            rest=trim(tail):gsub("^and ","")
+        until rest==""
+        if total<=3600 then return total end
+    end
+    function C.parse(text,spoken)
+        local line=trim(text:lower():gsub("’","'"):gsub("[,%.!%?;:%s]+"," "):gsub("(%a)%-(%a)","%1 %2"))
+        local command=line:match("^eclipse (.+)$")
+        if spoken and not command then return nil end
+        line=command or line
+        if actions[line] then return actions[line] end
+        line=line:gsub("^set a timer","start a timer"):gsub("^set timer","start timer"):gsub("^start a timer","start timer")
+        if line=="start timer" then return "timer",300 end
+        local t=line:match("^start timer for (.+)$") or line:match("^start timer (.+)$")
+        if t then return "timer",duration(t) end
+        return "unknown"
+    end
+    local function feedback(msg)
+        s.status=msg
+        if Hide.uiHidden then s.notice=now()+4 end
+        V.update()
+    end
+    local function visible(on)
+        if Hide.uiHidden==on then Hide.setUI(not on) end
+    end
+    function C.action(a,n)
+        if not alive() then return end
+        if a=="settings" then
+            visible(true)
+            if not settingsFrame then return feedback("Settings are still loading.") end
+            settingsFrame.Visible=true
+            UIAPI.focusWindow(settingsFrame)
+            feedback("Settings open")
+        elseif a=="eco" or a=="normal" then
+            local mode=a=="eco" and "on" or "off"
+            if Cfg.lowEnd~=mode then H.lowend({mode}) end
+            feedback("Performance mode "..mode)
+        elseif a=="hide" or a=="talk" or a=="show" then
+            if a=="talk" then s.captions=true end
+            visible(a=="show")
+            feedback(a=="show" and "Interface restored" or "Use Restore or say Eclipse, show interface.")
+        elseif a=="timer" then
+            if not n or n<1 or n>3600 or n%1~=0 then return feedback("Use 1 second to 1 hour. Try start timer for 2 minutes.") end
+            s.deadline,s.alert=now()+n,nil
+            feedback("Timer running")
+        elseif a=="cancel" then s.deadline,s.alert=nil,nil; feedback("Timer canceled")
+        elseif a=="dictate" then
+            s.dictating=true
+            if not s.capture then V.open("Voice","Controls"); feedback("Dictation armed. Choose Start listening to connect.")
+            else feedback("Dictation on • commands are excluded") end
+        elseif a=="finish" then s.dictating=false; feedback("Dictation stopped")
+        elseif a=="captions" then s.captions=true; feedback("Captions on")
+        elseif a=="silent" or a=="clear" then
+            if a=="silent" then s.captions=false end
+            s.caption=""; feedback(a=="silent" and "Captions off" or "Captions cleared")
+        elseif a=="off" then A.stop("Eclipse listening off. Game chat is unchanged.")
+        elseif a=="quiet" then A.clear()
+        elseif a=="reset" then
+            syncLanguage(4)
+            s.voice,s.speed,s.volume=4,100,65
+            feedback("Eclipse voice, pace and volume reset")
+        elseif profiles[a] then C.profile(a); feedback(a.." profile applied")
+        elseif s.page[a] then V.open(a); feedback(a.." open")
+        else feedback("Unrecognized command. See Voice → Commands.") end
+    end
+    function C.note(t)
+        local n=length(t)
+        s.note=n>4000 and cut(t,4000) or t
+        if n>=4000 then s.status="Note full • clear or shorten it to keep dictating."
+        elseif n>=3800 then s.status=tostring(4000-n).." characters left in this note." end
+    end
+    function C.input(text,spoken)
+        if not alive() then return end
+        text=trim(text)
+        if text=="" or not utf8.len(text) then return end
+        local a,n=C.parse(text,spoken)
+        if spoken then
+            if not s.capture or not s.ready or s.play or s.hold then return end
+            local _,count=text:gsub("%S+","")
+            measure(now(),count)
+            event("Speech",count)
+            if s.captions then s.caption=cut(text,300);s.untilCaption=now()+s.seconds end
+            if not a then
+                if s.dictating then C.note(s.note..(s.note=="" and "" or "\n")..text) end
+                V.update()
+                return
+            end
+        end
+        C.action(a,n)
+    end
+    function C.tick()
+        if not alive() then return end
+        local t=now()
+        if s.alert and t>=s.alert then s.alert=nil end
+        if s.notice and t>=s.notice then s.notice=nil end
+        if s.caption~="" and t>=s.untilCaption then s.caption="" end
+        if s.deadline and t>=s.deadline then
+            s.deadline=nil
+            s.status="Time is up"
+            s.alert=t+6
+            note("Eclipse timer","Time is up",PAL.ACCENT)
+        end
+        V.update()
+    end
+    -- A Unicode letter remains part of its word. Never match the ASCII prefix
+    -- of a word such as café or reprocess a replacement as another rule.
+    local function boundary(cp)
+        if cp<128 then return not string.char(cp):match("[%w_']") end
+        return cp==160 or cp==0x3000 or (cp>=0x2000 and cp<=0x206f and cp~=0x2019)
+            or (cp>=0x3001 and cp<=0x303f) or cp==0xff0c or cp==0xff01 or cp==0xff1f
+    end
+    function C.expand(text)
+        text=trim(text)
+        if text=="" or length(text)>300 then return nil,"Enter 1–300 characters." end
+        local pieces,start={},1
+        for at,cp in utf8.codes(text) do
+            if boundary(cp) then
+                local word=text:sub(start,at-1)
+                pieces[#pieces+1]=s.rules[word:lower()] or word
+                pieces[#pieces+1]=utf8.char(cp)
+                start=at+#pieces[#pieces]
+            end
+        end
+        local word=text:sub(start)
+        pieces[#pieces+1]=s.rules[word:lower()] or word
+        local final=table.concat(pieces)
+        if length(final)>300 then return nil,"Pronunciation expands this past 300 characters." end
+        return final
+    end
+    function C.rule(key,value)
+        key,value=trim(key):lower(),trim(value)
+        if key=="" or length(key)>40 or value=="" or length(value)>80 then return false end
+        for _,cp in utf8.codes(key) do if boundary(cp) then return false end end
+        local count=0
+        for _ in pairs(s.rules) do count=count+1 end
+        if count>=40 and not s.rules[key] then return false end
+        s.rules[key]=value
+        return true
+    end
+
+    -- Audio lifetime. The player input is borrowed. Only descendants of our
+    -- own folders are ever destroyed. Each callback checks its session and graph.
+    local function disconnect(list)
+        for _,conn in ipairs(list) do pcall(function() conn:Disconnect() end) end
+        table.clear(list)
+    end
+    local function watch(list,signal,fn)
+        table.insert(list,signal:Connect(fn))
+    end
+    local function cancelJob(g,key)
+        local job=g[key]
+        g[key]=nil
+        if job and job~=coroutine.running() then pcall(task.cancel,job) end
+    end
+    local function close(g)
+        if not g then return end
+        cancelJob(g,"timeout")
+        cancelJob(g,"job")
+        disconnect(g.links)
+        if g.folder then g.folder:Destroy();g.folder=nil end
+    end
+    local function folder(g,name)
+        g.folder=Instance.new("Folder")
+        g.folder.Name=name
+        g.folder.Parent=game:GetService("SoundService")
+    end
+    local function wire(g,source,target)
+        return make("Wire",{SourceInstance=source,TargetInstance=target},g.folder)
+    end
+    local function routeOff(g)
+        local old=g.route
+        g.route=nil
+        s.ready=false
+        close(old)
+    end
+    function A.stop(reason,unavailable)
+        local g=s.capture
+        s.capture=nil
+        s.dictating=false
+        s.mic=unavailable and "Unavailable" or "Off"
+        s.caption=""
+        if g then
+            routeOff(g)
+            close(g)
+            event("Listening stopped")
+        end
+        if alive() then feedback(reason or "Eclipse off. Game chat is unchanged.") end
+    end
+    local function inputForPlayer()
+        -- Default voice places the input on LocalPlayer. Projects may supply it
+        -- on the character or under SoundService. Do not create another mic.
+        local input=plr:FindFirstChildOfClass("AudioDeviceInput")
+        if input and input.Player==plr then return input end
+        for _,root in ipairs({plr,game:GetService("SoundService"),plr.Character}) do
+            for _,obj in ipairs(root:GetDescendants()) do
+                if obj:IsA("AudioDeviceInput") and obj.Player==plr then return obj end
+            end
+        end
+        local ok,inputs=pcall(function() return workspace:QueryDescendants("AudioDeviceInput") end)
+        if ok then for _,obj in ipairs(inputs) do if obj.Player==plr then return obj end end end
+    end
+    local function listen(g)
+        if not alive() or s.capture~=g or not g.input then return end
+        local input=g.input
+        if not input.Parent or input.Player~=plr then return A.stop("Input disconnected. Reconnect when ready.",true) end
+        if input.Muted or not input.Active or s.play or s.hold then
+            routeOff(g)
+            s.mic=input.Muted and "Muted" or not input.Active and "Inactive" or "Paused for playback"
+            V.update()
+            return
+        end
+        if g.route then return end
+        local r={links={}}
+        g.route=r
+        folder(r,"EclipseRecognition")
+        local stt=make("AudioSpeechToText",{Enabled=false},r.folder)
+        local w=wire(r,input,stt)
+        local function valid()
+            return alive() and s.capture==g and g.route==r and not s.play and not s.hold
+                and input.Parent and input.Player==plr and input.Active and not input.Muted
+        end
+        local function sync()
+            if not valid() then return end
+            s.ready=w.Connected
+            s.mic=not s.ready and "No audio route" or stt.VoiceDetected and "Speaking" or "Ready"
+            V.update()
+        end
+        watch(r.links,w:GetPropertyChangedSignal("Connected"),sync)
+        watch(r.links,stt:GetPropertyChangedSignal("VoiceDetected"),sync)
+        watch(r.links,stt:GetPropertyChangedSignal("Text"),function()
+            if not valid() then return end
+            local text=stt.Text
+            if text=="" then return end
+            stt.Text=""
+            if valid() and w.Connected then C.input(text,true) end
+        end)
+        stt.Enabled=true
+        sync()
+    end
+    local function connectMic(g)
+        if g and s.capture==g and not pcall(listen,g) and s.capture==g then
+            A.stop("Speech recognition is unavailable in this experience.",true)
+        end
+    end
+    function A.start()
+        if not alive() or s.capture then return end
+        local g={links={}}
+        s.capture=g
+        s.mic="Checking"
+        feedback("Checking Roblox voice access…")
+        g.timeout=task.delay(15,function()
+            if s.capture==g then A.stop("Voice check timed out. You can still type.",true) end
+        end)
+        g.job=task.defer(function()
+            if not alive() or s.capture~=g then return end
+            local ok,allowed=pcall(function()
+                return game:GetService("VoiceChatService"):IsVoiceEnabledForUserIdAsync(plr.UserId)
+            end)
+            if not alive() or s.capture~=g then return end
+            cancelJob(g,"timeout")
+            if not ok or not allowed then
+                return A.stop(ok and "Voice is unavailable for this account." or "Roblox could not verify voice access.",true)
+            end
+            local linked=pcall(function()
+                local input=inputForPlayer()
+                if not input then return A.stop("No local audio input. This place must support the voice audio API.",true) end
+                g.input=input
+                local function changed() connectMic(g) end
+                for _,key in ipairs({"Active","Muted","Player"}) do
+                    watch(g.links,input:GetPropertyChangedSignal(key),changed)
+                end
+                watch(g.links,input.AncestryChanged,changed)
+                event("Listening started")
+                s.status="Only a ready mic transcribes. Game voice may still broadcast."
+                changed()
+            end)
+            if not linked and s.capture==g then A.stop("This place does not expose a local mic.",true) end
+        end)
+    end
+    local function hold()
+        cancelJob(s,"resume")
+        s.hold=true
+        if s.capture then connectMic(s.capture) end
+    end
+    local function resume()
+        if not s.hold or s.resume or s.play or not alive() then return end
+        s.resume=task.delay(.65,function()
+            s.resume=nil
+            if not alive() or s.play then return end
+            s.hold=false
+            connectMic(s.capture)
+        end)
+    end
+    local function finish(g,msg)
+        if s.play~=g then return end
+        s.play=nil
+        remove(s.queue,g.id)
+        close(g)
+        if not alive() then return end
+        s.status=msg
+        V.queueChanged()
+        if #s.queue==0 then resume() else task.defer(A.pump) end
+    end
+    function A.pump()
+        if not alive() or s.play then return end
+        local item=s.queue[1]
+        if not item then return resume() end
+        local g={id=item.id,links={}}
+        s.play=g
+        hold()
+        local ok=pcall(function()
+            folder(g,"EclipseLocalSpeech")
+            local output=make("AudioDeviceOutput",{Player=plr},g.folder)
+            local tts=make("AudioTextToSpeech",{AutoLocalize=false,VoiceId=item.voice,Text=item.text,
+                Speed=item.speed,Volume=item.volume},g.folder)
+            wire(g,tts,output)
+            watch(g.links,tts.Ended,function() finish(g,"Playback finished") end)
+            g.timeout=task.delay(120,function() finish(g,"Speech timed out") end)
+            g.job=task.defer(function()
+                if not alive() or s.play~=g then return end
+                local loaded,result=pcall(function() return tts:LoadAsync() end)
+                if not alive() or s.play~=g then return end
+                if not loaded or result~=Enum.AssetFetchStatus.Success then
+                    finish(g,"Speech generation failed. Check voice availability or try later.")
+                elseif not pcall(function() tts:Play() end) then
+                    finish(g,"Local playback unavailable")
+                elseif s.play==g then feedback("Playing locally • "..item.name) end
+            end)
+        end)
+        if not ok then finish(g,"Text to speech is unavailable in this place.") end
+    end
+    function A.say(text,voice)
+        if not alive() then return false end
+        if not s.outputOK then
+            s.prompt="speak"
+            V.showPrompt()
+            return false
+        end
+        if #s.queue>=10 then feedback("Queue full • cancel a request first.");return false end
+        local expanded,reason=C.expand(text)
+        if not expanded then feedback(reason);return false end
+        local v=voices[voice or s.voice]
+        local item={id=nextId(),text=expanded,voice=v.id,name=v.name,speed=s.speed/100,volume=s.volume/100}
+        table.insert(s.queue,item)
+        s.status="Queued • "..v.name
+        A.pump()
+        V.queueChanged()
+        return true
+    end
+    function A.cancel(id)
+        if s.play and s.play.id==id then finish(s.play,"Playback canceled")
+        elseif remove(s.queue,id) then s.status="Removed from queue";V.queueChanged() end
+    end
+    function A.clear()
+        table.clear(s.queue)
+        if s.play then finish(s.play,"Playback stopped")
+        elseif alive() then s.status="Queue cleared";resume();V.queueChanged() end
+    end
+    function A.destroy()
+        A.stop()
+        A.clear()
+        cancelJob(s,"resume")
+        s.hold=false
+    end
+
+    -- Session-only records. A participant is a private planning label, never an invitation.
+    local function find(list,id)
+        for _,v in ipairs(list) do if v.id==id then return v end end
+    end
+    function C.phrase()
+        local d=s.drafts
+        local text,tag,cat=trim(d.line or ""),trim(d.lang or ""),trim(d.category or "")
+        if text=="" or length(text)>300 then return "Use 1–300 characters for a phrase." end
+        if cat=="" then cat="General" end
+        if tag=="" then tag=voices[s.voice].lang end
+        if length(cat)>24 or #tag>24 or not tag:match("^%a[%a%d%-]*$") then return "Check the category and language tag (for example en-US)." end
+        local v=find(s.phrases,s.editPhrase)
+        if not v then
+            if #s.phrases>=40 then return "Board full • delete a phrase first." end
+            v={uses=0,id=nextId()};table.insert(s.phrases,v)
+        end
+        v.text,v.voice,v.tag,v.category=text,s.voice,tag,cat
+        s.editPhrase=nil
+        s.filter=cat
+    end
+    function C.contact()
+        local d=s.drafts
+        local name,uid,met=trim(d.person or ""),trim(d.uid or ""),trim(d.met or "")
+        if name=="" or length(name)>50 or length(met)>140 then return "Use a name up to 50 characters and a note up to 140." end
+        if uid~="" then
+            if not uid:match("^[1-9]%d*$") or #uid>20 then return "Use a numeric Roblox user ID, or leave it blank." end
+            for _,r in ipairs(s.contacts) do
+                if r.id~=s.editContact and r.uid==uid then return "This ID is already saved. Edit its contact." end
+            end
+        end
+        local row=find(s.contacts,s.editContact)
+        if not row then
+            if #s.contacts>=100 then return "Contact list full. Forget a contact to make room." end
+            row={id=nextId()};table.insert(s.contacts,row)
+        end
+        row.name,row.uid,row.met,row.level=name,uid,met,s.level or 100
+        s.editContact,s.level=nil,nil
+        d.person,d.uid,d.met,d.search=nil,nil,nil,nil
+    end
+    function C.entry(plan)
+        local d=s.drafts
+        local t=trim((plan and d.activity or not plan and d.entry) or "")
+        local when,who=trim(d.when or ""),trim(d.who or "")
+        local list=plan and s.plans or s.journal
+        if #list>=50 then return "List full • delete an entry first." end
+        if t=="" or length(t)>(plan and 70 or 400) then return plan and "Enter an activity up to 70 characters." or "Write 1–400 characters." end
+        if plan and (when=="" or who=="" or length(when)>60 or length(who)>140) then
+            return "Add a time (60 characters) and willing participants (140)."
+        end
+        local r={text=t,id=nextId(),stamp=stamp()}
+        if plan then r.when,r.who=when,who;d.activity,d.when,d.who=nil,nil,nil else d.entry=nil end
+        table.insert(list,1,r)
+    end
+
+    -- The existing window owns the controls. Only the caption and stop strip
+    -- has its own layer so Hide.setUI cannot strand a listener.
+    local px,ud=UDim2.fromOffset,UDim2.new
+    local tabs={"Voice","Access","Speak","Social"}
+    local choices={Voice={"Controls","Commands","Activity"},Access={"Notes","Captions"},
+        Speak={"Studio","Board","Queue","Words"},Social={"Contacts","Journal","Plans","Choices"}}
+    local frame,body,sub,footer,hud,strip,caption,status,stop,restore,playStop,dynamicNotice
+    local live,rootButtons,tabButtons,pageButtons,keys={},{},{},{},{}
+    local redraw,fit
+    local function setText(obj,t) if obj and obj.Text~=t then obj.Text=t end end
+    local function timer()
+        if s.deadline then
+            local left=math.max(0,math.ceil(s.deadline-now()))
+            return string.format("%02d:%02d",math.floor(left/60),left%60)
+        end
+        if s.alert and now()<s.alert then return "Time is up" end
+        return ""
+    end
+    local function micLine()
+        local m="Mic "..s.mic
+        if s.dictating then m=m..(s.ready and " • Notes on" or " • Notes armed") end
+        return m
+    end
+    local function activePanel()
+        return frame and frame.Visible and not Hide.uiHidden
+    end
+    local function onPage(name) return s.page[s.tab]==name end
+    local function paintCap(obj,t)
+        obj.TextSize=s.size
+        obj.TextColor3=s.contrast and Color3.new(1,1,1) or PAL.TEXT
+        obj.BackgroundColor3=s.contrast and Color3.new(0,0,0) or PAL.PANEL
+        obj.BackgroundTransparency=s.contrast and 0 or .08
+        setText(obj,t)
+    end
+    local function barButton(parent,text,sz,pos,fn,danger)
+        local b=uiButton(parent,text,sz,pos,function() if alive() then fn() end end,danger)
+        b.Selectable=true
+        b.TextWrapped=true
+        b.SelectionOrder=1
+        return b
+    end
+    local function overlay()
+        if hud then return end
+        hud=make("ScreenGui",{Name="EclipseConversation",ResetOnSpawn=false,DisplayOrder=49,
+            ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil)
+        parentGui(hud)
+        strip=make("Frame",{Name="MicAndTimer",AnchorPoint=Vector2.new(.5,0),Position=ud(.5,0,0,4),
+            BackgroundColor3=PAL.PANEL,BorderSizePixel=0},hud)
+        corner(strip,12)
+        stroke(strip,PAL.STROKE,1,.15)
+        status=label(strip,{Position=px(10,3),TextWrapped=true,TextSize=12,TextColor3=PAL.TEXT})
+        dynamicNotice=label(strip,{Name="Confirmation",Text="",Size=ud(1,-20,0,40),Position=ud(0,10,1,-42),
+            Visible=false,TextWrapped=true,TextSize=12,TextColor3=PAL.TEXT})
+        restore=barButton(strip,"Restore",px(72,36),ud(1,-77,0,6),function()
+            if Hide.uiHidden then C.action("show") else V.open(s.tab) end
+        end)
+        stop=barButton(strip,"Stop mic",px(72,36),ud(1,-153,0,6),function() C.action("off") end,true)
+        playStop=barButton(strip,"Stop audio",px(84,36),px(0,0),function() C.action("quiet") end,true)
+        caption=label(hud,{Name="PersonalCaption",AnchorPoint=Vector2.new(.5,1),Position=ud(.5,0,1,-12),
+            TextXAlignment=Enum.TextXAlignment.Center,TextWrapped=true,Visible=false,Text=""})
+        corner(caption,10)
+        make("UIPadding",{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10),
+            PaddingTop=UDim.new(0,6),PaddingBottom=UDim.new(0,6)},caption)
+        hud:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() if alive() then V.update() end end)
+    end
+    local function updateOverlay()
+        if not hud then return end
+        local w,h=hud.AbsoluteSize.X,hud.AbsoluteSize.Y
+        if w<1 or h<1 then return end
+        local time=timer()
+        local hidden=Hide.uiHidden
+        local show=hidden or s.capture~=nil or s.play~=nil or time~=""
+        local full=show and (not activePanel() or hidden)
+        local width=math.min(w-12,530)
+        local stacked=full and s.play and s.capture and width<440
+        strip.Visible=show
+        dynamicNotice.Visible=hidden and s.notice~=nil
+        if dynamicNotice.Visible then setText(dynamicNotice,s.status) end
+        strip.Size=px(width,(stacked and 88 or 48)+(dynamicNotice.Visible and 42 or 0))
+        restore.Visible=full
+        restore.Text=hidden and "Restore" or "Open"
+        stop.Visible=s.capture~=nil
+        playStop.Visible=s.play~=nil
+        local right=full and 77 or 5
+        stop.Position=ud(1,-right-72,0,6)
+        if s.capture then right=right+76 end
+        playStop.Position=ud(1,stacked and -89 or -right-84,0,stacked and 46 or 6)
+        if s.play and not stacked then right=right+88 end
+        status.Size=ud(1,-right-14,0,42)
+        local mic=s.capture and micLine() or s.play and "Local speech" or "Eclipse"
+        if width-right<220 and s.capture then
+            mic=(s.hold and "Paused" or s.mic)..(s.dictating and " • Notes" or "")
+        end
+        setText(status,mic..(time~="" and "  "..time or "")..(s.capture and "\nGame chat may still be on" or ""))
+        status.TextColor3=s.ready and PAL.GOOD or PAL.TEXT
+        caption.Visible=s.caption~=""
+        local capRoom=0
+        if caption.Visible then
+            local cw=math.min(w-20,810)
+            local space=activePanel() and math.min(h*.27,h-300) or h*.34
+            local lines=math.max(1,math.floor((space-14)/(s.size*1.28)))
+            local limit=math.max(8,math.floor((cw-28)/(s.size*.65))*lines)
+            local t=s.caption
+            if length(t)>limit then t="…"..t:sub(utf8.offset(t,-limit+1)) end
+            local height=math.min(lines,math.ceil(length(t)/math.max(1,math.floor((cw-28)/(s.size*.65))))+1)
+            capRoom=math.ceil(height*s.size*1.28+14)+12
+            caption.Size=px(cw,capRoom-12)
+            paintCap(caption,t)
+        end
+        local top=show and (stacked and 92 or 52) or 0
+        if s.top~=top or s.bottom~=capRoom then
+            s.top,s.bottom=top,capRoom
+            if activePanel() then fit() end
+        end
+    end
+    -- Schedule the next actual text change. A steady mic needs no timer.
+    local ticker,due
+    local function schedule()
+        if not alive() then return end
+        local t=now()
+        local nextAt=math.min(s.alert or math.huge,s.notice or math.huge,s.caption~="" and s.untilCaption or math.huge)
+        if s.deadline then
+            nextAt=math.min(nextAt,s.deadline-math.max(0,math.ceil(s.deadline-t)-1))
+        end
+        if activePanel() and onPage("Activity") and s.counts[1] then
+            nextAt=math.min(nextAt,s.counts[1].at+60)
+        end
+        if due==nextAt then return end
+        if ticker then pcall(task.cancel,ticker);ticker=nil end
+        due=nextAt
+        if due==math.huge then return end
+        ticker=task.delay(math.max(.02,due-t),function()
+            ticker,due=nil,nil
+            C.tick()
+        end)
+    end
+    function V.update()
+        if not alive() then return end
+        updateOverlay()
+        if activePanel() then
+            setText(footer,s.status)
+            for _,fn in ipairs(live) do fn() end
+        end
+        schedule()
+    end
+    function V.queueChanged()
+        if activePanel() and onPage("Queue") then redraw(true) else V.update() end
+    end
+    function V.showPrompt() redraw(false) end
+    local function track(b,fn,list)
+        list=list or pageButtons
+        list[#list+1]={obj=b,run=fn}
+        return b
+    end
+    local function dynamic(fn) live[#live+1]=fn end
+    local function at(parent,i,n,y,h)
+        return ud(1/n,-6,0,h),ud((i-1)/n,3,0,y)
+    end
+    local y=0
+    local function gap(h) local start=y;y=y+h+6;return start end
+    local function line(t,h,bright)
+        local l=label(body,{Position=px(10,gap(h)),Size=ud(1,-24,0,h),Text=type(t)=="string" and t or "",
+            TextColor3=bright and PAL.TEXT or PAL.DIM,TextWrapped=true,TextSize=bright and 14 or 13})
+        if type(t)=="function" then dynamic(function() setText(l,t()) end) end
+        return l
+    end
+    local function buttons(...)
+        local row={...}
+        local p=gap(38)
+        for i,item in ipairs(row) do
+            local size,pos=at(body,i,#row,p,38)
+            local title,action=item[1],item[2]
+            local b=track(barButton(body,type(title)=="string" and title or "",size,pos,action,item[3]),action)
+            if type(title)=="function" then dynamic(function() setText(b,title()) end) end
+        end
+    end
+    local function field(key,hint,height,multi,submit,limit)
+        local box=uiBox(body,px(4,gap(height)),ud(1,-12,0,height),hint,key=="note" and s.note or s.drafts[key])
+        box.TextSize=14
+        box.MultiLine=multi==true
+        box.TextWrapped=multi==true
+        box.TextYAlignment=multi and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center
+        box.Selectable=true
+        box.Name=key
+        track(box,function() box:CaptureFocus() end)
+        local busy=false
+        box:GetPropertyChangedSignal("Text"):Connect(function()
+            if busy or not alive() then return end
+            busy=true
+            if key=="note" then
+                C.note(box.Text)
+                if box.Text~=s.note then box.Text=s.note end
+            else
+                local value=cut(box.Text,limit or 300)
+                s.drafts[key]=value
+                if box.Text~=value then box.Text=value end
+            end
+            busy=false
+            V.update()
+        end)
+        if submit then box.FocusLost:Connect(function(enter) if enter and alive() then submit() end end) end
+        return box
+    end
+    local function adjust(title,key,step,low,high,suffix,default)
+        local function change(delta)
+            s[key]=math.clamp((s[key] or default)+delta,low,high)
+            V.update()
+        end
+        buttons({"− "..title,function() change(-step) end},
+            {function()return tostring(s[key] or default)..suffix end,function() s[key]=default;V.update() end},
+            {"+ "..title,function() change(step) end})
+    end
+    local function errorOrRefresh(err,msg)
+        if err then feedback(err) else s.status=msg;redraw(false) end
+    end
+    local function current(key) return s.drafts[key] or "" end
+    local function go(tab,page) return function() V.open(tab,page) end end
+    local function perform(a,n) return function() C.action(a,n) end end
+    local pages={}
+
+    local function speechPrompt()
+        if s.prompt=="mic" then
+            line("Start personal recognition?",32,true)
+            line("Roblox processes your speech. Normal voice chat can still broadcast. Stopping Eclipse listening does not mute Roblox chat.",78)
+            line("Only speech beginning with Eclipse can issue commands. Speech goes to Notes only during dictation.",62)
+            buttons({"Start listening",function() s.prompt=nil;redraw(false);A.start() end},
+                {"Cancel",function() s.prompt=nil;s.dictating=false;redraw(false) end})
+        else
+            line("Allow local speech playback?",36,true)
+            line("Roblox processes the text you send for speech. Only you hear this output. It is not sent to chat. Eclipse pauses recognition during playback.",88)
+            buttons({"Allow this session",function()
+                s.outputOK=true;s.prompt=nil;s.status="Ready • choose Preview or Play again.";redraw(true)
+            end},{"Cancel",function() s.prompt=nil;redraw(true) end})
+        end
+    end
+    local function captionSwitch()
+        C.action(s.captions and "silent" or "captions")
+    end
+    local function command()
+        local text=current("command")
+        if trim(text)=="" then return feedback("Type a command, such as open settings.") end
+        C.input(text,false)
+    end
+    function pages.Controls()
+        line(function() return micLine().."   •   "..(s.ready and "Listening for Eclipse" or "Eclipse voice") end,30,true)
+        buttons({function() return s.capture and "Stop listening" or "Start listening" end,function()
+            if s.capture then C.action("off") else s.prompt="mic";redraw(false) end
+        end},{"Conversation mode",perform("talk")})
+        line("Game voice may still broadcast when Eclipse stops. Say “Eclipse” before a command. Typing works with the mic off.",60)
+        field("command","Try  start a timer for 3 minutes",40,false,command,160)
+        buttons({"Run command",command},{"Open settings",perform("settings")})
+        buttons({"Hide interface",perform("hide")},{function()return "Performance • "..(UIAPI.lowEnd() and "On" or "Off") end,
+            function() C.action(UIAPI.lowEnd() and "normal" or "eco") end})
+        line(function() return s.deadline and ("Time remaining   "..timer()) or "Timer   •   1 second to 1 hour" end,30,true)
+        field("duration","Duration, e.g. 2 minutes 30 seconds",38,false,nil,65)
+        buttons({"Start timer",function() local t=trim(current("duration"));C.input(t=="" and "start timer" or "start timer for "..t,false) end},
+            {"Cancel timer",perform("cancel")})
+        buttons({"Open notes",go("Access","Notes")},{"Reset audio",perform("reset")})
+        line("Reset restores the Eclipse voice, speed and volume. It leaves your game audio and saved profiles alone.",58)
+    end
+    function pages.Commands()
+        line("Say “Eclipse,” then one of these phrases",34,true)
+        line("Choose any example to run it. Use Tab and Enter to move between controls. The mic is always opt-in.",60)
+        for _,phrase in ipairs({"Open settings","Enable performance mode","Disable performance mode","Start a timer",
+            "Start a timer for thirty seconds","Cancel timer","Switch to my podcast profile","Switch to my clear profile",
+            "Switch to my standard profile","Start dictation","Stop dictation","Captions on","Captions off","Clear captions",
+            "Open accessibility","Open speak","Open social","Hide interface","Show interface","Conversation mode",
+            "Reset my audio settings","Stop playback","Stop listening"}) do
+            buttons({phrase,function() C.input(phrase,false) end})
+        end
+    end
+    function pages.Activity()
+        line(function()return tostring(measure(now())).." words in the last minute" end,28,true)
+        line("Estimated from spaces, including pauses. Counts may be low in some languages. History keeps 24 events, with no audio or transcripts.",76)
+        buttons({"Clear activity",function() table.clear(s.events);table.clear(s.counts);redraw(false) end})
+        for i=1,24 do
+            local l=line(function()
+                local e=s.events[i]
+                return e and (e.stamp.."    "..e.kind..(e.words and ("  ·  "..e.words.." words") or "")) or ""
+            end,24)
+            dynamic(function()l.Visible=s.events[i]~=nil end)
+        end
+        local top=y-30*24
+        dynamic(function() body.CanvasSize=px(0,top+#s.events*30+8) end)
+    end
+    function pages.Notes()
+        line(function() return (s.dictating and (s.ready and "Dictating" or "Waiting for mic") or "Private note").."    "..length(s.note).." / 4000" end,30,true)
+        buttons({function()return s.dictating and "Stop dictation" or "Start dictation" end,
+            function() C.action(s.dictating and "finish" or "dictate") end},{"Mic controls",go("Voice","Controls")})
+        buttons({"Clear note",function()
+            if s.note~="" then s.recovery=s.note;s.note="";feedback("Note cleared • Recover restores it.") end
+        end},{"Recover",function()
+            if not s.recovery then return feedback("No cleared note this session.") end
+            s.note,s.recovery=s.recovery,s.note~="" and s.note or nil
+            feedback("Restored. Any newer text is available with Recover.")
+        end})
+        line("Session only. Edit freely. Dictation appends ordinary speech and skips commands. Notes stay out of chat.",60)
+        local start=y
+        local box=field("note","Type here or start dictation…",154,true)
+        local prevText,prevWidth,measured
+        local function grow()
+            if not box.Parent then return end
+            local scale=frame:FindFirstChildOfClass("UIScale")
+            local width=math.max(40,math.floor(box.AbsoluteSize.X/(scale and scale.Scale or 1))-4)
+            if prevText~=box.Text or prevWidth~=width then
+                prevText,prevWidth,measured=box.Text,width,0
+                pcall(function()
+                    measured=game:GetService("TextService"):GetTextSize(box.Text,box.TextSize,box.Font,Vector2.new(width,100000)).Y
+                end)
+            end
+            local high=math.max(154,box.TextBounds.Y+36,measured+36)
+            box.Parent.Size=ud(1,-12,0,high)
+            body.CanvasSize=px(0,start+high+18)
+        end
+        box:GetPropertyChangedSignal("TextBounds"):Connect(grow)
+        box:GetPropertyChangedSignal("AbsoluteSize"):Connect(grow)
+        dynamic(function()
+            if box.Text~=s.note then
+                local cursor,selection=box.CursorPosition,box.SelectionStart
+                box.Text=s.note
+                if cursor>0 then box.CursorPosition=math.min(cursor,#s.note+1) end
+                if selection>0 then box.SelectionStart=math.min(selection,#s.note+1) end
+            end
+            grow()
+        end)
+    end
+    function pages.Captions()
+        line("Only your speech appears, usually after a pause.",46,true)
+        buttons({function() return s.captions and "Captions on" or "Captions off" end,captionSwitch},
+            {"Clear",perform("clear")},{"Preview",function()
+                s.caption="Eclipse • This is how your captions will look."
+                s.untilCaption=now()+s.seconds;V.update()
+            end})
+        adjust("Size","size",2,14,36," px",20)
+        adjust("Time","seconds",1,2,30," sec",10)
+        buttons({function()return s.contrast and "High contrast on" or "High contrast off" end,
+            function()s.contrast=not s.contrast;V.update() end})
+        local sample=line("",112,true)
+        sample.TextXAlignment=Enum.TextXAlignment.Center
+        corner(sample,10)
+        dynamic(function() paintCap(sample,"Your voice • Your words") end)
+        line("Clearing captions leaves your notes intact. Save the current style in a Speak profile.",54)
+    end
+    local function chooseVoice(i)
+        syncLanguage(i)
+        s.voice=i
+        V.update()
+    end
+    function pages.Studio()
+        line(function()return "Local playback   •   "..#s.queue.." / 10 queued" end,30,true)
+        local function stepVoice(delta)
+            for i=1,#voices do
+                local j=(s.voice-1+i*delta)%#voices+1
+                if not s.onlyStars or s.stars[j] then return chooseVoice(j) end
+            end
+            feedback("Mark a favorite first.")
+        end
+        buttons({"Previous",function()stepVoice(-1)end},{function()return voices[s.voice].name end,
+            function() A.say("Hello. This is Eclipse.") end},{"Next",function()stepVoice(1)end})
+        buttons({function()return s.stars[s.voice] and "Unfavorite" or "Favorite" end,function()
+                s.stars[s.voice]=not s.stars[s.voice];V.update()
+            end},{function()return s.onlyStars and "Show all" or "Favorites only" end,function()
+                s.onlyStars=not s.onlyStars
+                if s.onlyStars and not s.stars[s.voice] then stepVoice(1) end
+                V.update()
+            end},{"Preview",function() A.say("This is your Eclipse voice preview.") end})
+        adjust("Pace","speed",5,50,200,"%",100)
+        adjust("Volume","volume",5,0,100,"%",65)
+        line(function()return (s.editPhrase and "Edit phrase" or "Speak or save").."    "..length(current("line")).." / 300" end,26,true)
+        field("line","Write a phrase to play locally",94,true,nil,600)
+        buttons({"Play locally",function()A.say(current("line"))end},{"Stop all",perform("quiet")},{"Queue",go("Speak","Queue")})
+        line("Roblox processes speech. Only you hear the result. Language tags label phrases. Choose a matching voice above.",58)
+        field("category","Category • General",38,false,nil,24)
+        local lang=field("lang","Language tag, e.g. en-US",38,false,nil,24)
+        dynamic(function()setText(lang,s.drafts.lang or voices[s.voice].lang)end)
+        buttons({function()return s.editPhrase and "Save edit" or "Save to board" end,function()
+            local err=C.phrase()
+            if err then return feedback(err) end
+            s.status="Phrase saved for this session";V.open("Speak","Board")
+        end},{"New phrase",function()s.editPhrase=nil;s.drafts.line="";redraw(true) end})
+        line("Profiles   •   load or replace for this session",32,true)
+        line("Each saves your voice, volume, pace, caption size, contrast and display time.",48)
+        for _,name in ipairs({"Standard","Podcast","Clear"}) do
+            buttons({"Load "..name,perform(name)},{"Save "..name,function()
+                C.profile(name,true);feedback(name.." saved for this session")
+            end})
+        end
+    end
+    function pages.Board()
+        local seen,cats={}, {""}
+        for _,v in ipairs(s.phrases) do
+            if not seen[v.category] then table.insert(cats,v.category);seen[v.category]=true end
+        end
+        if not seen[s.filter] then s.filter="" end
+        buttons({function()return s.filter=="" and "All categories" or s.filter end,function()
+            s.filter=cats[(table.find(cats,s.filter) or 1)%#cats+1];redraw(false)
+        end},{function()return s.sort and "Frequent first" or "Newest first" end,function()s.sort=not s.sort;redraw(false) end},
+        {"Add phrase",function() s.editPhrase=nil;s.drafts.line="";V.open("Speak","Studio") end})
+        line("Tap the category to cycle. Tap a phrase to play it locally using its saved voice.",48)
+        local rows={}
+        for _,v in ipairs(s.phrases) do if s.filter=="" or v.category==s.filter then table.insert(rows,v) end end
+        table.sort(rows,function(a,b)
+            if s.sort and a.uses~=b.uses then return a.uses>b.uses end
+            return a.id>b.id
+        end)
+        if #rows==0 then line("Your saved phrases will appear here.",42,true) end
+        for _,v in ipairs(rows) do
+            line(v.category.."   •   "..v.tag.."   •   "..voices[v.voice].name.."   •   "..v.uses.." uses",42)
+            buttons({cut(v.text:gsub("%s+"," "),66),function()
+                if A.say(v.text,v.voice) then v.uses=v.uses+1;redraw(true) end
+            end})
+            buttons({"Edit",function()
+                s.editPhrase=v.id;s.voice=v.voice
+                s.drafts.line,s.drafts.lang,s.drafts.category=v.text,v.tag,v.category
+                s.scroll.Studio=0;V.open("Speak","Studio")
+            end},{"Delete",function()remove(s.phrases,v.id);redraw(true) end,true})
+        end
+    end
+    function pages.Queue()
+        buttons({"Stop and clear all",perform("quiet"),true},{"Open studio",go("Speak","Studio")})
+        if #s.queue==0 then line("No speech waiting.",42,true) end
+        for i,v in ipairs(s.queue) do
+            line((s.play and v.id==s.play.id and "Active" or "Queued").."   #"..v.id.."   •   "..v.name.."   •   "..v.speed.."×",30,true)
+            line(cut(v.text:gsub("%s+"," "),84),46)
+            buttons({"Cancel #"..v.id,function()A.cancel(v.id)end})
+        end
+    end
+    function pages.Words()
+        line("Pronunciations   •   whole words only",36,true)
+        line("Substitutions affect playback only. Requests over 300 characters after expansion will be rejected.",56)
+        field("word","Word, e.g. Luau",40,false,nil,40)
+        field("sounds","Say instead, e.g. loo ow",40,false,nil,80)
+        buttons({"Save pronunciation",function()
+            if not C.rule(current("word"),current("sounds")) then return feedback("Use one word and a pronunciation. Limit 40 rules.") end
+            s.drafts.word,s.drafts.sounds=nil,nil
+            redraw(false)
+        end})
+        local sorted={}
+        for k in pairs(s.rules) do sorted[#sorted+1]=k end
+        table.sort(sorted)
+        for _,k in ipairs(sorted) do
+            line(k.."  →  "..s.rules[k],60)
+            buttons({"Edit",function()s.drafts.word,s.drafts.sounds=k,s.rules[k];redraw(false) end},
+                {"Remove",function()s.rules[k]=nil;redraw(true) end})
+        end
+    end
+
+    function pages.Contacts()
+        line("Contacts   •   private to this session",32,true)
+        line("Names can repeat. Add a Roblox ID when available. Volume is a reminder only and does not change game audio.",58)
+        field("person","Name or display name",38,false,nil,50)
+        field("uid","Roblox user ID (optional)",38,false,nil,20)
+        field("met","Where we met",66,true,nil,140)
+        adjust("Level","level",5,0,100,"%",100)
+        buttons({s.editContact and "Update contact" or "Add contact",function()
+            errorOrRefresh(C.contact(),"Contact saved for this session")
+        end},{"Reset form",function()
+            s.editContact,s.level=nil,nil
+            s.drafts.person,s.drafts.uid,s.drafts.met=nil,nil,nil
+            redraw(false)
+        end})
+        local function search() s.query=trim(current("search")):lower();redraw(true) end
+        field("search","Search by name, ID or note",38,false,search,70)
+        buttons({"Search",search},{"Clear filter",function()s.drafts.search=nil;search() end})
+        local matches={}
+        for _,r in ipairs(s.contacts) do
+            if (r.name.." "..r.uid.." "..r.met):lower():find(s.query or "",1,true) then table.insert(matches,r) end
+        end
+        table.sort(matches,function(a,b)
+            if (not a.star)~=(not b.star) then return a.star==true end
+            if a.name==b.name then return a.id<b.id end
+            return a.name:lower()<b.name:lower()
+        end)
+        if #matches==0 then line("No matching contacts yet.",34) end
+        for _,r in ipairs(matches) do
+            line((r.star and "★  " or "")..r.name.."   •   "..(r.uid~="" and r.uid or "Local #"..r.id),46,true)
+            line((r.met~="" and r.met.."   •   " or "").."Volume reminder "..r.level.."%",82)
+            buttons({r.star and "Unfavorite" or "Favorite",function()r.star=not r.star;redraw(true) end},
+                {"Edit",function()
+                    s.editContact,s.level=r.id,r.level
+                    s.drafts.person,s.drafts.uid,s.drafts.met=r.name,r.uid,r.met
+                    redraw(false)
+                end},{"Forget",function()
+                    if s.editContact==r.id then s.editContact,s.level=nil,nil;s.drafts.person,s.drafts.uid,s.drafts.met=nil,nil,nil end
+                    remove(s.contacts,r.id);redraw(true)
+                end,true})
+        end
+    end
+    local function journal(plan)
+        line(plan and "Private group plans" or "Session journal",30,true)
+        line(plan and "List willing participants only. This plan sends no invitations and disappears when Eclipse closes."
+            or "Only notes you add here are recorded. No automatic speech logging. Cleared on shutdown.",58)
+        if plan then
+            field("activity","Activity",38,false,nil,70)
+            field("when","Time and time zone",38,false,nil,60)
+            field("who","Willing participants",74,true,nil,140)
+        else field("entry","Add a private journal entry",125,true,nil,400) end
+        buttons({plan and "Save plan" or "Add entry",function()errorOrRefresh(C.entry(plan),"Saved for this session") end})
+        local entries=plan and s.plans or s.journal
+        for _,r in ipairs(entries) do
+            line(r.stamp,28,true)
+            local text=plan and (r.text.."\n"..r.when.."\n"..r.who) or r.text
+            local _,breaks=text:gsub("\n","")
+            local view=line(text,math.max(42,20*(math.ceil(length(text)/30)+breaks)+12),true)
+            view.TextYAlignment=Enum.TextYAlignment.Top
+            buttons({"Delete",function()remove(entries,r.id);redraw(true) end,true})
+        end
+    end
+    function pages.Plans()journal(true)end
+    function pages.Journal()journal(false)end
+    function pages.Choices()
+        line("My interaction preferences",32,true)
+        line("Tap to cycle Ask first, Allow or Decline. These are private reminders for this session. They do not grant anyone else’s consent.",74)
+        local modes={"Ask first","Allow","Decline"}
+        local function choice(name,custom)
+            local item={function()return name.."   •   "..modes[s.prefs[name] or 1] end,
+                function()s.prefs[name]=(s.prefs[name] or 1)%3+1;V.update() end}
+            if custom then buttons(item,{"Remove",function()s.prefs[name]=nil;redraw(true) end})
+            else buttons(item) end
+        end
+        local default={"Voice calls","Group sessions","Trading","Photos","Recording"}
+        for _,name in ipairs(default) do choice(name) end
+        local names={}
+        for name in pairs(s.prefs) do
+            if not table.find(default,name) then table.insert(names,name) end
+        end
+        table.sort(names)
+        for _,name in ipairs(names) do choice(name,true) end
+        field("custom","Add another activity",40,false,nil,26)
+        buttons({"Add activity",function()
+            local name=trim(current("custom"))
+            if name=="" or s.prefs[name] or table.find(default,name) or #names>=20 then return feedback("Use a new activity. Limit 20.") end
+            s.prefs[name]=1;s.drafts.custom=nil;redraw(true)
+        end})
+    end
+    local drawn,focusIndex
+    local function remember()
+        if drawn then s.scroll[drawn]=body.CanvasPosition.Y end
+    end
+    local function forgetFocus()
+        local ok,gs=pcall(function()return game:GetService("GuiService")end)
+        if ok then pcall(function()
+            local selected=gs.SelectedObject
+            if selected and selected:IsDescendantOf(frame) then gs.SelectedObject=nil end
+        end) end
+        focusIndex=nil
+    end
+    local function clearPage()
+        remember()
+        drawn=nil
+        forgetFocus()
+        body:ClearAllChildren()
+        sub:ClearAllChildren()
+        pageButtons,live={},{}
+    end
+    local function paintTab(b,on)
+        b.BackgroundColor3=on and PAL.ACCENT or PAL.CARD
+        b.TextColor3=on and (PAL.ACCENT.R*.299+PAL.ACCENT.G*.587+PAL.ACCENT.B*.114>.55 and Color3.new(0,0,0) or Color3.new(1,1,1)) or PAL.TEXT
+        b.BackgroundTransparency=on and .04 or .22
+    end
+    redraw=function(keep)
+        if not frame or not frame.Visible or not alive() then return end
+        clearPage()
+        local list=choices[s.tab]
+        local page=s.page[s.tab]
+        for _,name in ipairs(tabs) do paintTab(tabButtons[name],s.tab==name) end
+        for i,name in ipairs(list) do
+            local size,pos=at(sub,i,#list,0,33)
+            local fn=go(s.tab,name)
+            local b=track(barButton(sub,name,size,pos,fn),fn)
+            paintTab(b,page==name)
+        end
+        y=4
+        if s.prompt then speechPrompt() else pages[page]() end
+        body.CanvasSize=px(0,y+12)
+        drawn=not s.prompt and page or nil
+        body.CanvasPosition=Vector2.new(0,keep and drawn and s.scroll[drawn] or 0)
+        V.update()
+    end
+    local function turnPage(tab,page)
+        s.prompt=nil
+        s.tab=tab
+        if page then s.page[tab]=page end
+        if frame.Visible then redraw(true) else frame.Visible=true end
+        UIAPI.focusWindow(frame)
+    end
+    function V.open(tab,page)
+        if not alive() then return end
+        visible(true)
+        local f=UIAPI.panels.voice
+        if not f then return note("Voice","The window could not open.",PAL.DANGER) end
+        turnPage(tab or "Voice",page)
+    end
+    function C.layout(width,height,zoom)
+        -- The rest of Eclipse scales a desktop canvas. Let this narrow window
+        -- reflow before shrinking the text or touch targets on a phone.
+        local factor=math.min(zoom,(width-12)/324,(height-12)/254)
+        factor=math.max(.25,factor)
+        return math.floor(math.min(448,(width-12)/factor)),math.floor(math.min(562,(height-12)/factor)),factor
+    end
+    fit=function()
+        if not alive() or not frame or not frame.Parent or not frame.Visible then return end
+        local a=frame.Parent.AbsoluteSize
+        if a.X<100 or a.Y<100 then return end
+        local top,bottom=s.top or 0,s.bottom or 0
+        local k=tonumber((Cfg.windowScales or {}).voice) or 1
+        local w,h,factor=C.layout(a.X,math.max(100,a.Y-top-bottom),math.clamp(k,.6,2.2))
+        frame.Size=px(w,h)
+        -- Keep the dragged position when it still fits between the HUD and captions.
+        local p=frame.Position
+        local y0=p.Y.Scale*a.Y+p.Y.Offset
+        local minY,maxY=top+5+h*factor/2,a.Y-bottom-5-h*factor/2
+        local y1=math.clamp(y0,minY,math.max(minY,maxY))
+        if y1~=y0 then frame.Position=ud(p.X.Scale,p.X.Offset,.5,math.floor(y1-a.Y/2+.5)) end
+        local scale=frame:FindFirstChildOfClass("UIScale")
+        if scale then scale.Scale=factor end
+        if UIAPI.Mobile then task.defer(function() if alive() and frame.Visible then UIAPI.Mobile.clamp(frame) end end) end
+    end
+    local function navigate(input,handled)
+        if not activePanel() or not alive() or UserInputService:GetFocusedTextBox() then return end
+        local key=input.KeyCode
+        if key~=Enum.KeyCode.Tab and key~=Enum.KeyCode.Return and key~=Enum.KeyCode.Escape then return end
+        if not UIAPI.voiceFocus() then return end
+        local function get(i)
+            if i<=#rootButtons then return rootButtons[i] end
+            return pageButtons[i-#rootButtons]
+        end
+        if key==Enum.KeyCode.Tab then
+            local backwards=UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+            focusIndex=((focusIndex or (backwards and 1 or 0))-1+(backwards and -1 or 1))%(#rootButtons+#pageButtons)+1
+            local obj=get(focusIndex).obj
+            pcall(function()game:GetService("GuiService").SelectedObject=obj end)
+            if obj:IsDescendantOf(body) then
+                local scale=frame:FindFirstChildOfClass("UIScale")
+                local dy=obj.AbsolutePosition.Y-body.AbsolutePosition.Y
+                local maxY=body.AbsoluteSize.Y-obj.AbsoluteSize.Y
+                local offset=dy<0 and dy or math.max(0,dy-maxY)
+                body.CanvasPosition=Vector2.new(0,math.max(0,body.CanvasPosition.Y+offset/(scale and scale.Scale or 1)))
+            end
+        elseif key==Enum.KeyCode.Return and focusIndex and not handled then
+            local selected=get(focusIndex)
+            if selected and game:GetService("GuiService").SelectedObject==selected.obj then selected.run() end
+        elseif key==Enum.KeyCode.Escape and not handled then frame.Visible=false end
+    end
+    function UIAPI.voiceFocus()
+        if not activePanel() then return false end
+        for _,layer in ipairs(genv.EclipseLayers or {}) do
+            if layer.Parent and layer.Enabled and layer.DisplayOrder>frame.Parent.DisplayOrder then
+                local other=layer:FindFirstChildOfClass("Frame")
+                if other and other.Visible then return false end
+            end
+        end
+        return true
+    end
+    function UIAPI.buildVoicePanel(gui)
+        frame=uiWindow(gui,"voice","Voice & accessibility",px(448,540),ud(.5,0,.5,0))
+        frame.AnchorPoint=Vector2.new(.5,.5)
+        frame:SetAttribute("EclipseScrollBody",true)
+        frame:SetAttribute("EclipseFitted",true)
+        overlay()
+        for i,name in ipairs(tabs) do
+            local size,pos=at(frame,i,#tabs,40,36)
+            local fn=go(name)
+            tabButtons[name]=track(barButton(frame,name,size,pos,fn),fn,rootButtons)
+        end
+        sub=make("Frame",{Name="Sections",Size=ud(1,0,0,33),Position=px(0,82),BackgroundTransparency=1},frame)
+        body=make("ScrollingFrame",{Name="VoiceContent",Position=px(6,121),Size=ud(1,-12,1,-177),
+            BackgroundTransparency=1,BorderSizePixel=0,Active=true,ScrollBarThickness=4,ScrollBarImageColor3=PAL.DIM,
+            ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=px(0,0)},frame)
+        footer=label(frame,{Name="Feedback",Position=ud(0,12,1,-53),Size=ud(1,-32,0,50),Text="",
+            TextSize=13,TextWrapped=true,TextColor3=PAL.TEXT})
+        frame:GetPropertyChangedSignal("Visible"):Connect(function()
+            disconnect(keys)
+            if frame.Visible then
+                redraw(true)
+                fit()
+                watch(keys,UserInputService.InputBegan,navigate)
+                watch(keys,frame.Parent:GetPropertyChangedSignal("AbsoluteSize"),fit)
+            else
+                clearPage()
+                s.prompt=nil
+                V.update()
+            end
+        end)
+        UIAPI.fitVoice=fit
+        UIAPI.syncFns.voice=function() if activePanel() then V.update() end end
+    end
+    local beforeHide=Hide.setUI
+    function Hide.setUI(hidden)
+        beforeHide(hidden)
+        if not hidden then s.notice=nil end
+        if hud and alive() then V.update() end
+    end
+    local function register(id,tab,description)
+        H[id]=function() V.open(tab) end
+        table.insert(cmds,id)
+        cmdDocs[id]=id.." - "..description
+    end
+    register("voice","Voice","Personal voice commands, typed actions, timer and conversation mode")
+    register("accessibility","Access","Personal captions and private dictation")
+    register("speak","Speak","Local speech, favorite voices and saved phrases")
+    register("social","Social","Private session contacts, journal and group plans")
+    table.insert(cleanups,function()
+        s.closed=true
+        disconnect(keys)
+        if ticker then pcall(task.cancel,ticker);ticker=nil end
+        A.destroy()
+        if hud then hud:Destroy();hud=nil end
+        UIAPI.syncFns.voice=nil
+        UIAPI.fitVoice=nil
+        if frame then forgetFocus() end
+        table.clear(s)
+        s.closed=true
+    end)
+end)()
+-- END ECLIPSE VOICE & ACCESS
+
+
 -- Main menu (`menu`, MENU on the bar, the self HUD): every window grouped by what it is
 -- for, in both UI styles. Left: categories; middle: that category's windows; bottom: what
 -- the hovered entry does, players in the server and your local time. In the Kingdom
@@ -43848,6 +45098,9 @@ do
             { "Doom", "doom", "Doom with Freedoom or your own WAD." },
         } },
         { "Server", "Servers, performance and voice.", {
+            { "Voice & accessibility", "voice", "Voice commands, private captions, dictation and timers." },
+            { "Speak", "speak", "Preview speech and play saved phrases locally." },
+            { "Social", "social", "Private contacts, journal and plans for this session." },
             { "Eclipse Finder", "finder", "Browse this game's servers and join one." },
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
             { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
@@ -44156,7 +45409,7 @@ do
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
+        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
@@ -44192,6 +45445,7 @@ do
     UIAPI.CMD_OPENS = {
         tools = "tools", moveui = "move", infbaseplate = "floor", esp = "esp", superfly = true, reanim = true,
         tagui = true, taglist = true, owner = true, blacklist = true, performance = true,
+        voice = true, accessibility = true, speak = true, social = true,
         games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
@@ -45037,7 +46291,8 @@ local function createUI()
         { "Commands", function() UIAPI.showDirectory() end },
         { "Tools", "tools" }, { "Movement", "move" }, { "Superfly", "superfly" }, { "Floor", "floor" },
         { "ESP", "esp" }, { "Reanim", "reanim" }, { "Limbs", "limbs" }, { "Alts", "alts" }, { "Alt commands", "altcmds" },
-        { "Performance", "performance" }, { "Finder", "finder" }, { "Anti VC ban", "antivcban" },
+        { "Performance", "performance" }, { "Voice & access", "voice" }, { "Speak", "speak" }, { "Social", "social" },
+        { "Finder", "finder" }, { "Anti VC ban", "antivcban" },
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
