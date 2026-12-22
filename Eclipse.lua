@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.22-314" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.22-315" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -491,7 +491,6 @@ local Cfg = {
     animCustom = {}, animBundleIds = {}, evade = {}, space = {}, ifly = {}, realSun = {},    -- custom bundle: state -> animation id
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
-    allowBring = true,  -- Eclipse owners may bring you to them (same server; Settings > General)
     slowerSteps = 1, fasterSteps = 1,
     reanimR6 = true, -- R15 animations converted for an R6 avatar (`UIAPI.Retarget`)
 }
@@ -3526,13 +3525,16 @@ do
     end
 
     -- Commits body as path (creates it when missing). Returns ok, message.
-    function TagSync.writePath(path, body, message, st)
+    function TagSync.writePath(path, body, message, st, expected)
         local token = TagSync.token()
         if not token then return false, "no token - add one in Settings" end
         if TagSync.tokenRefused() then return false, TagSync.REFUSED_TEXT end
         for attempt = 1, 2 do
             local ok, text, sha = TagSync.readPath(path, {}, true)
             if not ok then return false, "read failed: " .. tostring(text) end
+            if expected and (sha ~= expected.sha or text ~= expected.text) then
+                return false, "List changed. Refresh and try again."
+            end
             if text == body then return true, "already up to date" end
             local payload = HttpService:JSONEncode({ message = message, content = b64encode(body), branch = CFG.branch, sha = sha })
             local h = headers(token)
@@ -3547,6 +3549,7 @@ do
             if res.StatusCode == 403 then
                 return false, "GitHub refused the token (403) - it needs Contents: read and write on " .. CFG.repo
             end
+            if expected then return false, "Save failed (" .. tostring(res.StatusCode) .. "). Refresh and try again." end
             -- 409 / 422: someone else wrote in between; read the new sha and try once more
             if attempt == 2 then return false, "GitHub said " .. tostring(res.StatusCode) end
         end
@@ -4127,51 +4130,6 @@ end
 
 
 ------------------------------------------------------------------------
--- Anti-kick: blocks Kick calls made on you from scripts running on your client.
--- It cannot stop a kick the server performs. The hooks stay installed after the
--- first use and simply pass everything through while the switch is off.
-------------------------------------------------------------------------
-
-local AntiKick = { on = false, installed = false, blocked = 0, allowUntil = 0 }
-
-function AntiKick.install()
-    if AntiKick.installed then return true end
-    local any = false
-    if hookmetamethod and getnamecallmethod then
-        local old
-        local ok = pcall(function()
-            local fn = function(self, ...)
-                if AntiKick.on and os.clock() > AntiKick.allowUntil and self == plr and tostring(getnamecallmethod()):lower() == "kick" then
-                    AntiKick.blocked = AntiKick.blocked + 1
-                    return
-                end
-                return old(self, ...)
-            end
-            old = hookmetamethod(game, "__namecall", newcclosure and newcclosure(fn) or fn)
-        end)
-        any = any or ok
-    end
-    if hookfunction then
-        local oldKick
-        local ok = pcall(function()
-            local fn = function(self, ...)
-                if AntiKick.on and os.clock() > AntiKick.allowUntil and self == plr then
-                    AntiKick.blocked = AntiKick.blocked + 1
-                    return
-                end
-                return oldKick(self, ...)
-            end
-            oldKick = hookfunction(plr.Kick, newcclosure and newcclosure(fn) or fn)
-        end)
-        any = any or ok
-    end
-    AntiKick.installed = any
-    return any
-end
-
-table.insert(cleanups, function() AntiKick.on = false end)
-
-------------------------------------------------------------------------
 -- Moderation (owners only): a script blacklist and kicks, kept in
 -- moderation.json next to tags.json:
 --   [ { "type": "ban",  "userId": "123", "name": "user", "reason": "..." },
@@ -4260,40 +4218,147 @@ do
         return out
     end
 
+    -- A missing revision or an invalid/partial array must never replace the shared list.
+    local function decodeList(text, writing)
+        if not text then return {} end
+        if type(text) ~= "string" or not text:match("^%s*%[") then return nil end
+        local ok, decoded = pcall(HttpService.JSONDecode, HttpService, text)
+        local clean = ok and sanitize(decoded)
+        if not clean or (writing and #clean ~= #decoded) then return nil end
+        return clean
+    end
+
+    local restricted = false
+    local closeInvite
+    local walking, pending
     local function kickSelf(message)
         if genv.EclipseActive ~= true then return end
-        AntiKick.allowUntil = os.clock() + 10
+        restricted, walking = true, nil
+        pcall(closeInvite)
         pcall(function() plr:Kick(message) end)
     end
 
-    -- an owner asked to bring this player: stand in front of them, facing them (same server only)
+    -- Invitations never invoke commands or move the recipient automatically.
+    -- New entries omit the old 'to' field so an older client cannot auto-accept.
     local BRING_WINDOW = 120
-    function Moderation.bringSelf(e)
-        if Cfg.allowBring == false then return false end
-        local to = Players:GetPlayerByUserId(tonumber(e.to) or 0)
-        local troot = to and to.Character and to.Character:FindFirstChild("HumanoidRootPart")
-        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-        if not (troot and root) then return false end
-        root.CFrame = troot.CFrame * CFrame.new(0, 0, -4) * CFrame.Angles(0, math.pi, 0)
-        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
-        note("Eclipse", "An Eclipse owner (" .. to.DisplayName .. ") brought you to them. Settings > General can turn this off.", LIGHT)
-        return true
+    local function senderId(e)
+        return e.id and e.id:match("^invite:(%d+):[%x]+$") or e.to
+    end
+    local function sender(e, now)
+        if e.type ~= "bring" or not e.id or not e.at or e.userId ~= tostring(plr.UserId)
+            or e.jobId ~= game.JobId or not e.jobId or e.jobId == ""
+            or e.at < Moderation.joinedAt or e.at > now + 5 or now - e.at >= BRING_WINDOW then return end
+        local uid = tonumber(senderId(e))
+        if not uid or uid <= 0 or uid > 9007199254740991 or uid == plr.UserId then return end
+        local p = Players:GetPlayerByUserId(uid)
+        if p and isOwnerId(uid) then return p end
     end
 
-    -- Acts on the entries that concern this player.
+    -- The recipient chooses to walk using ordinary Roblox character controls.
+    -- No forced teleport, seating changes, anchoring or movement overrides.
+    local function walkTo(owner)
+        local char, dest = plr.Character, owner.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local goal = dest and dest:FindFirstChild("HumanoidRootPart")
+        if not (hum and root and goal) or hum.Sit or hum.Health <= 0 or root.Anchored then
+            return note("Bring", "Both characters need to be ready. Stand up and try again.", RED)
+        end
+        if (goal.Position-root.Position).Magnitude <= 6 then return note("Bring", "Already nearby", LIGHT) end
+        local trip = {}
+        walking = trip
+        local function valid()
+            return genv.EclipseActive and walking == trip and plr.Character == char and root.Parent
+                and owner.Parent == Players and owner.Character == dest and goal.Parent
+                and hum.Health > 0 and not hum.Sit and not root.Anchored
+        end
+        local path = game:GetService("PathfindingService"):CreatePath()
+        local endpoint = goal.Position
+        local ok, points = pcall(function()
+            path:ComputeAsync(root.Position, endpoint)
+            if path.Status == Enum.PathStatus.Success then return path:GetWaypoints() end
+        end)
+        path:Destroy()
+        if not valid() then return end
+        if not ok or not points or #points < 2 then
+            walking = nil
+            return note("Bring", "No walkable path to @" .. owner.Name .. " from here.", RED)
+        end
+        note("Bring", "Walking to @" .. owner.Name .. ". Move manually to stop.", LIGHT)
+        for i = 2, #points do
+            if not valid() then return end
+            if (goal.Position-root.Position).Magnitude <= 6 then break end
+            if (goal.Position-endpoint).Magnitude > 10 then break end
+            local point = points[i]
+            if point.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+            hum:MoveTo(point.Position)
+            if not hum.MoveToFinished:Wait() then break end
+        end
+        if valid() then
+            walking = nil
+            local arrived = (goal.Position-root.Position).Magnitude <= 7
+            note("Bring", arrived and "Reached @" .. owner.Name or "Walk stopped before arrival.", LIGHT)
+        end
+    end
+
+    local seen = genv.EclipseBringSeen or {}
+    genv.EclipseBringSeen = seen
+    closeInvite = function()
+        local old = pending
+        pending = nil
+        if old then
+            if old.expiry then pcall(task.cancel, old.expiry) end
+            if old.dialog then old.dialog.dismiss() end
+        end
+    end
+    local function checkInvites()
+        if not UIAPI.offerBring or not genv.EclipseActive or restricted or canEditTags() then return end
+        local latest, inviter
+        local now = os.time()
+        for id, untilTime in pairs(seen) do if untilTime <= now then seen[id] = nil end end
+        for _, e in ipairs(Moderation.entries) do
+            local p = sender(e, now)
+            if p and (not latest or e.at >= latest.at) then latest, inviter = e, p end
+        end
+        if pending and latest and pending.id == latest.id and pending.owner == inviter then return end
+        closeInvite()
+        if not latest or seen[latest.id] then return end
+        local offer = { id = latest.id, owner = inviter }
+        local function finish(yes)
+            if pending ~= offer then return end
+            closeInvite()
+            if not yes or not genv.EclipseActive then return end
+            for _, e in ipairs(Moderation.entries) do
+                if e.id == offer.id and sender(e, os.time()) == inviter then return walkTo(inviter) end
+            end
+            note("Bring", "That invitation has expired or the owner left.", RED)
+        end
+        offer.dialog = UIAPI.offerBring(inviter, function() finish(true) end, function() finish(false) end)
+        if not offer.dialog then return end
+        pending = offer
+        seen[latest.id] = latest.at + BRING_WINDOW
+        offer.expiry = task.delay(math.max(.1, seen[latest.id] - now), function()
+            offer.expiry = nil
+            if pending == offer then closeInvite() end
+        end)
+    end
+    Moderation.checkInvites = checkInvites
+    table.insert(cleanups, function()
+        walking = nil
+        closeInvite()
+    end)
+
+
+    -- A bring request can never interrupt a kick or either type of ban.
     local function enforce()
-        if canEditTags() then return end
+        if canEditTags() or not genv.EclipseActive then return end
+        restricted = false
         local me = tostring(plr.UserId)
         for _, e in ipairs(Moderation.entries) do
             if e.userId == me then
                 if e.type == "ban" then
                     kickSelf("You are banned from using Eclipse." .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
                     return
-                elseif e.type == "bring" and e.id and not Moderation.handled[e.id] then
-                    Moderation.handled[e.id] = true
-                    if e.at and os.time() - e.at <= BRING_WINDOW and e.jobId and e.jobId == game.JobId then
-                        pcall(Moderation.bringSelf, e)
-                    end
                 elseif e.type == "sban" and Moderation.sbanApplies(e, os.time(), game.JobId) then
                     kickSelf("You are banned from this server by an Eclipse owner. You can join any other server."
                         .. (e.reason ~= "" and ("\nReason: " .. e.reason) or ""))
@@ -4309,44 +4374,67 @@ do
                 end
             end
         end
+        checkInvites()
     end
 
-    function Moderation.pull(fresh)
-        local ok, text = TagSync.readPath(PATH, Moderation, fresh)
-        if not ok then Moderation.status = "read failed: " .. tostring(text); return false end
-        if text == "unchanged" then enforce(); return true end
-        if not text then Moderation.entries = {}; Moderation.status = "no moderation file yet"; return true end
-        local okJ, decoded = pcall(function() return HttpService:JSONDecode(text) end)
-        local list = okJ and sanitize(decoded)
-        if not list then Moderation.status = "moderation file is not valid"; return false end
-        Moderation.entries = list
-        local bans = 0
-        for _, e in ipairs(list) do if e.type == "ban" then bans = bans + 1 end end
-        Moderation.status = "up to date (" .. bans .. " banned)"
-        enforce()
+    local function refreshViews()
         if UIAPI.syncFns and UIAPI.syncFns.owner then pcall(UIAPI.syncFns.owner) end
         if UIAPI.syncFns and UIAPI.syncFns.blacklist then pcall(UIAPI.syncFns.blacklist) end
+    end
+    local function apply(list)
+        Moderation.entries = list
+        local bans, here = 0, 0
+        local now = os.time()
+        for _, e in ipairs(list) do
+            if e.type == "ban" then bans = bans + 1
+            elseif Moderation.sbanApplies(e, now, game.JobId) then here = here + 1 end
+        end
+        Moderation.status = bans .. " script, " .. here .. " this server"
+        enforce()
+        refreshViews()
+    end
+    local revision = 0
+    function Moderation.pull(fresh)
+        local before = revision
+        local reader = { etag = Moderation.etag }
+        local ok, text, sha = TagSync.readPath(PATH, reader, fresh)
+        if before ~= revision or not genv.EclipseActive then return false end
+        if not ok then Moderation.status = "read failed: " .. tostring(text); return false end
+        if text == "unchanged" then enforce(); return true end
+        local list = decodeList(text)
+        if not list then Moderation.status = "Invalid moderation list"; return false end
+        revision = revision + 1
+        Moderation.etag, Moderation.sha = reader.etag, sha
+        apply(list)
         return true
     end
 
-    -- Owner side: change the list and commit it (needs the GitHub token).
-    -- Old kicks are dropped on every write. Yields. Returns ok, message.
+    -- Always derive the write from one fresh snapshot. Never retry with a
+    -- different SHA and the old list, which could undo another owner's action.
     local function write(mutate)
         if not canEditTags() then return false, "Owners only" end
         if not TagSync.token() then return false, "Needs the GitHub token (Settings > Tag sync)" end
-        Moderation.pull(true)
-        local list = {}
-        for _, e in ipairs(Moderation.entries) do
-            if e.type == "ban" or (e.type == "sban" and e.at and os.time() - e.at <= Moderation.SBAN_SECONDS)
-                or (e.type ~= "sban" and e.at and os.time() - e.at <= KICK_WINDOW) then list[#list + 1] = e end
+        local read, text, sha = TagSync.readPath(PATH, {}, true)
+        if not read then return false, "Refresh failed. No changes saved." end
+        if text and not sha then return false, "Cannot verify the list revision. Try again." end
+        local current = decodeList(text, true)
+        if not current then return false, "Invalid moderation list. No changes saved." end
+        if not genv.EclipseActive or not canEditTags() then return false, "Owner session ended" end
+        local list, now = {}, os.time()
+        for _, e in ipairs(current) do
+            local limit = e.type == "sban" and Moderation.SBAN_SECONDS or (e.type == "bring" and BRING_WINDOW or KICK_WINDOW)
+            if e.type == "ban" or (e.at and now - e.at <= limit) then list[#list + 1] = e end
         end
-        local msg = mutate(list)
-        local ok, err = TagSync.writePath(PATH, HttpService:JSONEncode(list), "Update moderation from Eclipse", Moderation)
+        local msg, changed = mutate(list)
+        if not msg or (changed and #changed == 0) then return false, msg or "Nothing to change" end
+        if #list > 5000 then return false, "Moderation list full. Nothing saved." end
+        local ok, err = TagSync.writePath(PATH, HttpService:JSONEncode(list), "Update moderation from Eclipse", Moderation,
+            { sha = sha, text = text })
         if not ok then return false, err end
-        Moderation.entries = list
-        if UIAPI.syncFns and UIAPI.syncFns.owner then pcall(UIAPI.syncFns.owner) end
-        if UIAPI.syncFns and UIAPI.syncFns.blacklist then pcall(UIAPI.syncFns.blacklist) end
-        return true, msg
+        revision = revision + 1
+        Moderation.etag = nil
+        apply(list)
+        return true, msg, changed
     end
 
     function Moderation.isBanned(uid)
@@ -4385,7 +4473,7 @@ do
             local n = 0
             for _, uid in ipairs(uids) do
                 local key = tostring(uid)
-                if not isOwnerId(uid) and not Moderation.isBanned(key) then
+                if not isOwnerId(uid) then
                     local present = false
                     for _, e in ipairs(list) do if e.type == "ban" and e.userId == key then present = true end end
                     if not present then list[#list + 1] = { type = "ban", userId = key, name = names[key], reason = reason or "" }; n = n + 1 end
@@ -4407,23 +4495,76 @@ do
         end)
     end
 
-    -- owner: bring players who run Eclipse in this server to you (they move themselves)
+    -- Match a single online player deterministically. A Roblox username takes
+    -- precedence over display names. Never pick the first of several matches.
+    function Moderation.bringTargets(text)
+        local players = Players:GetPlayers()
+        local ids, added = {}, {}
+        local function add(p)
+            if p ~= plr and not isOwnerId(p.UserId) and not added[p.UserId] then
+                ids[#ids + 1] = p.UserId
+                added[p.UserId] = true
+            end
+        end
+        for raw in text:gmatch("[^,]+") do
+            local token = raw:match("^%s*(.-)%s*$"):lower()
+            if token == "all" or token == "others" then
+                for _, p in ipairs(players) do add(p) end
+            elseif token ~= "" then
+                local handle = token:sub(1, 1) == "@"
+                local key = handle and token:sub(2) or token
+                local best, score, ambiguous = nil, 0, false
+                for _, p in ipairs(players) do
+                    local name, display = p.Name:lower(), p.DisplayName:lower()
+                    local rank = 0
+                    if key == "" then return nil, "Enter a username after @" end
+                    if key:match("^%d+$") and not handle then
+                        if tostring(p.UserId) == key then rank = 4 end
+                    elseif name == key then rank = 4
+                    elseif not handle and display == key then rank = 3
+                    elseif name:sub(1, #key) == key then rank = 2
+                    elseif not handle and display:sub(1, #key) == key then rank = 1 end
+                    if rank > score then best, score, ambiguous = p, rank, false
+                    elseif rank > 0 and rank == score then ambiguous = true end
+                end
+                if ambiguous then return nil, "Several matches for " .. token .. ". Use @username or UserId." end
+                if not best then return nil, "No player here matches " .. token end
+                add(best)
+            end
+        end
+        if #ids == 0 then return nil, "Choose another player in this server. Owners are excluded." end
+        return ids
+    end
+
     function Moderation.bring(uids)
+        local job = game.JobId
+        if not job or job == "" then return false, "No active server ID" end
         return write(function(list)
-            local n = 0
-            for _, uid in ipairs(uids) do
-                if not isOwnerId(uid) and tonumber(uid) ~= plr.UserId then
-                    list[#list + 1] = {
-                        type = "bring", userId = tostring(uid), to = tostring(plr.UserId), reason = "",
-                        id = "b" .. tostring(uid) .. "-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)), at = os.time(),
-                        jobId = game.JobId,
-                    }
-                    n = n + 1
+            local now, sent, blocked = os.time(), {}, {}
+            for _, e in ipairs(list) do
+                if e.type == "ban" or Moderation.sbanApplies(e, now, job)
+                    or (e.type == "bring" and e.jobId == job and now - e.at < BRING_WINDOW) then
+                    blocked[e.userId] = true
                 end
             end
-            return "Bring sent to " .. n .. " (this server, within about " .. SETTINGS.TagSync.pollSeconds .. " s, if they run Eclipse and allow it)"
+            for _, uid in ipairs(uids) do
+                local key = tostring(uid)
+                local p = Players:GetPlayerByUserId(tonumber(key))
+                if p and p ~= plr and not isOwnerId(uid) and not blocked[key] then
+                    blocked[key] = true
+                    local suffix = HttpService:GenerateGUID(false):gsub("%-", ""):sub(1, 12)
+                    list[#list + 1] = {
+                        type = "bring", userId = key, jobId = job, at = now, reason = "",
+                        id = "invite:" .. tostring(plr.UserId) .. ":" .. suffix,
+                    }
+                    sent[#sent + 1] = uid
+                end
+            end
+            if #sent == 0 then return "Nobody eligible here. Check active invites and bans.", sent end
+            return "Invited " .. #sent .. " of " .. #uids .. ". They have 2 minutes to accept in Eclipse 315+.", sent
         end)
     end
+
 
     function Moderation.kick(uids, reason)
         return write(function(list)
@@ -4444,6 +4585,7 @@ do
 
     -- server ban: kicked from THIS server whenever they are in it (they can join any other), for SBAN_HOURS
     function Moderation.serverBan(uids, reason)
+        if not game.JobId or game.JobId == "" then return false, "No active server ID" end
         return write(function(list)
             local n = 0
             for _, uid in ipairs(uids) do
@@ -4459,18 +4601,25 @@ do
                     n = n + 1
                 end
             end
-            return "Server ban for " .. n .. " (this server, " .. SBAN_HOURS .. " h, if they run the script; unserverban lifts it)"
+            return "Server ban for " .. n .. " (this server, " .. SBAN_HOURS .. " h, Eclipse users only. Use serverunban to lift it.)"
         end)
     end
     function Moderation.unserverBan(uids)
+        local job = game.JobId
+        if not job or job == "" then return false, "No active server ID" end
         return write(function(list)
-            local n = 0
-            for _, uid in ipairs(uids) do
-                for i = #list, 1, -1 do
-                    if list[i].type == "sban" and list[i].userId == tostring(uid) then table.remove(list, i); n = n + 1 end
+            local requested, lifted = {}, {}
+            for _, uid in ipairs(uids) do requested[tostring(uid)] = true end
+            for i = #list, 1, -1 do
+                local e = list[i]
+                if e.type == "sban" and e.jobId == job and requested[e.userId] then
+                    if requested[e.userId] == true then lifted[#lifted + 1] = e.userId end
+                    requested[e.userId] = "lifted"
+                    table.remove(list, i)
                 end
             end
-            return "Server ban lifted for " .. n
+            if #lifted == 0 then return "No matching active bans in this server", lifted end
+            return "Server unban • " .. #lifted .. " lifted here. Script bans are unchanged.", lifted
         end)
     end
 
@@ -4583,7 +4732,9 @@ do
     for name, action in pairs({ ban = "ban", unban = "unban", kick = "kick", serverBan = "serverban", unserverBan = "unserverban", bring = "bring" }) do
         local orig = Moderation[name]
         Moderation[name] = function(uids, reason)
-            local ok, msg = orig(uids, reason)
+            if not canEditTags() then return false, "Owners only" end
+            local ok, msg, changed = orig(uids, reason)
+            uids = changed or uids
             if ok then
                 task.spawn(function()
                     local okA, why = Moderation.auditRecord(action, uids, reason, msg)
@@ -4640,7 +4791,8 @@ do
                 -- a file that is not ready keeps its old sha, so the next tick tries again
                 if f.ready() then
                     local okP, res = pcall(f.pull)
-                    if okP and res ~= false then RepoSync.shas[f.path] = sha end
+                    if okP and res ~= false then RepoSync.shas[f.path] = sha
+                    elseif f.path == "moderation.json" then RepoSync.etag = nil end
                     pulled = pulled + 1
                 else
                     RepoSync.etag = nil
@@ -4655,6 +4807,10 @@ do
         local ok, shas = TagSync.listRoot(RepoSync)
         if ok and type(shas) == "table" then
             for _, f in ipairs(FILES) do RepoSync.shas[f.path] = shas[f.path] or false end
+            -- A failed or superseded initial read must not be cached as current.
+            if shas["moderation.json"] and Moderation.sha ~= shas["moderation.json"] then
+                RepoSync.shas["moderation.json"], RepoSync.etag = nil, nil
+            end
         end
         while genv.EclipseActive == true do
             task.wait(SETTINGS.TagSync.pollSeconds * (UIAPI.lowEnd() and 2 or 1))
@@ -6624,14 +6780,14 @@ local cmds = {
     "hide", "unhide", "mute", "unmute",
     "tp",
     "aura", "unaura", "giveaura", "takeaura", "auras", "auraids",
-    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist", "antikick", "unantikick", "antivcban",
+    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
     "reanim", "alts", "form", "unform", "bring",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
-    sban = "serverban", unsban = "unserverban", audit = "auditlog", auradebug = "peeraura",
+    sban = "serverban", unserverban = "serverunban", unsban = "serverunban", audit = "auditlog", auradebug = "peeraura",
     anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
@@ -6653,9 +6809,9 @@ local cmdDocs = {
     owner = "owner - Owner panel: kick, ban, auras, tag tools (owners only)",
     kick = "kick <players> [reason] - Kick players who run the script from this server once; they can rejoin (owners only)",
     serverban = "serverban <players> [reason] - Ban players who run the script from this server: kicked whenever they join it, for 24 h (owners only; also: sban)",
-    unserverban = "unserverban <players> - Lift a server ban (owners only)",
+    serverunban = "serverunban <username or UserId> - Lift an Eclipse ban in this server only, even after they leave (owners only, also: unserverban, unsban)",
     auditlog = "auditlog [count] - Staff audit log: who banned, kicked, server banned or brought whom, and when (whitelisted staff only: owners, SETTINGS.AuditViewers, ranks with the audit perm; also: audit)",
-    bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only; they can turn it off in Settings)",
+    bring = "bring <players> - Invite players in this server to walk to you (owners only, @username, UserId or comma-separated names)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
     bans = "bans - List players banned from the script (owners only)",
@@ -6678,8 +6834,6 @@ local cmdDocs = {
     toggletags = "toggletags - Hide or show every nametag on your screen (also: tags)",
     tagsync = "tagsync [pull|push] - Shared tags in the repository (token goes in Settings, never in chat)",
     taglist = "taglist [add|remove <tag> <users...>] [new|delete <name>] - All tags and their members; add many players at once",
-    antikick = "antikick - Block client-side Kick calls on you",
-    unantikick = "unantikick - Turn antikick off",
     antivcban = "antivcban [close] - Voice chat bypass panel (execute, then mute/unmute)",
     aura = "aura [name] [players] [color] - Give an aura everyone using the script sees (tag managers only)",
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
@@ -6703,7 +6857,7 @@ local cmdDocs = {
 -- Which argument (after the command) is a player name, for autocomplete.
 local PLAYER_ARG = {
     hide = 1, unhide = 1, mute = 1, unmute = 1,
-    aura = 2, unaura = 2, tp = 1, ["goto"] = 1,
+    aura = 2, unaura = 2, tp = 1, ["goto"] = 1, bring = 1,
 }
 
 local function playerArgIndex(cmd, args)
@@ -6958,16 +7112,40 @@ end
 
 function H.kick(a) ownerAction("kick", a, Moderation.kick) end
 function H.serverban(a) ownerAction("serverban", a, Moderation.serverBan) end
-function H.unserverban(a)
+function H.serverunban(a)
     if not ownerOnly() then return end
-    if not a[1] then note("Owner", "Usage: unserverban <players or UserIds>"); return end
+    -- Never fuzzy-match a ban reversal. A partial name could unban a different user.
+    local targets = table.concat(a, " ")
     task.spawn(function()
-        local uids = Tags.resolveUsers({ a[1] })
+        local uids, seen = {}, {}
+        for token in targets:gmatch("[^,%s]+") do
+            local id
+            if token:match("^[1-9]%d*$") and #token <= 16 then
+                id = token
+            else
+                local name = token:gsub("^@", "")
+                if name:match("^[%w_]+$") and #name <= 20 and name:lower() ~= "all" and name:lower() ~= "others" then
+                    local found, uid = pcall(Players.GetUserIdFromNameAsync, Players, name)
+                    if found and uid and uid > 0 then id = tostring(uid) end
+                end
+            end
+            if not id then return note("Owner", "Cannot identify " .. token .. ". Use an exact username or UserId.", RED) end
+            if not seen[id] then seen[id] = true; uids[#uids + 1] = id end
+        end
+        if #uids == 0 then return note("Owner", "Usage: serverunban <username or UserId>", RED) end
         local ok, msg = Moderation.unserverBan(uids)
         note("Owner", tostring(msg), ok and LIGHT or RED)
     end)
 end
-function H.bring(a) ownerAction("bring", a, function(uids) return Moderation.bring(uids) end) end
+function H.bring(a)
+    if not ownerOnly() then return end
+    local targets, why = Moderation.bringTargets(table.concat(a, " "))
+    if not targets then return note("Bring", why, RED) end
+    task.spawn(function()
+        local ok, msg = Moderation.bring(targets)
+        note("Bring", tostring(msg), ok and LIGHT or RED)
+    end)
+end
 function H.ban(a) ownerAction("ban", a, Moderation.ban) end
 function H.unban(a)
     if not ownerOnly() then return end
@@ -7172,21 +7350,6 @@ end
 -- Panels and teleport -------------------------------------------------------------
 
 
-
-function H.antikick()
-    if AntiKick.on then note("AntiKick", "Already active"); return end
-    if not AntiKick.install() then
-        note("AntiKick", "Your executor has no hookmetamethod/hookfunction", RED)
-        return
-    end
-    AntiKick.on = true
-    note("AntiKick", "Enabled (client-side Kick calls only)", LIGHT)
-end
-
-function H.unantikick()
-    AntiKick.on = false
-    note("AntiKick", "Disabled (" .. AntiKick.blocked .. " blocked this session)")
-end
 
 function H.antivcban(a)
     local sub = a[1] and a[1]:lower()
@@ -7841,9 +8004,7 @@ function H.untptool()
     note("Teleport tool", "Removed", LIGHT)
 end
 
--- rejoin kicks you first on a solo server; let antikick pass it.
 function H.rejoin(a)
-    AntiKick.allowUntil = os.clock() + 3
     Pup.run("rejoin", a)
 end
 
@@ -9769,9 +9930,9 @@ end
 -- cancels. UIAPI.confirmed(...) wraps a button's action so it asks first. Only buttons ask: a typed
 -- command (`kick name`) still runs at once.
 do
-    local open
+    local open, retryInvite
     function UIAPI.confirm(title, message, onYes, onNo, yesText)
-        if open then pcall(function() open.gui:Destroy() end); open = nil end
+        if open then open.dismiss() end
         local gui = Instance.new("ScreenGui")
         gui.Name = "EclipseConfirm"
         gui.ResetOnSpawn = false
@@ -9780,13 +9941,19 @@ do
         parentGui(gui)
         Theme.attach(gui)
         local me = { gui = gui }
+        local c
         open = me
         local function finish(yes)
             if open ~= me then return end
             open = nil
+            if c then c:Disconnect() end
             pcall(function() gui:Destroy() end)
             local fn = yes and onYes or onNo
             if fn then task.spawn(fn) end
+            if retryInvite then
+                retryInvite = nil
+                task.defer(Moderation.checkInvites)
+            end
         end
         local dim = make("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45,
             BorderSizePixel = 0, AutoButtonColor = false, Text = "", Name = "EclipseDropdownCatcher" }, gui)
@@ -9803,12 +9970,10 @@ do
         local cancel = uiButton(card, "Cancel", UDim2.fromOffset(140, 30), UDim2.new(0, 16, 1, -44), function() finish(false) end)
         local yes = uiButton(card, tostring(yesText or "Confirm"), UDim2.fromOffset(140, 30), UDim2.new(1, -156, 1, -44), function() finish(true) end, true)
         if UIAPI.soundMark then UIAPI.soundMark(cancel, "close"); UIAPI.soundMark(yes, "select") end
-        local c
+        me.dismiss = function() finish(false) end
         c = UserInputService.InputBegan:Connect(function(input)
-            if open ~= me then c:Disconnect(); return end
-            if input.KeyCode == Enum.KeyCode.Escape then c:Disconnect(); finish(false) end
+            if input.KeyCode == Enum.KeyCode.Escape then finish(false) end
         end)
-        table.insert(conns, c)
         if UIAPI.MenuSound then pcall(UIAPI.MenuSound.play, "open") end
         return me
     end
@@ -9819,7 +9984,13 @@ do
             UIAPI.confirm(title, m, function() fn(table.unpack(args, 1, args.n)) end, nil, yesText)
         end
     end
-    table.insert(cleanups, function() if open then pcall(function() open.gui:Destroy() end); open = nil end end)
+    function UIAPI.offerBring(owner, yes, no)
+        if open then retryInvite = true; return nil end
+        return UIAPI.confirm("Bring invitation", "Eclipse owner @" .. owner.Name ..
+            " invited you to walk to them in this server. Move manually to stop.", yes, no, "Walk there")
+    end
+    task.defer(Moderation.checkInvites)
+    table.insert(cleanups, function() if open then open.dismiss() end end)
 end
 
 local function uiBox(parent, pos, size, placeholder, text)
@@ -12382,14 +12553,14 @@ local function buildOwnerPanel(screenGui)
     uiButton(body, "Server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), UIAPI.confirmed("Server ban?", function() return "Keep " .. whoText() .. "\nout of this server for 24 hours" end, function()
         H.serverban({ who.Text, reason.Text ~= "" and reason.Text or nil })
     end, "Server ban"), true)
-    uiButton(body, "Lift server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), UIAPI.confirmed("Lift server ban?", function() return "Lift the server ban on " .. whoText() end, function() H.unserverban({ who.Text }) end, "Lift"))
+    uiButton(body, "Lift server ban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), UIAPI.confirmed("Lift server ban?", function() return "Lift only this server’s ban on " .. who.Text .. "? Script bans stay active." end, function() H.serverunban({ who.Text }) end, "Lift"))
     y = add(38)
     uiButton(body, "Unban", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), UIAPI.confirmed("Unban?", function() return "Unban " .. whoText() end, function() H.unban({ who.Text }) end, "Unban"))
     uiButton(body, "Refresh", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function()
         task.spawn(function() Moderation.pull(true) end)
     end)
     y = add(38)
-    uiButton(body, "Bring to me", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
+    uiButton(body, "Bring invite", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
     uiButton(body, "Blacklist menu", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.blacklist() end)
     if Moderation.canAudit() then
         y = add(38)
@@ -12425,13 +12596,16 @@ local function buildOwnerPanel(screenGui)
             or TagSync.token() and "token saved" or "no token (Settings > Tag sync)")
             .. "   Tags: " .. tostring(TagSync.status) .. "   Auras: " .. tostring(AuraSync.status)
         for _, c in ipairs(banList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-        local n = 0
+        local n, now = 0, os.time()
         for _, e in ipairs(Moderation.entries) do
-            if e.type == "ban" then
+            local here = Moderation.sbanApplies(e, now, game.JobId)
+            if here or e.type == "ban" then
                 n = n + 1
+                local target = e.name and e.name ~= "" and ("@" .. e.name .. " #" .. e.userId) or Tags.memberName(e.userId)
+                local scope = here and "This server" or "Script"
                 local row = make("TextButton", {
                     Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, BorderSizePixel = 0,
-                    AutoButtonColor = false, LayoutOrder = n, Text = Tags.memberName(e.userId) .. (e.reason ~= "" and ("  -  " .. e.reason) or ""),
+                    AutoButtonColor = false, LayoutOrder = n, Text = scope .. " • " .. target .. (e.reason ~= "" and ("  -  " .. e.reason) or ""),
                     TextColor3 = PAL.TEXT, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
                     TextTruncate = Enum.TextTruncate.AtEnd,
                 }, banList)
@@ -12444,7 +12618,10 @@ local function buildOwnerPanel(screenGui)
                 }, row)
                 corner(un, 5)
                 local uid = e.userId
-                un.MouseButton1Click:Connect(function() H.unban({ uid }) end)
+                un.Text = here and "Lift here" or "Unban"
+                un.MouseButton1Click:Connect(UIAPI.confirmed(here and "Lift this server ban?" or "Lift script ban?",
+                    target .. (here and "\nOther servers and script bans are unchanged." or "\nServer bans are unchanged."),
+                    function() if here then H.serverunban({ uid }) else H.unban({ uid }) end end, un.Text))
             end
         end
         if n == 0 then label(banList, { Size = UDim2.new(1, -6, 0, 24), Text = "Nobody is banned", TextColor3 = PAL.DIM, TextSize = 12 }) end
@@ -16786,7 +16963,6 @@ do
     local excluded, retries, target = {}, 0, nil
     function F.teleport(id)
         F.markCurrent()
-        AntiKick.allowUntil = os.clock() + 10
         target = id
         local ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, id, plr) end)
         return ok, err
@@ -16850,7 +17026,6 @@ do
 
     function F.rejoin()
         F.markCurrent()
-        AntiKick.allowUntil = os.clock() + 10
         pcall(function()
             if #Players:GetPlayers() <= 1 then
                 TeleportService:Teleport(game.PlaceId, plr)
@@ -16996,8 +17171,10 @@ local function buildPanels(screenGui)
     B.taglist = function() buildTagListPanel(screenGui) end
     B.vcb = function() buildVcbPanel(screenGui) end
     B.reanim = function() buildReanimPanel(screenGui) end
-    B.owner = function() buildOwnerPanel(screenGui) end
-    B.blacklist = function() buildBlacklistPanel(screenGui) end
+    if canEditTags() then
+        B.owner = function() buildOwnerPanel(screenGui) end
+        B.blacklist = function() buildBlacklistPanel(screenGui) end
+    end
     B.performance = function() buildPerformancePanel(screenGui) end
     B.games = function() buildGamesPanel(screenGui) end
     B.gameboy = function() UIAPI.buildGameBoyPanel(screenGui) end
@@ -34998,6 +35175,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                 { "Backpack", "backpack" }, { "Mute", "mute" }, { "Hide", "hide" }, { "Friend", "friend" }, { "Copy id", "userid" } }
             -- staff (build 228): kick once / server ban from here too; never against an owner
             if canEditTags() and p ~= plr and not Moderation.isOwnerId(p.UserId) then
+                btns[#btns + 1] = { "Bring", "bring" }
                 btns[#btns + 1] = { "Kick", "kick", true }
                 btns[#btns + 1] = { "Server ban", "serverban", true }
             end
@@ -37540,7 +37718,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
 
     -- owner entries are only listed for owners (the commands themselves refuse everyone else)
     if not canEditTags() then
-        for _, name in ipairs({ "owner", "kick", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "giveaura", "takeaura", "tagui" }) do cmdDocs[name] = nil end
+        for _, name in ipairs({ "owner", "kick", "serverban", "serverunban", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "giveaura", "takeaura", "tagui" }) do cmdDocs[name] = nil end
     end
 
     -- the model file loads in the background, so auras shared with other players show up
@@ -41943,6 +42121,7 @@ end)()
             end }
             list_[#list_ + 1] = { "Tags", function() H.tagui() end }
             if not Moderation.isOwnerId(p.UserId) then
+                list_[#list_ + 1] = { "Bring", function() H.bring({ tostring(p.UserId) }) end }
                 list_[#list_ + 1] = { "Kick", UIAPI.confirmed("Kick " .. p.Name .. "?", "Kick " .. p.DisplayName .. " (@" .. p.Name .. ") from this server once",
                     function() H.kick({ p.Name }) end, "Kick") }
                 list_[#list_ + 1] = { "Server ban", UIAPI.confirmed("Server ban " .. p.Name .. "?", "Keep " .. p.DisplayName .. " (@" .. p.Name .. ") out of this server for 24 hours",
@@ -45409,9 +45588,9 @@ do
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antikick", "unantikick", "antivcban" },
+        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antivcban" },
         Performance = { "perf", "performance" },
-        Owner = { "owner", "kick", "serverban", "unserverban", "auditlog", "ban", "unban", "bans", "blacklist" },
+        Owner = { "owner", "bring", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
             "barkey", "togglebar", "menusounds", "volume", "mobile" },
     }
@@ -45455,7 +45634,7 @@ do
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
     UIAPI.OFF_OF = { showtags = "hidetags", clip = "noclip", unform = "form", unsuperfly = "superfly",
-        unantiafk = "antiafk", unantikick = "antikick", unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
+        unantiafk = "antiafk", unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
     function UIAPI.offOf(name, has)
         local base = UIAPI.OFF_OF[name]
         if base and has[base] then return base end
@@ -46084,10 +46263,6 @@ local function createUI()
             H.shiftlockbutton({ MODES[i] })
         end)
     end
-    uiSwitch(gen, "Eclipse owners may bring me to them (same server)", UDim2.new(0, 15, 0, 476), 330, Cfg.allowBring ~= false, function(on)
-        Cfg.allowBring = on
-        cfgSave()
-    end)
     -- the three volume sliders sit at the top of General (build 257): everything above moves down to make room
     UIAPI.VOL_TOP = 158
     for _, c in ipairs(gen:GetChildren()) do
@@ -46118,7 +46293,7 @@ local function createUI()
             if sl and not sl.isDragging() then sl.set(v) end
         end)
     end
-    gen.CanvasSize = UDim2.new(0, 0, 0, 520 + UIAPI.VOL_TOP)
+    gen.CanvasSize = UDim2.new(0, 0, 0, 476 + UIAPI.VOL_TOP)
 
     ---------------------------------------------------------------- Look
     local look = pages.Look
@@ -46299,6 +46474,12 @@ local function createUI()
         { "Shader sliders", "shaders" }, { "VC booster", "vcbooster" }, { "Rewind", "rewind" }, { "Anim bundles", "animbundle" }, { "Evade movement", "evade" },
         { "Invincible fly & space", "ifly" }, { "Shaders & skies", "vfx" }, { "Auras", "library" }, { "News", "news" }, { "Credits", "credits" },
     }
+    if not canEditTags() then
+        for i = #WINDOWS, 1, -1 do
+            local target = WINDOWS[i][2]
+            if target == "owner" or target == "blacklist" or target == "tagui" then table.remove(WINDOWS, i) end
+        end
+    end
     local PANEL_OF = { tools = "tools", move = "move", floor = "floor", esp = "esp" }
     local bw = (380 - 30 - 12) / 3
     for i, w in ipairs(WINDOWS) do

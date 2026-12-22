@@ -36,12 +36,17 @@ local rows = U.mergeOffDocs(env.cmds, env.cmdDocs)
 local byName = {}
 for _, r in ipairs(rows) do byName[r.name] = r end
 for _, pair in ipairs({ { "esp", "unesp" }, { "aura", "unaura" }, { "infbaseplate", "uninfbaseplate" }, { "hide", "unhide" },
-    { "mute", "unmute" }, { "antiafk", "unantiafk" }, { "antikick", "unantikick" }, { "hidetags", "showtags" }, { "form", "unform" } }) do
+    { "mute", "unmute" }, { "antiafk", "unantiafk" }, { "hidetags", "showtags" }, { "form", "unform" } }) do
     local on, off = pair[1], pair[2]
     check(byName[on] and not byName[off] and byName[on].doc:find("off: " .. off, 1, true) ~= nil,
         string.format("%-12s carries %s", on, off))
 end
 local leftover = {}
+check(not src:lower():find("antikick", 1, true) and not src:find("allowBring", 1, true),
+    "retired moderation overrides have no command, toggle, setting or hook")
+for _, name in ipairs({ "bring", "serverban", "serverunban" }) do
+    check(byName[name] and U.cmdCategory(name) == "Owner", name .. " has a dedicated Owner row")
+end
 for _, r in ipairs(rows) do
     if r.name:sub(1, 2) == "un" and env.cmdDocs[r.name:sub(3)] then leftover[#leftover + 1] = r.name end
 end
