@@ -13,6 +13,19 @@
     Quick start:  .help   .tools   .tools tail on   .fly   .esp   .anim   .taglist
 ]]
 
+-- BEGIN ECLIPSE STUDIO CLIENT
+-- The Studio model packages only this entry point and its child modules.
+-- Never load the legacy runtime into a published experience.
+if typeof(script) == "Instance" and script:IsA("LocalScript") and script:FindFirstChild("EclipseAccess") then
+    local access = require(script.EclipseAccess)
+    local session = access.start()
+    script.Destroying:Connect(function()
+        session.destroy()
+    end)
+    return
+end
+-- END ECLIPSE STUDIO CLIENT
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")

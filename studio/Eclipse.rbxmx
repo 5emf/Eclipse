@@ -1,0 +1,856 @@
+<roblox version="4"><External>null</External><External>nil</External><Item class="LocalScript" referent="RBXEclipse"><Properties><string name="Name">Eclipse</string><ProtectedString name="Source"><![CDATA[-- BEGIN ECLIPSE STUDIO CLIENT
+-- The Studio model packages only this entry point and its child modules.
+-- Never load the legacy runtime into a published experience.
+if typeof(script) == "Instance" and script:IsA("LocalScript") and script:FindFirstChild("EclipseAccess") then
+    local access = require(script.EclipseAccess)
+    local session = access.start()
+    script.Destroying:Connect(function()
+        session.destroy()
+    end)
+    return
+end
+-- END ECLIPSE STUDIO CLIENT
+]]></ProtectedString></Properties><Item class="ModuleScript" referent="RBXEclipseAccess"><Properties><string name="Name">EclipseAccess</string><ProtectedString name="Source"><![CDATA[local Players=game:GetService("Players")
+local Core=require(script.Core)
+local Audio=require(script.Audio)
+local View=require(script.View)
+local Eclipse={}
+local current
+
+function Eclipse.start()
+    if current then current.destroy() end
+    local player=Players.LocalPlayer
+    local playerGui=player:WaitForChild("PlayerGui")
+    local gui=Instance.new("ScreenGui")
+    gui.Name="EclipseAccessibility"
+    gui.ResetOnSpawn=false
+    gui.DisplayOrder=30
+    gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+    gui.Parent=playerGui
+
+    local s=Core.new()
+    local alive=true
+    local a,view,ticker,render
+    local UIAPI={}
+    function UIAPI.lowEnd() return s.lowEnd=="on" end
+    local function refresh(rebuild)
+        if not alive then return end
+        if rebuild then render() end
+        local now=os.clock()
+        view.update(now,Core.words(s,now),a.cancel)
+    end
+    function UIAPI.togglePanel(page)
+        if page then s.page=page; s.visible=true else s.visible=not s.visible end
+        refresh(true)
+    end
+    local function command(text,spoken)
+        local action=Core.input(s,text,spoken,os.clock())
+        if action=="off" then a.stop(); return end
+        if action=="quiet" then a.clear(); return end
+        refresh(action~=nil and action~="unknown")
+    end
+    local function requestMic()
+        if s.listening then a.stop(); return end
+        s.micPrompt=true
+        UIAPI.togglePanel("Voice")
+    end
+    a=Audio.new(s,function(text) command(text,true) end,refresh)
+    view=View.new(gui,s,UIAPI.togglePanel,requestMic)
+    local heading,info,buttons,field=view.heading,view.info,view.buttons,view.field
+    local function done(message)
+        s.status=message
+        refresh(true)
+    end
+    local function toggle(name,key)
+        return {name..(s[key] and " on" or " off"),function()
+            s[key]=not s[key]
+            if key=="captions" and not s.captions then s.caption="" end
+            refresh(true)
+        end,s[key]}
+    end
+    local function step(title, get, set, delta, low, high)
+        local function change(sign)
+            set(math.clamp(get()+sign*delta,low,high))
+            refresh(true)
+        end
+        buttons({{"−  "..title,function() change(-1) end},{"+  "..title,function() change(1) end}})
+    end
+    local function profiles()
+        local list={}
+        for i,p in ipairs(Core.profiles) do
+            table.insert(list,{p[1],function() Core.profile(s,i); done(p[1].." applied") end,s.profile==i})
+        end
+        buttons(list)
+    end
+    local function voice()
+        heading("Voice Commands")
+        view.monitor()
+        if s.micPrompt then
+            info("Start speech recognition on your own mic? Roblox processes speech. Other players may hear you if game voice chat is on. Stop here only disconnects Eclipse.")
+            buttons({{"Start listening",function() s.micPrompt=false; a.start() end,true},
+                {"Cancel",function() s.micPrompt=false; refresh(true) end}})
+        else
+            info("Say “Eclipse” before a command. Typed commands work without microphone access.")
+        end
+        buttons({toggle("Commands","commands"),toggle("Captions","captions")})
+        local input=field("command","Try  ·  start a timer for 2 minutes",90)
+        local function run()
+            local value=input.Text
+            s.drafts.command=""
+            input.Text=""
+            command(value,false)
+        end
+        input.FocusLost:Connect(function(enter) if enter then run() end end)
+        buttons({{"Run command",run,true},{"Conversation",function() command("conversation mode") end}})
+        heading("Quick actions")
+        buttons({{"5 min timer",function() command("start a timer") end},
+            {"Cancel timer",function() command("cancel timer") end},
+            {"Podcast",function() command("podcast profile") end}})
+        info("Open settings  ·  Enable performance mode  ·  Disable performance mode  ·  Switch to my podcast profile  ·  Reset my audio settings")
+        info("Hide interface  ·  Show interface  ·  Open accessibility  ·  Start dictation  ·  Stop dictation  ·  Captions on/off  ·  Stop listening")
+        info("If the mic reads Muted or Inactive, check Roblox voice controls and device permissions. Eclipse never changes your existing microphone mute setting.")
+    end
+    local function access()
+        heading("Accessibility")
+        view.monitor()
+        buttons({toggle("Captions","captions"),toggle("Contrast","contrast")})
+        step("Size "..s.size,function() return s.size end,function(n) s.size=n end,2,16,32)
+        buttons({{"Preview captions",function()
+            s.captions=true; s.caption="Eclipse • Personal captions"; s.captionUntil=os.clock()+5; refresh(true)
+        end},{"Clear caption",function() s.caption=""; refresh(false) end}})
+        heading("Personal notepad")
+        info("Dictation appends your words here. Commands with the wake word stay out of your notes. Session only • 4,000 characters.")
+        field("scratch","Start a note…",4000,true)
+        buttons({{s.dictating and "Stop dictation" or "Start dictation",function()
+            command(s.dictating and "stop dictation" or "start dictation")
+        end,s.dictating},{"Clear note",function() s.scratch=""; refresh(false) end}})
+        heading("Mic activity")
+        info("Last 24 events. WPM counts whitespace-separated words in the last 60 seconds, including pauses.")
+        buttons({{"Refresh",function() refresh(true) end},{"Clear activity",function()
+            table.clear(s.events); table.clear(s.samples); done("Activity cleared")
+        end}})
+        for _,e in ipairs(s.events) do info(string.format("%ds ago   ·   %s",math.floor(os.clock()-e.at),e.label)) end
+    end
+    local function speak()
+        local idx=s.voice
+        local function pick(i) s.voice=(i-1)%#Core.voices+1; refresh(true) end
+        heading("Speak   /   "..Core.voices[idx][2])
+        info("Local playback only. Roblox processes the text. Only stop commands work during previews.")
+        buttons({{"Previous",function() pick(idx-1) end},
+            {s.stars[idx] and "Unstar" or "Favorite",function() s.stars[idx]=not s.stars[idx]; refresh(true) end,s.stars[idx]},
+            {"Next",function() pick(idx+1) end}})
+        local stars={}
+        for i,v in ipairs(Core.voices) do
+            if s.stars[i] then
+                table.insert(stars,{v[2],function() pick(i) end,i==idx})
+                if #stars==3 then buttons(stars); stars={} end
+            end
+        end
+        if #stars>0 then buttons(stars) end
+        field("speech","Type a phrase • 300 characters",300,true)
+        field("language","Collection, e.g. French or Travel",12)
+        buttons({{"Play / queue",function() a.say(s.drafts.speech or "") end,true},
+            {"Save phrase",function()
+                if Core.phrase(s,s.drafts.speech or "",s.drafts.language or "") then
+                    s.drafts.speech=""; s.filter=nil; done("Saved to board")
+                else done("Check phrase or limit") end
+            end}})
+        heading("Playback queue")
+        view.queue()
+        buttons({{"Stop and clear",a.clear},{"Voice settings",function() UIAPI.togglePanel("Settings") end}})
+        heading("Soundboard")
+        info("Tap a phrase to play its saved voice. Frequent phrases appear first. Up to 40 per session.")
+        local folders,sorted={},{}
+        for _,p in ipairs(s.phrases) do
+            if not table.find(folders,p.tag) then table.insert(folders,p.tag) end
+            if not s.filter or s.filter==p.tag then table.insert(sorted,p) end
+        end
+        if #folders>0 then
+            buttons({{"Collection  ·  "..(s.filter or "All").."   ›",function()
+                local i=table.find(folders,s.filter or "") or 0
+                s.filter=folders[i+1]
+                refresh(true)
+            end}})
+        end
+        table.sort(sorted,function(x,y) return x.uses>y.uses end)
+        for _,p in ipairs(sorted) do
+            info(p.tag.."   /   "..Core.voices[p.voice][2].."   /   "..p.uses.." plays\n"..p.text)
+            buttons({{"Play",function()
+                if a.say(p.text,p.voice) then p.uses+=1; refresh(true) end
+            end,true},{"Load",function()
+                s.drafts.speech=p.text; s.drafts.language=p.tag; pick(p.voice)
+            end},{"Delete",function()
+                table.remove(s.phrases,table.find(s.phrases,p)); s.filter=nil; refresh(true)
+            end}})
+        end
+        heading("Pronunciation dictionary")
+        info("Replace individual English words before playback. Phrases can use any supported language.")
+        field("word","Word",32)
+        field("pronounce","Say it like…",80)
+        buttons({{"Add pronunciation",function()
+            local word=Core.trim(s.drafts.word or ""):lower()
+            local value=Core.trim(s.drafts.pronounce or "")
+            if not word:match("^[%w_']+$") or value=="" then done("Enter word and sound"); return end
+            local count=0
+            for _ in pairs(s.dictionary) do count+=1 end
+            if count>=32 and not s.dictionary[word] then done("Dictionary full"); return end
+            s.dictionary[word]=value
+            s.drafts.word=""; s.drafts.pronounce=""; done("Saved pronunciation")
+        end}})
+        for word,replacement in pairs(s.dictionary) do
+            info(word.."   →   "..replacement)
+            buttons({{"Remove",function() s.dictionary[word]=nil; refresh(true) end}})
+        end
+    end
+    local function social()
+        heading("Social dashboard")
+        info("Private to this session. Add people manually. Plans and preferences never send invites or change another player's settings.")
+        buttons({{"Conversation mode",function() command("conversation mode") end,true}})
+        field("name","Name or nickname",40)
+        field("note","Where did you meet?",180)
+        buttons({{"Save contact",function()
+            local name=Core.trim(s.drafts.name or "")
+            if name=="" then done("Enter a name"); return end
+            local found
+            for _,c in ipairs(s.contacts) do if c.name:lower()==name:lower() then found=c end end
+            if not found then
+                if #s.contacts>=40 then done("Contacts full"); return end
+                found={name=name,level=100}
+                table.insert(s.contacts,found)
+            end
+            found.note=s.drafts.note or ""
+            s.drafts.name=""; s.drafts.note=""; done("Contact saved")
+        end}})
+        local members={}
+        for _,c in ipairs(s.contacts) do if s.group[c] then table.insert(members,c.name) end end
+        heading("Group planner")
+        field("plan","Activity and time",100)
+        info("Include only people who agreed.  "..table.concat(members,", "))
+        buttons({{"Log plan",function()
+            local plan=Core.trim(s.drafts.plan or "")
+            if plan=="" or #members==0 then done("Add a plan and people"); return end
+            Core.log(s,plan.." • "..table.concat(members,", ")); done("Plan in journal")
+        end},{"Reset group",function() table.clear(s.group); s.drafts.plan=""; refresh(true) end}})
+        heading("My participation preferences")
+        info("Personal reminders only. Always ask the other person before participating.")
+        local choices={}
+        for _,k in ipairs({"Duos","Photos","Groups"}) do
+            table.insert(choices,{k..(s.consent[k] and " yes" or " ask"),function()
+                s.consent[k]=not s.consent[k]; refresh(true)
+            end,s.consent[k]})
+        end
+        buttons(choices)
+        heading("Session journal")
+        field("entry","What happened?",400,true)
+        buttons({{"Add entry",function()
+            if Core.log(s,s.drafts.entry or "") then s.drafts.entry=""; done("Entry saved") end
+        end},{"Clear journal",function() table.clear(s.journal); refresh(true) end}})
+        for i,line in ipairs(s.journal) do info(tostring(i).."   "..line) end
+        heading("Contacts   /   Favorites first")
+        info("Volume is a reminder for Roblox's voice controls. It does not alter their audio.")
+        for _,favorite in ipairs({true,false}) do
+            for i,c in ipairs(s.contacts) do
+                if (c.favorite==true)==favorite then
+                    info(c.name.."   ·   "..c.note)
+                    buttons({{favorite and "Unstar" or "Favorite",function() c.favorite=not favorite; refresh(true) end,favorite},
+                        {s.group[c] and "Leave plan" or "Add to plan",function() s.group[c]=not s.group[c]; refresh(true) end,s.group[c]},
+                        {"Vol "..c.level.."%",function() c.level=(c.level+25)%125; refresh(true) end}})
+                    buttons({{"Edit note",function()
+                        s.drafts.name=c.name; s.drafts.note=c.note; refresh(true); view.top()
+                    end},{"Forget",function() s.group[c]=nil; table.remove(s.contacts,i); refresh(true) end}})
+                end
+            end
+        end
+    end
+    local function settings()
+        heading("Speech profiles")
+        profiles()
+        info("Profiles set your Speak voice, pace, volume and caption style. Changes affect new queue entries.")
+        step("Volume "..math.round(s.volume*100).."%",function() return s.volume end,function(n) s.volume=n end,0.05,0,1)
+        step(string.format("Pace %.2fx",s.speed),function() return s.speed end,function(n) s.speed=n end,0.05,0.5,2)
+        buttons({{"Reset audio settings",function() command("reset audio settings") end}})
+        heading("Performance")
+        info("Performance mode reduces dashboard updates to once per second. Voice and touch inputs remain immediate.")
+        buttons({{UIAPI.lowEnd() and "Disable performance mode" or "Enable performance mode",function()
+            command(UIAPI.lowEnd() and "disable performance mode" or "enable performance mode")
+        end,UIAPI.lowEnd()}})
+        heading("Privacy")
+        info("Your notes, settings, contacts and phrases stay in this session. Eclipse sends no messages or invitations. Roblox processes microphone and speech requests. Closing the panel leaves listening active.")
+        buttons({{"Stop listening",function() a.stop() end},{"Stop playback",a.clear}})
+    end
+    local pages={Voice=voice,Access=access,Speak=speak,Social=social,Settings=settings}
+    render=function()
+        view.begin()
+        pages[s.page]()
+    end
+    local session={}
+    local function shutdown(external)
+        if not alive then return end
+        alive=false
+        if current==session then current=nil end
+        if ticker then task.cancel(ticker) end
+        a.destroy()
+        if not external then gui:Destroy() end
+    end
+    function session.destroy() shutdown(false) end
+    current=session
+    gui.Destroying:Connect(function() shutdown(true) end)
+    refresh(true)
+    ticker=task.spawn(function()
+        while alive do
+            task.wait(UIAPI.lowEnd() and 1 or 0.25)
+            if not alive then break end
+            Core.tick(s,os.clock())
+            refresh(false)
+        end
+    end)
+    return session
+end
+return Eclipse
+]]></ProtectedString></Properties><Item class="ModuleScript" referent="RBXCore"><Properties><string name="Name">Core</string><ProtectedString name="Source"><![CDATA[-- Pure session state. No game services, arbitrary command dispatch or transcripts on disk.
+local Core = {}
+Core.voices = {
+    {"1","UK M"},{"2","UK F"},{"3","US M1"},{"4","US F1"},{"5","US M2"},{"6","US F2"},
+    {"7","AU M"},{"8","AU F"},{"9","Retro 1"},{"10","Retro 2"},{"11","Host"},
+    {"101","ES M"},{"102","ES F"},{"201","DE M"},{"202","DE F"},{"301","IT M"},{"302","IT F"},
+    {"401","FR M"},{"402","FR F"},{"501","ZH M"},{"502","ZH F"},{"601","HI M"},{"602","HI F"},
+    {"701","JA M"},{"702","JA F"},{"801","AR M"},{"802","AR F"},{"901","KO M"},{"902","KO F"},
+    {"1001","PT M"},{"1002","PT F"},
+}
+Core.profiles = {
+    {"Standard",4,1,0.65,20,false},
+    {"Podcast",11,0.95,0.75,22,true},
+    {"Clear",2,0.8,0.8,28,true},
+}
+
+function Core.trim(s)
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+function Core.limit(s, max)
+    if not utf8.len(s) then return "" end
+    return string.sub(s, 1, (utf8.offset(s, max+1) or (#s+1))-1)
+end
+
+function Core.profile(s, i)
+    local p = Core.profiles[i]
+    s.profile, s.voice, s.speed, s.volume, s.size, s.contrast = i,p[2],p[3],p[4],p[5],p[6]
+end
+
+function Core.new()
+    local s = {
+        page="Voice", visible=true, lowEnd="off", commands=true, captions=true, dictating=false,
+        listening=false, mic="Off", status="Ready", caption="", captionUntil=0,
+        events={}, samples={}, scratch="", drafts={}, phrases={}, dictionary={}, stars={},
+        queue={}, serial=0, contacts={}, journal={}, group={}, consent={},
+    }
+    Core.profile(s,1)
+    return s
+end
+
+local function push(list, data, max)
+    table.insert(list, 1, data)
+    if #list > max then table.remove(list) end
+end
+
+function Core.event(s, label, now)
+    push(s.events, {at=now, label=label}, 24)
+end
+
+local actions = {
+    ["open settings"]="Settings", ["settings"]="Settings",
+    ["open accessibility"]="Access", ["open voice"]="Voice",
+    ["open speak"]="Speak", ["open social"]="Social",
+    ["enable performance mode"]="eco", ["performance mode on"]="eco",
+    ["disable performance mode"]="normal", ["performance mode off"]="normal",
+    ["switch to my podcast profile"]="podcast", ["podcast profile"]="podcast",
+    ["hide interface"]="hide", ["show interface"]="show", ["open eclipse"]="show",
+    ["reset my audio settings"]="reset", ["reset audio settings"]="reset",
+    ["conversation mode"]="conversation", ["enable conversation mode"]="conversation",
+    ["start dictation"]="dictate", ["stop dictation"]="finish",
+    ["captions on"]="captions", ["captions off"]="silent",
+    ["stop listening"]="off", ["cancel timer"]="cancel", ["stop timer"]="cancel",
+    ["stop playback"]="quiet",
+}
+local numbers = {one=1,two=2,three=3,four=4,five=5,six=6,seven=7,eight=8,nine=9,ten=10,
+    fifteen=15,twenty=20,thirty=30,forty=40,fortyfive=45,sixty=60}
+local pages = {Settings=true, Access=true, Voice=true, Speak=true, Social=true}
+
+function Core.parse(text, needsWake)
+    local line = Core.trim(text:lower():gsub("[%p%s]+"," "))
+    local spoken = line:match("^eclipse (.+)$")
+    if needsWake and not spoken then return nil end
+    line = spoken or line
+    if line == "start a timer" or line == "start timer" then return "timer", 300 end
+    local pair = line:match("^start a timer for (.+)$") or line:match("^start timer for (.+)$")
+        or line:match("^set a timer for (.+)$")
+    if pair then
+        local amount,unit = pair:match("^(%w+) (%a+)$")
+        local n = numbers[amount] or tonumber(amount or "")
+        local scale = ({second=1,seconds=1,minute=60,minutes=60})[unit]
+        if n and n%1 == 0 and scale and n>=1 and n*scale<=3600 then return "timer", n*scale end
+    end
+    return actions[line] or "unknown"
+end
+
+-- Actions with external work are returned for the client to handle.
+function Core.input(s, text, fromMic, now)
+    text = Core.trim(text)
+    if text == "" or (fromMic and not s.listening) then return end
+    if fromMic then
+        local _, count = text:gsub("%S+", "")
+        push(s.samples, {at=now, words=count}, 180)
+        Core.event(s, tostring(count).." words", now)
+        if s.captions then
+            s.caption, s.captionUntil = Core.limit(text,300), now+10
+        end
+    end
+    local action, duration = Core.parse(text,fromMic)
+    if fromMic and (not s.commands or not action or action=="unknown") then
+        if s.dictating then
+            local joined = (s.scratch == "" and "" or s.scratch.."\n")..text
+            s.scratch = Core.limit(joined,4000)
+            if #s.scratch < #joined then s.status="Notepad full" end
+        elseif s.commands and action=="unknown" then
+            s.status="Unknown command"
+        end
+        return
+    end
+    s.status = "Done"
+    if pages[action] then s.visible=true; s.page=action
+    elseif action=="hide" then s.visible=false
+    elseif action=="show" then s.visible=true
+    elseif action=="eco" then s.lowEnd="on"; s.status="Performance on"
+    elseif action=="normal" then s.lowEnd="off"; s.status="Performance off"
+    elseif action=="podcast" then Core.profile(s,2); s.status="Podcast profile"
+    elseif action=="reset" then Core.profile(s,1); s.status="Audio reset"
+    elseif action=="timer" then s.deadline=now+duration; s.status="Timer started"
+    elseif action=="cancel" then s.deadline=nil; s.status="Timer canceled"
+    elseif action=="conversation" then s.visible=false; s.captions=true; s.status="Conversation"
+    elseif action=="captions" then s.captions=true
+    elseif action=="silent" then s.captions=false; s.caption=""
+    elseif action=="dictate" then
+        s.dictating=true; s.page="Access"; s.visible=true
+        s.status = s.listening and "Dictating" or "Start mic to dictate"
+    elseif action=="finish" then s.dictating=false; s.status="Dictation off"
+    elseif action=="quiet" or action=="off" then return action
+    else s.status="Unknown command" end
+    return action
+end
+
+function Core.words(s,now)
+    local count = 0
+    for _,sample in ipairs(s.samples) do
+        if now-sample.at >= 60 then break end
+        count += sample.words
+    end
+    return count
+end
+
+function Core.tick(s,now)
+    if s.captionUntil<=now then s.caption="" end
+    if s.deadline and now >= s.deadline then
+        s.deadline=nil
+        s.status="Time is up"
+        return true
+    end
+    return false
+end
+
+function Core.phrase(s, text, language)
+    text = Core.trim(text)
+    if text=="" or (utf8.len(text) or 301)>300 then return false end
+    if #s.phrases>=40 then return false end
+    local tag = Core.limit(Core.trim(language),12)
+    table.insert(s.phrases,{text=text, voice=s.voice, uses=0, tag=tag~="" and tag or "General"})
+    return true
+end
+
+function Core.enqueue(s,text,voice)
+    if #s.queue>=10 then return nil,"Queue full" end
+    text=Core.trim(text)
+    if text=="" or (utf8.len(text) or 301)>300 then return nil,"Use 1–300 characters" end
+    text=text:gsub("[%w_']+", function(word) return s.dictionary[word:lower()] or word end)
+    if utf8.len(text)>300 then return nil,"Expanded text too long" end
+    s.serial+=1
+    local row={id=s.serial,text=text,voice=Core.voices[voice or s.voice][1],speed=s.speed,volume=s.volume}
+    table.insert(s.queue,row)
+    return row
+end
+
+function Core.remove(s,id)
+    for i,row in ipairs(s.queue) do
+        if row.id==id then return table.remove(s.queue,i) end
+    end
+end
+
+function Core.log(s,text)
+    if Core.trim(text)=="" then return false end
+    push(s.journal, Core.limit(Core.trim(text),400), 40)
+    return true
+end
+return Core
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXAudio"><Properties><string name="Name">Audio</string><ProtectedString name="Source"><![CDATA[-- Each session owns just its own graph. Never change an existing voice route,
+-- microphone mute setting, player volume or Roblox communication permissions.
+local Players = game:GetService("Players")
+local Voice = game:GetService("VoiceChatService")
+local SoundService = game:GetService("SoundService")
+local Core = require(script.Parent.Core)
+local Audio = {}
+
+function Audio.new(s, receive, update)
+    local player = Players.LocalPlayer
+    local self = {}
+    local disposed, capture, playback = false, nil, nil
+    local token = 0
+    local function close(group)
+        if not group then return end
+        if group.timeout then task.cancel(group.timeout) end
+        for _,connection in ipairs(group.connections) do connection:Disconnect() end
+        group.folder:Destroy()
+    end
+    local function graph(name)
+        local folder = Instance.new("Folder")
+        folder.Name = name
+        folder.Parent = SoundService
+        return {folder=folder,connections={}}
+    end
+    local function watch(group,signal,callback)
+        table.insert(group.connections,signal:Connect(callback))
+    end
+    local function connect(group,a,b)
+        local wire = Instance.new("Wire")
+        wire.Parent=group.folder
+        wire.SourceInstance=a
+        wire.TargetInstance=b
+        return wire
+    end
+    function self.stop(reason)
+        token+=1
+        local old=capture
+        capture=nil
+        if s.listening then Core.event(s,"Listening stopped",os.clock()) end
+        s.listening=false
+        s.dictating=false
+        s.mic="Off"
+        s.caption=""
+        s.status=reason or "Listening off"
+        close(old)
+        if not disposed then update(true) end
+    end
+    function self.start()
+        if disposed or capture or s.listening then return end
+        token+=1
+        local id=token
+        s.listening=true
+        s.mic="Checking"
+        s.status="Checking microphone"
+        update(true)
+        task.spawn(function()
+            local ok, eligible=pcall(function()
+                return Voice:IsVoiceEnabledForUserIdAsync(player.UserId)
+            end)
+            if disposed or id~=token then return end
+            if not ok then self.stop("Voice check failed"); return end
+            if not eligible then self.stop("Voice unavailable"); return end
+            local success=pcall(function()
+                local g=graph("EclipseMic")
+                capture=g
+                local input=player:FindFirstChildOfClass("AudioDeviceInput")
+                if not input or input.Player~=player then
+                    input=Instance.new("AudioDeviceInput")
+                    input.Player=player
+                    input.Parent=g.folder
+                end
+                local stt=Instance.new("AudioSpeechToText")
+                stt.Parent=g.folder
+                local wire=connect(g,input,stt)
+                local function state()
+                    if capture~=g then return end
+                    if not input.Parent then self.stop("Mic disconnected"); return end
+                    if input.Muted then s.mic="Muted"
+                    elseif not input.Active or not input.IsReady then s.mic="Inactive"
+                    elseif not wire.Connected then s.mic="No route"
+                    elseif stt.VoiceDetected then s.mic="Speaking"
+                    else s.mic="Listening" end
+                    update(false)
+                end
+                for _,p in ipairs({"Active","Muted","IsReady"}) do
+                    watch(g,input:GetPropertyChangedSignal(p),state)
+                end
+                watch(g,input.AncestryChanged,state)
+                watch(g,wire:GetPropertyChangedSignal("Connected"),state)
+                watch(g,stt:GetPropertyChangedSignal("VoiceDetected"),state)
+                watch(g,stt:GetPropertyChangedSignal("Text"),function()
+                    if capture~=g or disposed then return end
+                    local text=stt.Text
+                    if text=="" then return end
+                    stt.Text=""
+                    if input.Active and not input.Muted then
+                        if not playback then
+                            receive(text)
+                        elseif s.commands then
+                            -- While previewing, permit only explicit stop commands.
+                            local action=Core.parse(text,true)
+                            if action=="quiet" or action=="off" then receive(text) end
+                        end
+                    end
+                end)
+                stt.Enabled=true
+                Core.event(s,"Listening started",os.clock())
+                s.status="Mic connected"
+                state()
+                update(true)
+            end)
+            if not success and id==token then self.stop("Check voice setup") end
+        end)
+    end
+
+    -- Ended, cancellation and timeout all compete for the same item.
+    -- A late callback can never remove the next item in the queue.
+    local pump
+    local function finish(g,reason)
+        if playback~=g or disposed then return end
+        playback=nil
+        Core.remove(s,g.id)
+        close(g)
+        s.status=reason
+        update(false)
+        task.defer(pump)
+    end
+    pump=function()
+        if disposed or playback or not s.queue[1] then return end
+        local item=s.queue[1]
+        local g=graph("EclipseSpeak")
+        playback=g
+        g.id=item.id
+        local ok=pcall(function()
+            local output=Instance.new("AudioDeviceOutput")
+            output.Player=player
+            output.Parent=g.folder
+            local tts=Instance.new("AudioTextToSpeech")
+            tts.Parent=g.folder
+            tts.AutoLocalize=false
+            tts.VoiceId=item.voice
+            tts.Text=item.text
+            tts.Speed=item.speed
+            tts.Volume=item.volume
+            connect(g,tts,output)
+            watch(g,tts.Ended,function() finish(g,"Played") end)
+            g.timeout=task.delay(120,function()
+                g.timeout=nil
+                finish(g,"Speech timed out")
+            end)
+            tts:Play()
+        end)
+        if not ok then finish(g,"Speech unavailable") end
+    end
+    function self.say(text,voice)
+        if disposed then return false end
+        local item,reason=Core.enqueue(s,text,voice)
+        if not item then s.status=reason; update(false); return false end
+        s.status="Queued"
+        pump()
+        update(false)
+        return true
+    end
+    function self.cancel(id)
+        if playback and playback.id==id then finish(playback,"Canceled")
+        else Core.remove(s,id); update(false) end
+    end
+    function self.clear()
+        table.clear(s.queue)
+        local g=playback
+        playback=nil
+        close(g)
+        s.status="Queue cleared"
+        if not disposed then update(false) end
+    end
+    function self.destroy()
+        if disposed then return end
+        disposed=true
+        self.stop()
+        self.clear()
+    end
+    return self
+end
+return Audio
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBXView"><Properties><string name="Name">View</string><ProtectedString name="Source"><![CDATA[-- Touch, mouse and gamepad share the same Activated controls.
+local View={}
+local rgb=Color3.fromRGB
+local PAL={
+    PANEL=rgb(23,23,23), CARD=rgb(30,30,30), ELEVATED=rgb(43,43,43), TEXT=rgb(244,244,244),
+    DIM=rgb(190,190,196), ACCENT=rgb(179,234,205), DARK=rgb(18,39,31), WARN=rgb(255,189,142),
+}
+local function make(class,parent,props)
+    local obj=Instance.new(class)
+    for k,v in pairs(props) do obj[k]=v end
+    obj.Parent=parent
+    return obj
+end
+local function rounded(obj,r)
+    make("UICorner",obj,{CornerRadius=UDim.new(0,r or 8)})
+    return obj
+end
+local function block(parent,size,pos,color)
+    return make("Frame",parent,{Size=size,Position=pos or UDim2.new(),BorderSizePixel=0,
+        BackgroundColor3=color or PAL.PANEL,BackgroundTransparency=color and 0 or 1})
+end
+local function label(parent,value,size,pos,fontSize,color)
+    return make("TextLabel",parent,{Size=size,Position=pos or UDim2.new(),Text=value,TextColor3=color or PAL.TEXT,
+        TextSize=fontSize or 15,Font=Enum.Font.GothamMedium,BackgroundTransparency=1,
+        TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true})
+end
+local function button(parent,title,size,pos,fn,on)
+    local obj=rounded(make("TextButton",parent,{Size=size,Position=pos or UDim2.new(),
+        Text=title,TextColor3=on and PAL.DARK or PAL.TEXT,TextSize=14,Font=Enum.Font.GothamMedium,
+        BackgroundColor3=on and PAL.ACCENT or PAL.ELEVATED,BorderSizePixel=0,TextWrapped=true}))
+    obj.Activated:Connect(fn)
+    return obj
+end
+local function stack(parent,gap)
+    return make("UIListLayout",parent,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,gap)})
+end
+local function wipe(parent)
+    for _,item in ipairs(parent:GetChildren()) do
+        if item:IsA("GuiObject") then item:Destroy() end
+    end
+end
+local function row(parent,items)
+    local box=block(parent,UDim2.new(1,0,0,42))
+    local count=#items
+    for i,item in ipairs(items) do
+        button(box,item[1],UDim2.new(1/count,-6,1,0),UDim2.new((i-1)/count,3,0,0),item[2],item[3])
+    end
+    return box
+end
+function View.new(gui,s,nav,micToggle)
+    local view={}
+    local panel=rounded(block(gui,UDim2.new(1,-20,1,-78),UDim2.new(0.5,0,0.5,-28),PAL.PANEL),14)
+    panel.AnchorPoint=Vector2.new(0.5,0.5)
+    make("UISizeConstraint",panel,{MaxSize=Vector2.new(560,600)})
+    make("UIStroke",panel,{Thickness=1,Color=rgb(68,68,70)})
+    label(panel,"ECLIPSE",UDim2.new(0,114,0,42),UDim2.fromOffset(16,0),18,PAL.ACCENT)
+    local status=label(panel,"",UDim2.new(1,-138,0,42),UDim2.fromOffset(122,0),13,PAL.TEXT)
+    status.TextXAlignment=Enum.TextXAlignment.Right
+    local tabs=block(panel,UDim2.new(1,-18,0,42),UDim2.fromOffset(9,42))
+    local scroll=make("ScrollingFrame",panel,{Size=UDim2.new(1,-20,1,-105),Position=UDim2.fromOffset(12,96),
+        BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,CanvasSize=UDim2.new(),
+        AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y})
+    local body=block(scroll,UDim2.new(1,-8,0,0))
+    body.AutomaticSize=Enum.AutomaticSize.Y
+    stack(body,9)
+
+    local bar=rounded(block(gui,UDim2.new(1,-20,0,52),UDim2.new(0.5,0,1,-6),PAL.PANEL),12)
+    bar.AnchorPoint=Vector2.new(0.5,1)
+    make("UISizeConstraint",bar,{MaxSize=Vector2.new(560,52)})
+    local toggle=button(bar,"Hide",UDim2.new(0.27,-6,1,-10),UDim2.fromOffset(5,5),function() nav(nil) end)
+    local mic=button(bar,"Start mic",UDim2.new(0.42,-6,1,-10),UDim2.new(0.27,2,0,5),micToggle)
+    local clock=label(bar,"",UDim2.new(0.31,-8,1,0),UDim2.new(0.69,2,0,0),13)
+    clock.TextXAlignment=Enum.TextXAlignment.Center
+
+    local caption=rounded(label(gui,"",UDim2.new(1,-28,0,40),UDim2.new(0.5,0,0,6),20),10)
+    caption.AnchorPoint=Vector2.new(0.5,0)
+    caption.TextXAlignment=Enum.TextXAlignment.Center
+    caption.BackgroundTransparency=0.06
+    caption.AutomaticSize=Enum.AutomaticSize.Y
+    make("UISizeConstraint",caption,{MaxSize=Vector2.new(750,200)})
+    make("UIPadding",caption,{PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,8),
+        PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10)})
+    local oldPage
+    local monitor,notes,queueBox
+    local lastQueue
+    function view.begin()
+        local changed=oldPage~=s.page
+        oldPage=s.page
+        monitor=nil; notes=nil; queueBox=nil; lastQueue=nil
+        wipe(tabs); wipe(body)
+        local list={}
+        for _,p in ipairs({"Voice","Access","Speak","Social","Settings"}) do
+            table.insert(list,{p,function() nav(p) end,s.page==p})
+        end
+        row(tabs,list)
+        if changed then scroll.CanvasPosition=Vector2.zero end
+    end
+    function view.top() scroll.CanvasPosition=Vector2.zero end
+    function view.heading(value)
+        local l=label(body,value,UDim2.new(1,0,0,26),nil,17,PAL.ACCENT)
+        l.Font=Enum.Font.GothamBold
+        l.AutomaticSize=Enum.AutomaticSize.Y
+    end
+    function view.info(value)
+        local l=label(body,value,UDim2.new(1,-4,0,20),nil,14,PAL.DIM)
+        l.AutomaticSize=Enum.AutomaticSize.Y
+        return l
+    end
+    function view.buttons(items) return row(body,items) end
+    function view.field(key,hint,max,multiline)
+        local isNote=key=="scratch"
+        local obj=rounded(make("TextBox",body,{Size=UDim2.new(1,0,0,multiline and 108 or 44),
+            Text=isNote and s.scratch or s.drafts[key] or "",BackgroundColor3=PAL.CARD,BorderSizePixel=0,
+            Font=Enum.Font.Gotham,TextSize=16,TextColor3=PAL.TEXT,PlaceholderText=hint,
+            PlaceholderColor3=PAL.DIM,ClearTextOnFocus=false,MultiLine=multiline==true,TextWrapped=multiline==true,
+            TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=multiline and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center}))
+        make("UIPadding",obj,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10),
+            PaddingTop=UDim.new(0,6),PaddingBottom=UDim.new(0,6)})
+        obj:GetPropertyChangedSignal("Text"):Connect(function()
+            local text=obj.Text
+            if not utf8.len(text) then return end
+            local endAt=utf8.offset(text,max+1)
+            if endAt then text=string.sub(text,1,endAt-1); obj.Text=text end
+            if isNote then s.scratch=text else s.drafts[key]=text end
+        end)
+        if isNote then notes=obj end
+        return obj
+    end
+    function view.monitor() monitor=view.info("") end
+    function view.queue()
+        queueBox=block(body,UDim2.new(1,0,0,0))
+        queueBox.AutomaticSize=Enum.AutomaticSize.Y
+        stack(queueBox,6)
+    end
+    function view.update(now,words,cancel)
+        panel.Visible=s.visible
+        status.Text=s.status
+        toggle.Text=s.visible and "Hide" or "Eclipse"
+        mic.BackgroundColor3=s.listening and PAL.WARN or PAL.ACCENT
+        mic.TextColor3=PAL.DARK
+        mic.Text=s.listening and (s.mic.." • Stop") or "Start mic"
+        if s.deadline then
+            local left=math.max(0,math.ceil(s.deadline-now))
+            clock.Text=string.format("%02d:%02d",math.floor(left/60),left%60)
+        elseif s.status=="Time is up" then clock.Text=s.status
+        else clock.Text=s.dictating and "Dictation" or tostring(words).." wpm" end
+        caption.Visible=s.captions and s.caption~=""
+        caption.Text=s.caption
+        caption.TextSize=s.size
+        caption.BackgroundColor3=s.contrast and rgb(0,0,0) or PAL.CARD
+        caption.TextColor3=s.contrast and rgb(255,244,150) or PAL.TEXT
+        local offset=caption.Visible and math.min(gui.AbsoluteSize.Y*0.28,caption.AbsoluteSize.Y+10) or 0
+        panel.Size=UDim2.new(1,-20,1,-78-offset)
+        panel.Position=UDim2.new(0.5,0,0.5,-28+offset/2)
+        if monitor then
+            monitor.Text=string.format("Mic  ·  %s      %d words in the last minute",s.mic,words)
+        end
+        if notes and notes.Text~=s.scratch then notes.Text=s.scratch end
+        if queueBox then
+            local keys={}
+            for _,item in ipairs(s.queue) do table.insert(keys,tostring(item.id)) end
+            local key=table.concat(keys,",")
+            if lastQueue~=key then
+                lastQueue=key
+                wipe(queueBox)
+                if #s.queue==0 then label(queueBox,"Queue empty",UDim2.new(1,0,0,24),nil,14,PAL.DIM) end
+                for i,item in ipairs(s.queue) do
+                    local b=block(queueBox,UDim2.new(1,0,0,42))
+                    local line=label(b,tostring(i).."   "..item.text,UDim2.new(1,-94,1,0),nil,14)
+                    line.TextWrapped=false; line.TextTruncate=Enum.TextTruncate.AtEnd
+                    button(b,"Cancel",UDim2.fromOffset(84,40),UDim2.new(1,-84,0,0),function() cancel(item.id) end)
+                end
+            end
+        end
+    end
+    return view
+end
+return View
+]]></ProtectedString></Properties></Item></Item></Item></roblox>
