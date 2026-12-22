@@ -8,6 +8,10 @@ end
 assert(src:find('B.voice = function() UIAPI.buildVoicePanel(screenGui) end',1,true))
 assert(src:find('voice = true, accessibility = true, speak = true, social = true',1,true))
 local pre,post=assert(io.open("tools/test_voice_access.lua")):read("a"):match("\n%-%- MOCKS\n(.-)\n%-%- IMPL\n(.-)\n%-%- END MOCKS")
+local names={}
+for name in assert(src:match("K%.LIST = (%b{})")):gmatch('S%("([^"]+)"') do names[#names+1]=string.format("%q",name) end
+pre=pre:gsub("VOICE_PRESETS",function()return assert(src:match("local PRESETS = (%b{})"))end)
+pre=pre:gsub("VOICE_STYLES",table.concat(names,","))
 local suite=pre.."\n"..block:gsub("\n;","\n").."\n    return C,A,V,s,measure\nend)()\n"..post
 if arg[2]=="--luau" then print(suite) else assert(load(suite,"Eclipse voice suite"))() end
 --[====[
@@ -156,6 +160,13 @@ local function uiWindow(p,key,title,size,pos)
     UIAPI.panels[key]=f
     return f
 end
+local Theme={presets=VOICE_PRESETS,usePreset=function(name)UIAPI.theme=name end}
+UIAPI.KHStyle={STYLES={"Standard","Kingdom Hearts","Sword Art Online",VOICE_STYLES}}
+local Aura={order={"reaper","rose_inferno","locked"}}
+local worn,wears=nil,0
+UIAPI.Library={models={{id="rose_inferno",name="Rosé Inferno"}},rarity={},
+    niceName=function(id)return id end,owned=function(id)return id~="locked"end,
+    wearSelf=function(id)assert(id~="locked");worn=id;Cfg.myAura=id;wears=wears+1;return true end}
 local C,A,V,s,measure =
 -- IMPL
 local gui=make("ScreenGui",{DisplayOrder=8},nil)
@@ -173,6 +184,32 @@ assert(not s.capture and not latest("Wire") and #queue==0)
 UIAPI.buildVoicePanel(gui)
 H.voice()
 local f=UIAPI.panels.voice
+local guided,total={},0
+for _,g in ipairs(C.guide)do
+    for _,phrase in ipairs(g)do
+        local spoken=C.parse("Eclipse, "..phrase..".",true)
+        assert(spoken and spoken~="unknown" and C.parse(phrase,false)==spoken or
+            (type(spoken)=="function" and type(C.parse(phrase,false))=="function"),phrase)
+        assert(not C.parse(phrase,true) and not guided[phrase],phrase)
+        guided[phrase]=true;total=total+1
+    end
+end
+assert(total>=200)
+print(total.." distinct guided voice examples, "..#C.guide.." categories")
+for _,text in ipairs({"kick all","serverban me","bring others","trade user","delete note","send hello","open settings and kick all"})do
+    assert(C.parse("Eclipse "..text,true)=="unknown",text)
+end
+tap("Commands");tap("Category ›");tap("Category ›");tap("Controls")
+UIAPI.panels.news={Visible=false}
+C.input("open news",false);C.input("open news",false);assert(UIAPI.panels.news.Visible)
+C.input("close news",false);assert(not UIAPI.panels.news.Visible)
+C.input("theme rose",false);assert(UIAPI.theme=="Rose")
+C.input("voice number thirty one",false);assert(s.voice==31)
+C.input("use US female one voice",false);assert(s.voice==4)
+C.input("set speech speed to one hundred and twenty-five percent",false);assert(s.speed==125)
+C.input("speech speed 250",false);assert(s.speed==125)
+C.input("set caption duration to eight seconds",false);assert(s.seconds==8)
+C.input("standard profile",false)
 for _,size in ipairs({{320,568},{390,844},{844,390},{568,274},{1366,768}}) do
     gui.AbsoluteSize=Vector2.new(size[1],size[2])
     local k=f:FindFirstChildOfClass("UIScale").Scale
@@ -213,6 +250,16 @@ mic.Active=false;mic.Muted=false;assert(s.mic=="Inactive")
 mic.Active=true
 assert(s.mic=="Ready" and mic:GetPropertyChangedSignal("Muted"):count()==1)
 assert(latest("Wire").SourceInstance==mic)
+speak("wear aura reaper");assert(wears==0)
+speak("Eclipse, wear aura Rosé Inferno.");assert(worn=="rose_inferno")
+speak("Eclipse wear aura locked");assert(wears==1)
+speak("Eclipse remove aura");assert(not worn and wears==2)
+speak("Eclipse start timer for 10 seconds");step(3);speak("Eclipse pause timer")
+step(12);assert(not s.deadline and s.paused==7 and alarm==1)
+speak("Eclipse add a minute");speak("Eclipse resume timer");assert(s.deadline==t+67)
+speak("Eclipse cancel timer");assert(not s.deadline and not s.paused)
+speak("Eclipse open notes");assert(s.tab=="Access" and s.page.Access=="Notes")
+speak("Eclipse open mic controls");assert(s.tab=="Voice")
 local overlay=widget("EclipseConversation","Name","ScreenGui")
 local function bounds()
     local height=f.Size.Y.Offset*f:FindFirstChildOfClass("UIScale").Scale
@@ -302,6 +349,9 @@ tap("Cancel #"..id1);assert(s.play.id==id3 and latest("AudioTextToSpeech").Volum
 first.Ended:fire();timeout();assert(s.play.id==id3)
 latest("AudioTextToSpeech").Ended:fire();assert(not s.play and #s.queue==0)
 step(.7);assert(latest("AudioSpeechToText")~=prior and s.ready)
+speak("Eclipse play phrase one");flush()
+assert(s.play and s.queue[1].text=="kitten!" and s.phrases[1].uses==2)
+C.input("skip phrase",false);step(1);assert(s.ready and not s.play)
 A.say("slow");flush();step(121)
 assert(not s.play and #s.queue==0)
 A.say("cancel before generation");local lateJob=s.play.job.fn

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.22-315" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.22-316" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -44103,6 +44103,8 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if spoken and not command then return nil end
         line=command or line
         if actions[line] then return actions[line] end
+        local run=C.extra(line)
+        if run then return run end
         line=line:gsub("^set a timer","start a timer"):gsub("^set timer","start timer"):gsub("^start a timer","start timer")
         if line=="start timer" then return "timer",300 end
         local t=line:match("^start timer for (.+)$") or line:match("^start timer (.+)$")
@@ -44119,7 +44121,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     function C.action(a,n)
         if not alive() then return end
-        if a=="settings" then
+        if type(a)=="function" then
+            local ok=pcall(a)
+            if not ok and alive() then feedback("Control unavailable. Check the relevant window.") end
+        elseif a=="settings" then
             visible(true)
             if not settingsFrame then return feedback("Settings are still loading.") end
             settingsFrame.Visible=true
@@ -44135,9 +44140,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             feedback(a=="show" and "Interface restored" or "Use Restore or say Eclipse, show interface.")
         elseif a=="timer" then
             if not n or n<1 or n>3600 or n%1~=0 then return feedback("Use 1 second to 1 hour. Try start timer for 2 minutes.") end
-            s.deadline,s.alert=now()+n,nil
+            s.deadline,s.alert,s.paused,s.lastDuration=now()+n,nil,nil,n
             feedback("Timer running")
-        elseif a=="cancel" then s.deadline,s.alert=nil,nil; feedback("Timer canceled")
+        elseif a=="cancel" then s.deadline,s.alert,s.paused=nil,nil,nil; feedback("Timer canceled")
         elseif a=="dictate" then
             s.dictating=true
             if not s.capture then V.open("Voice","Controls"); feedback("Dictation armed. Choose Start listening to connect.")
@@ -44522,6 +44527,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     local redraw,fit
     local function setText(obj,t) if obj and obj.Text~=t then obj.Text=t end end
     local function timer()
+        if s.paused then
+            local left=math.ceil(s.paused)
+            return string.format("Paused %02d:%02d",math.floor(left/60),left%60)
+        end
         if s.deadline then
             local left=math.max(0,math.ceil(s.deadline-now()))
             return string.format("%02d:%02d",math.floor(left/60),left%60)
@@ -44764,22 +44773,35 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         buttons({"Run command",command},{"Open settings",perform("settings")})
         buttons({"Hide interface",perform("hide")},{function()return "Performance • "..(UIAPI.lowEnd() and "On" or "Off") end,
             function() C.action(UIAPI.lowEnd() and "normal" or "eco") end})
-        line(function() return s.deadline and ("Time remaining   "..timer()) or "Timer   •   1 second to 1 hour" end,30,true)
+        line(function() return (s.deadline or s.paused) and ("Time remaining   "..timer()) or "Timer   •   1 second to 1 hour" end,30,true)
         field("duration","Duration, e.g. 2 minutes 30 seconds",38,false,nil,65)
         buttons({"Start timer",function() local t=trim(current("duration"));C.input(t=="" and "start timer" or "start timer for "..t,false) end},
             {"Cancel timer",perform("cancel")})
+        buttons({function()return s.paused and "Resume timer" or "Pause timer" end,function()
+            C.input(s.paused and "resume timer" or "pause timer",false)
+        end},{"Add one minute",function()C.input("extend timer",false)end})
         buttons({"Open notes",go("Access","Notes")},{"Reset audio",perform("reset")})
         line("Reset restores the Eclipse voice, speed and volume. It leaves your game audio and saved profiles alone.",58)
     end
     function pages.Commands()
-        line("Say “Eclipse,” then one of these phrases",34,true)
-        line("Choose any example to run it. Use Tab and Enter to move between controls. The mic is always opt-in.",60)
-        for _,phrase in ipairs({"Open settings","Enable performance mode","Disable performance mode","Start a timer",
-            "Start a timer for thirty seconds","Cancel timer","Switch to my podcast profile","Switch to my clear profile",
-            "Switch to my standard profile","Start dictation","Stop dictation","Captions on","Captions off","Clear captions",
-            "Open accessibility","Open speak","Open social","Hide interface","Show interface","Conversation mode",
-            "Reset my audio settings","Stop playback","Stop listening"}) do
-            buttons({phrase,function() C.input(phrase,false) end})
+        local guide=C.guide
+        local idx=s.guideIndex or 1
+        local group=guide[idx]
+        local total=math.ceil(#group/9)
+        local page=math.clamp(s.guidePage or 1,1,total)
+        local function category(d)
+            s.guideIndex=(idx-1+d)%#guide+1;s.guidePage=1;redraw(false)
+        end
+        line("Say “Eclipse” first. Tap a phrase to run it. Replace numbers or aura names with your own.",60,true)
+        buttons({"‹ Category",function()category(-1)end},{group.name,function()category(1)end},{"Category ›",function()category(1)end})
+        if total>1 then
+            buttons({"Previous",function()s.guidePage=(page-2)%total+1;redraw(false)end},
+                {page.." / "..total,function()s.guidePage=1;redraw(false)end},
+                {"Next",function()s.guidePage=page%total+1;redraw(false)end})
+        end
+        for i=(page-1)*9+1,math.min(page*9,#group) do
+            local phrase=group[i]
+            buttons({phrase,function()C.input(phrase,false)end})
         end
     end
     function pages.Activity()
@@ -44899,6 +44921,15 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end})
         end
     end
+    function C.boardRows()
+        local rows={}
+        for _,v in ipairs(s.phrases) do if s.filter=="" or v.category==s.filter then table.insert(rows,v) end end
+        table.sort(rows,function(a,b)
+            if s.sort and a.uses~=b.uses then return a.uses>b.uses end
+            return a.id>b.id
+        end)
+        return rows
+    end
     function pages.Board()
         local seen,cats={}, {""}
         for _,v in ipairs(s.phrases) do
@@ -44910,15 +44941,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end},{function()return s.sort and "Frequent first" or "Newest first" end,function()s.sort=not s.sort;redraw(false) end},
         {"Add phrase",function() s.editPhrase=nil;s.drafts.line="";V.open("Speak","Studio") end})
         line("Tap the category to cycle. Tap a phrase to play it locally using its saved voice.",48)
-        local rows={}
-        for _,v in ipairs(s.phrases) do if s.filter=="" or v.category==s.filter then table.insert(rows,v) end end
-        table.sort(rows,function(a,b)
-            if s.sort and a.uses~=b.uses then return a.uses>b.uses end
-            return a.id>b.id
-        end)
+        local rows=C.boardRows()
         if #rows==0 then line("Your saved phrases will appear here.",42,true) end
-        for _,v in ipairs(rows) do
-            line(v.category.."   •   "..v.tag.."   •   "..voices[v.voice].name.."   •   "..v.uses.." uses",42)
+        for i,v in ipairs(rows) do
+            line("#"..i.."   •   "..v.category.."   •   "..v.tag.."   •   "..voices[v.voice].name.."   •   "..v.uses.." uses",42)
             buttons({cut(v.text:gsub("%s+"," "),66),function()
                 if A.say(v.text,v.voice) then v.uses=v.uses+1;redraw(true) end
             end})
@@ -45104,6 +45130,367 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if not f then return note("Voice","The window could not open.",PAL.DANGER) end
         turnPage(tab or "Voice",page)
     end
+    -- A closed vocabulary shared by recognition, typed input and the phrase
+    -- guide. Only fixed handlers below can run. Free text is never a command.
+    local extra, groups, index = {}, {}, {}
+    C.guide=groups
+    local function example(group,phrase)
+        if not index[group] then
+            index[group]={name=group}
+            groups[#groups+1]=index[group]
+        end
+        table.insert(index[group],phrase)
+    end
+    local function add(group,phrase,fn,alias)
+        if group then example(group,phrase) end
+        extra[phrase]=fn
+        if alias then extra[alias]=fn end
+    end
+    local function invoke(fn,...)
+        if type(fn)~="function" then return feedback("That control is unavailable here.") end
+        return fn(...)
+    end
+    local function showPanel(key,on)
+        if on then visible(true) end
+        local f
+        if key=="settings" then f=settingsFrame
+        elseif on then f=UIAPI.panels[key]
+        else f=rawget(UIAPI.panels,key) end
+        if not f then
+            if on then feedback("That window is unavailable.") end
+            return
+        end
+        if f.Visible~=on then f.Visible=on end
+        if on then
+            UIAPI.focusWindow(f)
+            if UIAPI.syncFns[key] then UIAPI.syncFns[key]() end
+        end
+    end
+    for _,phrase in ipairs({"open settings","enable performance mode","disable performance mode","start a timer",
+        "start dictation","stop dictation","captions on","captions off","conversation mode","hide interface",
+        "show interface","reset my audio settings","stop playback","stop listening"}) do example("Essentials",phrase) end
+
+    for _,entry in ipairs({
+        {"hub","hub"},{"news","news"},{"credits","credits"},{"reanim","reanim","animations"},
+        {"emotes","emotes"},{"animation bundles","animbundle"},{"performance","performance","performance panel"},
+        {"aura library","library","auras"},{"games","games","mini games"},{"game boy","gameboy"},
+        {"game boy advance","gba"},{"shaders","shaders"},{"visual effects","vfx","sky presets"},
+        {"server browser","finder","finder"},{"tag list","taglist","tags"},
+        {"voice","voice","voice panel"},{"settings","settings"},
+    }) do
+        local name,key,alt=entry[1],entry[2],entry[3]
+        for _,verb in ipairs({"open","close"}) do
+            local on=verb=="open"
+            if not (on and (key=="voice" or key=="settings")) then
+                add(on and "Open windows" or "Close windows",verb.." "..name,function()
+                    showPanel(key,on)
+                    if on and key=="library" and UIAPI.Library.showPage then UIAPI.Library.showPage("Library") end
+                end,alt and verb.." "..alt)
+            end
+        end
+    end
+    for _,pair in ipairs({{"general settings","General"},{"appearance","Look"},{"windows","Windows"}}) do
+        local name,page=pair[1],pair[2]
+        add("Navigation","open "..name,function()showPanel("settings",true);invoke(UIAPI.settingsTab,page)end)
+    end
+    for _,pair in ipairs({{"home","Home"},{"favorites","Favourites"},{"command list","Commands"},{"players","Players"},
+        {"waypoints","Waypoints"},{"keybinds","Binds"},{"grip editor","Grip"}}) do
+        local name,page=pair[1],pair[2]
+        add("Navigation","open "..name,function()
+            visible(true);UIAPI.Hub.open(page);showPanel("hub",true)
+        end)
+    end
+    local function menu(on)
+        if on then visible(true) end
+        if not UIAPI.Menu or not UIAPI.Menu.allowed() then return showPanel("hub",on) end
+        local sao=UIAPI.SAOStyle
+        if Cfg.uiStyle=="Sword Art Online" and sao then
+            local gui=sao.menu and sao.menu.gui
+            local shown=gui and gui.Parent and gui.Enabled or false
+            if shown~=on then sao.toggleMenu() end
+        else showPanel("menu",on) end
+    end
+    add("Navigation","open menu",function()menu(true)end,"show menu")
+    add("Navigation","close menu",function()menu(false)end,"hide menu")
+    add("Navigation","show player list",function()visible(true);UIAPI.PlayerList.show(true)end,"open player list")
+    add("Navigation","hide player list",function()UIAPI.PlayerList.show(false)end,"close player list")
+    add("Navigation","open aura rolls",function()
+        showPanel("library",true);invoke(UIAPI.Library.showPage,"Roll")
+    end,"open rng")
+    for _,tab in ipairs(tabs) do
+        for _,name in ipairs(choices[tab]) do
+            local target,page=tab,name
+            local title=({Controls="mic controls",Commands="voice commands",Activity="activity",Studio="speech studio",
+                Board="soundboard",Words="pronunciations",Choices="interaction preferences"})[page] or page:lower()
+            add("Voice pages","open "..title,function() V.open(target,page) end,"show "..title)
+        end
+    end
+    for _,p in ipairs({"open voice","open accessibility","open speak","open social"}) do example("Voice pages",p) end
+    extra["voice help"]=extra["open voice commands"]
+    extra["open commands"]=extra["open command list"]
+    extra["open key binds"]=extra["open keybinds"]
+    for _,name in ipairs({"accessibility","speak","social","notes","soundboard"}) do extra["close "..name]=extra["close voice"] end
+    for _,step in ipairs({-1,1}) do
+        local delta=step
+        local dir=delta==1 and "next" or "previous"
+        add("Voice pages",dir.." tab",function()
+            V.open(tabs[((table.find(tabs,s.tab) or 1)-1+delta)%#tabs+1])
+        end)
+        add("Voice pages",dir.." page",function()
+            local list=choices[s.tab]
+            V.open(s.tab,list[((table.find(list,s.page[s.tab]) or 1)-1+delta)%#list+1])
+        end)
+        add("Voice pages",delta>0 and "scroll down" or "scroll up",function()
+            if not activePanel() then return feedback("Open Voice first.") end
+            body.CanvasPosition=Vector2.new(0,math.max(0,body.CanvasPosition.Y+delta*math.max(60,frame.Size.Y.Offset-212)))
+        end)
+    end
+
+    add("Timers","pause timer",function()
+        if s.deadline and s.deadline>now() then
+            s.paused,s.deadline=s.deadline-now(),nil
+            feedback("Timer paused")
+        else feedback(s.paused and "Already paused" or "No running timer") end
+    end)
+    add("Timers","resume timer",function()
+        if not s.paused then return feedback("No paused timer") end
+        s.deadline,s.paused=now()+s.paused,nil
+        feedback("Timer resumed")
+    end)
+    add("Timers","time remaining",function()feedback(timer()~="" and timer() or "No timer")end,"how much time is left")
+    add("Timers","restart timer",function()C.action("timer",s.lastDuration or 300)end)
+    add("Timers","extend timer",function()
+        local left=s.paused or (s.deadline and s.deadline-now())
+        if not left or left<=0 then return feedback("Start a timer first.") end
+        if left>3540 then return feedback("Timer limit is one hour.") end
+        if s.paused then s.paused=left+60 else s.deadline=s.deadline+60 end
+        feedback("One minute added")
+    end,"add a minute")
+    for _,p in ipairs({"cancel timer","start timer for thirty seconds","start timer for five minutes","start timer for one hour"}) do example("Timers",p) end
+    add("Captions","high contrast on",function()s.contrast=true;feedback("High contrast on")end,"enable high contrast")
+    add("Captions","high contrast off",function()s.contrast=false;feedback("High contrast off")end,"disable high contrast")
+    add("Captions","preview captions",function()
+        s.caption="Eclipse • This is how your captions will look."
+        s.untilCaption=now()+s.seconds;V.update()
+    end)
+    example("Captions","clear captions")
+    add("Captions","reset captions",function()
+        s.contrast,s.size,s.seconds,s.captions=false,20,10,true
+        feedback("Caption defaults restored")
+    end)
+    add("Notes","recover note",function()
+        if not s.recovery then return feedback("No cleared note to recover.") end
+        s.note,s.recovery=s.recovery,s.note~="" and s.note or nil
+        feedback("Note restored")
+    end,"undo clear note")
+    add("Notes","note length",function()feedback(length(s.note).." of 4000 characters used")end)
+    add("Notes","new paragraph",function()
+        if not s.dictating then return feedback("Start dictation first.") end
+        C.note(s.note.."\n");V.update()
+    end,"new line")
+    add("Notes","speech rate",function()feedback(measure(now()).." words in the last minute")end,"words per minute")
+    for _,pair in ipairs({{"pause dictation","finish"},{"resume dictation","dictate"},{"start taking notes","dictate"},
+        {"stop taking notes","finish"},{"turn captions on","captions"},{"turn captions off","silent"},
+        {"show interface again","show"},{"stop microphone","off"},{"mute eclipse mic","off"},
+        {"stop speaking","quiet"},{"clear queue","quiet"},{"cancel playback","quiet"}}) do
+        local a=pair[2]
+        add(nil,pair[1],function()C.action(a)end)
+    end
+    for _,name in ipairs({"Standard","Podcast","Clear"}) do
+        local key=name
+        example("Speech",key:lower().." profile")
+        add("Speech","save "..key:lower().." profile",function()C.profile(key,true);feedback(key.." saved for this session")end)
+    end
+    local function play(text,voice)
+        if not s.outputOK then V.open("Speak","Studio") end
+        return A.say(text,voice)
+    end
+    add("Speech","preview voice",function()play("This is your Eclipse voice preview.")end,"test voice")
+    add("Speech","play draft",function()play(s.drafts.line or "")end)
+    add("Speech","skip phrase",function()
+        if s.play then A.cancel(s.play.id) else feedback("No active phrase") end
+    end,"skip playback")
+    add("Speech","favorite voice",function()s.stars[s.voice]=true;feedback("Voice added to favorites")end)
+    add("Speech","unfavorite voice",function()s.stars[s.voice]=nil;feedback("Voice removed from favorites")end)
+    for _,dir in ipairs({-1,1}) do
+        local delta=dir
+        add("Speech",delta==1 and "next voice" or "previous voice",function()
+            for i=1,#voices do
+                local j=(s.voice-1+i*delta)%#voices+1
+                if not s.onlyStars or s.stars[j] then chooseVoice(j);return feedback(voices[j].name) end
+            end
+            feedback("Mark a favorite first.")
+        end)
+    end
+    for i,v in ipairs(voices) do
+        local n,label=i,v.name
+        local spoken=label:lower():gsub(" 1$"," one"):gsub(" 2$"," two")
+        add("Voices","use "..spoken.." voice",function()
+            s.onlyStars=false;chooseVoice(n);feedback(label)
+        end,"use "..label:lower().." voice")
+    end
+
+    local function number(value)
+        if value:match("^%d+$") then return tonumber(value) end
+        if value=="one hundred" then return 100 end
+        if value=="two hundred" then return 200 end
+        local tail=value:match("^one hundred and (.+)$") or value:match("^one hundred (.+)$")
+        local base=tail and 100 or 0
+        local word=tail or value
+        if word=="zero" then return base end
+        if word=="a" or word=="an" then return end
+        local tens={seventy=70,eighty=80,ninety=90}
+        if amounts[word] or tens[word] then return base+(amounts[word] or tens[word]) end
+        local a,b=word:match("^(%a+) (%a+)$")
+        local x,y=tens[a] or amounts[a],amounts[b]
+        if x and x>=20 and x%10==0 and y and y<10 and b~="a" and b~="an" then return base+x+y end
+    end
+    local numeric={}
+    local function range(group,name,lo,hi,default,fn)
+        numeric[name]={lo,hi,fn}
+        example(group,name.." "..default)
+    end
+    for _,row in ipairs({
+        {"caption size","size",14,36,2,24,"px","larger captions","smaller captions"},
+        {"caption duration","seconds",2,30,2,12,"s","longer captions","shorter captions"},
+        {"speech speed","speed",50,200,10,100,"%","speak faster","speak slower"},
+        {"speech volume","volume",0,100,10,65,"%","speak louder","speak softer"},
+    }) do
+        local name,key,lo,hi,step,sample,suffix=table.unpack(row)
+        local group=(key=="seconds" or key=="size") and "Captions" or "Speech"
+        local function set(value)
+            s[key]=math.clamp(value,lo,hi)
+            feedback(name.." "..s[key]..suffix)
+        end
+        range(group,name,lo,hi,sample,set)
+        add(group,row[8],function()set(s[key]+step)end)
+        add(group,row[9],function()set(s[key]-step)end)
+    end
+    range("Speech","voice number",1,#voices,4,function(i)extra["use "..voices[i].name:lower().." voice"]()end)
+    range("Speech","play phrase",1,40,1,function(i)
+        local filtered=C.boardRows()
+        local phrase=filtered[i]
+        if not phrase then return feedback("No phrase at that position in the soundboard.") end
+        if play(phrase.text,phrase.voice) then
+            phrase.uses=phrase.uses+1
+            if activePanel() and onPage("Board") then redraw(true) end
+        end
+    end)
+    s.previousLevels={}
+    for _,which in ipairs({"master","menu","aura"}) do
+        local key=which
+        local function set(value)invoke(H.volume,{key,tostring(math.clamp(value,0,100))})end
+        local function level()return UIAPI.MenuSound.volume(key)end
+        range("Volume",key.." volume",0,100,50,set)
+        add("Volume",key.." volume up",function()set(level()+10)end)
+        add("Volume",key.." volume down",function()set(level()-10)end)
+        add("Volume","mute "..key.." sounds",function()
+            if level()>0 then s.previousLevels[key]=level();set(0) end
+        end)
+        add("Volume","unmute "..key.." sounds",function()
+            if level()==0 then set(s.previousLevels[key] or 100) end
+        end)
+    end
+    extra["volume up"]=extra["master volume up"]
+    extra["volume down"]=extra["master volume down"]
+    add("Volume","check volume",function()invoke(H.volume,{})end)
+    local function fixed(group,name,handler,value,alias)
+        add(group,name,function()invoke(H[handler],{value})end,alias)
+    end
+    for _,side in ipairs({"left","right","top","bottom","free"}) do fixed("Dock","dock "..side,"dock",side) end
+    for _,flag in ipairs({"on","off"}) do
+        local on=flag=="on"
+        local verb=on and "show " or "hide "
+        fixed("Dock",verb.."dock","dock",flag)
+        fixed("Interface","mobile mode "..flag,"mobile",flag)
+        fixed("Appearance","shaders "..flag,"shaders",flag)
+        fixed("Interface",verb.."tags",on and "showtags" or "hidetags")
+        for _,pair in ipairs({{"status bar","statusOn","statusbar"},{"profile panel","profileOn","profile"}}) do
+            local text,key,handler=table.unpack(pair)
+            add("Dock",verb..text,function()if (Cfg[key]~=false)~=on then invoke(H[handler],{}) end end)
+        end
+        add("Dock","dock auto hide "..flag,function()
+            if (Cfg.dockAuto==true)~=on then invoke(H.dock,{"autohide"}) end
+        end)
+    end
+    fixed("Interface","automatic mobile mode","mobile","auto")
+    fixed("Interface","automatic performance mode","lowend","auto")
+    for _,style in ipairs(UIAPI.KHStyle and UIAPI.KHStyle.STYLES or {"Standard","Kingdom Hearts","Sword Art Online"}) do
+        local name=style:lower():gsub("8%-bit","eight bit")
+        fixed("Styles",name.." style","uistyle",style,"use "..name.." style")
+    end
+    for _,kind in ipairs({"default","glove","light","keyblade"}) do fixed("Interface",kind.." cursor","cursor",kind) end
+    range("Interface","cursor size",16,128,48,function(n)invoke(H.cursor,{tostring(n)})end)
+    for _,period in ipairs({"dawn","day","dusk","night"}) do fixed("Appearance","set time to "..period,"time",period,period.." lighting") end
+    fixed("Appearance","reset lighting time","untime")
+    fixed("Appearance","reset field of view","fov","reset")
+    range("Appearance","field of view",1,120,70,function(n)invoke(H.fov,{tostring(n)})end)
+    for _,preset in ipairs(Theme and Theme.presets or {}) do
+        local name=preset.name
+        add("Themes","theme "..name:lower(),function()Theme.usePreset(name)end)
+    end
+
+    local function auraKey(text)
+        return trim(text:lower():gsub("é","e"):gsub("’",""):gsub("'",""):gsub("[%p%s]+"," "))
+    end
+    local function selectAura(query)
+        local L=UIAPI.Library
+        if not L or not Aura then return feedback("Aura library is unavailable.") end
+        local ids,known,match,ambiguous={},{},nil,false
+        local function consider(id,name)
+            if known[id] or L.owned(id) then
+                if not known[id] then ids[#ids+1]=id;known[id]=true end
+            else return end
+            if query==auraKey(id) or (name and query==auraKey(name)) then
+                if match and match~=id then ambiguous=true end
+                match=id
+            end
+        end
+        for _,id in ipairs(Aura.order) do consider(id,L.niceName(id)) end
+        for _,list in ipairs({L.models,L.rarity}) do
+            for _,v in ipairs(list) do consider(v.id,v.name) end
+        end
+        if type(query)=="number" and #ids>0 then
+            table.sort(ids)
+            local pos=table.find(ids,Cfg.myAura) or (query==1 and 0 or 1)
+            match=ids[(pos-1+query)%#ids+1]
+        end
+        if ambiguous then return feedback("Multiple matches. Choose the aura in your library.") end
+        if not match then return feedback("No owned match. Open the aura library to check its name.") end
+        if match==Cfg.myAura then return feedback("Already wearing "..L.niceName(match)) end
+        local ok,why=L.wearSelf(match)
+        feedback(ok and "Wearing "..L.niceName(match) or tostring(why or "Cannot wear this aura."))
+    end
+    add("Auras","next aura",function()selectAura(1)end)
+    add("Auras","previous aura",function()selectAura(-1)end)
+    add("Auras","remove aura",function()
+        if Cfg.myAura then UIAPI.Library.wearSelf(nil) end
+        feedback("Personal aura off")
+    end,"aura off")
+    add("Auras","current aura",function()
+        feedback(Cfg.myAura and UIAPI.Library.niceName(Cfg.myAura) or "No personal aura equipped")
+    end)
+    example("Auras","wear aura reaper")
+    function C.extra(line)
+        line=line:gsub("^u s ","us "):gsub("^use u s ","use us "):gsub("^use u k ","use uk ")
+        if extra[line] then return extra[line] end
+        local aura=line:match("^wear aura (.+)$") or line:match("^equip aura (.+)$")
+        if aura then return function()selectAura(auraKey(aura))end end
+        local request=line:gsub("^set ",""):gsub(" percent$",""):gsub("%%$","")
+        for key,info in pairs(numeric) do
+            if request:sub(1,#key+1)==key.." " then
+                local raw=request:sub(#key+2):gsub("^to ","")
+                if key=="caption duration" then raw=raw:gsub(" seconds?$","") end
+                local n=number(raw)
+                if not n or n<info[1] or n>info[2] then
+                    return function()feedback("Use "..key.." from "..info[1].." to "..info[2]..".")end
+                end
+                return function()info[3](n)end
+            end
+        end
+    end
+
+
     function C.layout(width,height,zoom)
         -- The rest of Eclipse scales a desktop canvas. Let this narrow window
         -- reflow before shrinking the text or touch targets on a phone.
