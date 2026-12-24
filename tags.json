@@ -519,5 +519,38 @@
   "members": [
    "10446152648"
   ]
+ },
+ {
+  "name": "Pubny",
+  "text": "Pubby",
+  "sub": "Internet Canine",
+  "color": [
+   255,
+   171,
+   171
+  ],
+  "rainbow": false,
+  "glitch": false,
+  "size": 22,
+  "offset": 8,
+  "font": "Code",
+  "backdrop": {
+   "on": true,
+   "color": [
+    18,
+    18,
+    22
+   ],
+   "transparency": 0.35,
+   "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/030bf5d273a7dddb.png",
+   "imageTransparency": 0.15,
+   "round": true
+  },
+  "pfp": {
+   "mode": "custom",
+   "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/4519aa50ef68fcd1.png",
+   "round": false
+  },
+  "members": []
  }
 ]
