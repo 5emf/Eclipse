@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-329" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-330" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6774,6 +6774,7 @@ do
                     VCB.log("leaveVoice: " .. (okV and "done" or tostring(why)))
                 end)
                 task.wait(2)
+                local quiet = {} -- the handlers switched off
                 if type(getconnections) == "function" then
                     local okC, list = pcall(getconnections, voiceInternal.StateChanged)
                     list = okC and type(list) == "table" and list or {}
@@ -6785,7 +6786,7 @@ do
                         local done = false
                         if off[index] and connection then
                             done = pcall(function() connection:Disable() end)
-                            if done then disabled = disabled + 1 end
+                            if done then disabled = disabled + 1; quiet[#quiet + 1] = connection end
                         end
                         VCB.log(("  #%d %s %s"):format(index, off[index] and (done and "DISABLED" or "disable FAILED") or "kept", VCB.sourceOf(connection)))
                     end
@@ -6808,6 +6809,48 @@ do
                 local t = 0
                 while voiceState() and voiceState() ~= "Joined" and t < 10 do task.wait(0.25); t = t + 0.25 end
                 VCB.log("voice state: " .. tostring(voiceState()) .. " after " .. (1 + t) .. " s")
+                -- Roblox's voice manager heard "Ended" but, with its handler off, never "Joined": it keeps your mic off its list
+                -- of users and closes it the moment it records (the owner's fourth report: 0.2 s after the server said on).
+                -- So the quiet handlers are told about the rejoin; then Roblox opens the mic by itself, as it was before.
+                local function micBack(sec)
+                    local w = 0
+                    while w < sec do
+                        local d = UIAPI and UIAPI.Mic and UIAPI.Mic.device and UIAPI.Mic.device(plr)
+                        if d and d.Active == true then return true end
+                        task.wait(0.25); w = w + 0.25
+                    end
+                    return false
+                end
+                if #quiet > 0 then
+                    say("Giving your mic back to Roblox voice")
+                    local VS = Enum.VoiceChatState
+                    local function tell(from, to)
+                        for i, c in ipairs(quiet) do
+                            local okF, why = pcall(function() c:Enable(); c:Fire(from, to) end)
+                            VCB.log(("told quiet handler %d: %s -> %s: %s"):format(i, from.Name, to.Name, okF and "ok" or tostring(why)))
+                        end
+                    end
+                    tell(VS.Ended, VS.Joining)
+                    task.wait(0.2)
+                    tell(VS.Joining, VS.Joined)
+                    local back = micBack(3)
+                    VCB.log("mic recording again: " .. tostring(back))
+                    if not back then
+                        -- the executor cannot replay it: leave and join once more with the handlers on
+                        say("Joining once more so Roblox sees it")
+                        for _, c in ipairs(quiet) do pcall(function() c:Enable() end) end
+                        pcall(function() voiceService:leaveVoice() end)
+                        task.wait(2)
+                        pcall(function() voiceService:joinVoice() end)
+                        local w = 0
+                        repeat task.wait(0.25); w = w + 0.25 until voiceState() == "Joined" or w >= 10
+                        back = micBack(5)
+                        VCB.log("second join: " .. tostring(voiceState()) .. ", mic recording again: " .. tostring(back))
+                    end
+                    for _, c in ipairs(quiet) do pcall(function() c:Disable() end) end
+                    VCB.log("handlers quiet again: " .. #quiet)
+                    VCB.micCame = back
+                end
                 findMicNodes()
 
                 -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
@@ -44811,7 +44854,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             if node.Name:find("IconHitArea", 1, true) then return t, node end
             if not hit and node:IsA("GuiButton") then hit = node end
         end
-        return t, hit
+        return t, hit -- (the picture is under IntegrationIcon > 1)
     end
     -- The server decides whether a mic counts (Roblox's own VoiceDefault server script): the client tells it through the
     -- RemoteEvent SetUserActive and the server sets the mic device's Active, which then comes back to everyone. When
@@ -44832,8 +44875,23 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.told = ok and ("told " .. (on and "on" or "off")) or ("FAILED: " .. tostring(why):sub(1, 80))
         return ok
     end
+    -- Roblox's button must agree, or its voice manager closes what it believes is muted. Its picture says what it thinks;
+    -- it is only pressed when that differs.
+    local function syncRoblox(open)
+        local t, hit = robloxButton()
+        local img
+        pcall(function() img = t:FindFirstChild("IntegrationIcon", true):FindFirstChild("1").Image:lower() end)
+        if not hit or not img then return end
+        local thinks -- true = open
+        if img:find("unmuted", 1, true) or img:find("talking", 1, true) then thinks = true elseif img:find("muted", 1, true) then thinks = false end
+        if thinks == nil or thinks == open then return end
+        local ok = type(firesignal) == "function" and pcall(firesignal, hit.Activated)
+        if not ok then ok = pcall(function() for _, c in ipairs(getconnections(hit.Activated)) do c:Fire() end end) end
+        MC.log("Roblox's button showed " .. (thinks and "open" or "muted") .. ": pressed " .. (ok and "" or "FAILED"))
+        return true
+    end
     MC.WAYS = {
-        { "the voice switch and the server", function() publish(false); tellServer(true) end },
+        { "Roblox's button, the switch and the server", function() syncRoblox(true); publish(false); tellServer(true) end },
         { "the server, this PC, then the switch", function() tellServer(true); MC.setActive(MC.device(plr), true); publish(false) end },
         { "everything off, a second, on again", function(still)
             tellServer(false); publish(true)
@@ -44908,7 +44966,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             MC.opening = nil
             if want ~= MC.wasMuted then MC.log("mute") end
             if not publish(true) then muteDevice() end
-            if want ~= MC.wasMuted and not MC.hears() then tellServer(false) end -- as Roblox's own mute does
+            if (want ~= MC.wasMuted or MC.force) and not MC.hears() then -- as Roblox's own mute does
+                tellServer(false)
+                if VCB.state == "active" then syncRoblox(false) end
+            end
         else
             MC.devMuted, MC.wrongSince = nil, nil
             if d and d.Muted then pcall(function() d.Muted = false end) end
@@ -44919,11 +44980,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if UIAPI.voiceRefresh then pcall(UIAPI.voiceRefresh) end
         paint()
     end
-    VCB.applyPaused = function(value) MC.base = value and true or false; MC.apply() end
+    VCB.applyPaused = function(value) MC.base = value and true or false; MC.force = true; MC.apply(); MC.force = nil end
     function MC.mute(on)
         if not on then MC.reopens = 0 end
         MC.base, MC.held = on and true or false, false
+        MC.force = true -- asked for by hand: Roblox's button is brought in line even if Eclipse believed this already
         MC.apply()
+        MC.force = nil
     end
     function MC.setListening(on)
         MC.listening = on and true or false
@@ -45244,7 +45307,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         syncers[#syncers + 1] = function()
             local st = VCB.state
             status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
-                or st == "running" and VCB.step or "Unmute your mic, talk for about 5 seconds, then press Activate. It takes about 7 seconds."
+                or st == "running" and VCB.step or "Unmute your mic, talk for about 5 seconds, then press Activate. It takes 10 to 25 seconds."
             status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
             run.Text = st == "active" and "Active" or VCB.waiting and "Continue" or st == "running" and "Working..." or "Activate"
         end

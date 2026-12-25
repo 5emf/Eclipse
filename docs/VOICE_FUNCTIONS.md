@@ -60,3 +60,6 @@ Also in Roblox's API (names from the @rbxts/types typings, not tried): `VoiceCha
 - `VoiceChatService:rejoinVoice()` exists; `leaveVoice` can take a `VoiceClientLeaveReasons`.
 - Members the typings do not show, on the mic device: `IsReady`, `Streaming`, `MutedByLocalUser`, `DictationEnabled`, `EchoCancellation`,
   `GainControl`, `NoiseSuppression`. `MC.API` in Eclipse.lua holds the whole list and `vc debug` looks each one up.
+- Roblox's voice manager takes your mic off its list of users when voice ends and puts it back on "Joined". If it misses that (the
+  bypass disables the handler in between), it closes the mic as soon as the server says it records, and its own mic button is ignored.
+  Build 330 therefore tells the disabled handler about the rejoin before it goes quiet for good.

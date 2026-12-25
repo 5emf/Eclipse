@@ -113,13 +113,17 @@ do
                 if v and kind == "roblox" and not W.server then W.revert = W.t + 0.1 end -- set only on this PC: undone, switch too
             end })
         local function sounding() return W.talking and not W.closed and (kind == "old" or W.active) end
-        local remote = { Parent = true, FireServer = function(_, v) W.fired = (W.fired or 0) + 1; W.server = v; if kind == "roblox" then W.answer, W.say = W.t + 0.1, v end end }
+        local remote = { Parent = true, FireServer = function(_, v) W.fired = (W.fired or 0) + 1; W.server = v; if kind == "roblox" or kind == "manager" then W.answer, W.say = W.t + 0.1, v end end }
         local internal = { IsPublishPaused = function() return W.closed end, PublishPause = function(_, v)
             if kind == "locked" and not v then W.closed = false; W.revert = W.t + 0.2; return end
             W.closed = v
         end }
         local hit = { Name = "IconHitArea_toggle_mic_mute", Activated = {}, IsA = function() return true end }
-        local toggle = { Parent = true, Visible = true, GetDescendants = function() return { hit } end }
+        local pic = { Image = "rbxasset://x/MicLight/Muted.png" }
+        W.pic = pic
+        local toggle = { Parent = true, Visible = true, GetDescendants = function() return { hit } end,
+            FindFirstChild = function(_, n) return n == "IntegrationIcon" and { FindFirstChild = function() return pic end } or nil end }
+        W.manager = false -- what Roblox's voice manager believes: is the mic open?
         local HB = signal()
         local function thread(f, ...)
             local co = coroutine.create(f)
@@ -139,6 +143,7 @@ do
                 return o
             end, label = function() return { SetAttribute = function() end } end, corner = function() end, stroke = function() return {} end, parentGui = function() end, PAL = {},
             UDim2 = { new = function() end, fromOffset = function() end, fromScale = function() end }, Color3 = { fromRGB = function() end }, note = function(_, m) W.notes[#W.notes + 1] = m end, LIGHT = 1, RED = 2,
+            firesignal = function() if kind == "manager" then W.presses = W.presses + 1; W.manager = not W.manager; W.pic.Image = "rbxasset://x/MicLight/" .. (W.manager and "Unmuted0.png" or "Muted.png") end end,
             task = { spawn = thread, defer = function(f) f() end, delay = function() end, wait = function(n) return coroutine.yield(n) end } }, { __index = _G })
         assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
         W.MC, W.env, W.toggle = env.UIAPI.Mic, env, toggle
@@ -146,6 +151,7 @@ do
             for _ = 1, math.floor(sec * 20) do
                 W.t = W.t + 0.05
                 if W.answer and W.t >= W.answer then W.answer, W.active = nil, W.say end
+                if kind == "manager" and W.active ~= W.manager then W.active, W.server, W.closed = W.manager, W.manager, not W.manager end -- it enforces its own idea
                 if W.revert and W.t >= W.revert then W.revert, W.closed, W.active = nil, true, false end
                 for i = #W.jobs, 1, -1 do
                     local j = W.jobs[i]
@@ -167,6 +173,10 @@ do
     A.talking = false; A.MC.mute(true); A.run(1); A.MC.mute(false); A.run(4); check(not A.closed and A.active and A.MC.way == 1 and #A.notes == 0, "being quiet changes nothing")
     local fired = A.fired; A.run(10); check(A.fired == fired, "and nothing is sent over and over")
     A.active = false; A.run(4); check(A.active, "recording dropped: asked for again")
+    local F = world("manager"); F.manager = true; F.pic.Image = "rbxasset://x/MicLight/Unmuted0.png"; F.active = true; F.closed = false
+    F.MC.mute(true); F.run(1); check(F.closed and not F.active and F.presses == 1, "a Roblox voice manager with its own mind: muting presses its button once")
+    F.run(3); check(F.closed and F.presses == 1, "and it stays muted")
+    F.MC.mute(false); F.run(3); check(F.sounding() and F.presses == 2 and F.MC.way == 1, "unmuting too, and it stays open")
     local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that must also be set here: the second way (" .. tostring(B.MC.way) .. ")")
     local C = world("old"); C.MC.mute(false); C.run(8); check(C.sounding() and C.MC.way == 1 and tostring(C.MC.told):find("no SetUserActive", 1, true), "older voice without the remote: the switch alone")
     local D = world("locked"); D.toggle.Visible = false; D.MC.mute(false); D.run(12)
