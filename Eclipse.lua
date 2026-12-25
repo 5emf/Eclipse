@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-330" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-331" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6790,13 +6790,9 @@ do
                         end
                         VCB.log(("  #%d %s %s"):format(index, off[index] and (done and "DISABLED" or "disable FAILED") or "kept", VCB.sourceOf(connection)))
                     end
-                    if #list < VCB.FIRST_DISABLED then
-                        note("Anti VC Ban", ("Roblox's voice handlers changed (%d found, the bypass expects %d+); it may not hold. Send Eclipse/vcb_log.txt"):format(#list, VCB.FIRST_DISABLED), RED)
-                    end
                     VCB.log("disabled " .. disabled)
                 else
                     VCB.log("no getconnections in this executor: nothing disabled")
-                    note("Anti VC Ban", "Your executor has no getconnections, so the bypass cannot hold", RED)
                 end
                 task.wait(2)
                 say("Joining voice chat again")
@@ -6814,6 +6810,7 @@ do
                 -- So the quiet handlers are told about the rejoin; then Roblox opens the mic by itself, as it was before.
                 local function micBack(sec)
                     local w = 0
+                    if UIAPI and UIAPI.Mic and UIAPI.Mic.oldVoice and UIAPI.Mic.oldVoice() then return voiceState() == "Joined" end -- no device to wait for
                     while w < sec do
                         local d = UIAPI and UIAPI.Mic and UIAPI.Mic.device and UIAPI.Mic.device(plr)
                         if d and d.Active == true then return true end
@@ -6852,6 +6849,11 @@ do
                     VCB.micCame = back
                 end
                 findMicNodes()
+                -- nothing switched off = nothing is active: say so and leave the mic to Roblox's own button
+                if #quiet == 0 then
+                    error(type(getconnections) ~= "function" and "your executor has no getconnections, nothing was switched off"
+                        or "it does not work in this game, nothing was switched off. Use Roblox's own mic button")
+                end
 
                 -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
                 -- window, the mic button and its own icons over heads) takes over.
@@ -6866,6 +6868,8 @@ do
                 note("Anti VC Ban", "Active - you start muted. Use the mic button to talk", LIGHT)
             else
                 setState("idle")
+                genv.EclipseVCB = nil
+                pcall(function() VCB.micToggle.Visible = true end) -- an earlier run may have hidden it
                 VCB.log("FAILED: " .. tostring(err))
                 note("Anti VC Ban", "Bypass failed: " .. tostring(err):gsub("^.-:%d+: ", ""):sub(1, 90) .. " (log: Eclipse/vcb_log.txt)", RED)
             end
@@ -44868,10 +44872,36 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.activeRemote = ev
         return ev
     end
+    -- a game on Roblox's older voice: no mic devices, no remote, the publish switch is the whole mic
+    function MC.oldVoice()
+        if MC.device(plr) or MC.remote() then return false end
+        local ok, new = pcall(function() return game:GetService("VoiceChatService").UseNewAudioApi end)
+        return ok and new == false
+    end
+    function MC.voiceState()
+        local ok, v = pcall(function() return internal.VoiceChatState.Name end)
+        return ok and type(v) == "string" and v or nil
+    end
+    function MC.offline() local v = MC.voiceState(); return v == "Ended" or v == "Failed" end
+    -- Voice went away. After a voice suspension Roblox says this account may not use it, and no mic setting changes that.
+    function MC.sayOffline()
+        if MC.toldOffline then return end
+        MC.toldOffline = true
+        task.spawn(function()
+            local ok, allowed = pcall(function() return game:GetService("VoiceChatService"):IsVoiceEnabledForUserIdAsync(plr.UserId) end)
+            MC.allowed = ok and allowed or nil
+            if ok then MC.allowed = allowed == true end
+            MC.log("voice disconnected (" .. tostring(MC.voiceState()) .. "), account may use voice: " .. (ok and tostring(allowed) or "unknown"))
+            note("Voice chat", MC.allowed == false and "Roblox ended your voice chat: this account may not use voice right now (suspended or not enabled)"
+                or "Your voice chat is disconnected, so nobody can hear you", RED)
+            paint()
+        end)
+    end
     local function tellServer(on)
         local ev = MC.remote()
         local ok, why = false, "no SetUserActive remote here"
-        if ev then ok, why = pcall(function() ev:FireServer(on) end) end
+        if ev then ok, why = pcall(function() ev:FireServer(on) end)
+        elseif MC.oldVoice() then MC.told = "not needed (older voice)"; return true end
         MC.told = ok and ("told " .. (on and "on" or "off")) or ("FAILED: " .. tostring(why):sub(1, 80))
         return ok
     end
@@ -44900,6 +44930,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end },
     }
     function MC.open()
+        if MC.offline() then MC.sayOffline(); return end
         local token = {}
         MC.opening = token
         local first = MC.way or 1
@@ -44925,7 +44956,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                         recording = d ~= nil and d.Active == true
                     end
                     MC.log(string.format("  -> switch %s, recording %s, level %.5f, server %s", shut > 0 and "CLOSED" or "open", tostring(recording), peak, tostring(MC.told)))
-                    if shut == 0 and (recording or peak > 0) then
+                    if shut == 0 and (recording or peak > 0 or MC.oldVoice()) then
                         MC.way, MC.unsure, MC.opening, MC.recorded = i, nil, nil, recording
                         MC.log("keeping it"); paint(); return
                     end
@@ -45231,7 +45262,16 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         if now - MC.last < 0.5 then return end
         MC.last = now
-        if MC.managed() then
+        local state = MC.voiceState()
+        if state ~= MC.lastState then
+            if MC.lastState then MC.log("voice state: " .. MC.lastState .. " -> " .. tostring(state)) end
+            if VCB.state ~= "running" then
+                if MC.offline() and MC.lastState == "Joined" then MC.opening = nil; MC.sayOffline() end
+                if state == "Joined" then MC.toldOffline, MC.allowed, MC.reopens = nil, nil, 0 end
+                MC.lastState = state
+            end
+        end
+        if MC.managed() and not MC.offline() then
             local d = MC.device(plr)
             local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
             local p = paused()
@@ -45306,9 +45346,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local run = uiButton(body, "Activate", UDim2.fromOffset(IW, 34), UDim2.fromOffset(12, add(42)), function() VCB.run() end)
         syncers[#syncers + 1] = function()
             local st = VCB.state
-            status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
+            status.Text = UIAPI.Mic.offline() and (UIAPI.Mic.allowed == false and "Voice is off: Roblox says this account may not use it right now." or "Voice is disconnected.") or st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
                 or st == "running" and VCB.step or "Unmute your mic, talk for about 5 seconds, then press Activate. It takes 10 to 25 seconds."
-            status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
+            status.TextColor3 = st == "active" and not UIAPI.Mic.offline() and PAL.GOOD or PAL.DIM
             run.Text = st == "active" and "Active" or VCB.waiting and "Continue" or st == "running" and "Working..." or "Activate"
         end
         sectionTitle(body, add, "Your mic")
@@ -45445,6 +45485,8 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     -- what voice looks like from here, to copy and send back: no names of other players, only counts and their numbers
     function MC.report()
         local out = { "Eclipse build " .. tostring(genv.EclipseBuild) .. ", place " .. tostring(game.PlaceId),
+            "Voice: " .. tostring(MC.voiceState()) .. (MC.offline() and " = DISCONNECTED, nobody hears you" or "") .. (MC.allowed == false and ", this account may not use voice (suspended or not enabled)" or "")
+                .. (MC.oldVoice() and ", older voice system" or ""),
             "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
             "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
                 .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil),

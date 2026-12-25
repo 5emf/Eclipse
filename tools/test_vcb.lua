@@ -138,16 +138,16 @@ end
 do
     local env = setup({ topbar = true, handlers = 0 })
     env.VCB.run()
-    local warned = false
-    for _, n in ipairs(notes) do if n[1]:find("handlers changed (0 found", 1, true) then warned = true end end
-    check(warned, "few handlers: warning shown")
+    check(env.VCB.state == "idle" and env.genv.EclipseVCB == nil and lastNote():find("does not work in this game", 1, true), "nothing to switch off: not called active (" .. lastNote() .. ")")
+    env = setup({ topbar = true, handlers = 6 }); env.VCB.run()
+    check(env.VCB.state == "idle", "six handlers (the owner's fifth report): the same")
 end
 
 -- 5: no getconnections
 do
     local env = setup({ topbar = true, handlers = 9, noGc = true })
     env.VCB.run()
-    check(files[LOG]:find("no getconnections", 1, true), "no getconnections logged")
+    check(files[LOG]:find("no getconnections", 1, true) and env.VCB.state == "idle", "no getconnections logged, not active")
 end
 
 -- Roblox's own voice handler hears about the rejoin, then is quiet again
@@ -181,7 +181,7 @@ end
 
 -- Continue works when nothing can be read; the mute comes after "active"
 do
-    local env = setup({ handlers = 3, publishOpens = false })
+    local env = setup({ handlers = 7, publishOpens = false })
     local V, order = env.VCB, {}
     V.applyPaused = function(v) order[#order + 1] = V.state .. ":" .. tostring(v) end
     local wait0 = env.task.wait

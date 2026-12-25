@@ -114,7 +114,7 @@ do
             end })
         local function sounding() return W.talking and not W.closed and (kind == "old" or W.active) end
         local remote = { Parent = true, FireServer = function(_, v) W.fired = (W.fired or 0) + 1; W.server = v; if kind == "roblox" or kind == "manager" then W.answer, W.say = W.t + 0.1, v end end }
-        local internal = { IsPublishPaused = function() return W.closed end, PublishPause = function(_, v)
+        local internal = { VoiceChatState = { Name = "Joined" }, IsPublishPaused = function() return W.closed end, PublishPause = function(_, v)
             if kind == "locked" and not v then W.closed = false; W.revert = W.t + 0.2; return end
             W.closed = v
         end }
@@ -134,8 +134,8 @@ do
         local env = setmetatable({ typeof = type, UIAPI = { isAltClient = function() return true end, lowEnd = function() return false end },
             VCB = { state = "active", step = "", listeners = {}, micToggle = toggle, LOG = "" }, conns = {}, cleanups = {}, genv = {}, Pup = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {},
             Cfg = { micMode = "toggle", micKey = "V", micPill = {}, micIcons = false }, cfgSave = function() end, UserInputService = inputs(), RunService = { Heartbeat = HB },
-            plr = { UserId = 1, FindFirstChildWhichIsA = function() return d end }, Players = { GetPlayers = function() return {} end }, Mute = { players = {} }, Hide = { map = {} },
-            Enum = EnumS, os = { clock = function() return W.t end }, math = math2, table = table2, game = { GetService = function(_, n) if n == "RobloxReplicatedStorage" then return { FindFirstChild = function(_, x) return x == "SetUserActive" and kind ~= "old" and remote or nil end } end return internal end },
+            plr = { UserId = 1, FindFirstChildWhichIsA = function() return kind ~= "old" and d or nil end }, Players = { GetPlayers = function() return {} end }, Mute = { players = {} }, Hide = { map = {} },
+            Enum = EnumS, os = { clock = function() return W.t end }, math = math2, table = table2, game = { GetService = function(_, n) if n == "RobloxReplicatedStorage" then return { FindFirstChild = function(_, x) return x == "SetUserActive" and kind ~= "old" and remote or nil end } end if n == "VoiceChatService" then return { UseNewAudioApi = kind ~= "old", IsVoiceEnabledForUserIdAsync = function() return W.allowed ~= false end } end return internal end },
             make = function(c, p, parent)
                 local o = { Parent = parent or true, InputBegan = signal(), MouseButton1Click = signal(), SetAttribute = function() end, Position = { X = { Offset = 0, Scale = 0 }, Y = { Offset = 0, Scale = 0 } } }
                 function o:Destroy() self.Parent = nil end
@@ -146,6 +146,7 @@ do
             firesignal = function() if kind == "manager" then W.presses = W.presses + 1; W.manager = not W.manager; W.pic.Image = "rbxasset://x/MicLight/" .. (W.manager and "Unmuted0.png" or "Muted.png") end end,
             task = { spawn = thread, defer = function(f) f() end, delay = function() end, wait = function(n) return coroutine.yield(n) end } }, { __index = _G })
         assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
+        W.internal = internal
         W.MC, W.env, W.toggle = env.UIAPI.Mic, env, toggle
         function W.run(sec)
             for _ = 1, math.floor(sec * 20) do
@@ -178,7 +179,11 @@ do
     F.run(3); check(F.closed and F.presses == 1, "and it stays muted")
     F.MC.mute(false); F.run(3); check(F.sounding() and F.presses == 2 and F.MC.way == 1, "unmuting too, and it stays open")
     local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that must also be set here: the second way (" .. tostring(B.MC.way) .. ")")
-    local C = world("old"); C.MC.mute(false); C.run(8); check(C.sounding() and C.MC.way == 1 and tostring(C.MC.told):find("no SetUserActive", 1, true), "older voice without the remote: the switch alone")
+    local C = world("old"); C.MC.mute(false); C.run(8); check(not C.closed and C.MC.way == 1 and not C.MC.unsure and #C.notes == 0 and C.MC.told == "not needed (older voice)", "older voice: the switch is the mic, no false alarm")
+    C.allowed = false; C.internal.VoiceChatState = { Name = "Ended" }; C.run(2)
+    check(#C.notes == 1 and C.notes[1]:find("may not use voice", 1, true) and C.MC.allowed == false, "voice suspended: said once, with the reason")
+    C.MC.mute(true); C.MC.mute(false); C.run(5); check(#C.notes == 1 and not C.MC.opening, "and no more tries while voice is off")
+    C.internal.VoiceChatState = { Name = "Joined" }; C.run(1); check(C.MC.toldOffline == nil, "back after voice joins again")
     local D = world("locked"); D.toggle.Visible = false; D.MC.mute(false); D.run(12)
     check(D.MC.handedOver and D.toggle.Visible and #D.notes == 1, "nothing works: Roblox's own button is back, with one note")
     local before = #D.MC.events; D.run(5); check(#D.MC.events - before <= 2, "and Eclipse stops fighting it")
