@@ -23,7 +23,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 | aimlock | Automatically lock aim onto players | No |  |
 | aitools | Use AI tool helpers for your character | No | loads a third-party tool |
 | ambient | Change map lighting color | Yes |  |
-| animcopy | Copy animations of nearby players | Yes | also sync / mimic, and reanim > Copy |
+| animcopy | Copy animations of nearby players | No | removed in build 319 (owner); sync / mimic in reanim > Copy |
 | animlogger | Log and track animation IDs being played | Yes | as animlog |
 | animrecorder | Record your character animations | Yes | as reanim > Record |
 | antiafk | Prevent getting disconnected for being AFK | Yes |  |

@@ -1,4 +1,4 @@
--- Build 318: airwalk on E / Q, animcopy / sync / mimic, widgets that follow their setting, the background image on
+-- Build 318: airwalk on E / Q, sync / mimic, widgets that follow their setting, the background image on
 -- every surface. usage: lua5.4 tools/test_build318.lua Eclipse.lua
 local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a"):gsub("\r\n", "\n")
 local fails = 0
@@ -45,7 +45,7 @@ do
         make = function(_, p, parent) p.Parent = parent; function p:Destroy() p.Parent = nil end; parts[#parts + 1] = p; return p end,
         note = function(_, m) notes[#notes + 1] = m end, LIGHT = 1, H = {}, cleanups = {}, warn = print,
     }, { __index = _G })
-    assert(load(slice("UIAPI.Airwalk = {", "-- Copy / sync / mimic another player"), "airwalk", "t", env))()
+    assert(load(slice("UIAPI.Airwalk = {", "-- Sync / mimic another player"), "airwalk", "t", env))()
     local AW, H = env.UIAPI.Airwalk, env.H
     local function run(sec) for _ = 1, math.floor(sec * 60 + 0.5) do local ok, e = pcall(AW.step, 1 / 60); if not ok then error(e) end end end
     H.airwalk()
@@ -87,7 +87,7 @@ do
     check(not AW.on and p.Parent == nil and AW.conns[1] == nil, "unairwalk removes it")
 end
 
--- animcopy / sync / mimic --------------------------------------------------
+-- sync / mimic --------------------------------------------------
 do
     local clock, reanim, notes, beat = 0, false, {}, signal()
     local function track(id, weight, speed, time, looped)
@@ -127,42 +127,13 @@ do
         task = { spawn = function(f) f() end, wait = function() clock = clock + 0.1 end },
         note = function(_, m) notes[#notes + 1] = m end, LIGHT = 1, GREY = 2, RED = 3, warn = function(m) print(m); fails = fails + 1 end,
     }, { __index = _G })
-    assert(load(slice("UIAPI.AnimCopy = {", "\n" .. string.rep("-", 72) .. "\n-- Orbit / tail / wings panels"), "animcopy", "t", env))()
-    local C = env.UIAPI.AnimCopy
+    assert(load(slice("UIAPI.PlayerSync = {", "\n" .. string.rep("-", 72) .. "\n-- Orbit / tail / wings panels"), "animcopy", "t", env))()
+    local C = env.UIAPI.PlayerSync
     local function step(s) for _ = 1, math.floor((s or 0.2) * 10 + 0.5) do clock = clock + 0.11; beat:Fire(0.1) end end
 
-    check(H.animcopy and H.unanimcopy and H.sync and H.unsync and H.mimic and H.unmimic and docs.animcopy and args.sync == 1, "the commands are registered with help")
-    local plan = C.plan({ { id = "a", playing = true, weight = 1, speed = 1 }, { id = "a", playing = true, weight = 0.4, speed = 2 },
-        { id = "sig", playing = true, weight = 0.001, speed = 999983 }, { id = "off", playing = false, weight = 1, speed = 1 } })
-    check(plan.a and plan.a.weight == 1 and not plan.sig and not plan.off, "peer signal tracks, stopped and doubled ones are left out")
-    check(not C.drifted(1.95, 0.05, 2, true, 0.2) and C.drifted(1.95, 0.05, 2, false, 0.2), "a looping animation is compared round its loop")
-
-    local own = track("walk", 1, 1, 0, true); me.tracks[1] = own
-    local signalTrack = track("mark", 0.001, 999983, 0, true); me.tracks[2] = signalTrack
-    bob.tracks[1] = track("dance", 1, 1.5, 0.7, true)
-    H.animcopy({}); step()
-    local copy = me.loaded[1]
-    check(C.target == bob and C.auto, "no name = the nearest player")
-    check(copy and copy.IsPlaying and copy.Speed == 1.5 and copy.Looped and copy.Priority == "Pdance" and copy.TimePosition == 0.7, "their dance plays on you, at their speed and time")
-    check(not own.IsPlaying and me.animate.Enabled == false, "your own walk makes room")
-    check(signalTrack.IsPlaying, "Eclipse's own signal track keeps playing")
-    bob.tracks[1].Speed = 0.5; step()
-    check(copy.Speed == 0.5 and #me.loaded == 1, "a speed change follows, without loading it again")
-    bob.tracks[1].IsPlaying = false; bob.tracks[2] = track("wave", 1, 1, 0, false); step()
-    check(copy.destroyed and me.loaded[2].Animation.AnimationId == "wave" or (copy.destroyed and me.loaded[2].IsPlaying), "their next move replaces it")
-    me.root.Position = v3(29, 0, 0); step(1.5)
-    check(C.target == cat, "walk up to someone else: they are copied now")
-    H.unanimcopy({})
-    check(C.target == nil and me.animate.Enabled == true and next(C.mine) == nil, "stopping gives your own animations back")
-    me.root.Position = v3(0, 0, 0)
-    H.animcopy({ "cat" }); step(2)
-    check(C.target == cat and not C.auto, "a named player stays the target")
-    cat.Parent = nil; step()
-    check(C.target == nil and notes[#notes]:find("left", 1, true), "they leave: it stops and says so")
-    cat.Parent = true
-
-    H.animcopy({ "bob" }); reanim = true; step()
-    check(C.target == nil and rs.syncing and rs.log[#rs.log] == "start", "reanimated meanwhile: the engine's sync takes over")
+    check(H.sync and H.unsync and H.mimic and H.unmimic and docs.sync and args.sync == 1, "the commands are registered with help")
+    check(not H.animcopy and not src:find("animcopy [", 1, true), "animcopy is gone (build 319)")
+    H.sync({}); check(reanim and rs.log[1] == "target bob" and rs.log[2] == "start", "sync with no name: reanimates, then the nearest player")
     local n = #rs.log
     H.sync({ "cat" })
     check(rs.log[n + 1] == "target cat" and rs.log[n + 2] == nil, "switching the sync target does not start it twice")
@@ -170,7 +141,7 @@ do
     reanim = false
     H.mimic({ "cat" })
     check(reanim and rs.log[#rs.log] == "mimic cat", "mimic reanimates first, then follows them")
-    H.animcopy({ "nobody" })
+    H.sync({ "nobody" })
     check(notes[#notes]:find("No player matches", 1, true), "an unknown name is refused")
 end
 

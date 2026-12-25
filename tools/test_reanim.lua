@@ -66,7 +66,7 @@ end
 
 local notes = {}
 local captures = {}
-local copied = {} -- what the Copy tab asked UIAPI.AnimCopy to do
+local copied = {} -- what the Copy tab asked UIAPI.PlayerSync to do
 local Vector3 = { zero = "ZERO" }
 local function dim(xs, x, ys, y)
     return { X = { Scale = xs, Offset = x }, Y = { Scale = ys, Offset = y } }
@@ -129,16 +129,15 @@ local env = setmetatable({
     resolveTargets = function(t) if t == "Bob" then return { { Name = "Bob", DisplayName = "Bobby", Parent = true } } end return {} end,
     UIAPI = {
         syncFns = {}, capturingKey = false,
-        AnimCopy = {
+        PlayerSync = {
             around = function() return {} end, text = function(p) return p.DisplayName .. " @" .. p.Name end,
             find = function(t)
                 if t == "Bob" then return { Name = "Bob", DisplayName = "Bobby", Parent = true } end
                 if t == "" then return { Name = "Near", DisplayName = "Nearest", Parent = true } end
                 return nil, "No player matches " .. t
             end,
-            start = function(p, auto) copied[#copied + 1] = { "start", p.Name, auto } end,
             sync = function(p) copied[#copied + 1] = { "sync", p.Name } end, mimic = function(p) copied[#copied + 1] = { "mimic", p.Name } end,
-            stop = function() copied[#copied + 1] = { "stop" } end, unsync = function() copied[#copied + 1] = { "unsync" } end,
+            unsync = function() copied[#copied + 1] = { "unsync" } end,
             unmimic = function() copied[#copied + 1] = { "unmimic" } end,
         },
         keyCapture = function(button, get, onSet, labelFor) captures[#captures + 1] = { button = button, onSet = onSet, get = get, labelFor = labelFor }; return function() button.Text = labelFor(get()) end end,
@@ -247,20 +246,18 @@ attachR.click()
 check(last("setAttach")[3] == nil, "clicking again lets go")
 press("Let go all"); check(last("clearAttach") ~= nil, "let go all")
 
--- Copy: the buttons go through UIAPI.AnimCopy (tools/test_build318.lua), the box or the nearest player picks who
+-- Copy: the buttons go through UIAPI.PlayerSync (tools/test_build318.lua), the box or the nearest player picks who
 local who = find(function(o) return o.placeholder == "...or type a name" end)
 local function did(what, name) local c = copied[#copied]; return c and c[1] == what and c[2] == name end
 who.Text = "  @Bob "
 press("Mimic them"); check(did("mimic", "Bob"), "Mimic goes to the typed player")
 press("Sync to them"); check(did("sync", "Bob"), "Sync goes to the typed player")
-press("Copy animations"); check(did("start", "Bob") and copied[#copied][3] == false, "Copy animations of the typed player")
 who.Text = ""
-press("Copy animations"); check(did("start", "Near") and copied[#copied][3] == true, "an empty box follows whoever is nearest")
+press("Sync to them"); check(did("sync", "Near"), "an empty box takes whoever is nearest")
 who.Text = "zzz"
 local nCopied = #copied
 press("Sync to them"); check(#copied == nCopied and notes[#notes]:find("No player matches", 1, true), "an unknown name is refused with a reason")
 who.Text = ""
-press("Stop copying"); check(did("stop"), "stop copying")
 press("Stop sync"); check(did("unsync"), "stop sync")
 press("Stop mimic"); check(did("unmimic"), "stop mimic")
 -- Copy: sync delay + pair mode

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-318" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-319" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -10388,51 +10388,17 @@ do
     table.insert(cleanups, AW.stop)
 end
 
--- Copy / sync / mimic another player (build 318, owner: "Make anim copy/mimic/sync similar to AK Admins"). AK Admin's
--- !animcopy is described as "Copy animations of nearby players"; its code is a runtime download that is not in the
--- dump, so this is written from scratch:
---   animcopy [player|nearest] / unanimcopy  their playing animations on your own character, kept up live
---   sync <player|nearest> / unsync          every joint of theirs on your reanimated body (the engine's sync)
---   mimic <player|nearest> / unmimic        the same, and you move with them (the engine's mimic)
--- No player = whoever is nearest; animcopy then keeps following the nearest one as you walk about.
-UIAPI.AnimCopy = { target = nil, auto = false, mine = {} }
+-- Sync / mimic another player (build 318, owner: "Make anim copy/mimic/sync similar to AK Admins"; `animcopy` was
+-- taken out again in build 319 on the owner's request):
+--   sync <player|nearest> / unsync     every joint of theirs on your reanimated body (the engine's sync)
+--   mimic <player|nearest> / unmimic   the same, and you move with them (the engine's mimic)
+-- No player = whoever is nearest.
+UIAPI.PlayerSync = {}
 do
-    local C = UIAPI.AnimCopy
-    C.SCAN, C.DRIFT, C.SWITCH = 0.1, 0.2, 1 -- seconds between looks at them / allowed lag / between nearest checks
-
-    --// ANIMCOPY-BEGIN
-    -- pure: which animations to play from what they are playing: { [id] = { speed, weight, time, looped, priority } }.
-    -- Leaves out silent tracks and Eclipse's own signal tracks (almost no weight, or absurd speeds).
-    function C.plan(list)
-        local out = {}
-        for _, t in ipairs(list) do
-            local id = tostring(t.id or "")
-            if id ~= "" and t.playing and t.weight >= 0.02 and math.abs(t.speed) < 100 then
-                local have = out[id]
-                if not have or t.weight > have.weight then out[id] = t end
-            end
-        end
-        return out
-    end
-    -- pure: does our copy have to jump to their time? Looping ones are compared round the loop.
-    function C.drifted(mine, theirs, len, looped, slack)
-        local d = math.abs(mine - theirs)
-        if looped and len > 0 then d = d % len; d = math.min(d, len - d) end
-        return d > slack
-    end
-    -- pure: move on to someone nearer only when clearly nearer (or the current one is gone)
-    function C.better(current, nearest)
-        return nearest ~= nil and (current == nil or nearest < current * 0.6)
-    end
-    --// ANIMCOPY-END
-
+    local C = UIAPI.PlayerSync
     local function rootOf(p)
         local c = p.Character
         return c and (c:FindFirstChild("HumanoidRootPart") or c.PrimaryPart)
-    end
-    local function animatorOf(char)
-        local h = char and char:FindFirstChildOfClass("Humanoid")
-        return h and h:FindFirstChildOfClass("Animator"), h
     end
     local function distTo(p)
         local a, b = rootOf(plr), rootOf(p)
@@ -10468,124 +10434,6 @@ do
         return api ~= nil and type(api.is_reanimated) == "function" and api.is_reanimated() == true
     end
 
-    -- your own animations make room: the Animate script is paused and its tracks stop
-    local function takeOver(char)
-        local animate = char:FindFirstChild("Animate")
-        if animate and animate:IsA("LocalScript") and animate.Enabled then
-            animate.Enabled = false
-            C.animate = animate
-        end
-        local animator = animatorOf(char)
-        for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
-            if t.WeightTarget >= 0.02 and math.abs(t.Speed) < 100 then t:Stop(0.15) end
-        end
-        C.char = char
-    end
-    local function giveBack()
-        for _, m in pairs(C.mine) do pcall(function() m.track:Stop(0.15); m.track:Destroy() end) end
-        C.mine = {}
-        if C.animate and C.animate.Parent then pcall(function() C.animate.Enabled = true end) end
-        C.animate, C.char = nil, nil
-    end
-
-    function C.stop(why)
-        if C.conn then pcall(function() C.conn:Disconnect() end); C.conn = nil end
-        local was = C.target ~= nil
-        giveBack()
-        C.target, C.auto = nil, false
-        if why and was then note("Animcopy", why) end
-        return was
-    end
-
-    local function look()
-        local char = plr.Character
-        local animator, hum = animatorOf(char)
-        if not animator or hum.Health <= 0 then return end
-        if char ~= C.char then giveBack(); takeOver(char) end
-        local theirs = animatorOf(C.target.Character)
-        if not theirs then return end -- they are respawning
-        local list = {}
-        for _, t in ipairs(theirs:GetPlayingAnimationTracks()) do
-            list[#list + 1] = { id = t.Animation and t.Animation.AnimationId, playing = t.IsPlaying, weight = t.WeightTarget,
-                speed = t.Speed, time = t.TimePosition, looped = t.Looped, priority = t.Priority }
-        end
-        local want = C.plan(list)
-        for id, m in pairs(C.mine) do
-            if not want[id] then
-                m.track:Stop(0.15)
-                m.track:Destroy()
-                C.mine[id] = nil
-            end
-        end
-        for id, t in pairs(want) do
-            local m = C.mine[id]
-            if not m then
-                local an = Instance.new("Animation")
-                an.AnimationId = id
-                local ok, track = pcall(function() return animator:LoadAnimation(an) end)
-                if ok and track then
-                    track.Priority, track.Looped = t.priority, t.looped
-                    track:Play(0.15, t.weight, t.speed)
-                    m = { track = track }
-                    C.mine[id] = m
-                end
-            elseif not m.track.IsPlaying and t.looped then
-                m.track:Play(0.1, t.weight, t.speed)
-            end
-            if m then
-                local track = m.track
-                if track.Speed ~= t.speed then track:AdjustSpeed(t.speed) end
-                if math.abs(track.WeightTarget - t.weight) > 0.02 then track:AdjustWeight(t.weight, 0.1) end
-                -- Length is 0 until the animation has downloaded
-                if track.Length > 0 and C.drifted(track.TimePosition, t.time, track.Length, t.looped, C.DRIFT) then track.TimePosition = t.time end
-            end
-        end
-    end
-
-    local function step()
-        local now = os.clock()
-        if now < (C.nextScan or 0) then return end
-        C.nextScan = now + C.SCAN
-        if C.auto and now >= (C.nextSwitch or 0) then
-            C.nextSwitch = now + C.SWITCH
-            local first = C.around()[1]
-            local cur = C.target.Parent and distTo(C.target) or nil
-            if first and first.p ~= C.target and C.better(cur, first.d) then
-                C.target = first.p
-                if UIAPI.sync then UIAPI.sync() end
-            end
-        end
-        if not C.target.Parent then
-            if not C.auto then C.stop(C.target.DisplayName .. " left") end
-            return
-        end
-        if reanimated() then -- reanim switched on meanwhile: its body is posed by the engine, so sync takes over
-            local p = C.target
-            C.stop()
-            C.sync(p)
-            return
-        end
-        look()
-    end
-
-    -- auto: keep following whoever is nearest
-    function C.start(p, auto)
-        if reanimated() then return C.sync(p) end
-        C.stop()
-        if not animatorOf(plr.Character) then note("Animcopy", "No character to animate", RED); return false end
-        C.target, C.auto, C.nextScan, C.nextSwitch = p, auto == true, 0, os.clock() + C.SWITCH
-        C.conn = RunService.Heartbeat:Connect(function()
-            local ok, err = pcall(step)
-            if not ok and C.lastErr ~= err then C.lastErr = err; warn("Eclipse animcopy: " .. tostring(err)) end
-        end)
-        local _, mine = animatorOf(plr.Character)
-        local _, theirs = animatorOf(p.Character)
-        local rigs = mine and theirs and mine.RigType ~= theirs.RigType
-        note("Animcopy", (auto and "Copying whoever is nearest, now " or "Copying ") .. p.DisplayName
-            .. (rigs and ". They use the other rig (R6 / R15), so some animations will not show; use sync" or ""), rigs and GREY or LIGHT)
-        return true
-    end
-
     -- runs job(rs) with reanim on, switching it on first when needed
     local function withReanim(what, job)
         task.spawn(function()
@@ -10617,7 +10465,6 @@ do
         return false
     end
     function C.sync(p)
-        C.stop()
         return withReanim("Sync", function(rs)
             if not p.Parent then error(p.DisplayName .. " left", 0) end
             C.unmimic()
@@ -10628,7 +10475,6 @@ do
         end)
     end
     function C.mimic(p)
-        C.stop()
         return withReanim("Mimic", function(rs)
             if not p.Parent then error(p.DisplayName .. " left", 0) end
             if type(rs.startMimic) ~= "function" then error("Not available in this engine", 0) end
@@ -10644,7 +10490,7 @@ do
             local text = table.concat(a, " ")
             local p, why = C.find(text)
             if not p then note(name, why, RED); return end
-            go(p, text == "" or text:lower() == "nearest")
+            go(p)
         end
         H["un" .. name] = function() if not stop() then note(name, "Not on") end end
         table.insert(cmds, name)
@@ -10653,12 +10499,9 @@ do
         cmdDocs["un" .. name] = "un" .. name .. " - " .. unDoc
         PLAYER_ARG[name] = 1
     end
-    command("animcopy", "Copy the animations a nearby player is playing, live (no name = whoever is nearest)", "Stop copying animations",
-        C.start, function() return C.stop("Stopped copying") end)
-    command("sync", "Pose your reanimated body exactly like a player's while you walk freely", "Stop syncing", function(p) C.sync(p) end, C.unsync)
-    command("mimic", "Pose like a player and move with them (reanimated)", "Stop mimicking", function(p) C.mimic(p) end, C.unmimic)
-    ALIASES.copyanims, ALIASES.uncopyanims, ALIASES.animsync = "animcopy", "unanimcopy", "sync"
-    table.insert(cleanups, function() C.stop() end)
+    command("sync", "Pose your reanimated body exactly like a player's while you walk freely", "Stop syncing", C.sync, C.unsync)
+    command("mimic", "Pose like a player and move with them (reanimated)", "Stop mimicking", C.mimic, C.unmimic)
+    ALIASES.animsync = "sync"
 end
 
 ------------------------------------------------------------------------
@@ -12747,7 +12590,7 @@ local function buildReanimPanel(screenGui)
     do
         local body, add = scrollBody(pages.Copy, 0)
         sectionTitle(body, add, "Copy another player")
-        local C = UIAPI.AnimCopy
+        local C = UIAPI.PlayerSync
         -- players around you, nearest first; an empty box uses the picked one, else whoever is nearest
         local picked
         local function around()
@@ -12777,8 +12620,6 @@ local function buildReanimPanel(screenGui)
             uiButton(body, a, UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), goA)
             uiButton(body, b, UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), goB)
         end
-        pair("Copy animations", function() local p = target(); if p then C.start(p, who.Text == "" and not picked) end end,
-            "Stop copying", function() C.stop("Stopped copying") end)
         pair("Sync to them", function() local p = target(); if p then C.sync(p) end end,
             "Stop sync", function() C.unsync() end)
         pair("Mimic them", function() local p = target(); if p then C.mimic(p) end end,
@@ -12809,15 +12650,15 @@ local function buildReanimPanel(screenGui)
             recLbl.Text = (s and s.active) and string.format("Recording %s - %ds", s.player.DisplayName, math.floor(s.elapsed or 0))
                 or "Saved recordings go to Custom > Your animations"
         end)
-        label(body, { Position = UDim2.fromOffset(12, add(84)), Size = UDim2.fromOffset(IW, 80), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
-            TextYAlignment = Enum.TextYAlignment.Top, Text = "Copy plays the animations they are playing on your own character, no reanim needed. Sync copies every joint onto your reanimated body while you walk freely. Mimic also moves you with them. Sync and Mimic switch reanim on by themselves." })
+        label(body, { Position = UDim2.fromOffset(12, add(64)), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            TextYAlignment = Enum.TextYAlignment.Top, Text = "Sync copies every joint onto your reanimated body while you walk freely. Mimic also moves you with them. Sync and Mimic switch reanim on by themselves." })
         table.insert(syncers, function()
             local rs, api = RS(), pupApi()
             local syncing = rs and type(rs.isSyncing) == "function" and rs.isSyncing()
             local mimic = api and api.mimic_active and api.mimic_active()
             local following = mimic and api.mimic_target and api.mimic_target()
             whoDd.refresh()
-            copyLbl.Text = "Copy: " .. (C.target and C.target.DisplayName or "off") .. "   Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
+            copyLbl.Text = "Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
                 .. "   Mimic: " .. (following and following.DisplayName or mimic and "on" or "off")
         end)
     end
@@ -46615,7 +46456,7 @@ do
         Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
-        Reanim = { "reanim", "anim", "limbs", "animcopy", "sync", "mimic" },
+        Reanim = { "reanim", "anim", "limbs", "sync", "mimic" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "giveaura", "takeaura", "auras" },
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
