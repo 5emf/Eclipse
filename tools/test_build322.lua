@@ -74,12 +74,12 @@ do
     local MC = env.UIAPI.Mic
     local function tick() clock = clock + 1; HB:fire() end
     check(not mic.Muted and not closed, "nothing touches the mic until you use it")
-    MC.mute(true); check(closed and not mic.Muted and not mic.Active, "self mute closes the voice switch and stops recording, Muted stays alone")
+    MC.mute(true); check(closed and not mic.Muted and mic.Active, "self mute closes the voice switch and touches nothing else")
     closed, mic.Active = false, true; tick(); check(not closed and mic.Active and not mic.Muted, "Roblox's own mic button opens it again in toggle mode, nothing stays muted")
     MC.setMode("talk"); check(closed and not mic.Muted, "push to talk starts closed")
-    UIS.InputBegan:fire(key("V")); check(not closed and mic.Active, "held: open and recording")
+    UIS.InputBegan:fire(key("V")); check(not closed, "held: open")
     UIS.InputEnded:fire(key("V")); check(not closed, "a short tail after letting go")
-    delayed[#delayed](); check(closed and not mic.Active, "then closed")
+    delayed[#delayed](); check(closed, "then closed")
     UIS.InputBegan:fire(key("V")); UIS.WindowFocusReleased:fire(); delayed[#delayed](); check(closed, "losing the window closes it")
     UIS.InputBegan:fire(key("V")); UIS.InputEnded:fire(key("V")); UIS.InputBegan:fire(key("V")); delayed[#delayed](); check(not closed, "pressing again during the tail keeps it open")
     UIS.InputEnded:fire(key("V")); delayed[#delayed]()
@@ -89,39 +89,92 @@ do
     publishes, closed = false, false; tick(); tick(); tick(); MC.unstick(); check(not mic.Muted, "anti VC ban takes our device mute off before it looks"); publishes = true; tick()
     MC.setMode("mute"); check(not closed, "push to mute starts open")
     UIS.InputBegan:fire(key("V")); check(closed, "held: closed"); UIS.InputEnded:fire(key("V")); check(not closed, "open again")
-    MC.setMode("toggle"); VCB.state = "active"; MC.mute(false)
-    do -- an unmute Roblox ignores until it has been closed once more
-        local calls, stuck = {}, true
-        local real = internal.PublishPause
-        internal.PublishPause = function(_, v) calls[#calls + 1] = v; if v then stuck = false end; closed = v or stuck end
-        closed = true; tick(); tick(); tick()
-        check(not closed, "an unmute that does not take is closed and opened again")
-        internal.PublishPause = real
-    end
-    VCB.state = "idle"
+    MC.setMode("toggle"); VCB.state = "idle"
     -- push to talk on while the bypass works: the mic must stay open; then it starts and STAYS muted
     MC.setMode("talk"); VCB.state = "running"; closed, mic.Muted = false, false; tick(); tick()
     check(not closed and not mic.Muted, "Eclipse leaves the mic alone while the bypass is working")
     MC.setMode("toggle"); VCB.state = "active"; VCB.applyPaused(true); tick(); tick(); check(closed and not mic.Muted and MC.muted(), "after activating you stay muted")
     MC.setMode("mute"); VCB.applyPaused(true); UIS.InputBegan:fire(key("V")); check(not closed, "push to mute: the first press opens a hand-made mute"); UIS.InputEnded:fire(key("V")); MC.setMode("toggle")
-    -- the owner's report: voice joined again with the mic not recording
-    VCB.state = "active"; VCB.applyPaused(true); MC.mute(false); check(not closed and mic.Active, "unmuting after the bypass starts the mic recording again")
-    mic.Active = false; tick(); check(mic.Active, "and it is switched back on when it drops")
-    MC.listening = true; MC.mute(true); check(not mic.Active, "muted: voice commands do not keep the mic on by themselves")
-    env.Cfg.micHearMuted = true; MC.setListening(true); check(closed and mic.Active, "unless you asked for it"); env.Cfg.micHearMuted = false; MC.setListening(false); check(not mic.Active, "and off again")
-    do -- an executor that refuses the write: Roblox's button comes back
-        local real, shown_ = mic, { Visible = false }
-        mic = setmetatable({}, { __index = function(_, k) if k == "Active" then return false end return real[k] end, __newindex = function(_, k, v) if k == "Active" then error("read only") end real[k] = v end })
-        VCB.micToggle = shown_
-        MC.mute(false); for _ = 1, 6 do tick() end
-        check(MC.needRoblox and shown_.Visible and MC.activeHow:find("REFUSED", 1, true), "refused: Roblox's own mic button is shown again")
-        mic, VCB.micToggle, MC.needRoblox = real, nil, nil
-    end
     VCB.state = "active"; VCB.applyPaused(true); check(closed and VCB.muted, "anti VC ban: starts muted")
     closed = false; tick(); check(closed, "and holds it when something else opens the voice switch")
     MC.setDeaf(true); check(muted[2], "mute everyone"); MC.setDeaf(false); check(not muted[2], "and back")
     VCB.state = "idle"; MC.setMode("talk"); for _, f in ipairs(cleanups) do f() end; check(closed, "closing Eclipse never leaves the mic open")
     check(MC.smooth(0, 1) > 0.7 and MC.smooth(1, 0) == 0.8 and MC.smooth(0.5, 0 / 0) == 0.4, "level: quick up, slow down, no NaN")
+end
+
+-- unmuting after the bypass against four kinds of Roblox, on a small scheduler with real waits ---------------------
+do
+    local function world(kind)
+        local W = { closed = true, active = false, t = 0, jobs = {}, notes = {}, presses = 0, talking = true }
+        local d = setmetatable({ Muted = false, Parent = { ClassName = "Player" } }, { __index = function(_, k) if k == "Active" then return W.active end end,
+            __newindex = function(o, k, v)
+                if k ~= "Active" then rawset(o, k, v); return end
+                W.active = v
+                if v and kind == "reverts" then W.revert = W.t + 0.3 end -- Roblox closes the mic when Active is set from outside
+            end })
+        local function sounding() return W.talking and not W.closed and (kind == "switch" or W.active) end
+        local internal = { IsPublishPaused = function() return W.closed end, PublishPause = function(_, v)
+            if kind == "locked" and not v then W.closed = false; W.revert = W.t + 0.2; return end
+            W.closed = v
+        end }
+        local hit = { Name = "IconHitArea_toggle_mic_mute", Activated = {}, IsA = function() return true end }
+        local toggle = { Parent = true, Visible = true, GetDescendants = function() return { hit } end }
+        local HB = signal()
+        local function thread(f, ...)
+            local co = coroutine.create(f)
+            local ok, n = coroutine.resume(co, ...)
+            assert(ok, n)
+            if coroutine.status(co) ~= "dead" then W.jobs[#W.jobs + 1] = { W.t + (n or 0), co } end
+        end
+        local env = setmetatable({ UIAPI = { isAltClient = function() return true end, lowEnd = function() return false end },
+            VCB = { state = "active", step = "", listeners = {}, micToggle = toggle, LOG = "" }, conns = {}, cleanups = {}, genv = {}, Pup = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {},
+            Cfg = { micMode = "toggle", micKey = "V", micPill = {}, micIcons = false }, cfgSave = function() end, UserInputService = inputs(), RunService = { Heartbeat = HB },
+            plr = { UserId = 1, FindFirstChildWhichIsA = function() return d end }, Players = { GetPlayers = function() return {} end }, Mute = { players = {} }, Hide = { map = {} },
+            Enum = EnumS, os = { clock = function() return W.t end }, math = math2, table = table2, game = { GetService = function() return internal end },
+            make = function(c, p, parent)
+                local o = { Parent = parent or true, InputBegan = signal(), MouseButton1Click = signal(), SetAttribute = function() end, Position = { X = { Offset = 0, Scale = 0 }, Y = { Offset = 0, Scale = 0 } } }
+                function o:Destroy() self.Parent = nil end
+                if c == "AudioAnalyzer" then setmetatable(o, { __index = function(_, k) if k == "PeakLevel" then return sounding() and 0.02 or 0 end end }) end
+                return o
+            end, label = function() return { SetAttribute = function() end } end, corner = function() end, stroke = function() return {} end, parentGui = function() end, PAL = {},
+            UDim2 = { new = function() end, fromOffset = function() end, fromScale = function() end }, Color3 = { fromRGB = function() end }, note = function(_, m) W.notes[#W.notes + 1] = m end, LIGHT = 1, RED = 2,
+            firesignal = function() W.presses = W.presses + 1; W.closed = not W.closed; W.active = not W.closed; W.revert = nil end,
+            task = { spawn = thread, defer = function(f) f() end, delay = function() end, wait = function(n) return coroutine.yield(n) end } }, { __index = _G })
+        if kind == "locked" then env.firesignal = function() end end
+        assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
+        W.MC, W.env, W.toggle = env.UIAPI.Mic, env, toggle
+        function W.run(sec)
+            for _ = 1, math.floor(sec * 20) do
+                W.t = W.t + 0.05
+                if W.revert and W.t >= W.revert then W.revert, W.closed, W.active = nil, true, false end
+                for i = #W.jobs, 1, -1 do
+                    local j = W.jobs[i]
+                    if W.t >= j[1] then
+                        table.remove(W.jobs, i)
+                        local ok, n = coroutine.resume(j[2]); assert(ok, n)
+                        if coroutine.status(j[2]) ~= "dead" then W.jobs[#W.jobs + 1] = { W.t + (n or 0), j[2] } end
+                    end
+                end
+                HB:fire()
+            end
+        end
+        function W.sounding() return sounding() end
+        return W
+    end
+    local A = world("switch"); A.MC.mute(true); A.run(1); check(A.closed, "muted after the bypass")
+    A.MC.mute(false); check(not A.closed, "the first way acts at once"); A.run(3)
+    check(A.sounding() and A.MC.way == 1 and not A.MC.unsure, "plain Roblox: the voice switch is enough and is kept")
+    A.talking = false; A.MC.mute(true); A.run(1); A.MC.mute(false); A.run(4); check(not A.closed and A.MC.way == 1 and #A.notes == 0, "being quiet later changes nothing")
+    local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that has to be set recording: the second way (" .. tostring(B.MC.way) .. ")")
+    local C = world("reverts"); C.MC.mute(false); C.run(8); check(C.sounding() and C.MC.way == 3 and C.presses == 1, "Roblox closing it again: its own button is pressed for you (" .. tostring(C.MC.way) .. ")")
+    C.MC.mute(true); C.run(2); check(C.closed, "and mute still closes it")
+    C.MC.mute(false); C.run(3); check(C.sounding(), "and it opens again")
+    local D = world("locked"); D.toggle.Visible = false; D.MC.mute(false); D.run(12)
+    check(D.MC.handedOver and D.toggle.Visible and #D.notes == 1, "nothing works: Roblox's own button is back, with one note")
+    local before = #D.MC.events; D.run(5); check(#D.MC.events - before <= 2, "and Eclipse stops fighting it")
+    D.MC.mute(true); D.run(1); check(D.closed, "a mute works even then")
+    D.env.isfile = nil; check(table.concat(D.MC.report(), "\n"):find("GIVEN BACK", 1, true), "the report tells")
+    local E = world("switch"); E.MC.mute(true); E.run(1); E.closed = false; E.run(0.2); check(E.closed, "muted: an opened switch is closed within 0.2 s")
 end
 
 -- icons above heads: the real step on stand-in players, mic devices and meters ----------------------------------

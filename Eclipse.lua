@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-327" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-328" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -44710,7 +44710,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     -- Eclipse only holds the mic when one of its own controls is in use; otherwise Roblox's mic button stays in charge
     -- (nor while the bypass is working: it needs the mic open, and push to talk used to close it again at once)
-    function MC.managed() return VCB.state == "active" or (Cfg.micMode ~= "toggle" and VCB.state ~= "running") end
+    function MC.managed() return not MC.handedOver and (VCB.state == "active" or (Cfg.micMode ~= "toggle" and VCB.state ~= "running")) end
     function MC.muted()
         if MC.managed() then return MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
         local d = MC.device(plr)
@@ -44720,10 +44720,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     local shown = {}
     local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
     MC.repaint = paint
-    -- The mic device's Active = "is recording": the switch Roblox's own mic button flips in games on the Audio API (the
-    -- owner's report: quiet players read muted false / active false, and after the bypass joined voice again their own
-    -- mic stayed active false, so nobody and nothing heard it). Roblox's typings call it read-only for games, so each
-    -- way an executor has is tried and the result read back.
+    -- What the mic does, for `vc debug`: every change of the voice switch and of the device's Active, and what Eclipse did.
+    MC.events = {}
+    function MC.log(text)
+        MC.events[#MC.events + 1] = string.format("%.1f  %s", os.clock() - (MC.t0 or 0), text)
+        if #MC.events > 40 then table.remove(MC.events, 1) end
+    end
+    -- The mic device's Active = "is recording". Setting it can make Roblox's own voice code close the mic again (the
+    -- owner's second report: switch closed and Active false while Eclipse held both open), so it is one way of several.
     function MC.setActive(d, on)
         if not d then return false end
         local function done(how) if d.Active == on then MC.activeHow = how; return true end end
@@ -44751,10 +44755,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.activeHow = "REFUSED" .. (ok and "" or ": " .. tostring(why):sub(1, 80))
         return false
     end
-    -- voice commands may keep the mic recording while you are muted (off by default: only the publish switch keeps
-    -- others from hearing you then)
+    -- voice commands may listen while you are muted (off by default: only the publish switch keeps others from hearing you)
     function MC.hears() return MC.listening and Cfg.micHearMuted == true end
-    -- Muted = the publish switch closed and the mic not recording, open = both on. Builds 322-324 also muted the mic device,
+    -- Muted = the publish switch closed (as every bypass before 322, AK Admin and M7's button do it). Builds 322-324 also muted the mic device,
     -- and Roblox's own mic button does not undo that: you stayed silent, anti VC ban never saw your mic open and voice
     -- commands heard nothing. The device is only muted when the switch does not close, and given back as soon as it does.
     -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
@@ -44768,26 +44771,132 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local d = MC.device(plr)
         if d and not d.Muted and pcall(function() d.Muted = true end) then MC.devMuted = d end
     end
+    -- Unmuting: after the bypass it is not known which way Roblox accepts, so they are tried one at a time and judged by
+    -- what counts: the switch stays open and the mic gives sound (a live mic is never exactly silent). The way that
+    -- worked is used from then on.
+    local function publish(v) return pcall(function() internal:PublishPause(v) end) end
+    local function ownLevel()
+        local d = MC.device(plr)
+        local m = MC.own
+        if m and (m.device ~= d or not m.an.Parent) then pcall(function() m.an:Destroy() end); MC.own, m = nil, nil end
+        if not m and d then
+            local ok, made = pcall(function()
+                local an = make("AudioAnalyzer", { Name = "EclipseOwnMeter" }, d)
+                make("Wire", { SourceInstance = d, TargetInstance = an }, an)
+                return { an = an, device = d }
+            end)
+            if ok then MC.own = made; m = made end
+        end
+        local v = 0
+        if m then pcall(function() v = tonumber(m.an.PeakLevel) or 0 end) end
+        if v > 0 then MC.heardAt = os.clock(); MC.best = math.max(MC.best or 0, v) end
+        return v
+    end
+    local function robloxButton()
+        local t = VCB.micToggle
+        if not (t and t.Parent) then
+            t = nil
+            pcall(function()
+                for _, node in ipairs(game:GetService("CoreGui"):GetDescendants()) do if node.Name == "toggle_mic_mute" then t = node end end
+            end)
+            VCB.micToggle = t
+        end
+        if not t then return nil end
+        local hit
+        for _, node in ipairs(t:GetDescendants()) do
+            if node.Name:find("IconHitArea", 1, true) then return t, node end
+            if not hit and node:IsA("GuiButton") then hit = node end
+        end
+        return t, hit
+    end
+    local function pressRoblox()
+        local _, hit = robloxButton()
+        if not hit then return false end
+        if type(firesignal) == "function" and pcall(firesignal, hit.Activated) then return true end
+        local n = 0
+        pcall(function() for _, c in ipairs(getconnections(hit.Activated)) do c:Fire(); n = n + 1 end end)
+        return n > 0
+    end
+    MC.WAYS = {
+        { "the voice switch", function() publish(false) end },
+        { "recording on, then the switch", function() MC.setActive(MC.device(plr), true); publish(false) end },
+        { "Roblox's own mic button", function(still)
+            if not pressRoblox() then return false end
+            task.wait(0.6)
+            if still() and paused() == true then pressRoblox() end -- it thought the mic was open: that was a mute
+        end },
+        { "close, a second, open", function(still) publish(true); task.wait(1); if still() then publish(false) end end },
+    }
+    function MC.open()
+        local token = {}
+        MC.opening = token
+        local first = MC.way or 1
+        local function still() return MC.opening == token and MC.managed() and not MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
+        MC.log("unmute: " .. MC.WAYS[first][1])
+        task.spawn(function() -- (runs at once up to its first wait: push to talk is not held up)
+            local usable = MC.WAYS[first][2](still)
+            local quiet -- a way that stays open but gives no sound
+            for n = 0, #MC.WAYS - 1 do
+                local i = (first - 1 + n) % #MC.WAYS + 1
+                if n > 0 then
+                    MC.log("next: " .. MC.WAYS[i][1])
+                    usable = MC.WAYS[i][2](still)
+                end
+                if usable ~= false then
+                    local shut, peak = 0, 0
+                    for _ = 1, 12 do
+                        task.wait(0.1)
+                        if not still() then if MC.opening == token then MC.opening = nil end return end
+                        shut = paused() == true and shut + 1 or 0
+                        peak = math.max(peak, ownLevel())
+                    end
+                    MC.log(string.format("  -> switch %s, level %.5f", shut > 0 and "CLOSED" or "open", peak))
+                    if shut == 0 and peak > 0 then
+                        MC.way, MC.unsure, MC.opening = i, nil, nil
+                        MC.log("keeping it"); paint(); return
+                    end
+                    if shut == 0 then quiet = quiet or i end
+                    if MC.way == i and shut == 0 then MC.opening = nil; return end -- it worked before: you are just silent
+                else
+                    MC.log("  -> not possible here")
+                end
+            end
+            if quiet then -- open, but no way gave sound: stay with the first that stays open
+                MC.way, MC.unsure = quiet, true
+                MC.log("no sound measured; staying with " .. MC.WAYS[quiet][1])
+                MC.WAYS[quiet][2](still)
+                note("Mic", "Open, but no sound measured yet. Ask someone whether they hear you; `vc debug` shows the details", RED)
+            elseif still() then MC.giveBack("no way keeps the mic open") end
+            if MC.opening == token then MC.opening = nil end
+            paint()
+        end)
+    end
+    -- Eclipse stops holding the mic and Roblox's own button comes back
+    function MC.giveBack(why)
+        MC.log("given back to Roblox: " .. why)
+        MC.handedOver, MC.base, MC.opening = true, nil, nil
+        local t = robloxButton()
+        pcall(function() t.Visible = true end)
+        note("Mic", "Roblox keeps closing your mic. Its own mic button is back in the top bar: use that one", RED)
+        paint()
+    end
     function MC.apply()
         if VCB.state == "running" then paint(); return end
         local once = not MC.managed()
         if once and MC.base == nil then paint(); return end
         local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
-        local okP = pcall(function() internal:PublishPause(want) end)
         local d = MC.device(plr)
-        if want then
-            if not okP then muteDevice() end
-            if d and not MC.hears() then MC.setActive(d, false) elseif d then MC.setActive(d, true) end
-        else
-            MC.devMuted = nil
-            if d then
-                if d.Muted then pcall(function() d.Muted = false end) end
-                MC.setActive(d, true)
-            end
-        end
-        if want ~= MC.applied then MC.wrongSince = nil end
         MC.dev, MC.applied = d, want
         VCB.muted, MC.mine = want, want
+        if want then
+            MC.opening = nil
+            if want ~= MC.wasMuted then MC.log("mute") end
+            if not publish(true) then muteDevice() end
+        else
+            MC.devMuted, MC.wrongSince = nil, nil
+            if d and d.Muted then pcall(function() d.Muted = false end) end
+            if once then publish(false) elseif not MC.opening then MC.open() end
+        end
         if once then MC.base = nil end
         if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
         if UIAPI.voiceRefresh then pcall(UIAPI.voiceRefresh) end
@@ -44795,14 +44904,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     VCB.applyPaused = function(value) MC.base = value and true or false; MC.apply() end
     function MC.mute(on)
+        if not on then MC.reopens = 0 end
         MC.base, MC.held = on and true or false, false
         MC.apply()
     end
-    function MC.setListening(on)
-        MC.listening = on and true or false
-        if MC.managed() then MC.apply()
-        elseif MC.mine and paused() == true then MC.base = true; MC.apply() end -- muted by Eclipse once: keep it muted, only the recording may change
-    end
+    function MC.setListening(on) MC.listening = on and true or false end
     function MC.setMode(mode)
         if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
         Cfg.micMode = mode
@@ -44836,6 +44942,8 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end))
     table.insert(conns, UserInputService.InputEnded:Connect(function(input) if isKey(input) then MC.release() end end))
     table.insert(conns, UserInputService.WindowFocusReleased:Connect(function() MC.release() end))
+
+    MC.t0 = os.clock()
 
     -- everyone else, at once
     function MC.setDeaf(on)
@@ -45009,7 +45117,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if L.text.Text ~= t then L.text.Text = t end
     end
     shown[#shown + 1] = paintPill
-    table.insert(VCB.listeners, function() paint() end)
+    table.insert(VCB.listeners, function()
+        if VCB.state == "running" then MC.handedOver, MC.way, MC.reopens = nil, nil, 0 end -- a new run starts afresh
+        paint()
+    end)
 
     -- keeps everything in step: a new mic device after joining voice again or a respawn, someone new while everyone is
     -- muted, Roblox's stale mic button, the clock on the button, where the button was dragged to
@@ -45022,51 +45133,54 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 if not ok then MC.iconError = tostring(err) end -- shown by `vc debug`
             end
         elseif next(MC.items) or next(MC.meters) then MC.clearIcons() end
+        -- ten times a second while the bypass is on: note what changes, and close at once what should be closed
+        if VCB.state == "active" and now - (MC.seenAt or 0) >= 0.1 then
+            MC.seenAt = now
+            local d, p = MC.device(plr), paused()
+            local text = "switch " .. (p == nil and "?" or p and "closed" or "open") .. ", recording " .. (d and tostring(d.Active) or "no device")
+            if text ~= MC.seen then MC.seen = text; MC.log("   [" .. text .. "]") end
+            if MC.managed() and p == false and MC.applied == true and MC.wantMuted(Cfg.micMode, MC.held, MC.base) then publish(true) end
+        end
         if now - MC.last < 0.5 then return end
         MC.last = now
         if MC.managed() then
             local d = MC.device(plr)
             local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
             local p = paused()
-            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want and not MC.kicking) or (d and not want and d.Muted) then MC.apply() end
-            -- an unmute that does not take: close, wait a second, open (the way AK Admin's own unmute does it)
-            if not want and p == true then
-                MC.shutSince = MC.shutSince or now
-                if now - MC.shutSince >= 1.5 and not MC.kicking then
-                    MC.kicking = true
-                    task.spawn(function()
-                        pcall(function() internal:PublishPause(true) end)
-                        task.wait(1)
-                        if MC.managed() and not MC.wantMuted(Cfg.micMode, MC.held, MC.base) then pcall(function() internal:PublishPause(false) end) end
-                        MC.kicking, MC.shutSince = nil, nil
-                    end)
-                end
-            else
+            if want ~= MC.applied or (d ~= MC.dev and want) or (want and p == false) or (d and not want and d.Muted) then MC.apply() end
+            if want then
                 MC.shutSince = nil
-            end
-            -- recording follows too; if it cannot be switched on, Roblox's own mic button comes back to do it
-            local rec = not want or MC.hears()
-            if d and d.Active ~= rec then
-                MC.recSince = MC.recSince or now
-                MC.setActive(d, rec)
-                if rec and not want and d.Active == false and now - MC.recSince >= 3 and not MC.needRoblox then
-                    MC.needRoblox = true
-                    pcall(function() VCB.micToggle.Visible = true end)
-                    note("Mic", "Your executor cannot switch the mic on. Use Roblox's own mic button in the top bar", RED)
+                if p == false then -- the switch says open although it should be closed: a second later the device closes
+                    MC.wrongSince = MC.wrongSince or now
+                    if now - MC.wrongSince >= 1 then muteDevice() end
+                else
+                    MC.wrongSince = nil
+                    if p == true then MC.unstick() end
                 end
-            else
-                MC.recSince = nil
-            end
-            if want and p == false then -- the switch says open although it should be closed: a second later the device closes
-                MC.wrongSince = MC.wrongSince or now
-                if now - MC.wrongSince >= 1 then muteDevice() end
-            else
-                MC.wrongSince = nil
-                if p == true then MC.unstick() end
+            elseif not MC.opening then
+                ownLevel()
+                if d ~= MC.dev then -- a new mic device (voice joined again): open that one
+                    MC.dev = d
+                    MC.open()
+                elseif p == true then -- closed behind our back: the next way, three times, then Roblox's button
+                    MC.shutSince = MC.shutSince or now
+                    if now - MC.shutSince >= 1 then
+                        MC.shutSince = nil
+                        MC.reopens = (MC.reopens or 0) + 1
+                        if MC.reopens > 3 then MC.giveBack("closed again " .. (MC.reopens - 1) .. " times")
+                        else
+                            MC.log("closed by something else")
+                            MC.way = (MC.way or 1) % #MC.WAYS + 1
+                            MC.open()
+                        end
+                    end
+                else
+                    MC.shutSince = nil
+                end
             end
         end
         if MC.deaf then MC.keepDeaf() end
-        if VCB.state == "active" and VCB.micToggle and not MC.needRoblox then
+        if VCB.state == "active" and VCB.micToggle and not MC.handedOver then
             pcall(function() if VCB.micToggle.Visible then VCB.micToggle.Visible = false end end)
         end
         if wantPill() or MC.pill then paintPill() end
@@ -45134,7 +45248,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         switch("Hear me while I am muted", function() return Cfg.micHearMuted == true end, function(on)
             Cfg.micHearMuted = on; cfgSave(); MC.setListening(MC.listening)
         end)
-        hint("Keeps your mic recording for commands while muted. Ask a friend whether they really hear nothing before you rely on it.", 28)
+        hint("Voice commands go on while you are muted. Ask a friend whether they really hear nothing before you rely on it.", 28)
         local function sync() for _, fn in ipairs(syncers) do pcall(fn) end end
         shown[#shown + 1] = function() if f.Visible then sync() end end
         UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
@@ -45173,7 +45287,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
             "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
                 .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil),
-            "Recording switch: " .. tostring(MC.activeHow or "not needed yet") .. (MC.needRoblox and ", Roblox's button is back" or "") }
+            "Unmute way: " .. (MC.way and MC.WAYS[MC.way][1] or "none yet") .. (MC.unsure and " (NO SOUND measured)" or "") .. (MC.opening and " (still trying)" or "")
+                .. (MC.handedOver and ", GIVEN BACK to Roblox's button" or "") .. ", recording set: " .. tostring(MC.activeHow or "no"),
+            string.format("Your mic level: now %.5f, loudest %.5f, last sound %s", ownLevel(), MC.best or 0,
+                MC.heardAt and string.format("%.0f s ago", os.clock() - MC.heardAt) or "never") }
         local d = MC.device(plr)
         out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
             or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
@@ -45202,6 +45319,8 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 out[#out + 1] = line
             end
         end
+        out[#out + 1] = "--- your mic, step by step (seconds) ---"
+        for _, line in ipairs(MC.events) do out[#out + 1] = line end
         pcall(function() out[#out + 1] = "--- last anti VC ban run ---\n" .. readfile(VCB.LOG):sub(-2500) end)
         return out
     end
@@ -45211,6 +45330,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     -- working (toggle or hold) until you leave the server or run Eclipse again.
     table.insert(cleanups, function()
         MC.clearIcons()
+        if MC.own then pcall(function() MC.own.an:Destroy() end); MC.own = nil end
         if MC.deaf then MC.setDeaf(false) end
         MC.listening, MC.held = false, false
         if VCB.state ~= "active" then
@@ -48705,44 +48825,22 @@ local function createUI()
 
     buildPanels(screenGui)
 
-    --// TYPEDSPACE-BEGIN
-    -- true only when the new text is the old text plus one space at the end
-    -- (deleting back to a trailing space, pasting or editing mid-text is not)
-    function UIAPI.typedSpace(prev, txt)
-        prev, txt = prev or "", txt or ""
-        return #txt == #prev + 1 and txt:sub(-1) == " " and txt:sub(1, -2) == prev
-    end
-    --// TYPEDSPACE-END
     local isUpdating = false
     local currentSuggestionCommand = ""
-    local lastText = ""
 
     cmdInput:GetPropertyChangedSignal("Text"):Connect(function()
         if isUpdating then return end
         local txt = cmdInput.Text
-        local prevText = lastText
-        lastText = txt
         if txt == "" then suggestionLabel.Text = ""; currentSuggestionCommand = ""; return end
 
-        -- auto-fill only on a space just typed at the end, never while deleting
-        local spaceHit = UIAPI.typedSpace(prevText, txt)
-        local evalTxt = spaceHit and txt:sub(1, -2) or txt
-        local args = evalTxt:split(" ")
+        -- the grey suggestion only; what you type is never changed (owner, build 328: "remove command autofill when
+        -- space is pressed")
+        local args = txt:split(" ")
 
         local tCmd = args[1]:lower()
         local match = getPartialMatch(tCmd)
 
         currentSuggestionCommand = ""
-
-        if spaceHit and #args == 1 and match then
-            isUpdating = true
-            cmdInput.Text = match .. " "
-            cmdInput.CursorPosition = #cmdInput.Text + 1
-            suggestionLabel.Text = match .. " "
-            lastText = cmdInput.Text
-            isUpdating = false
-            return
-        end
 
         if match then
             if #args == 1 then
@@ -48762,14 +48860,6 @@ local function createUI()
                     currentSuggestionCommand = before .. found
                     suggestionLabel.Text = before .. args[#args] .. found:sub(#sName + 1)
 
-                    if spaceHit then
-                        isUpdating = true
-                        cmdInput.Text = currentSuggestionCommand .. " "
-                        cmdInput.CursorPosition = #cmdInput.Text + 1
-                        suggestionLabel.Text = cmdInput.Text
-                        lastText = cmdInput.Text
-                        isUpdating = false
-                    end
                 else
                     suggestionLabel.Text = ""
                 end
