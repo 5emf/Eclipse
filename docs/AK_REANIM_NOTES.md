@@ -8,7 +8,7 @@ is copied.
 
 1. Clones the character, makes the clone invisible, empties its MeshIds, destroys its Animator, disables its scripts.
 2. Turns `ResetOnSpawn` off on every ScreenGui while `Player.Character` changes to the clone, then back on.
-3. Fires the game's ragdoll remote three times: `event_rag` with "Hinge" (ours fires "Ball" once), or `Unragdoll`, or
+3. Fires the game's ragdoll remote three times: `event_rag` with "Hinge" (ours fires "Rod" since build 320, "Ball" before, and asks again only when the body is still jointed), or `Unragdoll`, or
    the game's own `Packets` module.
 4. Every Heartbeat copies a prepared list of up to 21 original / clone part pairs, with zero velocity.
 5. Animation: keyframes are resolved once per animation (motor, pose and next pose stored together) and kept; a frame
@@ -22,9 +22,10 @@ with five key slots. It has no sync, mimic, recording, smoothing, reverse, timel
 ## Ours, same points
 
 - 1, 2: the same idea; we keep the clone's meshes and Animator (the Animator is needed for Animate, sync and emotes).
-- 4: `real_char:GetChildren()` + `cloned_char:FindFirstChild(name)` for every part, every frame; velocity is the
-  clone's own (build 253), which AK does not do.
-- 5: Motor6D rigs write `C0` on Heartbeat, the same signal the copier runs on; AnimationConstraint rigs already use
-  `Transform` on PreSimulation. Keyframes are searched (binary search) and joints looked up by name every frame.
+- 4: since build 320 a prepared pair list, renewed when parts come or go; velocity is the clone's own (build 253),
+  which AK does not do.
+- 5: since build 320 animations are prepared once and written to `Transform` on PreSimulation (before: `C0` on
+  Heartbeat, joints looked up by name every frame). Sync, mimic and live mode still write `C0`: they follow a body
+  read on Heartbeat, and Transform would only show a frame later.
 - 6: polled every Heartbeat.
 - 7: we heal the clone and refuse the dead / ragdoll states instead.
