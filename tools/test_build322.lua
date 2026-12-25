@@ -110,9 +110,10 @@ do
             __newindex = function(o, k, v)
                 if k ~= "Active" then rawset(o, k, v); return end
                 W.active = v
-                if v and kind == "reverts" then W.revert = W.t + 0.3 end -- Roblox closes the mic when Active is set from outside
+                if v and kind == "roblox" and not W.server then W.revert = W.t + 0.1 end -- set only on this PC: undone, switch too
             end })
-        local function sounding() return W.talking and not W.closed and (kind == "switch" or W.active) end
+        local function sounding() return W.talking and not W.closed and (kind == "old" or W.active) end
+        local remote = { Parent = true, FireServer = function(_, v) W.fired = (W.fired or 0) + 1; W.server = v; if kind == "roblox" then W.answer, W.say = W.t + 0.1, v end end }
         local internal = { IsPublishPaused = function() return W.closed end, PublishPause = function(_, v)
             if kind == "locked" and not v then W.closed = false; W.revert = W.t + 0.2; return end
             W.closed = v
@@ -126,11 +127,11 @@ do
             assert(ok, n)
             if coroutine.status(co) ~= "dead" then W.jobs[#W.jobs + 1] = { W.t + (n or 0), co } end
         end
-        local env = setmetatable({ UIAPI = { isAltClient = function() return true end, lowEnd = function() return false end },
+        local env = setmetatable({ typeof = type, UIAPI = { isAltClient = function() return true end, lowEnd = function() return false end },
             VCB = { state = "active", step = "", listeners = {}, micToggle = toggle, LOG = "" }, conns = {}, cleanups = {}, genv = {}, Pup = {}, H = {}, cmds = {}, cmdDocs = {}, ALIASES = {},
             Cfg = { micMode = "toggle", micKey = "V", micPill = {}, micIcons = false }, cfgSave = function() end, UserInputService = inputs(), RunService = { Heartbeat = HB },
             plr = { UserId = 1, FindFirstChildWhichIsA = function() return d end }, Players = { GetPlayers = function() return {} end }, Mute = { players = {} }, Hide = { map = {} },
-            Enum = EnumS, os = { clock = function() return W.t end }, math = math2, table = table2, game = { GetService = function() return internal end },
+            Enum = EnumS, os = { clock = function() return W.t end }, math = math2, table = table2, game = { GetService = function(_, n) if n == "RobloxReplicatedStorage" then return { FindFirstChild = function(_, x) return x == "SetUserActive" and kind ~= "old" and remote or nil end } end return internal end },
             make = function(c, p, parent)
                 local o = { Parent = parent or true, InputBegan = signal(), MouseButton1Click = signal(), SetAttribute = function() end, Position = { X = { Offset = 0, Scale = 0 }, Y = { Offset = 0, Scale = 0 } } }
                 function o:Destroy() self.Parent = nil end
@@ -138,14 +139,13 @@ do
                 return o
             end, label = function() return { SetAttribute = function() end } end, corner = function() end, stroke = function() return {} end, parentGui = function() end, PAL = {},
             UDim2 = { new = function() end, fromOffset = function() end, fromScale = function() end }, Color3 = { fromRGB = function() end }, note = function(_, m) W.notes[#W.notes + 1] = m end, LIGHT = 1, RED = 2,
-            firesignal = function() W.presses = W.presses + 1; W.closed = not W.closed; W.active = not W.closed; W.revert = nil end,
             task = { spawn = thread, defer = function(f) f() end, delay = function() end, wait = function(n) return coroutine.yield(n) end } }, { __index = _G })
-        if kind == "locked" then env.firesignal = function() end end
         assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
         W.MC, W.env, W.toggle = env.UIAPI.Mic, env, toggle
         function W.run(sec)
             for _ = 1, math.floor(sec * 20) do
                 W.t = W.t + 0.05
+                if W.answer and W.t >= W.answer then W.answer, W.active = nil, W.say end
                 if W.revert and W.t >= W.revert then W.revert, W.closed, W.active = nil, true, false end
                 for i = #W.jobs, 1, -1 do
                     local j = W.jobs[i]
@@ -161,20 +161,20 @@ do
         function W.sounding() return sounding() end
         return W
     end
-    local A = world("switch"); A.MC.mute(true); A.run(1); check(A.closed, "muted after the bypass")
-    A.MC.mute(false); check(not A.closed, "the first way acts at once"); A.run(3)
-    check(A.sounding() and A.MC.way == 1 and not A.MC.unsure, "plain Roblox: the voice switch is enough and is kept")
-    A.talking = false; A.MC.mute(true); A.run(1); A.MC.mute(false); A.run(4); check(not A.closed and A.MC.way == 1 and #A.notes == 0, "being quiet later changes nothing")
-    local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that has to be set recording: the second way (" .. tostring(B.MC.way) .. ")")
-    local C = world("reverts"); C.MC.mute(false); C.run(8); check(C.sounding() and C.MC.way == 3 and C.presses == 1, "Roblox closing it again: its own button is pressed for you (" .. tostring(C.MC.way) .. ")")
-    C.MC.mute(true); C.run(2); check(C.closed, "and mute still closes it")
-    C.MC.mute(false); C.run(3); check(C.sounding(), "and it opens again")
+    local A = world("roblox"); A.MC.mute(true); A.run(1); check(A.closed and A.server == false, "muted: switch closed and the server told")
+    A.MC.mute(false); check(not A.closed and A.server == true, "unmute acts at once"); A.run(3)
+    check(A.sounding() and A.MC.way == 1 and not A.MC.unsure and #A.notes == 0, "Roblox as its server script works: switch + SetUserActive, first try")
+    A.talking = false; A.MC.mute(true); A.run(1); A.MC.mute(false); A.run(4); check(not A.closed and A.active and A.MC.way == 1 and #A.notes == 0, "being quiet changes nothing")
+    local fired = A.fired; A.run(10); check(A.fired == fired, "and nothing is sent over and over")
+    A.active = false; A.run(4); check(A.active, "recording dropped: asked for again")
+    local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that must also be set here: the second way (" .. tostring(B.MC.way) .. ")")
+    local C = world("old"); C.MC.mute(false); C.run(8); check(C.sounding() and C.MC.way == 1 and tostring(C.MC.told):find("no SetUserActive", 1, true), "older voice without the remote: the switch alone")
     local D = world("locked"); D.toggle.Visible = false; D.MC.mute(false); D.run(12)
     check(D.MC.handedOver and D.toggle.Visible and #D.notes == 1, "nothing works: Roblox's own button is back, with one note")
     local before = #D.MC.events; D.run(5); check(#D.MC.events - before <= 2, "and Eclipse stops fighting it")
     D.MC.mute(true); D.run(1); check(D.closed, "a mute works even then")
-    D.env.isfile = nil; check(table.concat(D.MC.report(), "\n"):find("GIVEN BACK", 1, true), "the report tells")
-    local E = world("switch"); E.MC.mute(true); E.run(1); E.closed = false; E.run(0.2); check(E.closed, "muted: an opened switch is closed within 0.2 s")
+    D.env.isfile = nil; check(table.concat(D.MC.report(), "\n"):find("SetUserActive remote: found", 1, true), "the function scan runs"); check(table.concat(D.MC.report(), "\n"):find("GIVEN BACK", 1, true), "the report tells")
+    local E = world("roblox"); E.MC.mute(true); E.run(1); E.closed = false; E.run(0.2); check(E.closed, "muted: an opened switch is closed within 0.2 s")
 end
 
 -- icons above heads: the real step on stand-in players, mic devices and meters ----------------------------------
@@ -203,7 +203,7 @@ do
     local internal = { PublishPause = function() end, IsPublishPaused = function() return true end, ParticipantsStateChanged = ev }
     local Cfg = { micMode = "toggle", micKey = "", micPill = {}, micIcons = true }
     local env = setmetatable({ UIAPI = { isAltClient = function() return false end, lowEnd = function() return false end }, VCB = VCB, conns = {}, cleanups = {},
-        Cfg = Cfg, cfgSave = function() end, H = H, cmds = {}, cmdDocs = {}, ALIASES = {}, genv = {}, Pup = {}, SCRIPT_BUILD = "t",
+        Cfg = Cfg, typeof = type, cfgSave = function() end, H = H, cmds = {}, cmdDocs = {}, ALIASES = {}, genv = {}, Pup = {},
         UserInputService = UIS, RunService = { Heartbeat = HB }, plr = plr, Enum = EnumS, os = os2, math = math2, table = table2,
         SETTINGS = { Auras = { assetBase = "r/" } }, urlImageAsset = function(u) return "own:" .. u end, readfile = function() return "log" end,
         Players = { GetPlayers = function() return people end, GetPlayerByUserId = function() end },

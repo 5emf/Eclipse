@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-328" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-329" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6804,6 +6804,10 @@ do
                     VCB.log("joinVoice: " .. (okV and "done" or tostring(why)))
                 end)
                 task.wait(1)
+                local function voiceState() local okS, v = pcall(function() return voiceInternal.VoiceChatState.Name end); return okS and v or nil end
+                local t = 0
+                while voiceState() and voiceState() ~= "Joined" and t < 10 do task.wait(0.25); t = t + 0.25 end
+                VCB.log("voice state: " .. tostring(voiceState()) .. " after " .. (1 + t) .. " s")
                 findMicNodes()
 
                 -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
@@ -44757,7 +44761,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     -- voice commands may listen while you are muted (off by default: only the publish switch keeps others from hearing you)
     function MC.hears() return MC.listening and Cfg.micHearMuted == true end
-    -- Muted = the publish switch closed (as every bypass before 322, AK Admin and M7's button do it). Builds 322-324 also muted the mic device,
+    -- Muted = the publish switch closed and the server told "off", as Roblox's own mic button does it. Builds 322-324 also muted the mic device,
     -- and Roblox's own mic button does not undo that: you stayed silent, anti VC ban never saw your mic open and voice
     -- commands heard nothing. The device is only muted when the switch does not close, and given back as soon as it does.
     -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
@@ -44809,23 +44813,33 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         return t, hit
     end
-    local function pressRoblox()
-        local _, hit = robloxButton()
-        if not hit then return false end
-        if type(firesignal) == "function" and pcall(firesignal, hit.Activated) then return true end
-        local n = 0
-        pcall(function() for _, c in ipairs(getconnections(hit.Activated)) do c:Fire(); n = n + 1 end end)
-        return n > 0
+    -- The server decides whether a mic counts (Roblox's own VoiceDefault server script): the client tells it through the
+    -- RemoteEvent SetUserActive and the server sets the mic device's Active, which then comes back to everyone. When
+    -- voice ends Roblox's client sends false; after the bypass joined again nobody sent true, because the handler that
+    -- does it is the one the bypass switches off. Setting Active only on this PC gets undone at once.
+    function MC.remote()
+        local ev = MC.activeRemote
+        if ev and ev.Parent then return ev end
+        ev = nil
+        pcall(function() ev = game:GetService("RobloxReplicatedStorage"):FindFirstChild("SetUserActive") end)
+        MC.activeRemote = ev
+        return ev
+    end
+    local function tellServer(on)
+        local ev = MC.remote()
+        local ok, why = false, "no SetUserActive remote here"
+        if ev then ok, why = pcall(function() ev:FireServer(on) end) end
+        MC.told = ok and ("told " .. (on and "on" or "off")) or ("FAILED: " .. tostring(why):sub(1, 80))
+        return ok
     end
     MC.WAYS = {
-        { "the voice switch", function() publish(false) end },
-        { "recording on, then the switch", function() MC.setActive(MC.device(plr), true); publish(false) end },
-        { "Roblox's own mic button", function(still)
-            if not pressRoblox() then return false end
-            task.wait(0.6)
-            if still() and paused() == true then pressRoblox() end -- it thought the mic was open: that was a mute
+        { "the voice switch and the server", function() publish(false); tellServer(true) end },
+        { "the server, this PC, then the switch", function() tellServer(true); MC.setActive(MC.device(plr), true); publish(false) end },
+        { "everything off, a second, on again", function(still)
+            tellServer(false); publish(true)
+            task.wait(1)
+            if still() then publish(false); tellServer(true) end
         end },
-        { "close, a second, open", function(still) publish(true); task.wait(1); if still() then publish(false) end end },
     }
     function MC.open()
         local token = {}
@@ -44843,16 +44857,18 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                     usable = MC.WAYS[i][2](still)
                 end
                 if usable ~= false then
-                    local shut, peak = 0, 0
+                    local shut, peak, recording = 0, 0, false
                     for _ = 1, 12 do
                         task.wait(0.1)
                         if not still() then if MC.opening == token then MC.opening = nil end return end
                         shut = paused() == true and shut + 1 or 0
                         peak = math.max(peak, ownLevel())
+                        local d = MC.device(plr)
+                        recording = d ~= nil and d.Active == true
                     end
-                    MC.log(string.format("  -> switch %s, level %.5f", shut > 0 and "CLOSED" or "open", peak))
-                    if shut == 0 and peak > 0 then
-                        MC.way, MC.unsure, MC.opening = i, nil, nil
+                    MC.log(string.format("  -> switch %s, recording %s, level %.5f, server %s", shut > 0 and "CLOSED" or "open", tostring(recording), peak, tostring(MC.told)))
+                    if shut == 0 and (recording or peak > 0) then
+                        MC.way, MC.unsure, MC.opening, MC.recorded = i, nil, nil, recording
                         MC.log("keeping it"); paint(); return
                     end
                     if shut == 0 then quiet = quiet or i end
@@ -44862,10 +44878,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 end
             end
             if quiet then -- open, but no way gave sound: stay with the first that stays open
-                MC.way, MC.unsure = quiet, true
-                MC.log("no sound measured; staying with " .. MC.WAYS[quiet][1])
+                MC.way, MC.unsure, MC.recorded = quiet, true, false
+                MC.log("open but not recording; staying with " .. MC.WAYS[quiet][1])
                 MC.WAYS[quiet][2](still)
-                note("Mic", "Open, but no sound measured yet. Ask someone whether they hear you; `vc debug` shows the details", RED)
+                note("Mic", "The voice switch is open but Roblox does not record your mic. `vc debug` shows the details", RED)
             elseif still() then MC.giveBack("no way keeps the mic open") end
             if MC.opening == token then MC.opening = nil end
             paint()
@@ -44892,10 +44908,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             MC.opening = nil
             if want ~= MC.wasMuted then MC.log("mute") end
             if not publish(true) then muteDevice() end
+            if want ~= MC.wasMuted and not MC.hears() then tellServer(false) end -- as Roblox's own mute does
         else
             MC.devMuted, MC.wrongSince = nil, nil
             if d and d.Muted then pcall(function() d.Muted = false end) end
-            if once then publish(false) elseif not MC.opening then MC.open() end
+            if once then publish(false); tellServer(true) elseif not MC.opening then MC.open() end
         end
         if once then MC.base = nil end
         if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
@@ -44908,7 +44925,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.base, MC.held = on and true or false, false
         MC.apply()
     end
-    function MC.setListening(on) MC.listening = on and true or false end
+    function MC.setListening(on)
+        MC.listening = on and true or false
+        if MC.managed() and MC.mine then tellServer(MC.hears()) end -- "Hear me while I am muted" keeps it recording
+    end
     function MC.setMode(mode)
         if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
         Cfg.micMode = mode
@@ -44974,6 +44994,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 local uid = type(st) == "table" and tonumber(st.userId)
                 if uid then MC.signals[uid] = (st.isSignalActive == true and st.isMuted ~= true) or nil end
             end
+        end))
+    end)
+    pcall(function() -- voice's own opinion on whether your mic gives sound (for `vc debug`)
+        table.insert(conns, internal.PlayerMicActivitySignalChange:Connect(function(info)
+            if type(info) == "table" and info.isActive == true then MC.voiceHeard = os.clock() end
         end))
     end)
     local function dropMeter(uid)
@@ -45046,7 +45071,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 it.level = MC.smooth(it.level, peak)
                 local loud = math.clamp(it.level * 4, 0, 1)
                 if loud > 0.035 then it.talked = now
-                elseif MC.signals[p.UserId] and not an then it.talked = now; loud = 0.5 end -- voice's own "is talking" flag
+                elseif MC.signals[p.UserId] then it.talked = now; loud = math.max(loud, 0.4) end -- voice's own "is talking" flag
                 local on = muted or now - it.talked < 0.45
                 if it.gui.Enabled ~= on then it.gui.Enabled = on end
                 if on then
@@ -45162,7 +45187,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 if d ~= MC.dev then -- a new mic device (voice joined again): open that one
                     MC.dev = d
                     MC.open()
-                elseif p == true then -- closed behind our back: the next way, three times, then Roblox's button
+                elseif p == true or (d and not d.Active and MC.recorded) then -- closed behind our back: the next way, three times, then Roblox's button
                     MC.shutSince = MC.shutSince or now
                     if now - MC.shutSince >= 1 then
                         MC.shutSince = nil
@@ -45281,30 +45306,93 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         Cfg.micIcons = parseToggle(a[1], Cfg.micIcons ~= false); cfgSave()
         note("Mic", "Mic icons " .. (Cfg.micIcons and "on" or "off"), LIGHT)
     end)
+    -- Every voice member in Roblox's API dump (client 0.751, scripted ones), looked up on this PC. Reading a function's name
+    -- does not call it; only the questions in ASK are called. Ids, device names and other players' names stay out.
+    MC.API = {
+        VoiceChatInternal = "VoiceChatState GetAndClearCallFailureMessage GetAudioProcessingSettings GetChannelId GetGroupId GetMicDevices GetParticipants GetSessionId GetVoiceChatApiVersion GetVoiceChatAvailable GetVoiceExperienceId IsContextVoiceEnabled IsPublishPaused IsSubscribePaused JoinByGroupId JoinByGroupIdToken Leave LogPublisherWebRTCStats LogSubscriptionWebRTCStats PublishPause SetMicDevice SubscribeBlock SubscribePause SubscribePauseAll SubscribeRetry SubscribeUnblock IsVoiceEnabledForUserIdAsync LocalPlayerModerated ParticipantsStateChanged PlayerMicActivitySignalChange StateChanged TempSetMicMutedToggleMic",
+        VoiceChatService = "DefaultDistanceAttenuation EnableDefaultVoice EnableVoiceVolumeControls UseAudioApi UseNewAudioApi VoiceChatEnabledForPlaceOnRcc VoiceChatEnabledForUniverseOnRcc getInternalChannelId getInternalGroupId getInternalPublishPause getInternalSessionId getInternalSubscribePause getInternalSubscribePauseAll getInternalVoiceChatApiVersion isInternalPublishPaused joinVoice lastVoiceChatConnectivity lastVoiceChatRemoteOperations lastVoiceChatStats lastVoiceChatSubscriptions leaveVoice notifyServerACSCleanup rejoinVoice GetChatGroupsAsync IsVoiceEnabledForUserIdAsync VoiceChatStatsCollected",
+        AudioDeviceInput = "AccessType Active DictationEnabled EchoCancellation GainControl IsReady Muted MutedByLocalUser NoiseSuppression Player Streaming Volume GetConnectedWires GetInputPins GetOutputPins GetUserIdAccessList SetUserIdAccessList WiringChanged",
+    }
+    MC.ASK = { GetVoiceChatApiVersion = true, GetVoiceChatAvailable = true, IsPublishPaused = true, IsContextVoiceEnabled = true, isInternalPublishPaused = true,
+        GetParticipants = true, GetMicDevices = true, GetGroupId = true, GetSessionId = true, GetChannelId = true }
+    function MC.scan()
+        local out = { "--- voice functions on this PC ---" }
+        local ev = MC.remote()
+        out[#out + 1] = "SetUserActive remote: " .. (ev and "found" or "MISSING") .. ", voice says your mic had sound: "
+            .. (MC.voiceHeard and string.format("%.0f s ago", os.clock() - MC.voiceHeard) or "never")
+        for _, class in ipairs({ "VoiceChatInternal", "VoiceChatService", "AudioDeviceInput" }) do
+            local obj
+            if class == "AudioDeviceInput" then obj = MC.device(plr) else pcall(function() obj = game:GetService(class) end) end
+            if not obj then
+                out[#out + 1] = class .. ": not here"
+            else
+                local values, found, missing = {}, {}, {}
+                for name in MC.API[class]:gmatch("%S+") do
+                    local ok, v = pcall(function() return obj[name] end)
+                    if not ok then missing[#missing + 1] = name
+                    else
+                        local kind = typeof(v)
+                        if kind == "function" and MC.ASK[name] then
+                            local okC, res = pcall(function() return obj[name](obj) end)
+                            local text = not okC and "refused" or type(res) == "table" and (#res .. " entries")
+                                or type(res) == "string" and (res ~= "" and "yes" or "EMPTY") or tostring(res)
+                            values[#values + 1] = name .. "()=" .. text
+                        elseif kind == "function" or kind == "RBXScriptSignal" then found[#found + 1] = name
+                        elseif name ~= "Player" then values[#values + 1] = name .. "=" .. (kind == "EnumItem" and v.Name or tostring(v)) end
+                    end
+                end
+                out[#out + 1] = class .. ": " .. table.concat(values, ", ")
+                out[#out + 1] = "  can be used: " .. table.concat(found, ", ")
+                if #missing > 0 then out[#out + 1] = "  NOT readable: " .. table.concat(missing, ", ") end
+            end
+        end
+        local count, names, seen = 0, {}, {}
+        pcall(function() count = #getconnections(internal.StateChanged) end)
+        out[#out + 1] = "Roblox voice handlers now: " .. count
+        for _, root in ipairs({ "RobloxReplicatedStorage", "CoreGui" }) do
+            pcall(function()
+                for _, inst in ipairs(game:GetService(root):GetDescendants()) do
+                    local n = inst.Name:lower()
+                    if (n:find("voice", 1, true) or n:find("mic_", 1, true) or n:find("useractive", 1, true)) and not n:find("eclipse", 1, true)
+                        and not n:find("%d%d%d%d") and not seen[inst.Name] and #names < 25 then
+                        seen[inst.Name] = true
+                        names[#names + 1] = inst.ClassName .. " " .. inst.Name
+                    end
+                end
+            end)
+        end
+        out[#out + 1] = "Voice objects: " .. (#names > 0 and table.concat(names, ", ") or "none found")
+        if type(getgc) == "function" then -- Lua functions of voice scripts this executor can see (names only)
+            local list, had = {}, {}
+            pcall(function()
+                for _, fn in ipairs(getgc(false)) do
+                    if type(fn) == "function" and #list < 40 then
+                        local okI, src, name = pcall(debug.info, fn, "sn")
+                        if okI and type(src) == "string" and src:find("Voice", 1, true) and not src:find("Eclipse", 1, true) and name ~= "" then
+                            local text = (src:match("([^%.]+)$") or src) .. "." .. tostring(name)
+                            if not had[text] then had[text] = true; list[#list + 1] = text end
+                        end
+                    end
+                end
+            end)
+            out[#out + 1] = "Voice script functions in reach: " .. (#list > 0 and table.concat(list, ", ") or "none (Roblox keeps them in its own VM)")
+        end
+        return out
+    end
     -- what voice looks like from here, to copy and send back: no names of other players, only counts and their numbers
     function MC.report()
         local out = { "Eclipse build " .. tostring(genv.EclipseBuild) .. ", place " .. tostring(game.PlaceId),
             "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
             "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
                 .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil),
-            "Unmute way: " .. (MC.way and MC.WAYS[MC.way][1] or "none yet") .. (MC.unsure and " (NO SOUND measured)" or "") .. (MC.opening and " (still trying)" or "")
-                .. (MC.handedOver and ", GIVEN BACK to Roblox's button" or "") .. ", recording set: " .. tostring(MC.activeHow or "no"),
+            "Unmute way: " .. (MC.way and MC.WAYS[MC.way][1] or "none yet") .. (MC.unsure and " (NOT recording)" or "") .. (MC.opening and " (still trying)" or "")
+                .. (MC.handedOver and ", GIVEN BACK to Roblox's button" or "") .. ", server: " .. tostring(MC.told or "not told yet") .. ", set here: " .. tostring(MC.activeHow or "no"),
             string.format("Your mic level: now %.5f, loudest %.5f, last sound %s", ownLevel(), MC.best or 0,
                 MC.heardAt and string.format("%.0f s ago", os.clock() - MC.heardAt) or "never") }
         local d = MC.device(plr)
         out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
             or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
-        do -- in a voice session? (the ids themselves stay out of the report)
-            local vs, okG, g, okS, id
-            pcall(function() vs = game:GetService("VoiceChatService") end)
-            okG, g = pcall(function() return vs:getInternalGroupId() end)
-            okS, id = pcall(function() return vs:getInternalSessionId() end)
-            local function word(okV, v) return not okV and "cannot be read" or (v ~= nil and tostring(v) ~= "") and "yes" or "NO" end
-            out[#out + 1] = "Voice group: " .. word(okG, g) .. ", voice session: " .. word(okS, id)
-            local count = 0
-            pcall(function() count = #getconnections(internal.StateChanged) end)
-            out[#out + 1] = "Roblox voice handlers now: " .. count
-        end
+        for _, line in ipairs(MC.scan()) do out[#out + 1] = line end
         out[#out + 1] = "Voice commands: " .. (UIAPI.voiceState and UIAPI.voiceState() or "?")
         out[#out + 1] = "Icons above heads: switch " .. tostring(Cfg.micIcons ~= false) .. ", showing now " .. tostring(MC.iconsOn())
             .. ", own pictures " .. (MC.artFailed and "FAILED to download" or MC.art.on == TALKING and "not loaded yet" or "loaded")

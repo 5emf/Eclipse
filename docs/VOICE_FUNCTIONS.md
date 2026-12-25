@@ -13,7 +13,7 @@ AK Admin dump (branch `ccr-83cbed05-mkflit`), Novoline's calls kept in the first
 | `VoiceChatInternal:IsPublishPaused()` | reads that switch | first Eclipse bypass V2 |
 | `VoiceChatInternal:SubscribePause(id, on)` | stop hearing one player | Eclipse mute / hide (from Novoline) |
 | `VoiceChatInternal.StateChanged` | voice joined / left; the handlers the bypass switches off | all of them |
-| `VoiceChatInternal.ParticipantsStateChanged` | who joined, left, talks | Eclipse only (field names from memory) |
+| `VoiceChatInternal.ParticipantsStateChanged` | who joined, left, talks | Eclipse, Roblox's own scripts |
 | `AudioDeviceInput` on the Player | a player's mic: `Muted`, `Volume`, `Active` | AK Admin (hide = Muted + Volume 0), M7 |
 | `CoreGui` ... `toggle_mic_mute` > `IntegrationIconFrame` > `IntegrationIcon` > `1` | the top bar's mic picture; `.../MicLight/Muted.png` = muted | first Eclipse bypass, M7 |
 
@@ -45,4 +45,18 @@ when `IsPublishPaused` still reads closed after 1.5 s.
 
 Also in Roblox's API (names from the @rbxts/types typings, not tried): `VoiceChatInternal:JoinByGroupId(id, muted)`, `:Leave()`,
 `:GetParticipants()`, `:IsSubscribePaused(id)`, `:SubscribePauseAll(on)`, `:GetMicDevices()`, `.VoiceChatState`,
-`VoiceChatService.UseAudioApi`. `ParticipantsStateChanged` is not in those typings.
+`VoiceChatService.UseAudioApi`. (`ParticipantsStateChanged` is not in those typings but exists, see below.)
+
+## How Roblox itself switches a mic on (client 0.751.0.7511605, scripts and full API dump published by MaximumADHD/Roblox-Client-Tracker; read, not copied)
+
+- The server owns `AudioDeviceInput.Active`. The client asks for it with the RemoteEvent `RobloxReplicatedStorage.SetUserActive`:
+  `FireServer(true)` / `FireServer(false)`; the server sets `Active` on that player's mic devices and it comes back to everyone.
+- When voice ends (also when the bypass leaves) Roblox's client sends `false`. After joining again it sends `true` from its state
+  handler, the one the bypass switches off, so the mic stayed `Active` false. Setting `Active` only on the client was undone within
+  0.1 s in the owner's log, together with the publish switch.
+- So: unmute = `PublishPause(false)` + `SetUserActive(true)`, mute = `PublishPause(true)` + `SetUserActive(false)` (build 329).
+- `ParticipantsStateChanged` is real (script security): its third argument lists `isMuted`, `isMutedLocally`, `isSignalActive`,
+  `subscriptionCompleted`, `subscriptionFailed`. `PlayerMicActivitySignalChange` gives `{ isActive }` for your own mic.
+- `VoiceChatService:rejoinVoice()` exists; `leaveVoice` can take a `VoiceClientLeaveReasons`.
+- Members the typings do not show, on the mic device: `IsReady`, `Streaming`, `MutedByLocalUser`, `DictationEnabled`, `EchoCancellation`,
+  `GainControl`, `NoiseSuppression`. `MC.API` in Eclipse.lua holds the whole list and `vc debug` looks each one up.
