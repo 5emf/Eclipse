@@ -144,7 +144,8 @@ local VCB={state="idle"}
 local Hide={uiHidden=false,setUI=nil}
 function Hide.setUI(v)Hide.uiHidden=v end
 local UserInputService={InputBegan=signal(),GetFocusedTextBox=function()end,IsKeyDown=function()return false end}
-local UIAPI={setLowEnd=function(m)Cfg.lowEnd=m;performance=performance+1 end,lowEnd=function()return Cfg.lowEnd=="on"end,panels={},syncFns={},focusWindow=function() end}
+function H.lowend(a)Cfg.lowEnd=a[1];performance=performance+1 end
+local UIAPI={lowEnd=function()return Cfg.lowEnd=="on"end,panels={},syncFns={},focusWindow=function() end}
 local settingsFrame={Visible=false}
 local function note()alarm=alarm+1 end
 local function noop()end
@@ -399,8 +400,10 @@ assert(s.plans[1].who=="Sam" and s.plans[1].stamp and #s.journal==1)
 tap("Delete");assert(#s.plans==0)
 tap("Choices");typeIn("custom","Podcast");tap("Add activity");tap("Podcast   •   Ask first");assert(s.prefs.Podcast==2)
 for key in pairs(Cfg) do assert(key=="lowEnd") end
--- anti VC ban: the account check says no, the input goes away and a new one comes, Active stays false
-eligible=false;VCB.state="active"
+-- anti VC ban on: the input goes away and a new one comes, Active stays false; an account that may not use voice is refused
+VCB.state="active";eligible=false
+A.start();flush();assert(not s.ready)
+A.stop();eligible=true
 A.start();flush();assert(s.capture and s.ready)
 mic.Parent=nil;flush();assert(s.capture and s.mic=="Reconnecting" and not latest("Wire"))
 mic.Active=false;mic.Parent=plr;step(1);assert(s.ready and latest("Wire").SourceInstance==mic)

@@ -1,11 +1,25 @@
--- lua5.4 tools/test_cmdbar.lua Eclipse.lua : the command bar never fills anything in while you type
+-- lua5.4 tools/test_cmdbar.lua Eclipse.lua : the command bar fills in a command only on a typed space
 local src = assert(io.open(arg[1] or "Eclipse.lua", "rb")):read("a")
-local fails = 0
--- build 328 (owner: "remove command autofill when space is pressed"): typing never changes the text, only the grey suggestion
-local a = assert(src:find('cmdInput:GetPropertyChangedSignal("Text"):Connect(function()', 1, true))
-local b = assert(src:find("cmdInput.FocusLost:Connect", a, true))
-if src:sub(a, b):find("cmdInput.Text =", 1, true) or src:find("typedSpace", 1, true) then fails = fails + 1; print("FAIL a typed space still fills something in") end
-if not src:sub(a, b):find("suggestionLabel.Text = txt .. doc", 1, true) then fails = fails + 1; print("FAIL the grey suggestion is gone") end
+local a = assert(src:find("--// TYPEDSPACE-BEGIN", 1, true))
+local b = assert(src:find("--// TYPEDSPACE-END", a, true))
+local UIAPI = {}
+assert(load(src:sub(a, b - 1), "typedSpace", "t", { UIAPI = UIAPI }))()
+local f, fails = UIAPI.typedSpace, 0
+local function check(prev, txt, want)
+    local got = f(prev, txt)
+    if got ~= want then fails = fails + 1; print(("FAIL %q -> %q: %s"):format(prev, txt, tostring(got))) end
+end
+check("fl", "fl ", true)          -- typed a space after a partial command: fill in
+check("fly bob", "fly bob ", true) -- after a player name
+check("fly ", "fly", false)        -- backspace
+check("fly b", "fly ", false)      -- deleting back to a trailing space must not fill in
+check("flyy ", "fly ", false)      -- deleting inside the word
+check("", "fl ", false)            -- pasted
+check("fl", "f l", false)          -- space typed in the middle
+check(nil, " ", true)
+-- the handler uses it and remembers the text it set itself
+assert(src:find("local spaceHit = UIAPI.typedSpace(prevText, txt)", 1, true), "handler does not use typedSpace")
+assert(select(2, src:gsub("lastText = cmdInput.Text", "")) >= 2, "fills do not update lastText")
 -- peer auras: an unknown aura makes the receiver load the aura library and learn again
 assert(src:find("if L and L.load and #L.models == 0 and not L.loading and now - libraryTry > LIBRARY_RETRY then", 1, true), "no library load on unknown auras")
 -- the rarity command wears through the aura system (so it is sent to other users)

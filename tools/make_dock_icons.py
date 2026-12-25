@@ -1,5 +1,5 @@
-"""Draws the dock's icons (UIAPI.Dock) into one sheet: assets/dock/icons_v4.png (v4, build 323: the unused eclipse cell
-became the voice chat microphone; v3, build 220: the 16th cell is the command list, used by the Menu / Hub button; v2 (build 201: the die of the old Aura RNG button gave its cell to News) and v1 stay for older builds).
+"""Draws the dock's icons (UIAPI.Dock) into one sheet: assets/dock/icons_v3.png (v3, build 220: the 16th cell is the
+command list (build 223: the Menu / Hub button uses it; the eclipse cell, named "eclipse", is unused); v2 (build 201: the die of the old Aura RNG button gave its cell to News) and v1 stay for older builds).
 
 Original line icons, white on transparent so the script tints them with the theme's text colour
 (ImageColor3). Drawn at 4x and shrunk. 4 x 4 cells of 128 px, in the order of NAMES (the script's
@@ -19,7 +19,7 @@ W = int(9 * SS)  # line width at 4x (about 9 px in the final 128 px cell)
 WHITE = (255, 255, 255, 255)
 CLEAR = (0, 0, 0, 0)
 
-NAMES = ["vcb", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
+NAMES = ["eclipse", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
          "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "hub"]
 
 
@@ -246,50 +246,12 @@ def settings(img, d):  # a gear
     cut_circle(img, 64, 64, 16)
 
 
-def mic(img, d):  # a microphone on its stand, with sound waves either side
-    rrect(d, 46, 10, 82, 72, 18, fill=True)
-    for y in (30, 43, 56):  # grille slots cut into the capsule
-        m = Image.new("L", img.size, 0)
-        ImageDraw.Draw(m).rounded_rectangle(P(56, y - 2.5) + P(82.5, y + 2.5), 2 * SS, fill=255)
-        img.paste(CLEAR, (0, 0), m)
-    d.arc(P(32, 28) + P(96, 92), 0, 180, fill=WHITE, width=W)
-    line(d, [(36.5, 52), (36.5, 60)])
-    line(d, [(91.5, 52), (91.5, 60)])
-    line(d, [(64, 90), (64, 112)])
-    line(d, [(44, 114), (84, 114)])
-    d.arc(P(4, 24) + P(44, 72), 125, 235, fill=WHITE, width=int(6 * SS))
-    d.arc(P(84, 24) + P(124, 72), -55, 55, fill=WHITE, width=int(6 * SS))
-
-
-DRAW = {"vcb": mic, "eclipse": hub, "players": players, "rng": rng, "library": library, "news": news, "credits": credits, "reanim": reanim,
+DRAW = {"eclipse": hub, "players": players, "rng": rng, "library": library, "news": news, "credits": credits, "reanim": reanim,
         "limbs": limbs, "ifly": ifly, "move": move, "esp": esp, "emotes": emotes, "vfx": vfx, "tools": tools,
         "finder": finder, "settings": settings, "hub": commands}
 
 
-def voice_icons():
-    """assets/voice/mic_v1.png and mic_off_v1.png: the mic button and the icons above heads (no waves; off = a slash)."""
-    out = os.path.join(os.path.dirname(__file__), "..", "assets", "voice")
-    os.makedirs(out, exist_ok=True)
-    for name, off in (("mic_v1.png", False), ("mic_off_v1.png", True)):
-        img = Image.new("RGBA", (C, C), CLEAR)
-        d = ImageDraw.Draw(img)
-        w = int(11 * SS)
-        rrect(d, 44, 8, 84, 74, 20, fill=True)
-        d.arc(P(26, 24) + P(102, 94), 0, 180, fill=WHITE, width=w)
-        line(d, [(31.5, 50), (31.5, 60)], w)
-        line(d, [(96.5, 50), (96.5, 60)], w)
-        line(d, [(64, 92), (64, 114)], w)
-        line(d, [(42, 116), (86, 116)], w)
-        if off:
-            m = Image.new("L", img.size, 0)
-            ImageDraw.Draw(m).line([P(18, 14), P(110, 114)], fill=255, width=int(26 * SS))
-            img.paste(CLEAR, (0, 0), m)
-            line(ImageDraw.Draw(img), [(18, 14), (110, 114)], w)
-        img.resize((CELL, CELL), Image.LANCZOS).save(os.path.join(out, name), optimize=True)
-
-
 def main():
-    voice_icons()
     rows = math.ceil(len(NAMES) / COLS)
     sheet = Image.new("RGBA", (CELL * COLS, CELL * rows), CLEAR)
     for i, name in enumerate(NAMES):
@@ -297,7 +259,7 @@ def main():
         DRAW[name](img, ImageDraw.Draw(img))
         small = img.resize((CELL, CELL), Image.LANCZOS)
         sheet.alpha_composite(small, ((i % COLS) * CELL, (i // COLS) * CELL))
-    out = os.path.join(os.path.dirname(__file__), "..", "assets", "dock", "icons_v4.png")
+    out = os.path.join(os.path.dirname(__file__), "..", "assets", "dock", "icons_v3.png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     sheet.save(out, optimize=True)
     print("wrote", os.path.normpath(out), sheet.size)

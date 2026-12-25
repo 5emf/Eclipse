@@ -66,10 +66,6 @@ local function setup(opts)
     env.LIGHT, env.RED = "light", "red"
     env.note = function(t, m, c) notes[#notes + 1] = { m, c } end
     env.cleanups = {}
-    env.genv = { EclipseVCB = opts.already }
-    env.plr = {}
-    env.UIAPI = { Mic = { device = function() return opts.device end } }
-    env.game.JobId = "job"
     env.parentGui = function() end
     env.make = function(class, props, parent)
         local o = props or {}
@@ -87,7 +83,7 @@ local function setup(opts)
         wait = function(t)
             clock = clock + (t or 0)
             if clock >= (opts.openAt or 3) then
-                if opts.topbar then icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Unmuted0.png" end
+                if opts.topbar then icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png" end
                 if opts.publishOpens ~= false then paused = false end
             end
         end,
@@ -106,9 +102,8 @@ do
     local env, dis = setup({ topbar = true, handlers = 9 })
     env.VCB.run()
     check(env.VCB.state == "active", "topbar run active (got " .. tostring(env.VCB.state) .. " / " .. lastNote() .. ")")
-    check(not dis[1] and not dis[6] and dis[7] and dis[8] and dis[9], "handlers 7-9 disabled, 1-6 kept")
-    check(env.VCB.muted == true and env.genv.EclipseVCB == "job", "starts muted, remembered for this server")
-    check(files[LOG]:find("told by the top bar icon", 1, true), "log: icon unmute")
+    check(not dis[6] and dis[7] and dis[8] and dis[9], "handlers 7-9 disabled, 6 kept")
+    check(files[LOG]:find("unmute seen on the top bar icon", 1, true), "log: icon unmute")
     check(files[LOG]:find("#7 DISABLED CoreGui.RobloxGui", 1, true), "log: handler source")
     check(files[LOG]:find("StateChanged handlers: 9", 1, true), "log: count")
 end
@@ -119,7 +114,7 @@ do
     env.VCB.run()
     check(env.VCB.state == "active", "no topbar: active via publish state (" .. lastNote() .. ")")
     check(files[LOG]:find("toggle_mic_mute MISSING", 1, true), "log: missing mic node")
-    check(files[LOG]:find("told by the voice switch", 1, true), "log: publish fallback")
+    check(files[LOG]:find("through IsPublishPaused", 1, true), "log: publish fallback")
     check(dis[7] and dis[8], "no topbar: handlers disabled")
 end
 
@@ -128,17 +123,17 @@ do
     local env = setup({ topbar = false, handlers = 8, publishOpens = false })
     env.VCB.run()
     check(env.VCB.state == "idle", "never open: idle")
-    check(lastNote():find("never saw your mic open", 1, true), "never open: says why (" .. lastNote() .. ")")
+    check(lastNote():find("top bar mic was not found", 1, true), "never open: says why (" .. lastNote() .. ")")
     check(lastNote():find("vcb_log.txt", 1, true), "never open: points at the log")
     check(files[LOG]:find("FAILED", 1, true), "log: FAILED line")
 end
 
--- 4: no handlers at all -> warned
+-- 4: fewer handlers than the bypass expects -> warned
 do
-    local env = setup({ topbar = true, handlers = 0 })
+    local env = setup({ topbar = true, handlers = 5 })
     env.VCB.run()
     local warned = false
-    for _, n in ipairs(notes) do if n[1]:find("handlers changed (0 found", 1, true) then warned = true end end
+    for _, n in ipairs(notes) do if n[1]:find("handlers changed (5 found", 1, true) then warned = true end end
     check(warned, "few handlers: warning shown")
 end
 
@@ -149,39 +144,12 @@ do
     check(files[LOG]:find("no getconnections", 1, true), "no getconnections logged")
 end
 
--- the mic signs: any clear one counts, a muted or unknown one never does
-do
-    local V = setup({ handlers = 1 }).VCB
-    local on, off = "rbxasset://textures/ui/VoiceChat/MicLight/Unmuted0.png", "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
-    check(V.openSign({ icon = on, paused = true }) and V.openSign({ icon = on, muted = true, paused = true }), "Unmuted0.png is an open mic")
-    check(not V.openSign({ icon = "rbxasset://textures/ui/VoiceChat/MicLight/Connecting.png" }), "still connecting")
-    check(V.openSign({ icon = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png", paused = true }), "icon open")
-    check(not V.openSign({ icon = off, muted = true, paused = true }) and not V.openSign({}) and not V.openSign({ icon = "" }), "muted or nothing to read")
-    check(V.openSign({ icon = off, muted = false, paused = false }), "a stale muted icon does not hide an open mic")
-    check(V.openSign({ muted = false, active = true }) and not V.openSign({ muted = false, active = false }), "the device alone")
-    check(not V.openSign({ muted = false, active = true, paused = true }) and not V.openSign({ muted = true, paused = false }), "closed in either place = closed")
-end
-
--- Continue works when nothing can be read; the mute comes after "active"
-do
-    local env = setup({ handlers = 3, publishOpens = false })
-    local V, order = env.VCB, {}
-    V.applyPaused = function(v) order[#order + 1] = V.state .. ":" .. tostring(v) end
-    local wait0 = env.task.wait
-    env.task.wait = function(n) if V.waiting then V.run() end; return wait0(n) end
-    V.run()
-    check(V.state == "active", "Continue goes on (" .. lastNote() .. ")")
-    check(order[1] == "active:true", "muted while already active, so the mute holds")
-end
-
 -- pure plan
 do
     local env = setup({ topbar = true, handlers = 1 })
     local p = env.VCB.handlerPlan(9)
-    check(#p == 3 and p[1] == 7 and p[3] == 9 and #env.VCB.handlerPlan(6) == 0, "plan: from the 7th on")
-    check(not src:find("internal.StateChanged:Connect", 1, true) and not src:find("vci.StateChanged", 1, true) and not src:find('"ParticipantsStateChanged", "StateChanged"', 1, true), "Eclipse adds no handler of its own to that list")
-    check(setup({ handlers = 1, already = "job" }).VCB.state == "active", "a re-executed Eclipse in the same server is already active")
-    check(setup({ handlers = 1, already = "other" }).VCB.state == "idle", "a new server is not")
+    check(#p == 3 and p[1] == 7 and p[3] == 9, "plan 7..9")
+    check(#env.VCB.handlerPlan(4) == 0, "plan empty under 7")
 end
 
 if fails == 0 then print("vcb: ALL OK") else print(fails .. " failure(s)"); os.exit(1) end

@@ -261,5 +261,8 @@ check(played[#played][1] == "Eclipse/custom/Evade/forward.lua#R6" and fc and fc.
     "Evade-rig file: the converted copy plays (switch off too)")
 Cfg.reanimR6 = true
 
+H.reanimr6({ "off" }); check(Cfg.reanimR6 == false, "reanimr6 off")
+H.reanimr6({ "on" }); check(Cfg.reanimR6 == true and cmdDocs.reanimr6, "reanimr6 on + docs")
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
