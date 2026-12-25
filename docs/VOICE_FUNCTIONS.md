@@ -33,3 +33,16 @@ Eclipse must not connect to `StateChanged` itself: its handler would be counted 
 
 AK Admin's unmute closes the switch, waits one second and opens it. Eclipse opens it at once and falls back to AK's order
 when `IsPublishPaused` still reads closed after 1.5 s.
+
+## What a live report showed (place 15546218972, build 326)
+
+- `leaveVoice`, `joinVoice`, `getInternalGroupId`, `getInternalSessionId`, `PublishPause`, `IsPublishPaused` all answer.
+- Every player has an `AudioDeviceInput` directly in the Player. Nobody reads `Muted` true; quiet players read `Active` false.
+- Before the bypass the owner's mic read `Active` true (icon `MicLight/Unmuted0.png`), after joining again `Active` false with
+  the publish switch open: `Active` has to be switched on again (M7 does that on each unmute, no older script did).
+- `StateChanged` has 7 handlers, none readable as a Lua function; the bypass switches off the 7th.
+- An AudioAnalyzer wired to another player's mic connects.
+
+Also in Roblox's API (names from the @rbxts/types typings, not tried): `VoiceChatInternal:JoinByGroupId(id, muted)`, `:Leave()`,
+`:GetParticipants()`, `:IsSubscribePaused(id)`, `:SubscribePauseAll(on)`, `:GetMicDevices()`, `.VoiceChatState`,
+`VoiceChatService.UseAudioApi`. `ParticipantsStateChanged` is not in those typings.

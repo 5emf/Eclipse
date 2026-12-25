@@ -74,12 +74,12 @@ do
     local MC = env.UIAPI.Mic
     local function tick() clock = clock + 1; HB:fire() end
     check(not mic.Muted and not closed, "nothing touches the mic until you use it")
-    MC.mute(true); check(closed and not mic.Muted, "self mute closes the voice switch and leaves the mic device alone")
-    closed = false; tick(); check(not closed and not mic.Muted, "Roblox's own mic button opens it again in toggle mode, nothing stays muted")
+    MC.mute(true); check(closed and not mic.Muted and not mic.Active, "self mute closes the voice switch and stops recording, Muted stays alone")
+    closed, mic.Active = false, true; tick(); check(not closed and mic.Active and not mic.Muted, "Roblox's own mic button opens it again in toggle mode, nothing stays muted")
     MC.setMode("talk"); check(closed and not mic.Muted, "push to talk starts closed")
-    UIS.InputBegan:fire(key("V")); check(not closed, "held: open")
+    UIS.InputBegan:fire(key("V")); check(not closed and mic.Active, "held: open and recording")
     UIS.InputEnded:fire(key("V")); check(not closed, "a short tail after letting go")
-    delayed[#delayed](); check(closed, "then closed")
+    delayed[#delayed](); check(closed and not mic.Active, "then closed")
     UIS.InputBegan:fire(key("V")); UIS.WindowFocusReleased:fire(); delayed[#delayed](); check(closed, "losing the window closes it")
     UIS.InputBegan:fire(key("V")); UIS.InputEnded:fire(key("V")); UIS.InputBegan:fire(key("V")); delayed[#delayed](); check(not closed, "pressing again during the tail keeps it open")
     UIS.InputEnded:fire(key("V")); delayed[#delayed]()
@@ -104,6 +104,19 @@ do
     check(not closed and not mic.Muted, "Eclipse leaves the mic alone while the bypass is working")
     MC.setMode("toggle"); VCB.state = "active"; VCB.applyPaused(true); tick(); tick(); check(closed and not mic.Muted and MC.muted(), "after activating you stay muted")
     MC.setMode("mute"); VCB.applyPaused(true); UIS.InputBegan:fire(key("V")); check(not closed, "push to mute: the first press opens a hand-made mute"); UIS.InputEnded:fire(key("V")); MC.setMode("toggle")
+    -- the owner's report: voice joined again with the mic not recording
+    VCB.state = "active"; VCB.applyPaused(true); MC.mute(false); check(not closed and mic.Active, "unmuting after the bypass starts the mic recording again")
+    mic.Active = false; tick(); check(mic.Active, "and it is switched back on when it drops")
+    MC.listening = true; MC.mute(true); check(not mic.Active, "muted: voice commands do not keep the mic on by themselves")
+    env.Cfg.micHearMuted = true; MC.setListening(true); check(closed and mic.Active, "unless you asked for it"); env.Cfg.micHearMuted = false; MC.setListening(false); check(not mic.Active, "and off again")
+    do -- an executor that refuses the write: Roblox's button comes back
+        local real, shown_ = mic, { Visible = false }
+        mic = setmetatable({}, { __index = function(_, k) if k == "Active" then return false end return real[k] end, __newindex = function(_, k, v) if k == "Active" then error("read only") end real[k] = v end })
+        VCB.micToggle = shown_
+        MC.mute(false); for _ = 1, 6 do tick() end
+        check(MC.needRoblox and shown_.Visible and MC.activeHow:find("REFUSED", 1, true), "refused: Roblox's own mic button is shown again")
+        mic, VCB.micToggle, MC.needRoblox = real, nil, nil
+    end
     VCB.state = "active"; VCB.applyPaused(true); check(closed and VCB.muted, "anti VC ban: starts muted")
     closed = false; tick(); check(closed, "and holds it when something else opens the voice switch")
     MC.setDeaf(true); check(muted[2], "mute everyone"); MC.setDeaf(false); check(not muted[2], "and back")
@@ -116,6 +129,7 @@ do
     local UIS, HB, ev = inputs(), signal(), signal()
     local made = {}
     local function inst(class, props, parent)
+        for k in pairs(props or {}) do assert(k ~= "ZIndexOffset", "BillboardGui has no ZIndexOffset") end
         local o = { ClassName = class, MouseButton1Click = signal(), InputBegan = signal(), Parent = parent, PeakLevel = class == "AudioAnalyzer" and 0 or nil, Connected = true }
         for k, v in pairs(props or {}) do o[k] = v end
         function o:Destroy() self.Parent, self.dead = nil, true end

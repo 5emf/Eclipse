@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-326" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-327" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -452,7 +452,7 @@ local Cfg = {
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
     preloadedSig = "", -- the preloaded list this device's downloads were last checked against
-    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, -- voice chat window (UIAPI.Mic)
+    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, micHearMuted = false, -- voice chat window (UIAPI.Mic)
     runOnLoad = {}, customCmds = {}, -- commands run when Eclipse starts; name -> "command; command" (UIAPI.Auto)
     slowerSteps2 = 10, fasterSteps2 = 10, -- the second pair of reanim speed keys (0.1x steps)
     airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
@@ -6702,7 +6702,7 @@ do
             return
         end
         setState("running")
-        VCB.log("Anti VC ban run, build " .. tostring(SCRIPT_BUILD), true)
+        VCB.log("Anti VC ban run, build " .. tostring(genv.EclipseBuild), true)
         task.spawn(function()
             local ok, err = pcall(function()
                 local voiceService = softService("VoiceChatService")
@@ -42388,7 +42388,7 @@ function H.news(a)
         note("News", "Checking news.json...", LIGHT)
         task.spawn(function() local okD, errD = pcall(function()
             N.pull(true)
-            local lines = { "Eclipse " .. SCRIPT_BUILD .. " news check" }
+            local lines = { "Eclipse " .. tostring(genv.EclipseBuild) .. " news check" }
             for _, l in ipairs(N.trace) do lines[#lines + 1] = l end
             lines[#lines + 1] = "status: " .. tostring(N.status)
             lines[#lines + 1] = "window: " .. (N.window and ("built, " .. (N.list and #N.list:GetChildren() or 0) .. " objects in the list") or "not built yet")
@@ -44714,13 +44714,47 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     function MC.muted()
         if MC.managed() then return MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
         local d = MC.device(plr)
-        if d and d.Muted then return true end
+        if d and (d.Muted or not d.Active) then return true end
         return paused() == true
     end
     local shown = {}
     local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
     MC.repaint = paint
-    -- A mute is Roblox's publish switch (others stop hearing you), nothing else. Builds 322-324 also muted the mic device,
+    -- The mic device's Active = "is recording": the switch Roblox's own mic button flips in games on the Audio API (the
+    -- owner's report: quiet players read muted false / active false, and after the bypass joined voice again their own
+    -- mic stayed active false, so nobody and nothing heard it). Roblox's typings call it read-only for games, so each
+    -- way an executor has is tried and the result read back.
+    function MC.setActive(d, on)
+        if not d then return false end
+        local function done(how) if d.Active == on then MC.activeHow = how; return true end end
+        if d.Active == on then return true end
+        local ok, why = pcall(function() d.Active = on end)
+        if done("directly") then return true end
+        if type(sethiddenproperty) == "function" then
+            pcall(sethiddenproperty, d, "Active", on)
+            if done("sethiddenproperty") then return true end
+        end
+        local setId = (type(setthreadidentity) == "function" and setthreadidentity) or (type(setidentity) == "function" and setidentity)
+        local getId = (type(getthreadidentity) == "function" and getthreadidentity) or (type(getidentity) == "function" and getidentity)
+        if setId and getId then
+            local okI, was = pcall(getId)
+            if okI and was then
+                for _, id in ipairs({ 8, 7 }) do
+                    pcall(setId, id)
+                    pcall(function() d.Active = on end)
+                    if d.Active == on then break end
+                end
+                pcall(setId, was)
+                if done("thread identity") then return true end
+            end
+        end
+        MC.activeHow = "REFUSED" .. (ok and "" or ": " .. tostring(why):sub(1, 80))
+        return false
+    end
+    -- voice commands may keep the mic recording while you are muted (off by default: only the publish switch keeps
+    -- others from hearing you then)
+    function MC.hears() return MC.listening and Cfg.micHearMuted == true end
+    -- Muted = the publish switch closed and the mic not recording, open = both on. Builds 322-324 also muted the mic device,
     -- and Roblox's own mic button does not undo that: you stayed silent, anti VC ban never saw your mic open and voice
     -- commands heard nothing. The device is only muted when the switch does not close, and given back as soon as it does.
     -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
@@ -44743,11 +44777,12 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local d = MC.device(plr)
         if want then
             if not okP then muteDevice() end
+            if d and not MC.hears() then MC.setActive(d, false) elseif d then MC.setActive(d, true) end
         else
             MC.devMuted = nil
             if d then
                 if d.Muted then pcall(function() d.Muted = false end) end
-                if VCB.state == "active" and not d.Active then pcall(function() d.Active = true end) end
+                MC.setActive(d, true)
             end
         end
         if want ~= MC.applied then MC.wrongSince = nil end
@@ -44755,6 +44790,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         VCB.muted, MC.mine = want, want
         if once then MC.base = nil end
         if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
+        if UIAPI.voiceRefresh then pcall(UIAPI.voiceRefresh) end
         paint()
     end
     VCB.applyPaused = function(value) MC.base = value and true or false; MC.apply() end
@@ -44762,7 +44798,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.base, MC.held = on and true or false, false
         MC.apply()
     end
-    function MC.setListening(on) MC.listening = on and true or false end
+    function MC.setListening(on)
+        MC.listening = on and true or false
+        if MC.managed() then MC.apply()
+        elseif MC.mine and paused() == true then MC.base = true; MC.apply() end -- muted by Eclipse once: keep it muted, only the recording may change
+    end
     function MC.setMode(mode)
         if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
         Cfg.micMode = mode
@@ -44868,7 +44908,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         local gui = make("BillboardGui", { Name = "EclipseVoice_" .. p.UserId, Size = UDim2.fromOffset(30, 30), AlwaysOnTop = true,
             StudsOffsetWorldSpace = Vector3.new(0, 3.2, 0), MaxDistance = 80, LightInfluence = 0, ResetOnSpawn = false,
-            Active = true, Enabled = false, Adornee = root, ZIndexOffset = 5 })
+            Active = true, Enabled = false, Adornee = root })
         local ring = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.8, 0.8),
             BackgroundColor3 = Color3.fromRGB(120, 255, 176), BackgroundTransparency = 0.7, BorderSizePixel = 0 }, gui)
         corner(ring, 99)
@@ -45004,6 +45044,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             else
                 MC.shutSince = nil
             end
+            -- recording follows too; if it cannot be switched on, Roblox's own mic button comes back to do it
+            local rec = not want or MC.hears()
+            if d and d.Active ~= rec then
+                MC.recSince = MC.recSince or now
+                MC.setActive(d, rec)
+                if rec and not want and d.Active == false and now - MC.recSince >= 3 and not MC.needRoblox then
+                    MC.needRoblox = true
+                    pcall(function() VCB.micToggle.Visible = true end)
+                    note("Mic", "Your executor cannot switch the mic on. Use Roblox's own mic button in the top bar", RED)
+                end
+            else
+                MC.recSince = nil
+            end
             if want and p == false then -- the switch says open although it should be closed: a second later the device closes
                 MC.wrongSince = MC.wrongSince or now
                 if now - MC.wrongSince >= 1 then muteDevice() end
@@ -45013,7 +45066,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end
         end
         if MC.deaf then MC.keepDeaf() end
-        if VCB.state == "active" and VCB.micToggle then
+        if VCB.state == "active" and VCB.micToggle and not MC.needRoblox then
             pcall(function() if VCB.micToggle.Visible then VCB.micToggle.Visible = false end end)
         end
         if wantPill() or MC.pill then paintPill() end
@@ -45077,7 +45130,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         sectionTitle(body, add, "Voice commands")
         local lb = uiButton(body, "", UDim2.fromOffset(IW, 32), UDim2.fromOffset(12, add(38)), function() H.listen({ UIAPI.voiceListening() and "off" or "on" }) end)
         syncers[#syncers + 1] = function() lb.Text = UIAPI.voiceListening() and "Stop listening" or "Start listening" end
-        hint("Say \"Eclipse\" and then any command, for example \"Eclipse fly\" or \"Eclipse speed fifty\". Works while you are self muted and with anti VC ban on.", 42)
+        hint("Say \"Eclipse\" and then any command, for example \"Eclipse fly\" or \"Eclipse speed fifty\". Works with anti VC ban on.", 28)
+        switch("Hear me while I am muted", function() return Cfg.micHearMuted == true end, function(on)
+            Cfg.micHearMuted = on; cfgSave(); MC.setListening(MC.listening)
+        end)
+        hint("Keeps your mic recording for commands while muted. Ask a friend whether they really hear nothing before you rely on it.", 28)
         local function sync() for _, fn in ipairs(syncers) do pcall(fn) end end
         shown[#shown + 1] = function() if f.Visible then sync() end end
         UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
@@ -45112,10 +45169,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end)
     -- what voice looks like from here, to copy and send back: no names of other players, only counts and their numbers
     function MC.report()
-        local out = { "Eclipse build " .. tostring(SCRIPT_BUILD) .. ", place " .. tostring(game.PlaceId),
+        local out = { "Eclipse build " .. tostring(genv.EclipseBuild) .. ", place " .. tostring(game.PlaceId),
             "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
             "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
-                .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil) }
+                .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil),
+            "Recording switch: " .. tostring(MC.activeHow or "not needed yet") .. (MC.needRoblox and ", Roblox's button is back" or "") }
         local d = MC.device(plr)
         out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
             or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
@@ -45838,11 +45896,11 @@ end)()
             if bypassed() then return A.reattach(g) end
             return A.stop("Input disconnected. Reconnect when ready.",true)
         end
-        local ours=UIAPI.Mic and UIAPI.Mic.mine
-        local inactive=not input.Active and not bypassed() and not ours -- Active can stay false after the bypass joins voice again
+        local deaf=UIAPI.Mic and UIAPI.Mic.mine and not UIAPI.Mic.hears() -- muted in Eclipse
+        local inactive=deaf or (not input.Active and not bypassed()) -- Active can stay false after the bypass joins voice again
         if input.Muted or inactive or s.play or s.hold then
             routeOff(g)
-            s.mic=input.Muted and "Muted" or inactive and "Inactive" or "Paused for playback"
+            s.mic=(input.Muted or deaf) and "Muted" or inactive and "Inactive" or "Paused for playback"
             V.update()
             return
         end
@@ -45854,7 +45912,7 @@ end)()
         local w=wire(r,input,stt)
         local function valid()
             return alive() and s.capture==g and g.route==r and not s.play and not s.hold
-                and input.Parent and input.Player==plr and (input.Active or bypassed() or (UIAPI.Mic and UIAPI.Mic.mine)) and not input.Muted
+                and input.Parent and input.Player==plr and (input.Active or bypassed()) and not input.Muted
         end
         local function sync()
             if not valid() then return end
@@ -47132,7 +47190,7 @@ end)()
     end
     for _,pair in ipairs({{"mute my mic",true,"mute mic"},{"unmute my mic",false,"unmute mic"}}) do
         local on=pair[2]
-        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.mute(on) end;feedback(on and "Muted. Commands still work." or "Mic live") end,pair[3])
+        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.mute(on) end;feedback(on and (UIAPI.Mic and UIAPI.Mic.hears() and "Muted. Commands still work." or "Muted. Unmute to use voice commands.") or "Mic live") end,pair[3])
     end
     for _,pair in ipairs({{"push to talk","talk"},{"push to mute","mute"},{"push to talk off","toggle"}}) do
         local mode=pair[2]
@@ -47252,6 +47310,7 @@ end)()
         table.insert(cmds,id)
         cmdDocs[id]=id.." - "..description
     end
+    function UIAPI.voiceRefresh() if s.capture then connectMic(s.capture) end end
     function UIAPI.voiceListening() return s.capture~=nil end
     function UIAPI.voiceState() return (s.capture and "on" or "off")..", mic "..tostring(s.mic)..", recognizer connected "..tostring(s.ready==true)..", "..tostring(s.status) end
     H.listen=function(a)
