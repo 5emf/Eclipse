@@ -99,6 +99,23 @@ end
 local okAll = true
 for _, def in ipairs(D.LIST) do if not D.iconRect(def[1]) then okAll = false; print("     no icon for " .. def[1]) end end
 check(okAll, "every dock entry has an icon on the sheet")
+-- the voice chat button is 3rd by default, also with an order saved before (moved there once)
+local function third() return D.order()[3][1] end
+check(third() == "vcb" and #D.order() == #D.LIST, "voice chat is the 3rd dock button")
+do
+    local whole = src or io.open(arg[1], "rb"):read("a"):gsub("\r\n", "\n")
+    local a = whole:find("if (tonumber(Cfg.dockVer) or 0) < 1 then", 1, true)
+    local up = assert(load(whole:sub(a, whole:find("\nend\n", a, true) + 4), "upgrade", "t", env))
+    for _, saved in ipairs({ "settings,hub,players,esp,vcb", "vcb,settings,hub", "settings,hub,vcb,esp", "settings,hub,esp", "" }) do
+        env.Cfg.dockOrder, env.Cfg.dockVer = saved, 0
+        up()
+        check(third() == "vcb" and #D.order() == #D.LIST, "3rd with the saved order '" .. saved .. "'")
+        check(saved == "" or D.order()[1][1] == "settings", "the rest of that order stays")
+    end
+    env.Cfg.dockOrder = "vcb,settings,hub"; up()
+    check(D.order()[1][1] == "vcb", "dragged elsewhere afterwards: it stays there")
+    env.Cfg.dockOrder = nil
+end
 local x, y = D.iconRect("settings")
 check(x == 256 and y == 384, "icon cells: settings is the 15th (column 3, row 4)")
 check(D.iconRect("nonsense") == nil, "unknown ids have no icon")

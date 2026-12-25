@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-337" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-338" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -474,6 +474,7 @@ local Cfg = {
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
     barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
+    dockVer = 0, -- 1 = the voice chat button was moved to 3rd in a saved dock order (once)
     barKeyVer = 0,
     lowEnd = "auto", -- low-end PC mode: "auto" (on when the game runs under 45 FPS), "on" or "off"
     cmdFavs = "",       -- favourite commands in the command list ("fly,esp"; UIAPI.CmdList)
@@ -648,6 +649,12 @@ do
 end
 
 cfgLoad()
+if (tonumber(Cfg.dockVer) or 0) < 1 then
+    -- without it in the saved order the dock puts the voice chat button at its default place (3rd)
+    if type(Cfg.dockOrder) == "string" then Cfg.dockOrder = (("," .. Cfg.dockOrder .. ","):gsub(",vcb,", ","):gsub("^,+", ""):gsub(",+$", "")) end
+    Cfg.dockVer = 1
+    cfgSave()
+end
 -- the command bar key's default became Left Alt (owner: "Set default keybind for the toggle command bar to
 -- left alt"; build 201): a saved "no key" from before becomes Left Alt once; a key someone picked stays
 if (tonumber(Cfg.barKeyVer) or 0) < 1 then
@@ -35984,8 +35991,9 @@ ALIASES.elite = "hub"
     end
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "⌘", "Menu", "menu" },
-        { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
+        { "players", "👥", "Player list", "players" },
         { "vcb", "🎤", "Voice chat", "antivcban" }, -- right-click: voice commands on / off
+        { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
         { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
@@ -36033,9 +36041,11 @@ ALIASES.elite = "hub"
         for id in tostring(Cfg.dockOrder or ""):gmatch("[^,]+") do
             if byId[id] and not seen[id] then seen[id] = true; out[#out + 1] = byId[id] end
         end
-        for _, d in ipairs(D.LIST) do if not seen[d[1]] then out[#out + 1] = d end end
+        -- one the saved order does not know (new since then) goes to its default place, not to the end
+        for i, d in ipairs(D.LIST) do if not seen[d[1]] then table.insert(out, math.min(i, #out + 1), d) end end
         return out
     end
+    D.order = order
     local function viewport() local c = workspace.CurrentCamera; return c and c.ViewportSize or Vector2.new(1280, 720) end
     local function isOpen(id) local p = rawget(UIAPI.panels, id); return p ~= nil and p.Visible end -- rawget: reading would build the window
 
