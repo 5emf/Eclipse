@@ -35,8 +35,7 @@ local function setup(opts)
     local disabled = {}
     local conns = {}
     for i = 1, opts.handlers do
-        conns[i] = { Function = function() end, Disable = function() disabled[i] = true end, Enable = function() disabled[i] = nil end,
-            Fire = function(_, a, b) if opts.onFire then opts.onFire(i, a.Name, b.Name) end end }
+        conns[i] = { Function = function() end, Disable = function() disabled[i] = true end }
     end
     local paused = true
     local icon = node("1", "ImageLabel"); icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
@@ -50,7 +49,7 @@ local function setup(opts)
     local vi = { StateChanged = stateChanged }
     function vi:IsPublishPaused() return paused end
     function vi:PublishPause(v) paused = v end
-    local vs = { joinVoice = function() if opts.onJoin then opts.onJoin(disabled) end end, leaveVoice = function() end }
+    local vs = { joinVoice = function() end, leaveVoice = function() end }
     local services = { VoiceChatService = vs, VoiceChatInternal = vi, CoreGui = core }
     local env = setmetatable({}, { __index = _G })
     env.game = { GetService = function(_, n) return services[n] end }
@@ -78,7 +77,7 @@ local function setup(opts)
         return o
     end
     env.Instance = { new = function() return {} end }
-    env.Enum = { VoiceChatState = { Ended = { Name = "Ended" }, Joining = { Name = "Joining" }, Joined = { Name = "Joined" } }, ZIndexBehavior = { Sibling = 1 }, ScaleType = { Fit = 1 } }
+    env.Enum = { ZIndexBehavior = { Sibling = 1 }, ScaleType = { Fit = 1 } }
     env.UDim2 = { fromOffset = function() return {} end, new = function() return {} end, fromScale = function() return {} end }
     env.debug = { info = function() return "CoreGui.RobloxGui.Modules.VoiceChat.Fake" end }
     -- task: run spawned functions at once; wait advances a clock and flips the mic open
@@ -138,32 +137,16 @@ end
 do
     local env = setup({ topbar = true, handlers = 0 })
     env.VCB.run()
-    check(env.VCB.state == "idle" and env.genv.EclipseVCB == nil and lastNote():find("does not work in this game", 1, true), "nothing to switch off: not called active (" .. lastNote() .. ")")
-    env = setup({ topbar = true, handlers = 6 }); env.VCB.run()
-    check(env.VCB.state == "idle", "six handlers (the owner's fifth report): the same")
+    local warned = false
+    for _, n in ipairs(notes) do if n[1]:find("handlers changed (0 found", 1, true) then warned = true end end
+    check(warned, "few handlers: warning shown")
 end
 
 -- 5: no getconnections
 do
     local env = setup({ topbar = true, handlers = 9, noGc = true })
     env.VCB.run()
-    check(files[LOG]:find("no getconnections", 1, true) and env.VCB.state == "idle", "no getconnections logged, not active")
-end
-
--- Roblox's own voice handler hears about the rejoin, then is quiet again
-do
-    local told, joins, dev = {}, 0, { Muted = false, Active = false }
-    local env, dis = setup({ topbar = true, handlers = 7, device = dev, onJoin = function() joins = joins + 1 end,
-        onFire = function(i, a, b) told[#told + 1] = i .. a .. b; if b == "Joined" then dev.Active = true end end })
-    env.VCB.run()
-    check(table.concat(told, " ") == "7EndedJoining 7JoiningJoined", "only the quiet handler is told: " .. table.concat(told, " "))
-    check(joins == 1 and env.VCB.micCame == true and dis[7] and env.VCB.state == "active", "the mic is back, one join, handler quiet again")
-    -- an executor whose Fire does nothing: a second join with the handler on
-    joins, dev.Active = 0, false
-    local seenOn
-    env, dis = setup({ topbar = true, handlers = 7, device = dev, onJoin = function(d) joins = joins + 1; if joins == 2 then seenOn = not d[7]; dev.Active = true end end })
-    env.VCB.run()
-    check(joins == 2 and seenOn and dis[7] and env.VCB.micCame == true, "otherwise it joins once more with the handler on, then quiet")
+    check(files[LOG]:find("no getconnections", 1, true), "no getconnections logged")
 end
 
 -- the mic signs: any clear one counts, a muted or unknown one never does
@@ -181,7 +164,7 @@ end
 
 -- Continue works when nothing can be read; the mute comes after "active"
 do
-    local env = setup({ handlers = 7, publishOpens = false })
+    local env = setup({ handlers = 3, publishOpens = false })
     local V, order = env.VCB, {}
     V.applyPaused = function(v) order[#order + 1] = V.state .. ":" .. tostring(v) end
     local wait0 = env.task.wait
