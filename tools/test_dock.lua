@@ -136,6 +136,9 @@ check(it.icon.ImageRectOffset.X == rx and it.icon.ImageRectOffset.Y == ry and it
 check(it.icon.ImageColor3 == TEXT, "the icon starts in the theme's text colour")
 local NEW = { "NEW" }
 it.button.TextColor3 = NEW
+local listened = 0
+env.H.listen = function() listened = listened + 1 end
+items.vcb.button.MouseButton2Click:fire(); check(listened == 1, "right-click on the microphone switches voice commands")
 check(it.icon.ImageColor3 == NEW, "a theme / skin change to the button's text colour recolours the icon")
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

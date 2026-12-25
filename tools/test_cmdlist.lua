@@ -95,9 +95,9 @@ check(CL.action({ name = "commands", usage = "" }, true) == "Use", "the list its
 local order_ = src:match("D%.ICON_ORDER = (%b{})")
 local lua = {}
 for n_ in order_:gmatch('"([%w_]+)"') do lua[#lua + 1] = n_ end
-check(lua[16] == "hub" and lua[1] == "eclipse", "the Menu / Hub button uses the 16th (console) cell")
+check(lua[16] == "hub" and lua[1] == "vcb", "the Menu / Hub button uses the 16th (console) cell")
 check(src:find('{ "hub", "⌘", "Menu", "menu" },', 1, true) and not src:find('{ "commands", "', 1, true), "one Menu entry on the dock, no separate command list")
-check(src:find('D.ICON_ART = "assets/dock/icons_v3.png"', 1, true), "icon sheet v3")
+check(src:find('D.ICON_ART = "assets/dock/icons_v4.png"', 1, true), "icon sheet v4")
 local names = io.open("tools/make_dock_icons.py"):read("a"):match("NAMES = (%b[])")
 local py = {}
 for n_ in names:gmatch('"([%w_]+)"') do py[#py + 1] = n_ end

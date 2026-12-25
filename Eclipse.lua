@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-322" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-323" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -36023,6 +36023,7 @@ ALIASES.elite = "hub"
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "⌘", "Menu", "menu" },
         { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
+        { "vcb", "🎤", "Voice chat", "antivcban" }, -- right-click: voice commands on / off
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
         { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
@@ -36030,10 +36031,10 @@ ALIASES.elite = "hub"
     }
     -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
     -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
-    D.ICON_ART = "assets/dock/icons_v3.png"
+    D.ICON_ART = "assets/dock/icons_v4.png"
     D.ICON_CELL, D.ICON_COLS = 128, 4
-    -- (build 223: the Menu / Hub button wears the command-list console icon, the 16th cell; the eclipse is unused)
-    D.ICON_ORDER = { "eclipse", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
+    -- (build 223: the Menu / Hub button wears the command-list console icon, the 16th cell; build 323: the first cell is the voice chat microphone)
+    D.ICON_ORDER = { "vcb", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
         "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "hub" }
     -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
     function D.iconRect(id)
@@ -36191,6 +36192,7 @@ ALIASES.elite = "hub"
                 end)
             end)
             b.MouseButton1Click:Connect(function() if not D.moved then press(def) end end)
+            if id == "vcb" then b.MouseButton2Click:Connect(function() if H.listen then H.listen({}) end end) end
         end
 
         local gripFrom
