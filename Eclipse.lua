@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-335" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-336" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -44754,8 +44754,24 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.told = ok and ("told " .. (on and "on" or "off")) or ("FAILED: " .. tostring(why):sub(1, 80))
         return ok
     end
+    -- Roblox's button must agree, or its voice manager closes what it believes is muted. Its picture says what it thinks;
+    -- it is only pressed when that differs, and only without anti VC ban (build 336).
+    local function syncRoblox(open)
+        if VCB.state ~= "idle" then return end
+        local t, hit = robloxButton()
+        local img
+        pcall(function() img = t:FindFirstChild("IntegrationIcon", true):FindFirstChild("1").Image:lower() end)
+        if not hit or not img then return end
+        local thinks -- true = open
+        if img:find("unmuted", 1, true) or img:find("talking", 1, true) then thinks = true elseif img:find("muted", 1, true) then thinks = false end
+        if thinks == nil or thinks == open then return end
+        local ok = type(firesignal) == "function" and pcall(firesignal, hit.Activated)
+        if not ok then ok = pcall(function() for _, c in ipairs(getconnections(hit.Activated)) do c:Fire() end end) end
+        MC.log("Roblox's button showed " .. (thinks and "open" or "muted") .. ": pressed " .. (ok and "" or "FAILED"))
+        return true
+    end
     MC.WAYS = {
-        { "the voice switch and the server", function() publish(false); tellServer(true) end },
+        { "the voice switch and the server", function() syncRoblox(true); publish(false); tellServer(true) end },
         { "the server, this PC, then the switch", function() tellServer(true); MC.setActive(MC.device(plr), true); publish(false) end },
         { "everything off, a second, on again", function(still)
             tellServer(false); publish(true)
@@ -44831,10 +44847,11 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             if want ~= MC.wasMuted then MC.log("mute") end
             if not publish(true) then muteDevice() end
             if want ~= MC.wasMuted and not MC.hears() then tellServer(false) end -- as Roblox's own mute does
+            if (want ~= MC.wasMuted or MC.force) and not MC.hears() then syncRoblox(false) end
         else
             MC.devMuted, MC.wrongSince = nil, nil
             if d and d.Muted then pcall(function() d.Muted = false end) end
-            if once then publish(false); tellServer(true) elseif not MC.opening then MC.open() end
+            if once then syncRoblox(true); publish(false); tellServer(true) elseif not MC.opening then MC.open() end
         end
         if once then MC.base = nil end
         if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
@@ -44852,7 +44869,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end
         end
         MC.base, MC.held = on and true or false, false
+        MC.force = true -- asked for by hand: Roblox's button is brought in line even if Eclipse believed this already
         MC.apply()
+        MC.force = nil
     end
     function MC.setListening(on)
         MC.listening = on and true or false
@@ -45265,7 +45284,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         switch("Deafen (you hear nobody, nobody hears you)", function() return MC.deafMic ~= nil end, MC.setDeafened)
         sectionTitle(body, add, "Eclipse's voice display")
         switch("Always show it (no anti VC ban needed)", function() return Cfg.micUi == true end, function(on) Cfg.micUi = on; cfgSave(); paint() end)
-        hint("The floating mic button with your level, and mic icons above heads. Roblox's own mic button stays (it is not pressed for you, so use one of the two). Right-click the floating button to deafen.", 42)
+        hint("The floating mic button with your level, and mic icons above heads. Roblox's own mic button stays and follows it (not while anti VC ban is active). Right-click the floating button to deafen.", 42)
         sectionTitle(body, add, "Everyone else")
         switch("Mute everyone (only for you)", function() return MC.deaf end, MC.setDeaf)
         switch("Mic icons above heads", function() return Cfg.micIcons ~= false end, function(on) Cfg.micIcons = on; cfgSave() end)

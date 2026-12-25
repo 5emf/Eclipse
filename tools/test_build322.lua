@@ -174,16 +174,21 @@ do
     A.talking = false; A.MC.mute(true); A.run(1); A.MC.mute(false); A.run(4); check(not A.closed and A.active and A.MC.way == 1 and #A.notes == 0, "being quiet changes nothing")
     local fired = A.fired; A.run(10); check(A.fired == fired, "and nothing is sent over and over")
     A.active = false; A.run(4); check(A.active, "recording dropped: asked for again")
-    -- Eclipse's voice display without anti VC ban: Roblox's button stays, Eclipse never presses it (owner, build 335)
-    local G = world("roblox"); G.env.VCB.state = "idle"; G.env.UIAPI.isAltClient = function() return false end; G.pic.Image = "rbxasset://x/MicLight/Unmuted0.png"; G.server = true; G.active = true; G.closed = false; G.revert = nil; G.answer = nil
+    -- Eclipse's voice display without anti VC ban: Roblox's button stays and follows (build 336)
+    local G = world("manager"); G.env.VCB.state = "idle"; G.env.UIAPI.isAltClient = function() return false end; G.manager = true; G.pic.Image = "rbxasset://x/MicLight/Unmuted0.png"; G.active = true; G.closed = false
     G.run(1); check(not G.MC.pill, "no mic button of its own by default")
     G.env.Cfg.micUi = true; G.run(1); check(G.MC.pill and not G.MC.muted() and G.toggle.Visible, "always show: the button is there, Roblox's stays")
     check((G.MC.pillLevel or 0) > 0.01, "the line shows your level")
-    G.MC.mute(false); G.run(2)
-    G.MC.setDeafened(true); G.run(1); check(G.closed and G.presses == 0 and G.MC.deaf and G.MC.buttonText():find("Deafened", 1, true), "deafen: mic closed, everyone muted")
+    G.MC.press(); G.run(2); check(G.closed and not G.active and G.presses == 1 and G.MC.muted(), "muted through Roblox's own button")
+    G.MC.press(); G.run(2); check(G.sounding() and G.presses == 2 and not G.MC.muted(), "and open again")
+    G.MC.setDeafened(true); G.run(1); check(G.closed and G.MC.deaf and G.MC.buttonText():find("Deafened", 1, true), "deafen: mic closed, everyone muted")
     G.MC.setDeafened(false); G.run(1); check(G.sounding() and not G.MC.deaf, "undeafen: the mic is open as before")
     G.MC.mute(true); G.run(1); G.MC.setDeafened(true); G.run(1); G.MC.setDeafened(false); G.run(1); check(G.closed and not G.MC.deaf, "it was muted before: stays muted")
     G.MC.setDeafened(true); G.run(1); G.MC.mute(false); G.run(1); check(G.sounding() and not G.MC.deaf and not G.MC.deafMic, "unmuting ends it")
+    for _, st in ipairs({ "active", "running" }) do -- never pressed while anti VC ban runs or is active
+        local N = world("manager"); N.env.VCB.state = st; N.pic.Image = "rbxasset://x/MicLight/Unmuted0.png"; N.manager, N.active, N.closed = true, true, false
+        N.MC.mute(true); N.run(1); N.MC.mute(false); N.run(1); check(N.presses == 0, "no press while " .. st)
+    end
     local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that must also be set here: the second way (" .. tostring(B.MC.way) .. ")")
     local D = world("locked"); D.toggle.Visible = false; D.MC.mute(false); D.run(12)
     check(D.MC.handedOver and D.toggle.Visible and #D.notes == 1, "nothing works: Roblox's own button is back, with one note")
