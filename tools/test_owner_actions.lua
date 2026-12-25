@@ -206,7 +206,7 @@ assert(kickCount==3 and #did==2,"a kick or ban goes first")
 plr=owner;setList({entry("sban",1,"here")});assert(Moderation.pull(true) and kickCount==3)
 genv.EclipseActive=false
 for _,cb in ipairs(cleanups) do cb() end
-plr=target;send(1,"here",t,"bring");assert(#did==2)
+plr=target;local after=entry("bring",3,"here");after.id="remote:1:abcd";after.reason="bring";Moderation.entries={after};Moderation.checkRemote();assert(#did==2)
 print("Mandatory moderation priority, protected owners and shutdown passed")
 -- END MOCKS
 ]====]
