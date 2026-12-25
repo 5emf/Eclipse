@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-325" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-326" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -1567,7 +1567,8 @@ do
     end
     pcall(function()
         local vci = game:GetService("VoiceChatInternal")
-        for _, ev in ipairs({ "ParticipantsStateChanged", "StateChanged" }) do
+        -- (not StateChanged: the anti VC ban counts the handlers on it, see VCB.handlerPlan; the check below covers it)
+        for _, ev in ipairs({ "ParticipantsStateChanged" }) do
             pcall(function()
                 table.insert(conns, vci[ev]:Connect(function() if next(VH.held) or next(Mute.players) or next(Hide.map) then task.defer(VH.apply) end end))
             end)
@@ -6648,7 +6649,7 @@ do
     -- which top-bar mic nodes were found, how the unmute was seen, how many StateChanged
     -- handlers Roblox had and where each came from (script paths only, never ids or names).
     VCB.LOG = "Eclipse/vcb_log.txt"
-    VCB.FIRST_DISABLED = 1
+    VCB.FIRST_DISABLED = 7
     function VCB.log(text, fresh)
         pcall(function()
             if not isfolder("Eclipse") then makefolder("Eclipse") end
@@ -6658,8 +6659,9 @@ do
             else writefile(VCB.LOG, readfile(VCB.LOG) .. line) end
         end)
     end
-    -- which StateChanged handlers the bypass switches off (pure): every one (build 322; it used to keep the first six,
-    -- which depended on the order Roblox connects them in)
+    -- which StateChanged handlers the bypass switches off (pure): every one from the 7th on, the rule of
+    -- the bypass that worked (builds up to 321). Builds 322-325 switched off all of them, which also stops the six that
+    -- keep Roblox's voice running. Eclipse must not connect to StateChanged itself: that would shift the count
     function VCB.handlerPlan(count)
         local out = {}
         for i = VCB.FIRST_DISABLED, count do out[#out + 1] = i end
@@ -6736,14 +6738,6 @@ do
 
                 VCB.goOn, VCB.waiting = nil, true
                 if UIAPI and UIAPI.Mic and UIAPI.Mic.unstick then UIAPI.Mic.unstick() end -- a self mute of ours must not hide your unmute
-                -- leaveVoice / joinVoice take their time: wait for them (10 s at most)
-                local function finish(name)
-                    local done, okV, why = false, nil, nil
-                    task.spawn(function() okV, why = pcall(function() voiceService[name](voiceService) end); done = true end)
-                    local t = 0
-                    while not done and t < 10 do task.wait(0.25); t = t + 0.25 end
-                    VCB.log(name .. (not done and ": no answer after 10 s" or okV and ": done" or ": " .. tostring(why)))
-                end
                 say("Unmute your mic in Roblox's top bar. Already unmuted? Press Continue.")
                 note("Anti VC Ban", "Unmute your mic to continue")
                 -- everything that can tell, read again each time
@@ -6771,13 +6765,14 @@ do
                     if waited % 2 == 0 then findMicNodes() end
                 end
                 VCB.waiting = nil
-                -- the order and waits: open the mic, leave voice, switch the handlers off, join again
-                say("Mic open - keep it on for a few seconds")
-                pcall(function() voiceInternal:PublishPause(false) end)
-                pcall(function() UIAPI.Mic.device(plr).Muted = false end)
-                task.wait(4)
+                pcall(function() UIAPI.Mic.device(plr).Muted = false end) -- builds 322-324 could leave the device muted
+                -- the order and the waits of the bypass that worked: leave, 2 s, handlers off, 2 s, join, 1 s
+                task.wait(1)
                 say("Leaving voice chat")
-                finish("leaveVoice")
+                task.spawn(function()
+                    local okV, why = pcall(function() voiceService:leaveVoice() end)
+                    VCB.log("leaveVoice: " .. (okV and "done" or tostring(why)))
+                end)
                 task.wait(2)
                 if type(getconnections) == "function" then
                     local okC, list = pcall(getconnections, voiceInternal.StateChanged)
@@ -6802,10 +6797,13 @@ do
                     VCB.log("no getconnections in this executor: nothing disabled")
                     note("Anti VC Ban", "Your executor has no getconnections, so the bypass cannot hold", RED)
                 end
-                task.wait(1)
-                say("Joining voice chat again")
-                finish("joinVoice")
                 task.wait(2)
+                say("Joining voice chat again")
+                task.spawn(function()
+                    local okV, why = pcall(function() voiceService:joinVoice() end)
+                    VCB.log("joinVoice: " .. (okV and "done" or tostring(why)))
+                end)
+                task.wait(1)
                 findMicNodes()
 
                 -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
@@ -44990,7 +44988,22 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             local d = MC.device(plr)
             local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
             local p = paused()
-            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and not want and d.Muted) then MC.apply() end
+            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want and not MC.kicking) or (d and not want and d.Muted) then MC.apply() end
+            -- an unmute that does not take: close, wait a second, open (the way AK Admin's own unmute does it)
+            if not want and p == true then
+                MC.shutSince = MC.shutSince or now
+                if now - MC.shutSince >= 1.5 and not MC.kicking then
+                    MC.kicking = true
+                    task.spawn(function()
+                        pcall(function() internal:PublishPause(true) end)
+                        task.wait(1)
+                        if MC.managed() and not MC.wantMuted(Cfg.micMode, MC.held, MC.base) then pcall(function() internal:PublishPause(false) end) end
+                        MC.kicking, MC.shutSince = nil, nil
+                    end)
+                end
+            else
+                MC.shutSince = nil
+            end
             if want and p == false then -- the switch says open although it should be closed: a second later the device closes
                 MC.wrongSince = MC.wrongSince or now
                 if now - MC.wrongSince >= 1 then muteDevice() end
@@ -45039,7 +45052,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         syncers[#syncers + 1] = function()
             local st = VCB.state
             status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
-                or st == "running" and VCB.step or "Unmute your mic, then press Activate. It takes about 10 seconds and your mic is open for the first few."
+                or st == "running" and VCB.step or "Unmute your mic, talk for about 5 seconds, then press Activate. It takes about 7 seconds."
             status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
             run.Text = st == "active" and "Active" or VCB.waiting and "Continue" or st == "running" and "Working..." or "Activate"
         end
@@ -45106,6 +45119,17 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local d = MC.device(plr)
         out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
             or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
+        do -- in a voice session? (the ids themselves stay out of the report)
+            local vs, okG, g, okS, id
+            pcall(function() vs = game:GetService("VoiceChatService") end)
+            okG, g = pcall(function() return vs:getInternalGroupId() end)
+            okS, id = pcall(function() return vs:getInternalSessionId() end)
+            local function word(okV, v) return not okV and "cannot be read" or (v ~= nil and tostring(v) ~= "") and "yes" or "NO" end
+            out[#out + 1] = "Voice group: " .. word(okG, g) .. ", voice session: " .. word(okS, id)
+            local count = 0
+            pcall(function() count = #getconnections(internal.StateChanged) end)
+            out[#out + 1] = "Roblox voice handlers now: " .. count
+        end
         out[#out + 1] = "Voice commands: " .. (UIAPI.voiceState and UIAPI.voiceState() or "?")
         out[#out + 1] = "Icons above heads: switch " .. tostring(Cfg.micIcons ~= false) .. ", showing now " .. tostring(MC.iconsOn())
             .. ", own pictures " .. (MC.artFailed and "FAILED to download" or MC.art.on == TALKING and "not loaded yet" or "loaded")

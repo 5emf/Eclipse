@@ -67,7 +67,7 @@ do
             parentGui = function(g) g.Parent = true end, PAL = {}, UDim2 = { new = function() return {} end, fromOffset = function() return {} end, fromScale = function() return {} end },
             Color3 = { fromRGB = function(...) return { ... } end }, Vector2 = { new = function() end }, Vector3 = { new = function() end }, note = function() end, LIGHT = 1,
             parseToggle = function(v, cur) if v == nil then return not cur end return v == "on" end,
-            task = { delay = function(_, f) delayed[#delayed + 1] = f end, defer = function(f) f() end } }, { __index = _G })
+            task = { delay = function(_, f) delayed[#delayed + 1] = f end, defer = function(f) f() end, spawn = function(f) f() end, wait = function() end } }, { __index = _G })
     end
     local env = env_()
     assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
@@ -89,7 +89,16 @@ do
     publishes, closed = false, false; tick(); tick(); tick(); MC.unstick(); check(not mic.Muted, "anti VC ban takes our device mute off before it looks"); publishes = true; tick()
     MC.setMode("mute"); check(not closed, "push to mute starts open")
     UIS.InputBegan:fire(key("V")); check(closed, "held: closed"); UIS.InputEnded:fire(key("V")); check(not closed, "open again")
-    MC.setMode("toggle")
+    MC.setMode("toggle"); VCB.state = "active"; MC.mute(false)
+    do -- an unmute Roblox ignores until it has been closed once more
+        local calls, stuck = {}, true
+        local real = internal.PublishPause
+        internal.PublishPause = function(_, v) calls[#calls + 1] = v; if v then stuck = false end; closed = v or stuck end
+        closed = true; tick(); tick(); tick()
+        check(not closed, "an unmute that does not take is closed and opened again")
+        internal.PublishPause = real
+    end
+    VCB.state = "idle"
     -- push to talk on while the bypass works: the mic must stay open; then it starts and STAYS muted
     MC.setMode("talk"); VCB.state = "running"; closed, mic.Muted = false, false; tick(); tick()
     check(not closed and not mic.Muted, "Eclipse leaves the mic alone while the bypass is working")

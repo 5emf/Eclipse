@@ -106,7 +106,7 @@ do
     local env, dis = setup({ topbar = true, handlers = 9 })
     env.VCB.run()
     check(env.VCB.state == "active", "topbar run active (got " .. tostring(env.VCB.state) .. " / " .. lastNote() .. ")")
-    check(dis[1] and dis[6] and dis[9], "every handler disabled")
+    check(not dis[1] and not dis[6] and dis[7] and dis[8] and dis[9], "handlers 7-9 disabled, 1-6 kept")
     check(env.VCB.muted == true and env.genv.EclipseVCB == "job", "starts muted, remembered for this server")
     check(files[LOG]:find("told by the top bar icon", 1, true), "log: icon unmute")
     check(files[LOG]:find("#7 DISABLED CoreGui.RobloxGui", 1, true), "log: handler source")
@@ -178,7 +178,8 @@ end
 do
     local env = setup({ topbar = true, handlers = 1 })
     local p = env.VCB.handlerPlan(9)
-    check(#p == 9 and p[1] == 1, "plan: all of them")
+    check(#p == 3 and p[1] == 7 and p[3] == 9 and #env.VCB.handlerPlan(6) == 0, "plan: from the 7th on")
+    check(not src:find("internal.StateChanged:Connect", 1, true) and not src:find("vci.StateChanged", 1, true) and not src:find('"ParticipantsStateChanged", "StateChanged"', 1, true), "Eclipse adds no handler of its own to that list")
     check(setup({ handlers = 1, already = "job" }).VCB.state == "active", "a re-executed Eclipse in the same server is already active")
     check(setup({ handlers = 1, already = "other" }).VCB.state == "idle", "a new server is not")
 end

@@ -1,0 +1,35 @@
+# Roblox voice functions Eclipse knows about
+
+Collected from Eclipse's own history (first anti VC ban, commit 0e84049; the V2-only one, f42c526, up to build 321), the
+AK Admin dump (branch `ccr-83cbed05-mkflit`), Novoline's calls kept in the first Eclipse files, and M7 V2. Nothing copied.
+"Seen in" = that script really calls it; only the owner can confirm what works in a live game.
+
+| Function | What it does | Seen in |
+|---|---|---|
+| `VoiceChatService:leaveVoice()` / `:joinVoice()` | leave / join the server's voice | first Eclipse bypass (V1 and V2), M7 |
+| `VoiceChatService:getInternalGroupId()` / `:getInternalSessionId()` | the voice group / session you are in | AK Admin, before every mute / unmute |
+| `VoiceChatService:IsVoiceEnabledForUserIdAsync(id)` | may this account use voice (false after a ban) | Eclipse alts, voice commands |
+| `VoiceChatInternal:PublishPause(on)` | your mute: others stop hearing you | all of them |
+| `VoiceChatInternal:IsPublishPaused()` | reads that switch | first Eclipse bypass V2 |
+| `VoiceChatInternal:SubscribePause(id, on)` | stop hearing one player | Eclipse mute / hide (from Novoline) |
+| `VoiceChatInternal.StateChanged` | voice joined / left; the handlers the bypass switches off | all of them |
+| `VoiceChatInternal.ParticipantsStateChanged` | who joined, left, talks | Eclipse only (field names from memory) |
+| `AudioDeviceInput` on the Player | a player's mic: `Muted`, `Volume`, `Active` | AK Admin (hide = Muted + Volume 0), M7 |
+| `CoreGui` ... `toggle_mic_mute` > `IntegrationIconFrame` > `IntegrationIcon` > `1` | the top bar's mic picture; `.../MicLight/Muted.png` = muted | first Eclipse bypass, M7 |
+
+## Which handlers the bypass switches off
+
+| Script | Handlers off | Waits |
+|---|---|---|
+| Eclipse V1 | from the 7th | leave, 3 s, off, 3 s, join |
+| **Eclipse V2 (worked up to build 321, used again since 326)** | **from the 7th** | **1 s, leave, 2 s, off, 2 s, join, 1 s** |
+| M7 "revised" | from the 8th | leave, 3 s, off, 3 s, join |
+| M7 "classic" | all | mic open 4 s, leave, 2 s, off, 1 s, join |
+| Eclipse 322-325 | all | the M7 classic order |
+
+Eclipse must not connect to `StateChanged` itself: its handler would be counted (VoiceHold did from build 244 to 325).
+
+## Unmute
+
+AK Admin's unmute closes the switch, waits one second and opens it. Eclipse opens it at once and falls back to AK's order
+when `IsPublishPaused` still reads closed after 1.5 s.
