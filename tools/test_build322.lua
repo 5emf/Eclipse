@@ -91,11 +91,70 @@ do
     MC.setMode("mute"); check(not closed, "push to mute starts open")
     UIS.InputBegan:fire(key("V")); check(closed, "held: closed"); UIS.InputEnded:fire(key("V")); check(not closed, "open again")
     MC.setMode("toggle")
+    -- push to talk on while the bypass works: the mic must stay open; then it starts and STAYS muted
+    MC.setMode("talk"); VCB.state = "running"; closed, mic.Muted = false, false; tick(); tick()
+    check(not closed and not mic.Muted, "Eclipse leaves the mic alone while the bypass is working")
+    MC.setMode("toggle"); VCB.state = "active"; VCB.applyPaused(true); tick(); tick(); check(closed and mic.Muted and MC.muted(), "after activating you stay muted")
+    MC.setMode("mute"); VCB.applyPaused(true); UIS.InputBegan:fire(key("V")); check(not closed, "push to mute: the first press opens a hand-made mute"); UIS.InputEnded:fire(key("V")); MC.setMode("toggle")
     VCB.state = "active"; VCB.applyPaused(true); check(closed and mic.Muted and VCB.muted, "anti VC ban: starts muted")
     closed = false; tick(); check(closed, "and holds it when something else opens the voice switch")
     MC.setDeaf(true); check(muted[2], "mute everyone"); MC.setDeaf(false); check(not muted[2], "and back")
     VCB.state = "idle"; MC.setMode("talk"); for _, f in ipairs(cleanups) do f() end; check(closed and mic.Muted, "closing Eclipse never leaves the mic open")
     check(MC.smooth(0, 1) > 0.7 and MC.smooth(1, 0) == 0.8 and MC.smooth(0.5, 0 / 0) == 0.4, "level: quick up, slow down, no NaN")
+end
+
+-- icons above heads: the real step on stand-in players, mic devices and meters ----------------------------------
+do
+    local UIS, HB, ev = inputs(), signal(), signal()
+    local made = {}
+    local function inst(class, props, parent)
+        local o = { ClassName = class, MouseButton1Click = signal(), InputBegan = signal(), Parent = parent, PeakLevel = class == "AudioAnalyzer" and 0 or nil, Connected = true }
+        for k, v in pairs(props or {}) do o[k] = v end
+        function o:Destroy() self.Parent, self.dead = nil, true end
+        function o:SetAttribute() end
+        made[#made + 1] = o
+        return o
+    end
+    local function person(id, dev)
+        local root = {}
+        return { UserId = id, Name = "p" .. id, FindFirstChildWhichIsA = function(_, c) return c == "AudioDeviceInput" and dev or nil end,
+            Character = { FindFirstChildWhichIsA = function() end, FindFirstChild = function() return root end }, root = root }
+    end
+    local parent = { ClassName = "Player" }
+    local d2 = { Muted = false, Active = true, Parent = parent }
+    local plr, bob, old = person(1, { Muted = false, Active = true, Parent = parent }), person(2, d2), person(3, nil)
+    local people, muted, H = { plr, bob, old }, {}, {}
+    local VCB = { state = "active", step = "", listeners = {}, LOG = "x" }
+    local internal = { PublishPause = function() end, IsPublishPaused = function() return true end, ParticipantsStateChanged = ev }
+    local Cfg = { micMode = "toggle", micKey = "", micPill = {}, micIcons = true }
+    local env = setmetatable({ UIAPI = { isAltClient = function() return false end, lowEnd = function() return false end }, VCB = VCB, conns = {}, cleanups = {},
+        Cfg = Cfg, cfgSave = function() end, H = H, cmds = {}, cmdDocs = {}, ALIASES = {}, genv = {}, Pup = {}, SCRIPT_BUILD = "t",
+        UserInputService = UIS, RunService = { Heartbeat = HB }, plr = plr, Enum = EnumS, os = os2, math = math2, table = table2,
+        SETTINGS = { Auras = { assetBase = "r/" } }, urlImageAsset = function(u) return "own:" .. u end, readfile = function() return "log" end,
+        Players = { GetPlayers = function() return people end, GetPlayerByUserId = function() end },
+        Mute = { players = muted, set = function(p, on) muted[p.UserId] = on or nil end }, Hide = { map = {} },
+        game = { PlaceId = 1, GetService = function() return internal end }, make = inst, label = function(p, o) return inst("TextLabel", o, p) end,
+        corner = function() end, stroke = function() return {} end, parentGui = function(g) g.Parent = "CoreGui" end, PAL = {},
+        UDim2 = { new = function() return { X = { Offset = 0, Scale = 0 }, Y = { Offset = 0, Scale = 0 } } end, fromOffset = function() end, fromScale = function(x) return x end },
+        Color3 = { fromRGB = function(...) return { ... } end, new = function() return "white" end }, Vector2 = { new = function() end }, Vector3 = { new = function() end },
+        note = function() end, LIGHT = 1, parseToggle = function() end, task = { delay = function() end, defer = function(f) f() end, spawn = function(f, ...) f(...) end, wait = function() end } }, { __index = _G })
+    assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
+    local MC = env.UIAPI.Mic
+    local function tick() clock = clock + 0.3; HB:fire() end
+    tick()
+    check(not MC.iconError and MC.items[2] and MC.items[2].gui.Parent == "CoreGui" and MC.items[2].gui.Adornee == bob.root and not MC.items[1], "an icon is ready over each other player, not over you (" .. tostring(MC.iconError) .. ")")
+    local it, m = MC.items[2], MC.meters[2]
+    check(m.analyzer.Parent == d2 and m.wire.SourceInstance == d2 and m.wire.TargetInstance == m.analyzer and d2.Muted == false, "the meter is wired to their mic, which stays open")
+    check(it.gui.Enabled == false, "quiet: hidden")
+    m.analyzer.PeakLevel = 0.2; tick()
+    check(it.gui.Enabled == true and it.pic.Image == "own:r/assets/voice/mic_v1.png", "talking: shown with Eclipse's own picture")
+    m.analyzer.PeakLevel = 0; for _ = 1, 40 do tick() end; check(it.gui.Enabled == false, "quiet again: hidden")
+    it.chip.MouseButton1Click:fire(); tick(); check(muted[2] and it.gui.Enabled and it.pic.Image == "own:r/assets/voice/mic_off_v1.png", "a click mutes them and shows the crossed-out mic")
+    ev:fire(nil, nil, { { userId = 3, isSignalActive = true, isMuted = false } }); tick(); check(MC.items[3].gui.Enabled, "older voice without a mic device: the talking flag is used")
+    ev:fire(nil, nil, { { userId = 3, isSignalActive = false } }); for _ = 1, 40 do tick() end; check(not MC.items[3].gui.Enabled, "and goes away")
+    people = { plr, old }; tick(); check(it.gui.dead and m.analyzer.dead and not MC.items[2], "someone leaving takes their icon along")
+    check(table.concat(MC.report(), "\n"):find("Player 2: device none", 1, true), "the voice report builds")
+    VCB.state = "idle"; tick(); check(not next(MC.items) and not next(MC.meters), "off with the bypass")
 end
 
 -- custom commands and run on load --------------------------------------------------------------------------------

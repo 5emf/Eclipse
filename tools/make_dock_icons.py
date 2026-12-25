@@ -266,7 +266,30 @@ DRAW = {"vcb": mic, "eclipse": hub, "players": players, "rng": rng, "library": l
         "finder": finder, "settings": settings, "hub": commands}
 
 
+def voice_icons():
+    """assets/voice/mic_v1.png and mic_off_v1.png: the mic button and the icons above heads (no waves; off = a slash)."""
+    out = os.path.join(os.path.dirname(__file__), "..", "assets", "voice")
+    os.makedirs(out, exist_ok=True)
+    for name, off in (("mic_v1.png", False), ("mic_off_v1.png", True)):
+        img = Image.new("RGBA", (C, C), CLEAR)
+        d = ImageDraw.Draw(img)
+        w = int(11 * SS)
+        rrect(d, 44, 8, 84, 74, 20, fill=True)
+        d.arc(P(26, 24) + P(102, 94), 0, 180, fill=WHITE, width=w)
+        line(d, [(31.5, 50), (31.5, 60)], w)
+        line(d, [(96.5, 50), (96.5, 60)], w)
+        line(d, [(64, 92), (64, 114)], w)
+        line(d, [(42, 116), (86, 116)], w)
+        if off:
+            m = Image.new("L", img.size, 0)
+            ImageDraw.Draw(m).line([P(18, 14), P(110, 114)], fill=255, width=int(26 * SS))
+            img.paste(CLEAR, (0, 0), m)
+            line(ImageDraw.Draw(img), [(18, 14), (110, 114)], w)
+        img.resize((CELL, CELL), Image.LANCZOS).save(os.path.join(out, name), optimize=True)
+
+
 def main():
+    voice_icons()
     rows = math.ceil(len(NAMES) / COLS)
     sheet = Image.new("RGBA", (CELL * COLS, CELL * rows), CLEAR)
     for i, name in enumerate(NAMES):

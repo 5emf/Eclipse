@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-323" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-324" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6678,7 +6678,21 @@ do
         return "(source unknown)"
     end
 
+    -- pure: is your mic open? r = what can be read: icon (the top bar's image or nil), muted / active (the mic device),
+    -- paused (voice's publish switch); anything unreadable is nil. Any one clear sign is enough -> what told us, or nil.
+    function VCB.openSign(r)
+        if type(r.icon) == "string" and r.icon ~= "" and not r.icon:lower():find("muted", 1, true)
+            and r.icon:find("VoiceChat", 1, true) then return "the top bar icon" end
+        if r.muted == false and r.paused == false then return "the mic device and the voice switch" end
+        if r.paused == false and r.muted == nil then return "the voice switch" end
+        if r.muted == false and r.active == true and r.paused == nil then return "the mic device" end
+        return nil
+    end
+    -- pressing Activate again while it waits = "I am unmuted, go on"
+    function VCB.go() VCB.goOn = true end
+
     function VCB.run()
+        if VCB.state == "running" and VCB.waiting then VCB.go(); return end
         if VCB.state ~= "idle" then
             note("Anti VC Ban", VCB.state == "active" and "Already bypassed" or "Already running")
             return
@@ -6696,6 +6710,7 @@ do
                 local micToggle, iconHolder, redDot
 
                 local function findMicNodes()
+                    micToggle, iconHolder, redDot = nil, nil, nil -- Roblox rebuilds the top bar: never read an old copy
                     for _, node in ipairs(coreGui:GetDescendants()) do
                         if node.Name == "toggle_mic_mute" then
                             micToggle = node
@@ -6717,39 +6732,38 @@ do
                 VCB.log(("mic nodes: toggle_mic_mute %s, IntegrationIcon %s, RedVoiceDot %s"):format(
                     micToggle and "found" or "MISSING", iconHolder and "found" or "MISSING", redDot and "found" or "missing"))
 
-                say("Unmute your mic in Roblox's top bar to continue")
+                VCB.goOn, VCB.waiting = nil, true
+                say("Unmute your mic in Roblox's top bar. Already unmuted? Press Continue.")
                 note("Anti VC Ban", "Unmute your mic to continue")
-                local function iconImage()
-                    local img = iconHolder and iconHolder:FindFirstChild("1")
-                    return img and img.Image or nil
+                -- everything that can tell, read again each time
+                local function read()
+                    local out = {}
+                    pcall(function() out.icon = iconHolder:FindFirstChild("1").Image end)
+                    pcall(function()
+                        local v = voiceInternal:IsPublishPaused()
+                        if type(v) == "boolean" then out.paused = v end
+                    end)
+                    local d = UIAPI and UIAPI.Mic and UIAPI.Mic.device(plr)
+                    if d then pcall(function() out.muted, out.active = d.Muted, d.Active end) end
+                    return out
                 end
-                -- Without the top bar's mic icon (Roblox renamed or moved it), voice's own
-                -- publish state says whether the mic is open.
-                local function publishOpen()
-                    local okP, paused = pcall(function() return voiceInternal:IsPublishPaused() end)
-                    return okP and paused == false
-                end
-                local waited = 0
+                local waited, seen = 0, nil
                 while true do
-                    local image = iconImage()
-                    if image and image ~= MUTED_ICON and image ~= "" then
-                        VCB.log("unmute seen on the top bar icon")
-                        break
-                    end
-                    if not image and publishOpen() then
-                        VCB.log("unmute seen through IsPublishPaused (no top bar icon to read)")
-                        break
-                    end
-                    if waited >= 60 then
-                        error(iconHolder and "timed out waiting for your mic to unmute"
-                            or "timed out: Roblox's top bar mic was not found and voice never reported your mic open")
-                    end
+                    local now = read()
+                    local text = ("icon %s, switch paused %s, device muted %s active %s"):format(tostring(now.icon), tostring(now.paused), tostring(now.muted), tostring(now.active))
+                    if text ~= seen then seen = text; VCB.log("  " .. text) end
+                    local sign = VCB.goOn and "you (Continue)" or VCB.openSign(now)
+                    if sign then VCB.log("mic open, told by " .. sign); break end
+                    if waited >= 90 then error("never saw your mic open (press Continue once it is unmuted)") end
                     task.wait(0.5)
                     waited = waited + 0.5
+                    if waited % 2 == 0 then findMicNodes() end
                 end
+                VCB.waiting = nil
                 -- the order and waits: open the mic, leave voice, switch the handlers off, join again
                 say("Mic open - keep it on for a few seconds")
                 pcall(function() voiceInternal:PublishPause(false) end)
+                pcall(function() UIAPI.Mic.device(plr).Muted = false end)
                 task.wait(4)
                 say("Leaving voice chat")
                 task.spawn(function() pcall(function() voiceService:leaveVoice() end) end)
@@ -6787,10 +6801,11 @@ do
                 -- window, the mic button and its own icons over heads) takes over.
                 VCB.micToggle, VCB.redDot = micToggle, redDot
                 genv.EclipseVCB = game.JobId -- a re-executed Eclipse in this server knows it is already done
-                VCB.setMuted(true)
             end)
+            VCB.waiting = nil
             if ok then
-                setState("active")
+                setState("active") -- first: a mute is only held while the state says active
+                VCB.setMuted(true)
                 VCB.log("active")
                 note("Anti VC Ban", "Active - you start muted. Use the mic button to talk", LIGHT)
             else
@@ -6878,7 +6893,7 @@ local cmdDocs = {
     toggletags = "toggletags - Hide or show every nametag on your screen (also: tags)",
     tagsync = "tagsync [pull|push] - Shared tags in the repository (token goes in Settings, never in chat)",
     taglist = "taglist [add|remove <tag> <users...>] [new|delete <name>] - All tags and their members; add many players at once",
-    antivcban = "antivcban [run|close] - Voice chat window: anti VC ban, self mute, push to talk, mic icons above heads (also: vc, voicechat)",
+    antivcban = "antivcban [run|close|debug] - Voice chat window: anti VC ban, self mute, push to talk, mic icons above heads (also: vc, voicechat)",
     aura = "aura [name] [players] [color] - Give an aura everyone using the script sees (tag managers only)",
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
     giveaura = "giveaura <name> <players> [wear] - Put one aura in players' aura libraries; wear = they wear it too (tag managers only)",
@@ -7413,6 +7428,7 @@ end
 function H.antivcban(a)
     local sub = a[1] and a[1]:lower()
     if sub == "run" or sub == "on" then return VCB.run() end
+    if sub == "debug" then return UIAPI.showOutput("Voice report", UIAPI.Mic.report()) end
     local p = UIAPI.panels.vcb
     if not p then return end
     p.Visible = sub ~= "close"
@@ -44638,6 +44654,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     local MC = { held = false, base = nil, listening = false, deaf = false, items = {}, meters = {}, last = 0 }
     UIAPI.Mic = MC
     local MUTED, TALKING = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png", "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png"
+    -- Eclipse's own icons (tools/make_dock_icons.py): Roblox's file names for these change and a missing one draws nothing
+    MC.art = { on = TALKING, off = MUTED }
+    function MC.loadArt()
+        if MC.artAsked then return end
+        MC.artAsked = true
+        task.spawn(function()
+            for key, file in pairs({ on = "assets/voice/mic_v1.png", off = "assets/voice/mic_off_v1.png" }) do
+                local ok, img = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. file, "voice")
+                if ok and img then MC.art[key] = img else MC.artFailed = true end
+            end
+            if MC.repaint then MC.repaint() end
+        end)
+    end
     local internal
     pcall(function() internal = game:GetService("VoiceChatInternal") end)
     --// MIC-BEGIN
@@ -44671,7 +44700,8 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if ok and type(v) == "boolean" then return v end
     end
     -- Eclipse only holds the mic when one of its own controls is in use; otherwise Roblox's mic button stays in charge
-    function MC.managed() return VCB.state == "active" or Cfg.micMode ~= "toggle" end
+    -- (nor while the bypass is working: it needs the mic open, and push to talk used to close it again at once)
+    function MC.managed() return VCB.state == "active" or (Cfg.micMode ~= "toggle" and VCB.state ~= "running") end
     function MC.muted()
         if MC.managed() then return MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
         local d = MC.device(plr)
@@ -44680,16 +44710,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     local shown = {}
     local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
+    MC.repaint = paint
     -- Voice is closed in two places: Roblox's publish switch (others stop hearing you) and the mic device. While Eclipse
     -- listens for voice commands the device stays open, but only once the publish switch reads closed.
     -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
     function MC.apply()
+        if VCB.state == "running" then paint(); return end
         local once = not MC.managed()
         if once and MC.base == nil then paint(); return end
         local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
         local okP = pcall(function() internal:PublishPause(want) end)
         local d = MC.device(plr)
-        local closed = okP and paused() == true
+        local reads = paused()
+        local closed = okP and reads ~= false -- (an executor that cannot read it back: trust the call, as older builds did)
         local dev = want and not (MC.listening and closed)
         if d then
             pcall(function() d.Muted = dev end)
@@ -44725,6 +44758,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     -- the key or the on-screen button went down / up
     function MC.press()
         if Cfg.micMode == "toggle" then MC.mute(not MC.muted()); return end
+        if Cfg.micMode == "mute" and MC.base == true then MC.mute(false); return end -- muted by hand: the first press opens
         MC.held = true
         MC.token = (MC.token or 0) + 1
         MC.apply()
@@ -44768,6 +44802,16 @@ cmdDocs.roll = "roll - Roll for one of your auras"
 
     ------------------------------------------------------------ mic icons above heads
     function MC.iconsOn() return Cfg.micIcons ~= false and VCB.state == "active" and not UIAPI.isAltClient() end
+    -- Games on Roblox's older voice have no mic device to measure: voice's participant list says who is talking there.
+    MC.signals = {}
+    pcall(function()
+        table.insert(conns, internal.ParticipantsStateChanged:Connect(function(_, _, states)
+            for _, st in pairs(type(states) == "table" and states or {}) do
+                local uid = type(st) == "table" and tonumber(st.userId)
+                if uid then MC.signals[uid] = (st.isSignalActive == true and st.isMuted ~= true) or nil end
+            end
+        end))
+    end)
     local function dropMeter(uid)
         local m = MC.meters[uid]
         MC.meters[uid] = nil
@@ -44778,15 +44822,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local m = MC.meters[uid]
         if m and (m.device ~= d or not m.box.Parent) then dropMeter(uid); m = nil end
         if m or not d then return m and m.analyzer end
-        if not MC.meterFolder or not MC.meterFolder.Parent then
-            MC.meterFolder = make("Folder", { Name = "EclipseVoiceMeters" }, game:GetService("SoundService"))
-        end
         local ok, made = pcall(function()
-            local box = make("Folder", { Name = tostring(uid) }, MC.meterFolder)
-            local an = make("AudioAnalyzer", {}, box)
-            make("Wire", { SourceInstance = d, TargetInstance = an }, box)
-            return { box = box, analyzer = an, device = d }
+            -- the meter sits on the mic device itself, its wire on the meter
+            local an = make("AudioAnalyzer", { Name = "EclipseVoiceMeter" }, d)
+            local wire = make("Wire", { SourceInstance = d, TargetInstance = an }, an)
+            return { box = an, analyzer = an, device = d, wire = wire }
         end)
+        if ok and not Mute.players[uid] and not d.Muted then
+            task.spawn(function() -- a short local off / on starts the sound flowing into a new meter
+                pcall(function() d.Muted = true end)
+                task.wait(0.08)
+                if not Mute.players[uid] then pcall(function() d.Muted = false end) end
+            end)
+        end
         if not ok then MC.meterError = tostring(made); return nil end
         MC.meters[uid] = made
         return made.analyzer
@@ -44810,15 +44858,18 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         corner(ring, 99)
         local chip = make("ImageButton", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.72, 0.72),
             BackgroundColor3 = Color3.fromRGB(18, 18, 22), BackgroundTransparency = 0.15, BorderSizePixel = 0, AutoButtonColor = false,
-            Image = TALKING, ScaleType = Enum.ScaleType.Fit }, gui)
+            Image = "", ScaleType = Enum.ScaleType.Fit }, gui)
         corner(chip, 99)
+        local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.78, 0.78),
+            BackgroundTransparency = 1, Image = MC.art.on, ScaleType = Enum.ScaleType.Fit }, chip)
         chip.MouseButton1Click:Connect(function() Mute.set(p, not Mute.players[p.UserId]) end) -- click = mute them for you
         parentGui(gui)
-        it = { gui = gui, ring = ring, chip = chip, level = 0, talked = 0 }
+        it = { gui = gui, ring = ring, chip = chip, pic = pic, level = 0, talked = 0 }
         MC.items[p.UserId] = it
         return it
     end
     local function stepIcons(now)
+        MC.loadArt()
         local here = {}
         for _, p in ipairs(Players:GetPlayers()) do
             local root = p ~= plr and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
@@ -44830,11 +44881,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 if an then pcall(function() peak = an.PeakLevel end) end
                 it.level = MC.smooth(it.level, peak)
                 local loud = math.clamp(it.level * 4, 0, 1)
-                if loud > 0.035 then it.talked = now end
+                if loud > 0.035 then it.talked = now
+                elseif MC.signals[p.UserId] and not an then it.talked = now; loud = 0.5 end -- voice's own "is talking" flag
                 local on = muted or now - it.talked < 0.45
                 if it.gui.Enabled ~= on then it.gui.Enabled = on end
                 if on then
-                    it.chip.Image = muted and MUTED or TALKING
+                    it.pic.Image = muted and MC.art.off or MC.art.on
+                    it.pic.ImageColor3 = muted and Color3.fromRGB(255, 95, 112) or Color3.new(1, 1, 1)
                     it.ring.BackgroundColor3 = muted and Color3.fromRGB(255, 95, 112) or Color3.fromRGB(120, 255, 176)
                     it.ring.Size = UDim2.fromScale(0.78 + loud * 0.22, 0.78 + loud * 0.22)
                     it.ring.BackgroundTransparency = muted and 0.55 or 0.75 - loud * 0.45
@@ -44847,7 +44900,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     function MC.clearIcons()
         for uid in pairs(MC.items) do dropIcon(uid) end
         for uid in pairs(MC.meters) do dropMeter(uid) end
-        if MC.meterFolder then pcall(function() MC.meterFolder:Destroy() end); MC.meterFolder = nil end
+        MC.signals = {}
     end
 
     ------------------------------------------------------------ the floating mic button
@@ -44861,6 +44914,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     local function wantPill() return VCB.state == "active" or Cfg.micMode ~= "toggle" end
     local function buildPill()
+        MC.loadArt()
         local gui = make("ScreenGui", { Name = "EclipseMicButton", ResetOnSpawn = false, DisplayOrder = 44, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
         local pos = type(Cfg.micPill) == "table" and Cfg.micPill or {}
         local f = make("Frame", { Size = UDim2.fromOffset(196, 38), Position = UDim2.new(tonumber(pos.xs) or 0.5, tonumber(pos.x) or -98, tonumber(pos.ys) or 0, tonumber(pos.y) or 58),
@@ -44869,7 +44923,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local rim = stroke(f, PAL.STROKE, 1, 0.1)
         label(f, { Position = UDim2.fromOffset(6, 0), Size = UDim2.fromOffset(16, 38), Text = "⋮⋮", TextColor3 = PAL.DIM, TextSize = 12 }) -- drag here
         local b = make("TextButton", { Position = UDim2.fromOffset(24, 0), Size = UDim2.new(1, -24, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
-        local img = make("ImageLabel", { Position = UDim2.fromOffset(2, 8), Size = UDim2.fromOffset(22, 22), BackgroundTransparency = 1, Image = MUTED, ScaleType = Enum.ScaleType.Fit }, b)
+        local img = make("ImageLabel", { Position = UDim2.fromOffset(2, 8), Size = UDim2.fromOffset(22, 22), BackgroundTransparency = 1, Image = MC.art.off, ScaleType = Enum.ScaleType.Fit }, b)
         local text = label(b, { Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -40, 1, 0), Text = "", TextSize = 12, Font = Enum.Font.GothamBold,
             TextTruncate = Enum.TextTruncate.AtEnd })
         pcall(function() text:SetAttribute("EclipseNoFit", true); f:SetAttribute("EclipseSound", "none") end)
@@ -44892,8 +44946,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         if not MC.pill or not MC.pill.gui.Parent then buildPill() end
         local L, muted = MC.pill, MC.muted()
-        L.img.Image = muted and MUTED or TALKING
+        L.img.Image = muted and MC.art.off or MC.art.on
         L.rim.Color = muted and OFF or LIVE
+        L.img.ImageColor3 = L.rim.Color
         local t = MC.buttonText()
         if L.text.Text ~= t then L.text.Text = t end
     end
@@ -44905,15 +44960,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     table.insert(conns, RunService.Heartbeat:Connect(function()
         local now = os.clock()
         if MC.iconsOn() then
-            if now - (MC.iconAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then MC.iconAt = now; pcall(stepIcons, now) end
-        elseif next(MC.items) or MC.meterFolder then MC.clearIcons() end
+            if now - (MC.iconAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then
+                MC.iconAt = now
+                local ok, err = pcall(stepIcons, now)
+                if not ok then MC.iconError = tostring(err) end -- shown by `vc debug`
+            end
+        elseif next(MC.items) or next(MC.meters) then MC.clearIcons() end
         if now - MC.last < 0.5 then return end
         MC.last = now
         if MC.managed() then
             local d = MC.device(plr)
             local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
             local p = paused()
-            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and d.Muted and (not want or (MC.listening and p))) then MC.apply() end
+            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and d.Muted and (not want or (MC.listening and p ~= false))) then MC.apply() end
         end
         if MC.deaf then MC.keepDeaf() end
         if VCB.state == "active" and VCB.micToggle then
@@ -44957,7 +45016,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
                 or st == "running" and VCB.step or "Unmute your mic, then press Activate. It takes about 10 seconds and your mic is open for the first few."
             status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
-            run.Text = st == "active" and "Active" or st == "running" and "Working..." or "Activate"
+            run.Text = st == "active" and "Active" or VCB.waiting and "Continue" or st == "running" and "Working..." or "Activate"
         end
         sectionTitle(body, add, "Your mic")
         switch("Self mute", MC.muted, function(on)
@@ -45013,6 +45072,32 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         Cfg.micIcons = parseToggle(a[1], Cfg.micIcons ~= false); cfgSave()
         note("Mic", "Mic icons " .. (Cfg.micIcons and "on" or "off"), LIGHT)
     end)
+    -- what voice looks like from here, to copy and send back: no names of other players, only counts and their numbers
+    function MC.report()
+        local out = { "Eclipse build " .. tostring(SCRIPT_BUILD) .. ", place " .. tostring(game.PlaceId),
+            "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
+            "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
+                .. ", voice switch paused " .. tostring(paused()) }
+        local d = MC.device(plr)
+        out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
+            or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
+        out[#out + 1] = "Voice commands: " .. (UIAPI.voiceState and UIAPI.voiceState() or "?")
+        out[#out + 1] = "Icons above heads: switch " .. tostring(Cfg.micIcons ~= false) .. ", showing now " .. tostring(MC.iconsOn())
+            .. ", own pictures " .. (MC.artFailed and "FAILED to download" or MC.art.on == TALKING and "not loaded yet" or "loaded")
+        if MC.iconError then out[#out + 1] = "Icon error: " .. MC.iconError end
+        if MC.meterError then out[#out + 1] = "Meter error: " .. MC.meterError end
+        for i, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr and i <= 20 then
+                local m, v = MC.meters[p.UserId], MC.device(p)
+                local line = "Player " .. i .. ": device " .. (v and ("in " .. v.Parent.ClassName .. " muted " .. tostring(v.Muted) .. " active " .. tostring(v.Active)) or "none")
+                if m then pcall(function() line = line .. string.format(", meter wired %s peak %.4f", tostring(m.wire.Connected), m.analyzer.PeakLevel) end) end
+                if MC.signals[p.UserId] then line = line .. ", voice says talking" end
+                out[#out + 1] = line
+            end
+        end
+        pcall(function() out[#out + 1] = "--- last anti VC ban run ---\n" .. readfile(VCB.LOG):sub(-2500) end)
+        return out
+    end
     ALIASES.pushtotalk, ALIASES.ptt, ALIASES.selfmute = "micmode", "micmode", "mic"
 
     -- An active bypass outlives the script: Roblox's mic button stays dead, so the floating button stays and keeps
@@ -47118,6 +47203,7 @@ end)()
         cmdDocs[id]=id.." - "..description
     end
     function UIAPI.voiceListening() return s.capture~=nil end
+    function UIAPI.voiceState() return (s.capture and "on" or "off")..", mic "..tostring(s.mic)..", recognizer connected "..tostring(s.ready==true)..", "..tostring(s.status) end
     H.listen=function(a)
         local want=tostring(a and a[1] or ""):lower()
         local on=want=="on" or (want~="off" and s.capture==nil)
