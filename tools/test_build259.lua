@@ -149,5 +149,15 @@ do
     check(code:find("for _, p in ipairs(Players:GetPlayers()) do if p.Character then skip[#skip + 1] = p.Character end end", 1, true), "every player's character is skipped")
 end
 
+-- build 317: pause / faster / slower keys and the per-press step on the Reanim Main tab
+do
+    local code = slice('        sectionTitle(body, add, "Playback keys")', '        switch(body, add, "Smooth transitions"')
+    check(code:find('keyRow("Pause key", "pause"', 1, true), "pause key on the Main tab")
+    check(code:find('keyRow("Faster key", "speedUp"', 1, true) and code:find('keyRow("Slower key", "speedDown"', 1, true), "faster / slower keys on the Main tab")
+    check(code:find('stepRow("Faster: speed added per press", "fasterSteps")', 1, true) and code:find('"slowerSteps")', 1, true), "step per press for both")
+    check(code:find("rs.savePlayBinds", 1, true) and code:find("math.clamp(math.floor(n * 10 + 0.5), 1, 29)", 1, true), "keys are saved and steps clamped to 0.1x-2.9x")
+    check(src:find("bump(direction * math.clamp(math.floor(tonumber(steps) or 1), 1, 29))", 1, true), "the engine's speed bump uses the step")
+end
+
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.22-316" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-317" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -11427,6 +11427,69 @@ local function buildReanimPanel(screenGui)
                 end
             end)
             hold.MouseLeave:Connect(function() if held then held = false; call("setRewind", false) end end)
+        end
+        -- (build 317; owner: "Add keybinds for reanim speed and changeable for how much it goes up and down per
+        -- keybind / Add pause keybind"): the engine's own pause / speedUp / speedDown keys (also in the Keys tab and
+        -- the speed bar on the animation pages), set here on the Main tab too, with how far one press moves the
+        -- speed (Cfg.fasterSteps / slowerSteps in 0.1x steps; holding repeats it, the bumpReanimSpeed wrap in Pup.ensure).
+        sectionTitle(body, add, "Playback keys")
+        do
+            local function keyRow(text, id, done)
+                local ky = add(34)
+                label(body, { Position = UDim2.fromOffset(12, ky), Size = UDim2.fromOffset(IW - 150, 28), TextSize = 12,
+                    Text = text, TextYAlignment = Enum.TextYAlignment.Center })
+                local kb = uiButton(body, "", UDim2.fromOffset(140, 28), UDim2.fromOffset(12 + IW - 140, ky), function() end)
+                kb.TextSize = 12
+                kb.MouseButton1Click:Connect(function()
+                    local L = Pup.pupL
+                    if not L then return end
+                    L.keybindListening = true
+                    task.spawn(function()
+                        task.wait(0.1)
+                        while UIAPI.capturingKey do task.wait(0.1) end
+                        L.keybindListening = false
+                    end)
+                end)
+                local paint = UIAPI.keyCapture(kb, function()
+                    local rs = RS()
+                    local v = rs and rs.playBinds and rs.playBinds[id]
+                    return (v == nil or v == "None") and "" or tostring(v)
+                end, function(name)
+                    if name ~= "" and name:sub(1, 5) == "Mouse" then note("Reanim", "Reanim keys are keyboard keys", RED); return end
+                    local rs = RS()
+                    if not (rs and rs.playBinds) then note("Reanim", "The reanimation engine is still loading", RED); return end
+                    rs.playBinds[id] = name == "" and "None" or name
+                    if rs.savePlayBinds then pcall(rs.savePlayBinds) end
+                    note("Reanim", name == "" and (text .. " cleared") or done(name), LIGHT)
+                end, function(v) return (v == nil or v == "") and "none (click to set)" or tostring(v) end, true)
+                if type(paint) == "function" then
+                    table.insert(syncers, function() if not UIAPI.capturingKey then pcall(paint) end end)
+                end
+            end
+            local function stepRow(text, key)
+                local sy = add(34)
+                label(body, { Position = UDim2.fromOffset(12, sy), Size = UDim2.fromOffset(IW - 150, 28), TextSize = 12,
+                    Text = text, TextYAlignment = Enum.TextYAlignment.Center })
+                local function value() return string.format("%.1fx", (tonumber(Cfg[key]) or 1) / 10) end
+                local box = uiBox(body, UDim2.fromOffset(12 + IW - 140, sy), UDim2.fromOffset(140, 28), "e.g. 0.5", value())
+                box.FocusLost:Connect(function()
+                    local n = tonumber((box.Text:gsub("[xX%s]", "")))
+                    if n and n > 0 then
+                        Cfg[key] = math.clamp(math.floor(n * 10 + 0.5), 1, 29)
+                        cfgSave()
+                        note("Reanim", text .. ": " .. value() .. " per press", LIGHT)
+                    end
+                    box.Text = value()
+                end)
+                table.insert(syncers, function() if not box:IsFocused() then box.Text = value() end end)
+            end
+            keyRow("Pause key", "pause", function(n) return "Tap " .. n .. " to pause / resume (hold: paused while held)" end)
+            keyRow("Faster key", "speedUp", function(n) return "Press " .. n .. " to speed up (hold to keep going)" end)
+            stepRow("Faster: speed added per press", "fasterSteps")
+            keyRow("Slower key", "speedDown", function(n) return "Press " .. n .. " to slow down (hold to keep going)" end)
+            stepRow("Slower: speed taken per press", "slowerSteps")
+            label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM,
+                Text = "Speed runs 0.1x - 3.0x. Right-click a key to clear it." })
         end
         switch(body, add, "Smooth transitions", function() return RS().blendOn end, function(on) call("setBlend", on, nil) end)
         do -- how one animation turns into the next (the engine's BLEND_STYLES)
