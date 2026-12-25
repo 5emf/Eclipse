@@ -136,6 +136,11 @@ local other=make("AudioDeviceInput",{Player={UserId=9}},services.SoundService)
 local workspace={}
 local PAL={ACCENT=Color3.new(1,1,1),TEXT={},DIM={},GOOD={},PANEL={}}
 local Cfg,H,cmds,cmdDocs,cleanups,genv={}, {}, {}, {}, {}, {EclipseActive=true}
+local ALIASES,ran,LIGHT,RED={},{},1,2
+local function processCommandString(l) ran[#ran+1]=l end
+local people={{Name="1wos_a",DisplayName="Wosa"},{Name="FederalFlow",DisplayName="Fed"}}
+local Players={GetPlayers=function() return people end}
+local VCB={state="idle"}
 local Hide={uiHidden=false,setUI=nil}
 function Hide.setUI(v)Hide.uiHidden=v end
 function H.lowend(a)Cfg.lowEnd=a[1];performance=performance+1 end
@@ -161,6 +166,8 @@ local function uiWindow(p,key,title,size,pos)
     return f
 end
 local Theme={addBackdrop=function()end,presets=VOICE_PRESETS,usePreset=function(name)UIAPI.theme=name end}
+UIAPI.CmdList={split=function(name,doc) return (tostring(doc or ""):match("^(.-)%s+%-%s") or name):sub(#name+2) end}
+UIAPI.OFF_OF={clip="noclip"}
 UIAPI.KHStyle={STYLES={"Standard","Kingdom Hearts","Sword Art Online",VOICE_STYLES}}
 local Aura={order={"reaper","rose_inferno","locked"}}
 local worn,wears=nil,0
@@ -241,6 +248,27 @@ assert(select(2,C.parse("start a timer for twenty-five minutes and three seconds
 for _,v in ipairs({"61 minutes","zero seconds","-4 seconds","30000 seconds","1.5 minutes","xyz"})do C.input("start timer for "..v,false);assert(not s.deadline,v)end
 assert(not C.parse("please Eclipse hide interface",true))
 assert(C.parse("Eclipse, freecam",true)=="unknown")
+-- every command by voice
+for n,d in pairs({fly="fly <s> - Fly",unfly="unfly - Stop",noclip="noclip - Walls",clip="clip - Off",speed="speed <n> - Walk speed",
+    ["goto"]="goto <p> - To a player",serverhop="serverhop - Hop",antiafk="antiafk [on|off] - Idle",
+    kick="kick <players> [reason] - Kick (owners only)",airwalk="airwalk [speed] - Air"}) do
+    H[n]=function()end;table.insert(cmds,n);cmdDocs[n]=d
+end
+ALIASES.nc="noclip"
+for said,want in pairs({["fly"]="fly",["turn on fly"]="fly",["turn off fly"]="unfly",["stop noclip"]="clip",["noclip off"]="clip",
+    ["enable anti afk"]="antiafk on",["disable anti afk"]="antiafk off",["speed one hundred and five"]="speed 105",
+    ["speed two point five"]="speed 2.5",["speed 2.5"]="speed 2.5",["go to federal flow"]="goto FederalFlow",
+    ["goto fed"]="goto FederalFlow",["go to wosa"]="goto 1wos_a",["air walk"]="airwalk",["airwolk"]="airwalk"}) do
+    ran={};C.input("Eclipse "..said,false)
+    assert(ran[1]==want,said.." -> "..tostring(ran[1]))
+end
+ran={};C.input("go to nobody here",false);assert(#ran==0 and s.status:find("No player here"))
+C.input("server hop",false);assert(#ran==0 and s.status:find("confirm"));C.input("confirm",false);assert(ran[1]=="serverhop")
+ran={};C.input("kick wosa",false);C.input("never mind",false);C.input("confirm",false);assert(#ran==0)
+C.input("kick wosa",false);step(13);C.input("confirm",false);assert(#ran==0,"a confirmation runs out")
+for _,w in ipairs({"hey Eclipse fly","Eclipsed fly","A clips, fly","OK Eclipse, fly."}) do assert(type(C.parse(w,true))=="function",w) end
+assert(not C.parse("we should fly",true))
+for _,n in ipairs({"fly","unfly","noclip","clip","speed","goto","serverhop","antiafk","kick","airwalk"}) do H[n]=nil end
 eligible=true
 A.start();local late=s.capture.job.fn
 A.stop();late();flush();assert(not s.capture and not latest("Wire"))
@@ -372,6 +400,16 @@ assert(s.plans[1].who=="Sam" and s.plans[1].stamp and #s.journal==1)
 tap("Delete");assert(#s.plans==0)
 tap("Choices");typeIn("custom","Podcast");tap("Add activity");tap("Podcast   •   Ask first");assert(s.prefs.Podcast==2)
 for key in pairs(Cfg) do assert(key=="lowEnd") end
+-- anti VC ban: the account check says no, the input goes away and a new one comes, Active stays false
+eligible=false;VCB.state="active"
+A.start();flush();assert(s.capture and s.ready)
+mic.Parent=nil;flush();assert(s.capture and s.mic=="Reconnecting" and not latest("Wire"))
+mic.Active=false;mic.Parent=plr;step(1);assert(s.ready and latest("Wire").SourceInstance==mic)
+H.fly=function()end;table.insert(cmds,"fly");ran={}
+speak("Eclipse, fly");assert(ran[1]=="fly","heard with the bypass on")
+speak("Eclipse.");speak("fly");assert(#ran==2,"the command after a pause");speak("fly");assert(#ran==2)
+H.fly=nil
+A.stop();mic.Active=true;eligible=true;VCB.state="idle"
 A.start();flush()
 mic.Parent=nil;assert(not s.capture and not latest("Wire"))
 mic.Parent=plr;A.start();flush()

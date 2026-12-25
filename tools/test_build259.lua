@@ -155,8 +155,7 @@ do
     check(code:find('keyRow("Pause key", "pause"', 1, true), "pause key on the Main tab")
     check(code:find('keyRow("Faster key", "speedUp"', 1, true) and code:find('keyRow("Slower key", "speedDown"', 1, true), "faster / slower keys on the Main tab")
     check(code:find('stepRow("Faster: speed added per press", "fasterSteps")', 1, true) and code:find('"slowerSteps")', 1, true), "step per press for both")
-    check(code:find("rs.savePlayBinds", 1, true) and code:find("math.clamp(math.floor(n * 10 + 0.5), 1, 29)", 1, true), "keys are saved and steps clamped to 0.1x-2.9x")
-    check(src:find("bump(direction * math.clamp(math.floor(tonumber(steps) or 1), 1, 29))", 1, true), "the engine's speed bump uses the step")
+    check(code:find("rs.savePlayBinds", 1, true) and code:find("math.clamp(math.floor(n * 10 + 0.5), 1, 30)", 1, true), "keys are saved and steps clamped to 0.1x-3.0x")
 end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

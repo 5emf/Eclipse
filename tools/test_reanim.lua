@@ -301,7 +301,7 @@ check(#rs.speedBinds == 1 and rs.speedBinds[1].speed == 20 and last("saveSpeedBi
 local spCap = captures[#captures]
 spCap.onSet("Z")
 check(rs.speedBinds[1].key == "Z", "speed key bound to Z")
-local sp = find(function(o) return o.isSlider and o.o and o.o.min == 1 and o.o.max == 30 end)
+local sp = find(function(o) return o.isSlider and o.o and o.o.min == 0 and o.o.max == 30 end)
 sp.o.onChange(5)
 check(rs.speedBinds[1].speed == 5 and sp.o.format(5) == "0.5x", "speed key speed 0.5x")
 press("Remove")

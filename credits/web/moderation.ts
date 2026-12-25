@@ -13,7 +13,7 @@ export const KICK_WINDOW = 600, SBAN_SECONDS = 24 * 3600, AUDIT_MAX = 500, MAX_E
 export const OWNER_IDS = ["11506817656"];
 export const TAG_EDITORS = ["internetpuppyboy", "toyospuppy", "enterhikari", "laluneestmagnifique", "controlyoururgespup", "warsha5052"];
 export const TYPES = ["ban", "kick", "bring", "sban"] as const;
-export const AUDIT_ACTIONS = ["ban", "unban", "kick", "serverban", "unserverban", "bring"] as const;
+export const AUDIT_ACTIONS = ["ban", "unban", "kick", "serverban", "unserverban", "bring", "remote"] as const;
 export type Op = "ban" | "unban" | "kick" | "serverban" | "unserverban";
 export const OPS: Op[] = ["ban", "unban", "kick", "serverban", "unserverban"];
 

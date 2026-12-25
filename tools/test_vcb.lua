@@ -66,6 +66,8 @@ local function setup(opts)
     env.LIGHT, env.RED = "light", "red"
     env.note = function(t, m, c) notes[#notes + 1] = { m, c } end
     env.cleanups = {}
+    env.genv = { EclipseVCB = opts.already }
+    env.game.JobId = "job"
     env.parentGui = function() end
     env.make = function(class, props, parent)
         local o = props or {}
@@ -102,7 +104,8 @@ do
     local env, dis = setup({ topbar = true, handlers = 9 })
     env.VCB.run()
     check(env.VCB.state == "active", "topbar run active (got " .. tostring(env.VCB.state) .. " / " .. lastNote() .. ")")
-    check(not dis[6] and dis[7] and dis[8] and dis[9], "handlers 7-9 disabled, 6 kept")
+    check(dis[1] and dis[6] and dis[9], "every handler disabled")
+    check(env.VCB.muted == true and env.genv.EclipseVCB == "job", "starts muted, remembered for this server")
     check(files[LOG]:find("unmute seen on the top bar icon", 1, true), "log: icon unmute")
     check(files[LOG]:find("#7 DISABLED CoreGui.RobloxGui", 1, true), "log: handler source")
     check(files[LOG]:find("StateChanged handlers: 9", 1, true), "log: count")
@@ -128,12 +131,12 @@ do
     check(files[LOG]:find("FAILED", 1, true), "log: FAILED line")
 end
 
--- 4: fewer handlers than the bypass expects -> warned
+-- 4: no handlers at all -> warned
 do
-    local env = setup({ topbar = true, handlers = 5 })
+    local env = setup({ topbar = true, handlers = 0 })
     env.VCB.run()
     local warned = false
-    for _, n in ipairs(notes) do if n[1]:find("handlers changed (5 found", 1, true) then warned = true end end
+    for _, n in ipairs(notes) do if n[1]:find("handlers changed (0 found", 1, true) then warned = true end end
     check(warned, "few handlers: warning shown")
 end
 
@@ -148,8 +151,9 @@ end
 do
     local env = setup({ topbar = true, handlers = 1 })
     local p = env.VCB.handlerPlan(9)
-    check(#p == 3 and p[1] == 7 and p[3] == 9, "plan 7..9")
-    check(#env.VCB.handlerPlan(4) == 0, "plan empty under 7")
+    check(#p == 9 and p[1] == 1, "plan: all of them")
+    check(setup({ handlers = 1, already = "job" }).VCB.state == "active", "a re-executed Eclipse in the same server is already active")
+    check(setup({ handlers = 1, already = "other" }).VCB.state == "idle", "a new server is not")
 end
 
 if fails == 0 then print("vcb: ALL OK") else print(fails .. " failure(s)"); os.exit(1) end

@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-321" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-322" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -452,6 +452,9 @@ local Cfg = {
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
     preloadedSig = "", -- the preloaded list this device's downloads were last checked against
+    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, -- voice chat window (UIAPI.Mic)
+    runOnLoad = {}, customCmds = {}, -- commands run when Eclipse starts; name -> "command; command" (UIAPI.Auto)
+    slowerSteps2 = 10, fasterSteps2 = 10, -- the second pair of reanim speed keys (0.1x steps)
     airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
     tagsHidden = false, -- hide every nametag on your own screen (others still see theirs)
     skipIntro = false, -- start without the brand intro
@@ -4243,127 +4246,143 @@ do
     end
 
     local restricted = false
-    local closeInvite
-    local walking, pending
     local function kickSelf(message)
         if genv.EclipseActive ~= true then return end
-        restricted, walking = true, nil
-        pcall(closeInvite)
+        restricted = true
         pcall(function() plr:Kick(message) end)
     end
 
-    -- Invitations never invoke commands or move the recipient automatically.
-    -- New entries omit the old 'to' field so an older client cannot auto-accept.
-    local BRING_WINDOW = 120
-    local function senderId(e)
-        return e.id and e.id:match("^invite:(%d+):[%x]+$") or e.to
-    end
-    local function sender(e, now)
-        if e.type ~= "bring" or not e.id or not e.at or e.userId ~= tostring(plr.UserId)
-            or e.jobId ~= game.JobId or not e.jobId or e.jobId == ""
-            or e.at < Moderation.joinedAt or e.at > now + 5 or now - e.at >= BRING_WINDOW then return end
-        local uid = tonumber(senderId(e))
-        if not uid or uid <= 0 or uid > 9007199254740991 or uid == plr.UserId then return end
-        local p = Players:GetPlayerByUserId(uid)
-        if p and isOwnerId(uid) then return p end
-    end
-
-    -- The recipient chooses to walk using ordinary Roblox character controls.
-    -- No forced teleport, seating changes, anchoring or movement overrides.
-    local function walkTo(owner)
-        local char, dest = plr.Character, owner.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        local goal = dest and dest:FindFirstChild("HumanoidRootPart")
-        if not (hum and root and goal) or hum.Sit or hum.Health <= 0 or root.Anchored then
-            return note("Bring", "Both characters need to be ready. Stand up and try again.", RED)
-        end
-        if (goal.Position-root.Position).Magnitude <= 6 then return note("Bring", "Already nearby", LIGHT) end
-        local trip = {}
-        walking = trip
-        local function valid()
-            return genv.EclipseActive and walking == trip and plr.Character == char and root.Parent
-                and owner.Parent == Players and owner.Character == dest and goal.Parent
-                and hum.Health > 0 and not hum.Sit and not root.Anchored
-        end
-        local path = game:GetService("PathfindingService"):CreatePath()
-        local endpoint = goal.Position
-        local ok, points = pcall(function()
-            path:ComputeAsync(root.Position, endpoint)
-            if path.Status == Enum.PathStatus.Success then return path:GetWaypoints() end
-        end)
-        path:Destroy()
-        if not valid() then return end
-        if not ok or not points or #points < 2 then
-            walking = nil
-            return note("Bring", "No walkable path to @" .. owner.Name .. " from here.", RED)
-        end
-        note("Bring", "Walking to @" .. owner.Name .. ". Move manually to stop.", LIGHT)
-        for i = 2, #points do
-            if not valid() then return end
-            if (goal.Position-root.Position).Magnitude <= 6 then break end
-            if (goal.Position-endpoint).Magnitude > 10 then break end
-            local point = points[i]
-            if point.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
-            hum:MoveTo(point.Position)
-            if not hum.MoveToFinished:Wait() then break end
-        end
-        if valid() then
-            walking = nil
-            local arrived = (goal.Position-root.Position).Magnitude <= 7
-            note("Bring", arrived and "Reached @" .. owner.Name or "Walk stopped before arrival.", LIGHT)
-        end
+    -- Remote owner commands (build 322; owner: "Add remote control compatibility for owner commands with Eclipse and
+    -- make bring not an invitation but an owner commands that shouldn't be refused for moderation purposes"). An owner
+    -- picks one command from this fixed list; Eclipse on the player's side does it by itself and names who sent it.
+    -- Only these words do anything: there is no way to send code or any other command. Stored as a "bring" entry whose
+    -- id is remote:<owner>:<hex> and whose reason is "<command> <text>", so older builds and the control site keep the
+    -- entry and older builds ignore it.
+    local BRING_WINDOW = 180
+    local FREEZE_MAX = 300
+    Moderation.REMOTE = {
+        { "bring", "Bring to me" }, { "freeze", "Freeze (5 min at most)" }, { "thaw", "Unfreeze" }, { "reset", "Reset character" },
+        { "ground", "Stop fly, noclip and reanim" }, { "mutemic", "Mute their mic" }, { "message", "Send a message" },
+        { "rejoin", "Make them rejoin" }, { "stopscript", "Close their Eclipse" },
+    }
+    local REMOTE = {}
+    for _, c in ipairs(Moderation.REMOTE) do REMOTE[c[1]] = c[2] end
+    -- pure: an entry meant for this player, here and now -> the sender's UserId, command, text
+    function Moderation.remoteOf(e, now, jobId, me, joinedAt)
+        if e.type ~= "bring" or not e.id or not e.at or e.userId ~= tostring(me) or not e.jobId or e.jobId == ""
+            or e.jobId ~= jobId or e.at < joinedAt - 5 or e.at > now + 60 or now - e.at >= BRING_WINDOW then return end
+        local uid = tonumber(e.id:match("^remote:(%d+):%x+$"))
+        local cmd, text = tostring(e.reason or ""):match("^(%l+)%s*(.*)$")
+        if not uid or uid == me or not REMOTE[cmd] then return end
+        return uid, cmd, text
     end
 
-    local seen = genv.EclipseBringSeen or {}
-    genv.EclipseBringSeen = seen
-    closeInvite = function()
-        local old = pending
-        pending = nil
-        if old then
-            if old.expiry then pcall(task.cancel, old.expiry) end
-            if old.dialog then old.dialog.dismiss() end
-        end
+    local function body()
+        local char = plr.Character
+        return char, char and char:FindFirstChildOfClass("Humanoid"), char and char:FindFirstChild("HumanoidRootPart")
     end
-    local function checkInvites()
-        if not UIAPI.offerBring or not genv.EclipseActive or restricted or canEditTags() then return end
-        local latest, inviter
-        local now = os.time()
-        for id, untilTime in pairs(seen) do if untilTime <= now then seen[id] = nil end end
-        for _, e in ipairs(Moderation.entries) do
-            local p = sender(e, now)
-            if p and (not latest or e.at >= latest.at) then latest, inviter = e, p end
-        end
-        if pending and latest and pending.id == latest.id and pending.owner == inviter then return end
-        closeInvite()
-        if not latest or seen[latest.id] then return end
-        local offer = { id = latest.id, owner = inviter }
-        local function finish(yes)
-            if pending ~= offer then return end
-            closeInvite()
-            if not yes or not genv.EclipseActive then return end
-            for _, e in ipairs(Moderation.entries) do
-                if e.id == offer.id and sender(e, os.time()) == inviter then return walkTo(inviter) end
+    local frozen
+    local function thaw()
+        local f = frozen
+        frozen = nil
+        if f and f.root and f.root.Parent then pcall(function() f.root.Anchored = false end) end
+    end
+    local function freeze(owner)
+        thaw()
+        local f = { owner = owner, untilT = os.clock() + FREEZE_MAX }
+        frozen = f
+        task.spawn(function()
+            while frozen == f do
+                if genv.EclipseActive ~= true or os.clock() > f.untilT or owner.Parent ~= Players then thaw(); return end
+                local _, _, root = body()
+                if root and (root ~= f.root or not root.Anchored) then f.root = root; pcall(function() root.Anchored = true end) end
+                task.wait(0.5)
             end
-            note("Bring", "That invitation has expired or the owner left.", RED)
-        end
-        offer.dialog = UIAPI.offerBring(inviter, function() finish(true) end, function() finish(false) end)
-        if not offer.dialog then return end
-        pending = offer
-        seen[latest.id] = latest.at + BRING_WINDOW
-        offer.expiry = task.delay(math.max(.1, seen[latest.id] - now), function()
-            offer.expiry = nil
-            if pending == offer then closeInvite() end
         end)
     end
-    Moderation.checkInvites = checkInvites
-    table.insert(cleanups, function()
-        walking = nil
-        closeInvite()
-    end)
+    local function unreanimate()
+        if Moderation.Reanim and Moderation.Reanim.active then pcall(Moderation.Pup.setActive, false) end
+    end
+    -- everything that moves you by itself goes off first
+    local function ground()
+        local H = Moderation.H or {} -- the command table is made further down (set there)
+        pcall(function() UIAPI.IFly.stop(true) end)
+        for _, name in ipairs({ "unfly", "unsuperfly", "unairwalk", "unfloat", "unorbit", "unloopgoto", "clip", "unfreecam", "unsync", "unmimic" }) do
+            if H[name] then pcall(H[name], {}) end
+        end
+        unreanimate()
+    end
+    local function bringTo(owner)
+        pcall(function() if UIAPI.Space.inSpace then UIAPI.Space.leave(true) end end)
+        pcall(function() UIAPI.IFly.stop(true) end)
+        thaw()
+        local deadline, placed = os.clock() + 10, 0
+        while genv.EclipseActive and os.clock() < deadline and owner.Parent == Players do
+            local _, hum, root = body()
+            local goal = owner.Character and owner.Character:FindFirstChild("HumanoidRootPart")
+            if hum and root and goal and hum.Health > 0 then
+                hum.Sit = false
+                root.Anchored = false
+                root.CFrame = goal.CFrame * CFrame.new(0, 0, -4) * CFrame.Angles(0, math.pi, 0)
+                pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+                placed = placed + 1
+                if placed >= 10 then return end -- held for a few frames so a flight or seat cannot keep you
+                task.wait()
+            else
+                task.wait(0.25)
+            end
+        end
+    end
+    local RUN = {
+        bring = bringTo, freeze = freeze, thaw = thaw, ground = ground,
+        reset = function()
+            unreanimate()
+            local _, hum = body()
+            if hum then hum.Health = 0 end
+        end,
+        mutemic = function() if UIAPI.Mic then UIAPI.Mic.mute(true) end end,
+        message = function() end, -- the note below is the message
+        rejoin = function() UIAPI.finder.rejoin() end,
+        stopscript = function() if Moderation.H then Moderation.H.kill() end end,
+    }
+    local DID = { bring = "brought you over", freeze = "froze you", thaw = "unfroze you", reset = "reset your character",
+        ground = "stopped your movement features", mutemic = "muted your mic", rejoin = "is making you rejoin", stopscript = "closed your Eclipse" }
+    function Moderation.runRemote(owner, cmd, text)
+        if cmd == "message" then
+            note("Message from @" .. owner.Name .. " (Eclipse owner)", text:gsub("[%c<>]", " "), LIGHT)
+        else
+            note("Eclipse owner", "@" .. owner.Name .. " " .. DID[cmd], LIGHT)
+        end
+        local ok, err = pcall(RUN[cmd], owner, text)
+        if not ok then note("Eclipse owner", cmd .. " failed: " .. tostring(err):sub(1, 60), RED) end
+    end
 
+    local seenRemote = genv.EclipseRemoteSeen or {}
+    genv.EclipseRemoteSeen = seenRemote
+    local function checkRemote()
+        if not genv.EclipseActive or restricted or canEditTags() then return end
+        local onDisk
+        for _, e in ipairs(Moderation.entries) do
+            local uid, cmd, text = Moderation.remoteOf(e, os.time(), game.JobId, plr.UserId, Moderation.joinedAt)
+            if uid and not seenRemote[e.id] then
+                onDisk = onDisk or loadSeen()
+                if onDisk[e.id] then
+                    seenRemote[e.id] = true
+                else
+                    local owner = Players:GetPlayerByUserId(uid)
+                    if owner and isOwnerId(uid) then
+                        seenRemote[e.id] = true
+                        markSeen(e.id) -- before it runs: a rejoin must not run it again
+                        task.spawn(Moderation.runRemote, owner, cmd, text)
+                    end
+                end
+            end
+        end
+    end
+    Moderation.checkRemote = checkRemote
+    table.insert(cleanups, thaw)
 
-    -- A bring request can never interrupt a kick or either type of ban.
+    -- A kick or either type of ban goes before any remote command.
     local function enforce()
         if canEditTags() or not genv.EclipseActive then return end
         restricted = false
@@ -4388,7 +4407,7 @@ do
                 end
             end
         end
-        checkInvites()
+        checkRemote()
     end
 
     local function refreshViews()
@@ -4550,35 +4569,39 @@ do
         return ids
     end
 
-    function Moderation.bring(uids)
+    -- one remote command for players in this server; line = "<command> <text>"
+    local function sendRemote(uids, line)
         local job = game.JobId
         if not job or job == "" then return false, "No active server ID" end
+        local cmd, text = tostring(line or ""):match("^%s*(%a+)%s*(.-)%s*$")
+        cmd = cmd and cmd:lower()
+        if not cmd or not REMOTE[cmd] then return false, "Unknown remote command" end
+        if cmd == "message" and text == "" then return false, "Type a message" end
+        line = (cmd == "message" and "message " .. text or cmd):sub(1, 120)
         return write(function(list)
             local now, sent, blocked = os.time(), {}, {}
             for _, e in ipairs(list) do
-                if e.type == "ban" or Moderation.sbanApplies(e, now, job)
-                    or (e.type == "bring" and e.jobId == job and now - e.at < BRING_WINDOW) then
-                    blocked[e.userId] = true
-                end
+                if e.type == "ban" or Moderation.sbanApplies(e, now, job) then blocked[e.userId] = true end
             end
             for _, uid in ipairs(uids) do
                 local key = tostring(uid)
                 local p = Players:GetPlayerByUserId(tonumber(key))
                 if p and p ~= plr and not isOwnerId(uid) and not blocked[key] then
                     blocked[key] = true
-                    local suffix = HttpService:GenerateGUID(false):gsub("%-", ""):sub(1, 12)
                     list[#list + 1] = {
-                        type = "bring", userId = key, jobId = job, at = now, reason = "",
-                        id = "invite:" .. tostring(plr.UserId) .. ":" .. suffix,
+                        type = "bring", userId = key, jobId = job, at = now, reason = line,
+                        id = "remote:" .. tostring(plr.UserId) .. ":" .. HttpService:GenerateGUID(false):gsub("%-", ""):sub(1, 12):lower(),
                     }
                     sent[#sent + 1] = uid
                 end
             end
-            if #sent == 0 then return "Nobody eligible here. Check active invites and bans.", sent end
-            return "Invited " .. #sent .. " of " .. #uids .. ". They have 2 minutes to accept in Eclipse 315+.", sent
+            if #sent == 0 then return "Nobody here to send that to (owners and banned players are left out)", sent end
+            return REMOTE[cmd] .. ": sent to " .. #sent .. " of " .. #uids .. ". Runs within about "
+                .. SETTINGS.TagSync.pollSeconds .. " s if they run Eclipse 322 or newer", sent
         end)
     end
-
+    function Moderation.bring(uids) return sendRemote(uids, "bring") end
+    function Moderation.remote(uids, line) return sendRemote(uids, line) end
 
     function Moderation.kick(uids, reason)
         return write(function(list)
@@ -4642,7 +4665,7 @@ do
     -- audit.json on main = the newest AUDIT_MAX staff actions, oldest first:
     --   { at, by, byName, action, targets = { { userId, name } }, reason, result, jobId, placeId }
     Moderation.AUDIT_PATH, Moderation.AUDIT_MAX = "audit.json", 500
-    Moderation.AUDIT_ACTIONS = { ban = true, unban = true, kick = true, serverban = true, unserverban = true, bring = true }
+    Moderation.AUDIT_ACTIONS = { ban = true, unban = true, kick = true, serverban = true, unserverban = true, bring = true, remote = true }
     function Moderation.auditClean(list)
         if type(list) ~= "table" then return {} end
         local out = {}
@@ -4743,7 +4766,7 @@ do
         return false, A.status
     end
     -- wrap the staff actions: a successful write is logged in the background
-    for name, action in pairs({ ban = "ban", unban = "unban", kick = "kick", serverBan = "serverban", unserverBan = "unserverban", bring = "bring" }) do
+    for name, action in pairs({ ban = "ban", unban = "unban", kick = "kick", serverBan = "serverban", unserverBan = "unserverban", bring = "bring", remote = "remote" }) do
         local orig = Moderation[name]
         Moderation[name] = function(uids, reason)
             if not canEditTags() then return false, "Owners only" end
@@ -5108,6 +5131,49 @@ function Pup.stylePanel(panel)
     table.insert(Theme.listeners, function() pcall(apply) end)
 end
 
+-- Playback speed 0x - 3x (0 = the pose stands still) and two pairs of faster / slower keys, each with its own step
+-- (Cfg.fasterSteps / slowerSteps and ...2, in 0.1x). The engine looks these functions up each time it needs them,
+-- so its own keys, speed keys and window follow. (build 322; owner: "Add a 0 on speed for reanim and a maximum
+-- keybind speed of 3 and add 2 more speed keybind options 1 up and 1 down")
+function Pup.installSpeeds(rs)
+    if rs.eclipseSteps or not (rs.bumpReanimSpeed and rs.setReanimSpeedStep) then return end
+    rs.eclipseSteps = true
+    local function step(n, default) return math.clamp(math.floor((tonumber(n) or default) + 0.5), 0, 30) end
+    rs.speedStep = function() return step((tonumber(rs.reanimSpeed) or 1) * 10, 10) end
+    rs.setReanimSpeedStep = function(n)
+        n = step(n, 10)
+        if rs.speedSlider and rs.speedSlider.setValue then pcall(rs.speedSlider.setValue, math.max(1, n), true) end
+        rs.reanimSpeed = n / 10
+        if _G._reanimAPI and _G._reanimAPI.set_animation_speed then pcall(_G._reanimAPI.set_animation_speed, rs.reanimSpeed) end
+    end
+    rs.bumpReanimSpeed = function(direction)
+        local pair = rs.eclipsePair == 2 and "2" or ""
+        local by = Cfg[(direction < 0 and "slowerSteps" or "fasterSteps") .. pair]
+        rs.setReanimSpeedStep(rs.speedStep() + direction * math.clamp(math.floor(tonumber(by) or 1), 1, 30))
+    end
+    local start = rs.startSpeedHold
+    if not start then return end
+    rs.startSpeedHold = function(dir, pair) rs.eclipsePair = pair; start(dir) end
+    -- the second pair's keys (the engine's keyboard handler only knows the first)
+    local held
+    local function release()
+        if held then held = nil; if rs.stopSpeedHold then rs.stopSpeedHold() end end
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input)
+        if _G._pup_reanimState ~= rs or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        local L, key = Pup.pupL, input.KeyCode.Name
+        if UIAPI.capturingKey or (L and L.keybindListening) or UserInputService:GetFocusedTextBox() then return end
+        local dir = key == rs.playBinds.speedUp2 and 1 or key == rs.playBinds.speedDown2 and -1
+        if not dir or key == "None" or key == "Unknown" then return end
+        held = key
+        rs.startSpeedHold(dir, 2)
+    end))
+    table.insert(conns, UserInputService.InputEnded:Connect(function(input)
+        if held and input.KeyCode.Name == held then release() end
+    end))
+    table.insert(conns, UserInputService.WindowFocusReleased:Connect(release))
+end
+
 -- Keep the engine's name -> key format. Older engines ignore the nested path map.
 function Pup.installKeyStore(rs)
     if not rs or rs.eclipseKeys or not rs.REANIM_KEYBINDS_FILE or not rs.savedReanimKeybinds then return end
@@ -5149,15 +5215,18 @@ function Pup.installKeyStore(rs)
     local function valid(key)
         return type(key)=="string" and key~="" and key~="Unknown" and key:sub(1,5)~="Mouse"
     end
+    for _,extra in ipairs({"speedUp2","speedDown2"}) do rs.playBinds[extra]=rs.playBinds[extra] or "None" end
     for action,key in pairs(read(rs.PLAY_BINDS_FILE)) do
         if rs.playBinds[action] ~= nil and valid(key) then rs.playBinds[action]=key end
     end
-    if #rs.speedBinds == 0 then
-        for _,row in ipairs(read(rs.SPEED_BINDS_FILE)) do
+    local speedRows=read(rs.SPEED_BINDS_FILE)
+    if #speedRows > 0 then -- read again here: the engine's own reader lifts a saved 0x to 0.1x
+        for i=#rs.speedBinds,1,-1 do table.remove(rs.speedBinds,i) end
+        for _,row in ipairs(speedRows) do
             local speed=type(row)=="table" and tonumber(row.speed)
             if speed then
                 table.insert(rs.speedBinds,{key=valid(row.key) and row.key~="None" and row.key or nil,
-                    speed=math.clamp(math.floor(speed+.5),1,30)})
+                    speed=math.clamp(math.floor(speed+.5),0,30)})
             end
         end
     end
@@ -5237,14 +5306,7 @@ function Pup.ensure()
     local okInit, err = pcall(Pup.init)
     local rs = _G._pup_reanimState
     if okInit and type(rs)=="table" then Pup.installKeyStore(rs) end
-    if type(rs) == "table" and rs.bumpReanimSpeed and not rs.eclipseSteps then
-        local bump = rs.bumpReanimSpeed
-        rs.bumpReanimSpeed = function(direction)
-            local steps = direction < 0 and Cfg.slowerSteps or Cfg.fasterSteps
-            bump(direction * math.clamp(math.floor(tonumber(steps) or 1), 1, 29))
-        end
-        rs.eclipseSteps = true
-    end
+    if type(rs) == "table" then Pup.installSpeeds(rs) end
     Perf.since("Reanimation logic start (first reanim)", initStart)
     task.wait() -- MessageOut can arrive a frame late
     if logConn then logConn:Disconnect() end
@@ -6553,7 +6615,6 @@ local VCB = { state = "idle", muted = true, controller = nil, conns = {}, listen
 
 do
     local MUTED_ICON = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
-    local HIT_OFFSET_X, HIT_OFFSET_Y, HIT_SIZE = 14, 13, 35
     local clonerefFn = (type(cloneref) == "function") and cloneref or function(i) return i end
 
     local function softService(name)
@@ -6565,8 +6626,14 @@ do
         for _, fn in ipairs(VCB.listeners) do pcall(fn) end
     end
 
-    local function setState(s)
-        VCB.state = s
+    VCB.step = "" -- what the bypass is doing right now (shown in the Voice chat window)
+    local function setState(s, step)
+        VCB.state, VCB.step = s, step or ""
+        changed()
+    end
+    local function say(step)
+        VCB.step = step
+        VCB.log(step)
         changed()
     end
 
@@ -6581,7 +6648,7 @@ do
     -- which top-bar mic nodes were found, how the unmute was seen, how many StateChanged
     -- handlers Roblox had and where each came from (script paths only, never ids or names).
     VCB.LOG = "Eclipse/vcb_log.txt"
-    VCB.FIRST_DISABLED = 7
+    VCB.FIRST_DISABLED = 1
     function VCB.log(text, fresh)
         pcall(function()
             if not isfolder("Eclipse") then makefolder("Eclipse") end
@@ -6591,7 +6658,8 @@ do
             else writefile(VCB.LOG, readfile(VCB.LOG) .. line) end
         end)
     end
-    -- which StateChanged handlers the bypass switches off (pure): every one from the 7th on
+    -- which StateChanged handlers the bypass switches off (pure): every one (build 322; it used to keep the first six,
+    -- which depended on the order Roblox connects them in)
     function VCB.handlerPlan(count)
         local out = {}
         for i = VCB.FIRST_DISABLED, count do out[#out + 1] = i end
@@ -6625,7 +6693,6 @@ do
                 if not (voiceService and voiceInternal and coreGui) then
                     error("voice chat services are not accessible here")
                 end
-                local talkingIcon = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png"
                 local micToggle, iconHolder, redDot
 
                 local function findMicNodes()
@@ -6650,6 +6717,7 @@ do
                 VCB.log(("mic nodes: toggle_mic_mute %s, IntegrationIcon %s, RedVoiceDot %s"):format(
                     micToggle and "found" or "MISSING", iconHolder and "found" or "MISSING", redDot and "found" or "missing"))
 
+                say("Unmute your mic in Roblox's top bar to continue")
                 note("Anti VC Ban", "Unmute your mic to continue")
                 local function iconImage()
                     local img = iconHolder and iconHolder:FindFirstChild("1")
@@ -6665,7 +6733,6 @@ do
                 while true do
                     local image = iconImage()
                     if image and image ~= MUTED_ICON and image ~= "" then
-                        talkingIcon = image
                         VCB.log("unmute seen on the top bar icon")
                         break
                     end
@@ -6680,8 +6747,11 @@ do
                     task.wait(0.5)
                     waited = waited + 0.5
                 end
-                task.wait(1)
-
+                -- the order and waits: open the mic, leave voice, switch the handlers off, join again
+                say("Mic open - keep it on for a few seconds")
+                pcall(function() voiceInternal:PublishPause(false) end)
+                task.wait(4)
+                say("Leaving voice chat")
                 task.spawn(function() pcall(function() voiceService:leaveVoice() end) end)
                 task.wait(2)
                 if type(getconnections) == "function" then
@@ -6707,60 +6777,22 @@ do
                     VCB.log("no getconnections in this executor: nothing disabled")
                     note("Anti VC Ban", "Your executor has no getconnections, so the bypass cannot hold", RED)
                 end
-                task.wait(2)
-                task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
                 task.wait(1)
+                say("Joining voice chat again")
+                task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
+                task.wait(2)
                 findMicNodes()
 
-                -- the top bar's own mic no longer reflects the real state; hide it
-                if micToggle then
-                    for _, d in ipairs(micToggle:GetDescendants()) do
-                        if d:IsA("ImageLabel") or d:IsA("ImageButton") then d.ImageTransparency = 1
-                        elseif d:IsA("TextLabel") or d:IsA("TextButton") then d.TextTransparency = 1 end
-                    end
-                end
-
-                local controller = Instance.new("ScreenGui")
-                controller.Name = "CustomVoiceController"
-                controller.ResetOnSpawn = false
-                controller.IgnoreGuiInset = true
-                controller.DisplayOrder = 999999
-                controller.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-                parentGui(controller)
-                VCB.controller = controller
-
-                local hitArea = make("TextButton", {
-                    Name = "MicHitArea", Size = UDim2.fromOffset(HIT_SIZE, HIT_SIZE),
-                    Position = UDim2.new(0, 150 + HIT_OFFSET_X, 0, 4 + HIT_OFFSET_Y),
-                    BackgroundTransparency = 1, Text = "", Active = true, ZIndex = 10000,
-                }, controller)
-                local micIcon = make("ImageLabel", {
-                    Name = "MicIcon", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
-                    Image = MUTED_ICON, ScaleType = Enum.ScaleType.Fit, ZIndex = 10001,
-                }, hitArea)
-
-                function VCB.applyPaused(value)
-                    micIcon.Image = value and MUTED_ICON or talkingIcon
-                    if redDot and redDot.Parent then redDot.Visible = not value end
-                    task.spawn(function() pcall(function() voiceInternal:PublishPause(value) end) end)
-                end
-                hitArea.MouseButton1Click:Connect(function() VCB.setMuted(not VCB.muted) end)
-
-                local anchor = (iconHolder and iconHolder.AbsolutePosition.X > 50 and iconHolder.AbsolutePosition)
-                    or (micToggle and micToggle.AbsolutePosition.X > 50 and micToggle.AbsolutePosition)
-                if anchor and anchor.Y >= 0 then
-                    hitArea.Position = UDim2.new(0, anchor.X + HIT_OFFSET_X, 0, anchor.Y + HIT_OFFSET_Y)
-                end
-                table.insert(VCB.conns, voiceInternal.StateChanged:Connect(function()
-                    local okPaused, paused = pcall(function() return voiceInternal:IsPublishPaused() end)
-                    if okPaused and redDot and redDot.Parent then redDot.Visible = not paused end
-                end))
+                -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
+                -- window, the mic button and its own icons over heads) takes over.
+                VCB.micToggle, VCB.redDot = micToggle, redDot
+                genv.EclipseVCB = game.JobId -- a re-executed Eclipse in this server knows it is already done
                 VCB.setMuted(true)
             end)
             if ok then
                 setState("active")
                 VCB.log("active")
-                note("Anti VC Ban", "Bypassed - use the mic button to mute and unmute", LIGHT)
+                note("Anti VC Ban", "Active - you start muted. Use the mic button to talk", LIGHT)
             else
                 setState("idle")
                 VCB.log("FAILED: " .. tostring(err))
@@ -6769,15 +6801,11 @@ do
         end)
     end
 
-    -- An active bypass keeps its mic button after the script stops: the
-    -- disabled StateChanged handlers cannot be restored, so it is the only
-    -- way left to mute.
+    if genv.EclipseVCB ~= nil and genv.EclipseVCB == game.JobId then VCB.state = "active" end
+
     table.insert(cleanups, function()
-        if VCB.state ~= "active" then
-            for _, c in ipairs(VCB.conns) do pcall(function() c:Disconnect() end) end
-            table.clear(VCB.conns)
-            if VCB.controller then pcall(function() VCB.controller:Destroy() end) end
-        end
+        for _, c in ipairs(VCB.conns) do pcall(function() c:Disconnect() end) end
+        table.clear(VCB.conns)
         VCB.listeners = {}
     end)
 end
@@ -6795,13 +6823,14 @@ local cmds = {
     "tp",
     "aura", "unaura", "giveaura", "takeaura", "auras", "auraids",
     "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
-    "reanim", "alts", "form", "unform", "bring",
+    "reanim", "alts", "form", "unform", "bring", "remote",
     "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
     sban = "serverban", unserverban = "serverunban", unsban = "serverunban", audit = "auditlog", auradebug = "peeraura",
+    vc = "antivcban", voicechat = "antivcban", antivc = "antivcban",
     anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
@@ -6825,7 +6854,8 @@ local cmdDocs = {
     serverban = "serverban <players> [reason] - Ban players who run the script from this server: kicked whenever they join it, for 24 h (owners only; also: sban)",
     serverunban = "serverunban <username or UserId> - Lift an Eclipse ban in this server only, even after they leave (owners only, also: unserverban, unsban)",
     auditlog = "auditlog [count] - Staff audit log: who banned, kicked, server banned or brought whom, and when (whitelisted staff only: owners, SETTINGS.AuditViewers, ranks with the audit perm; also: audit)",
-    bring = "bring <players> - Invite players in this server to walk to you (owners only, @username, UserId or comma-separated names)",
+    bring = "bring <players> - Bring players who run Eclipse in this server to you (owners only, @username, UserId or comma-separated names)",
+    remote = "remote <bring|freeze|thaw|reset|ground|mutemic|message|rejoin|stopscript> <players> [text] - Control Eclipse users in this server (owners only)",
     ban = "ban <players> [reason] - Ban players from using the script; they are kicked when they run it (owners only)",
     unban = "unban <players or UserIds> - Lift a script ban (owners only)",
     bans = "bans - List players banned from the script (owners only)",
@@ -6848,7 +6878,7 @@ local cmdDocs = {
     toggletags = "toggletags - Hide or show every nametag on your screen (also: tags)",
     tagsync = "tagsync [pull|push] - Shared tags in the repository (token goes in Settings, never in chat)",
     taglist = "taglist [add|remove <tag> <users...>] [new|delete <name>] - All tags and their members; add many players at once",
-    antivcban = "antivcban [close] - Voice chat bypass panel (execute, then mute/unmute)",
+    antivcban = "antivcban [run|close] - Voice chat window: anti VC ban, self mute, push to talk, mic icons above heads (also: vc, voicechat)",
     aura = "aura [name] [players] [color] - Give an aura everyone using the script sees (tag managers only)",
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
     giveaura = "giveaura <name> <players> [wear] - Put one aura in players' aura libraries; wear = they wear it too (tag managers only)",
@@ -6901,6 +6931,7 @@ end
 local function firstPrefix() return Cfg.prefixes[1] or "." end
 
 local H = {}
+Moderation.H, Moderation.Pup, Moderation.Reanim = H, Pup, Reanim -- for the remote owner commands
 
 -- Orbit / shapes (V4 behaviour) -----------------------------------------
 
@@ -7160,6 +7191,20 @@ function H.bring(a)
         note("Bring", tostring(msg), ok and LIGHT or RED)
     end)
 end
+-- remote <command> <players> [text]: players are one word (commas between names) so a message can follow
+function H.remote(a)
+    if not ownerOnly() then return end
+    local cmd = tostring(a[1] or ""):lower()
+    local names = {}
+    for _, c in ipairs(Moderation.REMOTE) do names[#names + 1] = c[1] end
+    if not table.find(names, cmd) then return note("Remote", "Commands: " .. table.concat(names, ", ")) end
+    local targets, why = Moderation.bringTargets(tostring(a[2] or ""))
+    if not targets then return note("Remote", why, RED) end
+    task.spawn(function()
+        local ok, msg = Moderation.remote(targets, cmd .. " " .. table.concat(a, " ", 3))
+        note("Remote", tostring(msg), ok and LIGHT or RED)
+    end)
+end
 function H.ban(a) ownerAction("ban", a, Moderation.ban) end
 function H.unban(a)
     if not ownerOnly() then return end
@@ -7367,6 +7412,7 @@ end
 
 function H.antivcban(a)
     local sub = a[1] and a[1]:lower()
+    if sub == "run" or sub == "on" then return VCB.run() end
     local p = UIAPI.panels.vcb
     if not p then return end
     p.Visible = sub ~= "close"
@@ -8021,9 +8067,7 @@ function H.untptool()
     note("Teleport tool", "Removed", LIGHT)
 end
 
-function H.rejoin(a)
-    Pup.run("rejoin", a)
-end
+function H.rejoin() UIAPI.finder.rejoin() end -- without waiting for the movement engine
 
 function H.moveui() UIAPI.togglePanel("move") end
 
@@ -10057,7 +10101,7 @@ end
 -- cancels. UIAPI.confirmed(...) wraps a button's action so it asks first. Only buttons ask: a typed
 -- command (`kick name`) still runs at once.
 do
-    local open, retryInvite
+    local open
     function UIAPI.confirm(title, message, onYes, onNo, yesText)
         if open then open.dismiss() end
         local gui = Instance.new("ScreenGui")
@@ -10077,10 +10121,6 @@ do
             pcall(function() gui:Destroy() end)
             local fn = yes and onYes or onNo
             if fn then task.spawn(fn) end
-            if retryInvite then
-                retryInvite = nil
-                task.defer(Moderation.checkInvites)
-            end
         end
         local dim = make("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45,
             BorderSizePixel = 0, AutoButtonColor = false, Text = "", Name = "EclipseDropdownCatcher" }, gui)
@@ -10112,12 +10152,6 @@ do
             UIAPI.confirm(title, m, function() fn(table.unpack(args, 1, args.n)) end, nil, yesText)
         end
     end
-    function UIAPI.offerBring(owner, yes, no)
-        if open then retryInvite = true; return nil end
-        return UIAPI.confirm("Bring invitation", "Eclipse owner @" .. owner.Name ..
-            " invited you to walk to them in this server. Move manually to stop.", yes, no, "Walk there")
-    end
-    task.defer(Moderation.checkInvites)
     table.insert(cleanups, function() if open then open.dismiss() end end)
 end
 
@@ -11361,46 +11395,6 @@ local function buildTagListPanel(screenGui)
 end
 
 ------------------------------------------------------------------------
--- Anti VC ban panel (opened with `antivcban`)
-------------------------------------------------------------------------
-
-local function buildVcbPanel(screenGui)
-    local W, HGT = 300, 236
-    local f = uiWindow(screenGui, "vcb", "Anti VC ban", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0, 80))
-    local IW = W - 32
-    local status = label(f, { Position = UDim2.fromOffset(16, 46), Size = UDim2.new(1, -32, 0, 18), Text = "", TextColor3 = PAL.DIM })
-    label(f, {
-        Position = UDim2.fromOffset(16, 68), Size = UDim2.new(1, -32, 0, 44), TextWrapped = true,
-        TextYAlignment = Enum.TextYAlignment.Top, TextSize = 12, TextColor3 = PAL.DIM,
-        Text = "Unmute your mic and talk into it for about 5 seconds, then press Execute.",
-    })
-    local exec = uiButton(f, "Execute bypass", UDim2.fromOffset(IW, 34), UDim2.fromOffset(16, 120), function() VCB.run() end)
-    local muteSw
-    muteSw = uiSwitch(f, "Mute mic", UDim2.fromOffset(16, 166), IW, true, function(on)
-        if VCB.state ~= "active" then
-            note("Anti VC Ban", "Execute the bypass first")
-            task.defer(function() muteSw.set(VCB.muted) end)
-            return
-        end
-        VCB.setMuted(on)
-    end)
-    label(f, {
-        Position = UDim2.fromOffset(16, 198), Size = UDim2.new(1, -32, 0, 28), TextWrapped = true, TextSize = 11,
-        TextColor3 = PAL.DIM, Text = "After it is active, the mic button in the top bar also mutes and unmutes.",
-    })
-
-    local function sync()
-        local s = VCB.state
-        status.Text = s == "active" and "Status: bypassed" or (s == "running" and "Status: bypassing..." or "Status: not active")
-        exec.Text = s == "active" and "Bypassed" or (s == "running" and "Bypassing..." or "Execute bypass")
-        muteSw.set(VCB.muted)
-    end
-    table.insert(VCB.listeners, sync)
-    UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
-    sync()
-end
-
-------------------------------------------------------------------------
 -- Reanimation panel (opened with `reanim`). Built with the script's own UI
 -- pieces, so it follows the theme in Settings like every other window. It
 -- drives the reanimation engine's state (_G._pup_reanimState): the engine's
@@ -11880,7 +11874,7 @@ local function buildReanimPanel(screenGui)
                 box.FocusLost:Connect(function()
                     local n = tonumber((box.Text:gsub("[xX%s]", "")))
                     if n and n > 0 then
-                        Cfg[key] = math.clamp(math.floor(n * 10 + 0.5), 1, 29)
+                        Cfg[key] = math.clamp(math.floor(n * 10 + 0.5), 1, 30)
                         cfgSave()
                         note("Reanim", text .. ": " .. value() .. " per press", LIGHT)
                     end
@@ -11893,8 +11887,12 @@ local function buildReanimPanel(screenGui)
             stepRow("Faster: speed added per press", "fasterSteps")
             keyRow("Slower key", "speedDown", function(n) return "Press " .. n .. " to slow down (hold to keep going)" end)
             stepRow("Slower: speed taken per press", "slowerSteps")
+            keyRow("Faster key 2", "speedUp2", function(n) return "Press " .. n .. " to speed up by the second step" end)
+            stepRow("Faster 2: speed added per press", "fasterSteps2")
+            keyRow("Slower key 2", "speedDown2", function(n) return "Press " .. n .. " to slow down by the second step" end)
+            stepRow("Slower 2: speed taken per press", "slowerSteps2")
             label(body, { Position = UDim2.fromOffset(12, add(22)), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM,
-                Text = "Speed runs 0.1x - 3.0x. Right-click a key to clear it." })
+                Text = "Speed runs 0x (frozen) - 3.0x. Right-click a key to clear it." })
         end
         switch(body, add, "Smooth transitions", function() return RS().blendOn end, function(on) call("setBlend", on, nil) end)
         do -- how one animation turns into the next (the engine's BLEND_STYLES)
@@ -12776,7 +12774,7 @@ local function buildReanimPanel(screenGui)
         end
         -- One persistent slider across animation pages. The engine owns the actual speed and hold timing.
         local speed = uiSlider(speedBar, "Playback speed", UDim2.fromOffset(94, 6), IW - 188, {
-            min = 0.1, max = 3, step = 0.1, value = 1, format = function(v) return string.format("%.1fx", v) end,
+            min = 0, max = 3, step = 0.1, value = 1, format = function(v) return string.format("%.1fx", v) end,
             onChange = function(v) if ready() then call("setReanimSpeedStep", math.floor(v * 10 + 0.5)) end end,
         })
         table.insert(syncers, function()
@@ -12800,7 +12798,7 @@ local function buildReanimPanel(screenGui)
             box.FocusLost:Connect(function()
                 local n = tonumber(box.Text)
                 if n and n > 0 then
-                    Cfg[key] = math.clamp(math.floor(n * 10 + 0.5), 1, 29)
+                    Cfg[key] = math.clamp(math.floor(n * 10 + 0.5), 1, 30)
                     cfgSave()
                 end
                 box.Text = value()
@@ -12923,7 +12921,7 @@ local function buildReanimPanel(screenGui)
                     call("saveSpeedBinds")
                 end)
                 local sp = uiSlider(holder, "", UDim2.fromOffset(140, y), IW - 220, {
-                    min = 1, max = 30, step = 1, value = tonumber(sb.speed) or 20, format = function(v) return string.format("%.1fx", v / 10) end,
+                    min = 0, max = 30, step = 1, value = tonumber(sb.speed) or 20, format = function(v) return string.format("%.1fx", v / 10) end,
                     onChange = function(v) sb.speed = math.floor(v); sb.fresh = nil; call("saveSpeedBinds") end,
                 })
                 uiButton(holder, "Remove", UDim2.fromOffset(70, 28), UDim2.fromOffset(12 + IW - 70, y + 12), function()
@@ -13036,8 +13034,19 @@ local function buildOwnerPanel(screenGui)
         task.spawn(function() Moderation.pull(true) end)
     end)
     y = add(38)
-    uiButton(body, "Bring invite", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
+    uiButton(body, "Bring to me", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), function() H.bring({ who.Text }) end)
     uiButton(body, "Blacklist menu", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), function() H.blacklist() end)
+    do -- remote commands: one from the fixed list, for the players typed above (a message uses the reason box)
+        local names, pick = {}, 1
+        for i, c in ipairs(Moderation.REMOTE) do names[i] = c[2] end
+        y = add(38)
+        uiDropdown(body, "", UDim2.fromOffset(half, 30), UDim2.fromOffset(12, y), names, 1, function(i) pick = i end)
+        uiButton(body, "Send remote command", UDim2.fromOffset(half, 30), UDim2.fromOffset(12 + half + 8, y), UIAPI.confirmed("Send remote command?",
+            function() return Moderation.REMOTE[pick][2] .. ": " .. whoText() end, function()
+                local people = who.Text:gsub("%s*,%s*", ","):gsub("%s+", "")
+                H.remote({ Moderation.REMOTE[pick][1], people, reason.Text ~= "" and reason.Text or nil })
+            end, "Send"))
+    end
     if Moderation.canAudit() then
         y = add(38)
         uiButton(body, "Staff audit log", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, y), function() H.auditlog({}) end)
@@ -17500,7 +17509,40 @@ do
         end
     end))
 
+    -- the server you were in before this one (per account: main and alts share the folder)
+    F.LAST_FILE = "Eclipse/last_server.json"
+    -- pure: the saved record after starting in (place, job): a new server pushes the current one back
+    function F.nextLast(rec, place, job, at)
+        rec = type(rec) == "table" and rec or {}
+        local cur = type(rec.cur) == "table" and rec.cur or nil
+        if cur and cur.job == job then return { cur = cur, prev = type(rec.prev) == "table" and rec.prev or nil } end
+        return { cur = { place = place, job = job, at = at }, prev = cur or nil }
+    end
+    task.spawn(function()
+        pcall(function()
+            if game.JobId == "" then return end
+            local all = isfile(F.LAST_FILE) and HttpService:JSONDecode(readfile(F.LAST_FILE)) or {}
+            local key = tostring(plr.UserId)
+            all[key] = F.nextLast(all[key], game.PlaceId, game.JobId, os.time())
+            F.last = all[key].prev
+            writefile(F.LAST_FILE, HttpService:JSONEncode(all))
+        end)
+    end)
+    function F.joinLast()
+        local l = F.last
+        if not (l and tonumber(l.place) and type(l.job) == "string") then return note("Rejoin", "No earlier server remembered yet", RED) end
+        note("Rejoin", "Joining your last server...")
+        local ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(l.place, l.job, plr) end)
+        if not ok then note("Rejoin", "Could not join: " .. tostring(err):sub(1, 70), RED) end
+    end
+    function F.copyJoin()
+        local text = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s")', game.PlaceId, game.JobId)
+        local ok = pcall(function() (setclipboard or toclipboard)(text) end)
+        note("Rejoin", ok and "Join script for this server copied - friends can run it to join you" or "This executor cannot copy to the clipboard", ok and LIGHT or RED)
+    end
+
     function F.rejoin()
+        note("Rejoin", "Rejoining this server...")
         F.markCurrent()
         pcall(function()
             if #Players:GetPlayers() <= 1 then
@@ -17622,15 +17664,12 @@ function UIAPI.buildFinderPanel(screenGui)
         end)
     end
 
-    local bw = (IW - 8) / 2
-    uiButton(f, "Rejoin this server", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16, 406), function() F.rejoin() end)
-    uiButton(f, "Copy join script", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16 + bw + 8, 406), function()
-        local text = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s")', game.PlaceId, game.JobId)
-        local ok = pcall(function() (setclipboard or toclipboard)(text) end)
-        note("Eclipse Finder", ok and "Join script for this server copied - friends can run it to join you" or "This executor cannot copy to the clipboard", ok and LIGHT or RED)
-    end)
+    local bw = (IW - 16) / 3
+    uiButton(f, "Rejoin", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16, 406), function() F.rejoin() end)
+    uiButton(f, "Last server", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16 + bw + 8, 406), function() F.joinLast() end)
+    uiButton(f, "Copy join script", UDim2.fromOffset(bw, 30), UDim2.fromOffset(16 + (bw + 8) * 2, 406), function() F.copyJoin() end)
     label(f, { Position = UDim2.fromOffset(16, 442), Size = UDim2.fromOffset(IW, 22), TextSize = 10, TextWrapped = true, TextColor3 = PAL.DIM,
-        Text = "Find & join skips servers you visited in the last hour. Also: serverhop, shmost, shlowest, rejoin." })
+        Text = "Find & join skips servers you visited in the last hour. Also: serverhop, shmost, shlowest, rejoin, lastserver, joinscript." })
 
     f:GetPropertyChangedSignal("Visible"):Connect(function()
         if f.Visible and #F.servers == 0 then refresh() end
@@ -17645,7 +17684,7 @@ local function buildPanels(screenGui)
     B.floor = function() buildFloorPanel(screenGui) end
     B.tags = function() buildTagPanel(screenGui) end
     B.taglist = function() buildTagListPanel(screenGui) end
-    B.vcb = function() buildVcbPanel(screenGui) end
+    B.vcb = function() UIAPI.buildVcPanel(screenGui) end
     B.reanim = function() buildReanimPanel(screenGui) end
     if canEditTags() then
         B.owner = function() buildOwnerPanel(screenGui) end
@@ -35754,8 +35793,9 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         renderCommands = function(keepPage)
             if not (CL and cardList) then return end
             local favs = CL.favSet(Cfg.cmdFavs)
-            if builtFor ~= #cmds or not entries then
-                builtFor = #cmds
+            local rev = #cmds .. "/" .. tostring(UIAPI.cmdRev)
+            if builtFor ~= rev or not entries then
+                builtFor = rev
                 entries = CL.all()
                 buildChips(favs)
             end
@@ -35829,6 +35869,44 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                     local b = row(n, name, string.format("%.0f, %.0f, %.0f  (click: go, right-click: delete)", v[1], v[2], v[3]), function() Hub.run("waypoint " .. name) end)
                     b.MouseButton2Click:Connect(function() Hub.run("deletewaypoint " .. name) end)
                 end
+            elseif tab == "Custom" then
+                local AU = UIAPI.Auto
+                local function head(text)
+                    n = n + (1)
+                    label(list, { Size = UDim2.new(1, -8, 0, 20), LayoutOrder = n, Font = Enum.Font.GothamBlack, TextSize = 12, TextColor3 = PAL.ACCENT, Text = text })
+                end
+                head("YOUR COMMANDS")
+                n = n + (1)
+                row(n, "+ New command", "values box: name command; command   e.g.  go fly 2; speed 50", function()
+                    local name, line = argBox.Text:match("^%s*(%S+)%s+(.+)$")
+                    if not name then info.Text = "Type a name and what it runs in the values box, for example:  go fly 2; wait 1; speed $1"; return end
+                    local ok, why = AU.add(name, line)
+                    info.Text = ok and ("Saved. Use it as " .. firstPrefix() .. why) or why
+                    if ok then argBox.Text = "" end
+                    fill()
+                end)
+                local names = {}
+                for name in pairs(Cfg.customCmds) do names[#names + 1] = name end
+                table.sort(names)
+                for _, name in ipairs(names) do
+                    n = n + (1)
+                    local b = row(n, name, Cfg.customCmds[name] .. "   (click: run, right-click: edit)", function() Hub.run(lineFor(name, "")) end)
+                    b.MouseButton2Click:Connect(function() argBox.Text = name .. " " .. Cfg.customCmds[name] end)
+                    n = n + (1)
+                    row(n, "", "remove " .. name, function() AU.remove(name); fill() end, 20)
+                end
+                head("RUN WHEN ECLIPSE STARTS")
+                n = n + (1)
+                row(n, "+ Add", "values box: any command   e.g.  fly 2", function()
+                    local ok, why = AU.setOnLoad(argBox.Text, true)
+                    info.Text = ok and "Added. It runs about 3 seconds after Eclipse starts." or why
+                    if ok then argBox.Text = "" end
+                    fill()
+                end)
+                for i, line in ipairs(Cfg.runOnLoad) do
+                    n = n + (1)
+                    row(n, i .. ".  " .. line, "click to remove", function() AU.setOnLoad(line, false); fill() end)
+                end
             elseif tab == "Binds" then
                 row(0, "+ Add bind", "values box: key command, e.g.  G fullbright", function() Hub.run("bind " .. argBox.Text) end)
                 for key, line in pairs(Cfg.hubBinds) do
@@ -35849,7 +35927,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         end
         Hub.refresh = function() if f.Parent then fill() end end
 
-        local tabs = { "Home", "Favourites", "Commands", "Players", "Waypoints", "Binds", "Grip" }
+        local tabs = { "Home", "Favourites", "Commands", "Custom", "Players", "Waypoints", "Binds", "Grip" }
         local tabBtns = {}
         local function paintTabs()
             for name, b in pairs(tabBtns) do
@@ -38222,7 +38300,7 @@ cmdDocs.styles = "styles - List every UI style (apply one with: uistyle <name>)"
 
     -- owner entries are only listed for owners (the commands themselves refuse everyone else)
     if not canEditTags() then
-        for _, name in ipairs({ "owner", "kick", "serverban", "serverunban", "ban", "unban", "bans", "blacklist", "bring", "aura", "unaura", "giveaura", "takeaura", "tagui" }) do cmdDocs[name] = nil end
+        for _, name in ipairs({ "owner", "kick", "serverban", "serverunban", "ban", "unban", "bans", "blacklist", "bring", "remote", "aura", "unaura", "giveaura", "takeaura", "tagui" }) do cmdDocs[name] = nil end
     end
 
     -- the model file loads in the background, so auras shared with other players show up
@@ -44548,6 +44626,608 @@ cmdDocs.roll = "roll - Roll for one of your auras"
 
 
 
+-- BEGIN ECLIPSE MIC
+-- Voice chat window (`antivcban` / `vc`), self mute, push to talk / push to mute, and mic icons above heads
+-- (UIAPI.Mic = MC; owner, build 322: "Fix vc ui and make sure it's similar to m7 without the multiple vc options ...
+-- how it also replaces the mic ui appearing above people's heads to solve the disappearing problem when you enable
+-- anti vcb"). Written from scratch. While the anti VC ban is on, Roblox's own mic button and its icons over heads no
+-- longer follow voice, so Eclipse draws its own.
+;(function()
+    local MC = { held = false, base = nil, listening = false, deaf = false, items = {}, meters = {}, last = 0 }
+    UIAPI.Mic = MC
+    local MUTED, TALKING = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png", "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png"
+    local internal
+    pcall(function() internal = game:GetService("VoiceChatInternal") end)
+    --// MIC-BEGIN
+    -- pure: is your mic closed? base = your own mute choice, held = the key / button is down
+    function MC.wantMuted(mode, held, base)
+        if mode == "talk" then return base ~= false and not held end
+        if mode == "mute" then return base == true or held == true end
+        return base == true
+    end
+    -- pure: the loudness shown (0-1): rises fast, falls slowly
+    function MC.smooth(was, peak)
+        peak = tonumber(peak) or 0
+        if peak ~= peak then peak = 0 end
+        was = was or 0
+        if peak > was then return was * 0.28 + peak * 0.72 end
+        return was * 0.8 + peak * 0.2
+    end
+    function MC.clock(sec)
+        sec = math.max(0, math.floor(tonumber(sec) or 0))
+        return string.format("%02d:%02d", math.floor(sec / 60), sec % 60)
+    end
+    --// MIC-END
+    function MC.device(p)
+        local d
+        pcall(function() d = p:FindFirstChildWhichIsA("AudioDeviceInput", true) end)
+        if not d and p.Character then pcall(function() d = p.Character:FindFirstChildWhichIsA("AudioDeviceInput", true) end) end
+        return d
+    end
+    local function paused()
+        local ok, v = pcall(function() return internal:IsPublishPaused() end)
+        if ok and type(v) == "boolean" then return v end
+    end
+    -- Eclipse only holds the mic when one of its own controls is in use; otherwise Roblox's mic button stays in charge
+    function MC.managed() return VCB.state == "active" or Cfg.micMode ~= "toggle" end
+    function MC.muted()
+        if MC.managed() then return MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
+        local d = MC.device(plr)
+        if d and d.Muted then return true end
+        return paused() == true
+    end
+    local shown = {}
+    local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
+    -- Voice is closed in two places: Roblox's publish switch (others stop hearing you) and the mic device. While Eclipse
+    -- listens for voice commands the device stays open, but only once the publish switch reads closed.
+    -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
+    function MC.apply()
+        local once = not MC.managed()
+        if once and MC.base == nil then paint(); return end
+        local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
+        local okP = pcall(function() internal:PublishPause(want) end)
+        local d = MC.device(plr)
+        local closed = okP and paused() == true
+        local dev = want and not (MC.listening and closed)
+        if d then
+            pcall(function() d.Muted = dev end)
+            if VCB.state == "active" and not dev and not d.Active then pcall(function() d.Active = true end) end
+        end
+        MC.dev, MC.applied = d, want
+        VCB.muted, MC.mine = want, want
+        if once then MC.base = nil end
+        if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
+        paint()
+    end
+    VCB.applyPaused = function(value) MC.base = value and true or false; MC.apply() end
+    function MC.mute(on)
+        MC.base, MC.held = on and true or false, false
+        MC.apply()
+    end
+    function MC.setListening(on) 
+        MC.listening = on and true or false
+        if not MC.managed() then
+            if not (MC.mine and paused() == true) then return end -- not muted by Eclipse: Roblox's button decides
+            MC.base = true
+        end
+        MC.apply()
+    end
+    function MC.setMode(mode)
+        if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
+        Cfg.micMode = mode
+        MC.held = false
+        if mode == "talk" then MC.base = true elseif mode == "mute" then MC.base = false end
+        cfgSave()
+        MC.apply()
+    end
+    -- the key or the on-screen button went down / up
+    function MC.press()
+        if Cfg.micMode == "toggle" then MC.mute(not MC.muted()); return end
+        MC.held = true
+        MC.token = (MC.token or 0) + 1
+        MC.apply()
+    end
+    function MC.release()
+        if not MC.held then return end
+        local mine = MC.token
+        local function up() if MC.token == mine and MC.held then MC.held = false; MC.apply() end end
+        if Cfg.micMode == "talk" then task.delay(0.15, up) else up() end -- the last syllable is not cut off
+    end
+    local function isKey(input)
+        local k = Cfg.micKey
+        return k ~= "" and (input.KeyCode.Name == k or input.UserInputType.Name == k)
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input)
+        if not isKey(input) or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return end
+        if Pup.pupL and Pup.pupL.keybindListening then return end
+        MC.press()
+    end))
+    table.insert(conns, UserInputService.InputEnded:Connect(function(input) if isKey(input) then MC.release() end end))
+    table.insert(conns, UserInputService.WindowFocusReleased:Connect(function() MC.release() end))
+
+    -- everyone else, at once
+    function MC.setDeaf(on)
+        MC.deaf = on and true or false
+        MC.deafened = MC.deafened or {}
+        if on then return MC.keepDeaf() end
+        for uid in pairs(MC.deafened) do
+            local p = Players:GetPlayerByUserId(uid)
+            if p then Mute.set(p, false) else Mute.players[uid] = nil end
+        end
+        MC.deafened = {}
+        paint()
+    end
+    function MC.keepDeaf()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= plr and not Mute.players[p.UserId] then MC.deafened[p.UserId] = true; Mute.set(p, true) end
+        end
+        paint()
+    end
+
+    ------------------------------------------------------------ mic icons above heads
+    function MC.iconsOn() return Cfg.micIcons ~= false and VCB.state == "active" and not UIAPI.isAltClient() end
+    local function dropMeter(uid)
+        local m = MC.meters[uid]
+        MC.meters[uid] = nil
+        if m then pcall(function() m.box:Destroy() end) end
+    end
+    local function meter(p)
+        local uid, d = p.UserId, MC.device(p)
+        local m = MC.meters[uid]
+        if m and (m.device ~= d or not m.box.Parent) then dropMeter(uid); m = nil end
+        if m or not d then return m and m.analyzer end
+        if not MC.meterFolder or not MC.meterFolder.Parent then
+            MC.meterFolder = make("Folder", { Name = "EclipseVoiceMeters" }, game:GetService("SoundService"))
+        end
+        local ok, made = pcall(function()
+            local box = make("Folder", { Name = tostring(uid) }, MC.meterFolder)
+            local an = make("AudioAnalyzer", {}, box)
+            make("Wire", { SourceInstance = d, TargetInstance = an }, box)
+            return { box = box, analyzer = an, device = d }
+        end)
+        if not ok then MC.meterError = tostring(made); return nil end
+        MC.meters[uid] = made
+        return made.analyzer
+    end
+    local function dropIcon(uid)
+        local it = MC.items[uid]
+        MC.items[uid] = nil
+        if it then pcall(function() it.gui:Destroy() end) end
+    end
+    local function icon(p, root)
+        local it = MC.items[p.UserId]
+        if it and it.gui.Parent then
+            if it.gui.Adornee ~= root then it.gui.Adornee = root end
+            return it
+        end
+        local gui = make("BillboardGui", { Name = "EclipseVoice_" .. p.UserId, Size = UDim2.fromOffset(30, 30), AlwaysOnTop = true,
+            StudsOffsetWorldSpace = Vector3.new(0, 3.2, 0), MaxDistance = 80, LightInfluence = 0, ResetOnSpawn = false,
+            Active = true, Enabled = false, Adornee = root, ZIndexOffset = 5 })
+        local ring = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.8, 0.8),
+            BackgroundColor3 = Color3.fromRGB(120, 255, 176), BackgroundTransparency = 0.7, BorderSizePixel = 0 }, gui)
+        corner(ring, 99)
+        local chip = make("ImageButton", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.72, 0.72),
+            BackgroundColor3 = Color3.fromRGB(18, 18, 22), BackgroundTransparency = 0.15, BorderSizePixel = 0, AutoButtonColor = false,
+            Image = TALKING, ScaleType = Enum.ScaleType.Fit }, gui)
+        corner(chip, 99)
+        chip.MouseButton1Click:Connect(function() Mute.set(p, not Mute.players[p.UserId]) end) -- click = mute them for you
+        parentGui(gui)
+        it = { gui = gui, ring = ring, chip = chip, level = 0, talked = 0 }
+        MC.items[p.UserId] = it
+        return it
+    end
+    local function stepIcons(now)
+        local here = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            local root = p ~= plr and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if root and not Hide.map[p.UserId] then
+                here[p.UserId] = true
+                local an, muted = meter(p), Mute.players[p.UserId] == true
+                local it = icon(p, root)
+                local peak = 0
+                if an then pcall(function() peak = an.PeakLevel end) end
+                it.level = MC.smooth(it.level, peak)
+                local loud = math.clamp(it.level * 4, 0, 1)
+                if loud > 0.035 then it.talked = now end
+                local on = muted or now - it.talked < 0.45
+                if it.gui.Enabled ~= on then it.gui.Enabled = on end
+                if on then
+                    it.chip.Image = muted and MUTED or TALKING
+                    it.ring.BackgroundColor3 = muted and Color3.fromRGB(255, 95, 112) or Color3.fromRGB(120, 255, 176)
+                    it.ring.Size = UDim2.fromScale(0.78 + loud * 0.22, 0.78 + loud * 0.22)
+                    it.ring.BackgroundTransparency = muted and 0.55 or 0.75 - loud * 0.45
+                end
+            end
+        end
+        for uid in pairs(MC.items) do if not here[uid] then dropIcon(uid) end end
+        for uid in pairs(MC.meters) do if not here[uid] then dropMeter(uid) end end
+    end
+    function MC.clearIcons()
+        for uid in pairs(MC.items) do dropIcon(uid) end
+        for uid in pairs(MC.meters) do dropMeter(uid) end
+        if MC.meterFolder then pcall(function() MC.meterFolder:Destroy() end); MC.meterFolder = nil end
+    end
+
+    ------------------------------------------------------------ the floating mic button
+    local LIVE, OFF = Color3.fromRGB(120, 230, 150), Color3.fromRGB(255, 95, 112)
+    function MC.buttonText()
+        local muted, mode = MC.muted(), Cfg.micMode
+        local key = Cfg.micKey ~= "" and Cfg.micKey or "here"
+        if mode == "talk" and muted then return "Hold " .. key .. " to talk" end
+        if mode == "mute" and not muted then return "Live - hold " .. key .. " to mute" end
+        return (muted and "Muted  " or "Live  ") .. MC.clock(os.clock() - (MC.since or os.clock()))
+    end
+    local function wantPill() return VCB.state == "active" or Cfg.micMode ~= "toggle" end
+    local function buildPill()
+        local gui = make("ScreenGui", { Name = "EclipseMicButton", ResetOnSpawn = false, DisplayOrder = 44, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+        local pos = type(Cfg.micPill) == "table" and Cfg.micPill or {}
+        local f = make("Frame", { Size = UDim2.fromOffset(196, 38), Position = UDim2.new(tonumber(pos.xs) or 0.5, tonumber(pos.x) or -98, tonumber(pos.ys) or 0, tonumber(pos.y) or 58),
+            BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.08, BorderSizePixel = 0, Active = true, Draggable = true }, gui)
+        corner(f, 19)
+        local rim = stroke(f, PAL.STROKE, 1, 0.1)
+        label(f, { Position = UDim2.fromOffset(6, 0), Size = UDim2.fromOffset(16, 38), Text = "⋮⋮", TextColor3 = PAL.DIM, TextSize = 12 }) -- drag here
+        local b = make("TextButton", { Position = UDim2.fromOffset(24, 0), Size = UDim2.new(1, -24, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
+        local img = make("ImageLabel", { Position = UDim2.fromOffset(2, 8), Size = UDim2.fromOffset(22, 22), BackgroundTransparency = 1, Image = MUTED, ScaleType = Enum.ScaleType.Fit }, b)
+        local text = label(b, { Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -40, 1, 0), Text = "", TextSize = 12, Font = Enum.Font.GothamBold,
+            TextTruncate = Enum.TextTruncate.AtEnd })
+        pcall(function() text:SetAttribute("EclipseNoFit", true); f:SetAttribute("EclipseSound", "none") end)
+        b.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                MC.press()
+                local c
+                c = input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then c:Disconnect(); MC.release() end
+                end)
+            end
+        end)
+        parentGui(gui)
+        MC.pill = { gui = gui, frame = f, img = img, text = text, rim = rim }
+    end
+    local function paintPill()
+        if not wantPill() then
+            if MC.pill then MC.pill.gui:Destroy(); MC.pill = nil end
+            return
+        end
+        if not MC.pill or not MC.pill.gui.Parent then buildPill() end
+        local L, muted = MC.pill, MC.muted()
+        L.img.Image = muted and MUTED or TALKING
+        L.rim.Color = muted and OFF or LIVE
+        local t = MC.buttonText()
+        if L.text.Text ~= t then L.text.Text = t end
+    end
+    shown[#shown + 1] = paintPill
+    table.insert(VCB.listeners, function() paint() end)
+
+    -- keeps everything in step: a new mic device after joining voice again or a respawn, someone new while everyone is
+    -- muted, Roblox's stale mic button, the clock on the button, where the button was dragged to
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        local now = os.clock()
+        if MC.iconsOn() then
+            if now - (MC.iconAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then MC.iconAt = now; pcall(stepIcons, now) end
+        elseif next(MC.items) or MC.meterFolder then MC.clearIcons() end
+        if now - MC.last < 0.5 then return end
+        MC.last = now
+        if MC.managed() then
+            local d = MC.device(plr)
+            local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
+            local p = paused()
+            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and d.Muted and (not want or (MC.listening and p))) then MC.apply() end
+        end
+        if MC.deaf then MC.keepDeaf() end
+        if VCB.state == "active" and VCB.micToggle then
+            pcall(function() if VCB.micToggle.Visible then VCB.micToggle.Visible = false end end)
+        end
+        if wantPill() or MC.pill then paintPill() end
+        if MC.pill then
+            local at, c = MC.pill.frame.Position, Cfg.micPill
+            if c.x ~= at.X.Offset or c.y ~= at.Y.Offset then
+                local first = c.x == nil
+                Cfg.micPill = { xs = at.X.Scale, x = at.X.Offset, ys = at.Y.Scale, y = at.Y.Offset }
+                if not first then cfgSave() end
+            end
+        end
+    end))
+    if Cfg.micMode ~= "toggle" then MC.base = Cfg.micMode == "talk" end
+    if VCB.state == "active" then MC.base = MC.device(plr) == nil or paused() ~= false end
+    task.defer(MC.apply)
+
+    ------------------------------------------------------------ the window
+    function UIAPI.buildVcPanel(screenGui)
+        local W, HGT = 340, 470
+        local f = uiWindow(screenGui, "vcb", "Voice chat", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0, 80))
+        local body, add = scrollBody(f, 42)
+        local IW = W - 40
+        local syncers = {}
+        local function hint(text, h)
+            return label(body, { Position = UDim2.fromOffset(12, add(h + 4)), Size = UDim2.fromOffset(IW, h), Text = text, TextSize = 11,
+                TextWrapped = true, TextColor3 = PAL.DIM, TextYAlignment = Enum.TextYAlignment.Top })
+        end
+        local function switch(text, get, set)
+            local sw
+            sw = uiSwitch(body, text, UDim2.fromOffset(12, add(32)), IW, get(), function(on) set(on); task.defer(function() sw.set(get()) end) end)
+            syncers[#syncers + 1] = function() sw.set(get()) end
+        end
+        sectionTitle(body, add, "Anti VC ban")
+        local status = hint("", 30)
+        local run = uiButton(body, "Activate", UDim2.fromOffset(IW, 34), UDim2.fromOffset(12, add(42)), function() VCB.run() end)
+        syncers[#syncers + 1] = function()
+            local st = VCB.state
+            status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
+                or st == "running" and VCB.step or "Unmute your mic, then press Activate. It takes about 10 seconds and your mic is open for the first few."
+            status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
+            run.Text = st == "active" and "Active" or st == "running" and "Working..." or "Activate"
+        end
+        sectionTitle(body, add, "Your mic")
+        switch("Self mute", MC.muted, function(on)
+            if Cfg.micMode ~= "toggle" then MC.setMode("toggle") end
+            MC.mute(on)
+        end)
+        switch("Push to talk (hold the key to speak)", function() return Cfg.micMode == "talk" end, function(on) MC.setMode(on and "talk" or "toggle") end)
+        switch("Push to mute (hold the key to go quiet)", function() return Cfg.micMode == "mute" end, function(on) MC.setMode(on and "mute" or "toggle") end)
+        local ky = add(36)
+        label(body, { Position = UDim2.fromOffset(12, ky), Size = UDim2.fromOffset(110, 28), Text = "Mic key" })
+        local kb = uiButton(body, "", UDim2.fromOffset(IW - 120, 28), UDim2.fromOffset(132, ky), function() end)
+        local paintKey = UIAPI.keyCapture(kb, function() return Cfg.micKey end, function(name) MC.held = false; Cfg.micKey = name; cfgSave(); paint() end,
+            function(v) return v == "" and "none (click to set)" or v end, true)
+        if type(paintKey) == "function" then syncers[#syncers + 1] = function() if not UIAPI.capturingKey then paintKey() end end end
+        hint("Without push to talk the key switches self mute. On a phone, hold the floating mic button.", 28)
+        sectionTitle(body, add, "Everyone else")
+        switch("Mute everyone (only for you)", function() return MC.deaf end, MC.setDeaf)
+        switch("Mic icons above heads", function() return Cfg.micIcons ~= false end, function(on) Cfg.micIcons = on; cfgSave() end)
+        hint("Shown while anti VC ban is active, because Roblox's own icons stop working then. Click one to mute that player for you.", 40)
+        sectionTitle(body, add, "Voice commands")
+        local lb = uiButton(body, "", UDim2.fromOffset(IW, 32), UDim2.fromOffset(12, add(38)), function() H.listen({ UIAPI.voiceListening() and "off" or "on" }) end)
+        syncers[#syncers + 1] = function() lb.Text = UIAPI.voiceListening() and "Stop listening" or "Start listening" end
+        hint("Say \"Eclipse\" and then any command, for example \"Eclipse fly\" or \"Eclipse speed fifty\". Works while you are self muted and with anti VC ban on.", 42)
+        local function sync() for _, fn in ipairs(syncers) do pcall(fn) end end
+        shown[#shown + 1] = function() if f.Visible then sync() end end
+        UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
+        sync()
+    end
+
+    local function command(name, doc, fn) H[name] = fn; table.insert(cmds, name); cmdDocs[name] = doc end
+    command("mic", "mic [on|off] - Open or close your mic (self mute)", function(a)
+        local on = parseToggle(a[1], not MC.muted())
+        MC.mute(not on)
+        note("Mic", MC.muted() and "Muted" or "Live", LIGHT)
+    end)
+    command("micmode", "micmode <toggle|talk|mute> - What the mic key does: switch self mute, push to talk or push to mute", function(a)
+        local m = tostring(a[1] or ""):lower()
+        if m ~= "toggle" and m ~= "talk" and m ~= "mute" then return note("Mic", "Now: " .. Cfg.micMode .. ". Use toggle, talk or mute") end
+        MC.setMode(m)
+        note("Mic", ({ toggle = "The mic key switches self mute", talk = "Push to talk", mute = "Push to mute" })[m]
+            .. (Cfg.micKey == "" and " - pick a key with mickey or in the Voice chat window" or " (" .. Cfg.micKey .. ")"), LIGHT)
+    end)
+    command("mickey", "mickey <key|off> - The mic key (push to talk, push to mute or self mute)", function(a)
+        local want, found = tostring(a[1] or ""):lower(), nil
+        if want == "off" or want == "none" then found = "" end
+        for _, k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:lower() == want and k.Name ~= "Unknown" then found = k.Name end end
+        if not found then return note("Mic", "Usage: mickey <key|off>. Now: " .. (Cfg.micKey == "" and "none" or Cfg.micKey)) end
+        MC.held = false
+        Cfg.micKey = found; cfgSave(); paint()
+        note("Mic", found == "" and "Mic key cleared" or "Mic key: " .. found, LIGHT)
+    end)
+    command("micicons", "micicons [on|off] - Mic icons above heads while anti VC ban is active", function(a)
+        Cfg.micIcons = parseToggle(a[1], Cfg.micIcons ~= false); cfgSave()
+        note("Mic", "Mic icons " .. (Cfg.micIcons and "on" or "off"), LIGHT)
+    end)
+    ALIASES.pushtotalk, ALIASES.ptt, ALIASES.selfmute = "micmode", "micmode", "mic"
+
+    -- An active bypass outlives the script: Roblox's mic button stays dead, so the floating button stays and keeps
+    -- working (toggle or hold) until you leave the server or run Eclipse again.
+    table.insert(cleanups, function()
+        MC.clearIcons()
+        if MC.deaf then MC.setDeaf(false) end
+        MC.listening, MC.held = false, false
+        if VCB.state ~= "active" then
+            if Cfg.micMode ~= "toggle" then MC.base = true; MC.apply() end -- closed, never left open
+            if MC.pill then MC.pill.gui:Destroy(); MC.pill = nil end
+        else
+            MC.apply()
+            if genv.EclipseMicButton and genv.EclipseMicButton ~= (MC.pill and MC.pill.gui) then pcall(function() genv.EclipseMicButton:Destroy() end) end
+            genv.EclipseMicButton = MC.pill and MC.pill.gui
+        end
+    end)
+    if genv.EclipseMicButton then pcall(function() genv.EclipseMicButton:Destroy() end); genv.EclipseMicButton = nil end
+end)()
+-- END ECLIPSE MIC
+
+-- BEGIN ECLIPSE AUTO
+-- Your own commands and what runs when Eclipse starts (UIAPI.Auto = AU; build 322). A custom command is a name for a
+-- list of Eclipse commands split by ";", with $1 $2 ... or $* for what you type after it and "wait <seconds>" between
+-- steps. It becomes a real command: the bar, chat, the menu, key binds, voice and run on load all take it.
+;(function()
+    local AU = { STEPS = 30, DEPTH = 4 }
+    UIAPI.Auto = AU
+    --// AUTO-BEGIN
+    AU.NOT_ON_LOAD = { kill = true, stop = true, rejoin = true, lastserver = true, serverhop = true, shmost = true, shlowest = true, pinghop = true, join = true }
+    -- pure: "fly 2; wait 1; speed $1" with { "50" } -> { "fly 2", "wait 1", "speed 50" }
+    function AU.steps(line, args)
+        local out = {}
+        for part in (tostring(line or "") .. ";"):gmatch("([^;\n]*)[;\n]") do
+            part = part:gsub("%$(%*)", function() return table.concat(args or {}, " ") end)
+            part = part:gsub("%$(%d)", function(n) return (args or {})[tonumber(n)] or "" end)
+            part = part:match("^%s*(.-)%s*$")
+            if part ~= "" and #out < AU.STEPS then out[#out + 1] = part end
+        end
+        return out
+    end
+    function AU.name(s)
+        s = tostring(s or ""):lower()
+        return s:match("^[%a][%w_]*$") and #s <= 24 and s or nil
+    end
+    -- pure: may this line run at start? (leaving the server or closing Eclipse at every start never ends) -> reason
+    function AU.blocked(line, customs, aliases, depth)
+        depth = depth or 0
+        if depth > AU.DEPTH then return "goes round in circles" end
+        for _, st in ipairs(AU.steps(line)) do
+            local c = (st:match("^%W*(%S+)") or ""):lower()
+            c = (aliases or {})[c] or c
+            if AU.NOT_ON_LOAD[c] then return c .. " would repeat at every start" end
+            if customs and customs[c] then
+                local why = AU.blocked(customs[c], customs, aliases, depth + 1)
+                if why then return why end
+            end
+        end
+        return nil
+    end
+    --// AUTO-END
+    local level = 0 -- how deep the command being started right now is (custom commands inside custom commands)
+    function AU.exec(line, args, lv)
+        lv = lv or 0
+        if lv >= AU.DEPTH then note("Custom commands", "Stopped: a command that keeps calling itself", RED); return end
+        for _, st in ipairs(AU.steps(line, args)) do
+            if genv.EclipseActive ~= true then return end
+            local w = st:match("^wait%s+([%d%.]+)$")
+            if w then
+                task.wait(math.clamp(tonumber(w) or 0, 0, 60))
+            else
+                local c = (splitArgs(st)[1] or ""):lower()
+                c = matchPrefix(c, Cfg.prefixes) or c
+                c = ALIASES[c] or c
+                if not H[c] or not table.find(cmds, c) then
+                    note("Eclipse", "Unknown command: " .. c, RED)
+                else
+                    local was = level
+                    level = lv + 1
+                    processCommandString(st)
+                    level = was
+                end
+            end
+        end
+    end
+    local function install(name, line)
+        local mine
+        mine = function(a) task.spawn(AU.exec, Cfg.customCmds[name] or "", a, level) end
+        AU.fns = AU.fns or {}
+        AU.fns[name] = mine
+        H[name] = mine
+        if not table.find(cmds, name) then table.insert(cmds, name) end
+        cmdDocs[name] = name .. (line:find("$", 1, true) and " [values]" or "") .. " - Your command: " .. line
+        UIAPI.cmdRev = (UIAPI.cmdRev or 0) + 1
+    end
+    function AU.add(name, line)
+        local n = AU.name(name)
+        if not n then return false, "Names are letters, digits and _, up to 24" end
+        if (H[n] and not (AU.fns and AU.fns[n])) or ALIASES[n] then return false, n .. " is already an Eclipse command" end
+        if #AU.steps(line) == 0 then return false, "Type what it should run" end
+        local all = {}
+        for k, v in pairs(Cfg.customCmds) do all[k] = v end
+        all[n] = tostring(line):sub(1, 500)
+        Cfg.customCmds = all; cfgSave()
+        install(n, all[n])
+        return true, n
+    end
+    function AU.remove(name)
+        local n = AU.name(name)
+        if not n or not Cfg.customCmds[n] then return false end
+        local all = {}
+        for k, v in pairs(Cfg.customCmds) do if k ~= n then all[k] = v end end
+        Cfg.customCmds = all; cfgSave()
+        if AU.fns and AU.fns[n] then -- (a saved name Eclipse has taken since then is not ours to remove)
+            AU.fns[n] = nil; H[n] = nil; cmdDocs[n] = nil
+            local i = table.find(cmds, n)
+            if i then table.remove(cmds, i) end
+        end
+        UIAPI.cmdRev = (UIAPI.cmdRev or 0) + 1
+        return true
+    end
+    function AU.onLoad(line) return table.find(Cfg.runOnLoad, line) ~= nil end
+    function AU.setOnLoad(line, on)
+        line = tostring(line):match("^%s*(.-)%s*$")
+        if line == "" then return false, "Type a command" end
+        local out = {}
+        for _, l in ipairs(Cfg.runOnLoad) do if l ~= line then out[#out + 1] = l end end
+        if on then
+            local why = AU.blocked(line, Cfg.customCmds, ALIASES)
+            if why then return false, why end
+            if #out >= 30 then return false, "30 commands at most" end
+            out[#out + 1] = line
+        end
+        Cfg.runOnLoad = out; cfgSave()
+        return true
+    end
+
+    local function command(name, doc, fn) H[name] = fn; table.insert(cmds, name); cmdDocs[name] = doc end
+    local function openPage() if UIAPI.Hub and UIAPI.Hub.open then UIAPI.Hub.open("Custom") end end
+    command("runonload", "runonload [add|remove <command>] - Commands that run each time Eclipse starts; no words opens the page (also: autorun)", function(a)
+        local sub = tostring(a[1] or ""):lower()
+        if sub ~= "add" and sub ~= "remove" then return openPage() end
+        local line = table.concat(a, " ", 2)
+        local ok, why = AU.setOnLoad(line, sub == "add")
+        note("Run on load", ok and (line .. (sub == "add" and " runs when Eclipse starts" or " removed")) or why, ok and LIGHT or RED)
+        if UIAPI.Hub.refresh then UIAPI.Hub.refresh() end
+    end)
+    command("customcmd", "customcmd [add <name> <command; command> | remove <name>] - Your own commands; $1 = the first word you type after it, wait 2 = a pause (also: cc)", function(a)
+        local sub = tostring(a[1] or ""):lower()
+        if sub == "add" then
+            local ok, why = AU.add(a[2], table.concat(a, " ", 3))
+            note("Custom commands", ok and ("Saved: " .. firstPrefix() .. why) or why, ok and LIGHT or RED)
+        elseif sub == "remove" then
+            note("Custom commands", AU.remove(a[2]) and "Removed" or "Not one of yours")
+        else return openPage() end
+        if UIAPI.Hub.refresh then UIAPI.Hub.refresh() end
+    end)
+    ALIASES.autorun, ALIASES.cc = "runonload", "customcmd"
+    command("lastserver", "lastserver - Join the server you were in before this one", function() UIAPI.finder.joinLast() end)
+    command("joinscript", "joinscript - Copy a script that joins this server", function() UIAPI.finder.copyJoin() end)
+
+    -- play an animation by its spoken name: yours and favourites first, then the preloaded list -> ok, name or reason
+    --// ANIMNAME-BEGIN
+    function AU.bestName(list, query)
+        local function norm(v) return tostring(v or ""):lower():gsub("[^%w]", "") end
+        local q, best, mark = norm(query), nil, 0
+        if q == "" then return nil end
+        for _, it in ipairs(list) do
+            local n = norm(it.name)
+            local m = n == q and 3 or (#q >= 3 and n:sub(1, #q) == q and 2) or (#q >= 4 and n:find(q, 1, true) and 1) or 0
+            if m > mark or (m == mark and m > 0 and #n < #norm(best.name)) then best, mark = it, m end
+        end
+        return best
+    end
+    --// ANIMNAME-END
+    function UIAPI.playAnimation(query)
+        local rs = _G._pup_reanimState
+        if not Reanim.active or type(rs) ~= "table" or type(rs.playAnim) ~= "function" then return false, "Reanimate first (say: Eclipse, reanim on)." end
+        local mine = {}
+        for _, key in ipairs({ "customItems", "favsItems" }) do
+            for _, it in ipairs(type(rs[key]) == "table" and rs[key] or {}) do if it.name and it.url then mine[#mine + 1] = it end end
+        end
+        local hit = AU.bestName(mine, query)
+        if hit then rs.playAnim(hit.name, hit.url); return true, hit.name end
+        local P = UIAPI.panels.reanim and UIAPI.Preloaded -- (reading the panel builds it, which sets P.fetch)
+        if not (P and P.fetch) then return false, "The animation list is not ready yet." end
+        task.spawn(function()
+            local ok, list = pcall(function() return AU.preloaded or P.clean(HttpService:JSONDecode(game:HttpGet(SETTINGS.Auras.assetBase .. P.INDEX))) end)
+            if not ok then return note("Animation", "The preloaded list could not be loaded", RED) end
+            AU.preloaded = list
+            local e = AU.bestName(list, query)
+            if not e then return note("Animation", "No animation called " .. query, RED) end
+            local path, why = P.fetch(e)
+            if not path then return note("Animation", e.name .. ": " .. tostring(why), RED) end
+            if Reanim.active then rs.playAnim(e.name, path); note("Animation", e.name, LIGHT) end
+        end)
+        return true, query
+    end
+
+    task.defer(function() -- after every built-in command is registered
+        for n, line in pairs(Cfg.customCmds) do
+            if AU.name(n) and type(line) == "string" and not H[n] and not ALIASES[n] then install(n, line) end
+        end
+        if #Cfg.runOnLoad == 0 or UIAPI.isAltClient() then return end -- all accounts here share the list: alts skip it
+        task.wait(3)
+        for _, line in ipairs(Cfg.runOnLoad) do
+            if genv.EclipseActive ~= true then return end
+            if type(line) == "string" and not AU.blocked(line, Cfg.customCmds, ALIASES) then
+                local ok, err = pcall(AU.exec, line, {})
+                if not ok then note("Run on load", line .. ": " .. tostring(err):sub(1, 60), RED) end
+                task.wait(0.2)
+            end
+        end
+    end)
+end)()
+-- END ECLIPSE AUTO
+
 -- BEGIN ECLIPSE VOICE & ACCESS
 -- Everything personal belongs to this run. No config, chat, telemetry or trade writes.
 ;(function()
@@ -44658,8 +45338,156 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         until rest==""
         if total<=3600 then return total end
     end
+    -- pure: how recognition tends to write the wake word -> the line starting with "eclipse", else nil
+    function C.wake(line)
+        line=line:gsub("^hey ",""):gsub("^okay ",""):gsub("^ok ","")
+        for _,w in ipairs({"eclipse","eclipse's","eclipses","eclipsed","eclips","e clips","a clips","the clips","he clips"}) do
+            if line==w then return "eclipse" end
+            if line:sub(1,#w+1)==w.." " then return "eclipse "..line:sub(#w+2) end
+        end
+    end
+    --// SPOKEN-BEGIN
+    local ONES={zero=0,one=1,two=2,three=3,four=4,five=5,six=6,seven=7,eight=8,nine=9,ten=10,eleven=11,twelve=12,thirteen=13,
+        fourteen=14,fifteen=15,sixteen=16,seventeen=17,eighteen=18,nineteen=19}
+    local TENS={twenty=20,thirty=30,forty=40,fifty=50,sixty=60,seventy=70,eighty=80,ninety=90}
+    -- pure: number words become digits, everything else stays: "speed one hundred and five" -> "speed 105"
+    function C.digits(words)
+        local out,i={},1
+        while i<=#words do
+            local j,sign=i,""
+            if (words[j]=="minus" or words[j]=="negative") and words[j+1] then sign,j="-",j+1 end
+            local n,last
+            if ONES[words[j]] or TENS[words[j]] then
+                n,last=0,0
+                while words[j] do
+                    local w=words[j]
+                    if TENS[w] and (last==0 or last==100) then n,last=n+TENS[w],10
+                    elseif ONES[w] and (last==0 or last==100 or (last==10 and ONES[w]>0 and ONES[w]<10)) then n,last=n+ONES[w],1
+                    elseif w=="hundred" and last~=100 and n>0 and n<100 then n,last=n*100,100
+                    elseif w=="thousand" and n>0 and n<1000 then n,last=n*1000,100
+                    elseif w=="and" and last==100 and (ONES[words[j+1]] or TENS[words[j+1]]) then -- "one hundred and five"
+                    else break end
+                    j=j+1
+                end
+            elseif sign~="" and words[j]:match("^%d+%.?%d*$") then n,j=words[j],j+1 end
+            if n then
+                n=tostring(n)
+                if words[j]=="point" and (ONES[words[j+1]] or tostring(words[j+1]):match("^%d+$")) then
+                    n,j=n..".",j+1
+                    while words[j] and ((ONES[words[j]] or 10)<10 or words[j]:match("^%d+$")) do n,j=n..(ONES[words[j]] or words[j]),j+1 end
+                end
+                out[#out+1],i=sign..n,j
+            else out[#out+1],i=words[i],i+1 end
+        end
+        return out
+    end
+    -- pure: letters to change to turn a into b, giving up past `most`
+    function C.distance(a,b,most)
+        if math.abs(#a-#b)>most then return most+1 end
+        local row={}
+        for j=0,#b do row[j]=j end
+        for i=1,#a do
+            local diag=row[0];row[0]=i
+            for j=1,#b do
+                local old=row[j]
+                row[j]=math.min(old+1,row[j-1]+1,diag+(a:byte(i)==b:byte(j) and 0 or 1))
+                diag=old
+            end
+        end
+        return row[#b]
+    end
+    local WHO={me="me",myself="me",all="all",everyone="all",everybody="all",others="others",nearest="nearest",closest="nearest",random="random"}
+    -- pure: the player said at the start of words; people = {{name=,display=}} -> what to type, words used, or nil + reason
+    function C.who(words,people)
+        local best,score,used,twice=nil,0,0,false
+        for k=math.min(#words,5),1,-1 do
+            local said=table.concat(words,"",1,k):gsub("[^%w]","")
+            if k==1 and WHO[words[1]] then return WHO[words[1]],1 end
+            if #said>=2 then
+                for _,p in ipairs(people) do
+                    local mark=0
+                    for _,raw in ipairs({p.name,p.display}) do
+                        local n=tostring(raw or ""):lower():gsub("[^%w]","")
+                        if n~="" then
+                            if n==said then mark=math.max(mark,5)
+                            elseif #said>=3 and n:sub(1,#said)==said then mark=math.max(mark,4)
+                            elseif #said>=4 and n:find(said,1,true) then mark=math.max(mark,3)
+                            elseif #said>=4 and C.distance(said,n,math.floor(#said/4))<=math.floor(#said/4) then mark=math.max(mark,2) end
+                        end
+                    end
+                    if mark>score then best,score,used,twice=p,mark,k,false
+                    elseif mark>0 and mark==score and used==k and best~=p then twice=true end
+                end
+            end
+        end
+        if twice then return nil,"Several players sound like that. Say more of the name." end
+        if not best then return nil,"No player here sounds like "..table.concat(words," ") end
+        return best.name,used
+    end
+    local ONWORDS={"turn on","switch on","enable","start","activate"}
+    local OFFWORDS={"turn off","switch off","disable","stop","deactivate"}
+    -- pure: a spoken line -> the command line to run and its name, or nil + reason. env: find(joined) -> command or nil,
+    -- names = every command, usage(command), off(command) -> its off command, people() for player names
+    function C.command(line,env)
+        for _,w in ipairs({"please","run","do","command"}) do line=line:gsub("^"..w.." ","") end
+        local want
+        for _,set in ipairs({{ONWORDS,"on"},{OFFWORDS,"off"}}) do
+            for _,w in ipairs(set[1]) do
+                if not want and line:sub(1,#w+1)==w.." " then want,line=set[2],line:sub(#w+2) end
+            end
+        end
+        line=line:gsub("^open ",""):gsub(" window$",""):gsub(" panel$","")
+        local words={}
+        for w in line:gmatch("%S+") do words[#words+1]=w end
+        local name,used
+        for k=math.min(#words,4),1,-1 do
+            name=env.find((table.concat(words,"",1,k):gsub("[^%w_]","")))
+            if name then used=k;break end
+        end
+        if not name then -- one wrong letter in a long name, and only when a single command is that close
+            for k=math.min(#words,4),1,-1 do
+                local said,hits=table.concat(words,"",1,k):gsub("[^%w_]",""),{}
+                if #said>=6 then
+                    for _,n in ipairs(env.names) do if #n>=6 and C.distance(said,n,1)==1 then hits[#hits+1]=n end end
+                end
+                if #hits==1 then name,used=hits[1],k;break end
+            end
+        end
+        if not name then return nil,"No command called "..line end
+        local rest={}
+        for i=used+1,#words do rest[#rest+1]=words[i] end
+        local usage=" "..tostring(env.usage(name) or ""):lower().." "
+        if #rest==1 and (rest[1]=="on" or rest[1]=="off") then want,rest=rest[1],{} end
+        if want=="off" and #rest==0 then
+            local off=env.off(name)
+            if off then return off,off end
+            return name.." off",name
+        elseif want=="on" and #rest==0 then
+            return usage:find("%Won%W") and name.." on" or name,name
+        end
+        local slot,i=nil,0
+        for part in usage:gmatch("%b<>") do i=i+1;if not slot and (part:find("player",1,true) or part=="<p>") then slot=i end end
+        if not slot then
+            i=0
+            for part in usage:gmatch("%b[]") do i=i+1;if not slot and (part:find("player",1,true) or part:find("name|",1,true) or part=="[name]") then slot=i end end
+        end
+        if slot and #rest>=slot then
+            local before,said={},{}
+            for k=1,#rest do (k<slot and before or said)[#(k<slot and before or said)+1]=rest[k] end
+            local who,n=C.who(said,env.people())
+            if not who then return nil,n end
+            before[#before+1]=who
+            for _,w in ipairs((function() local t={};for k=n+1,#said do t[#t+1]=said[k] end;return C.digits(t) end)()) do before[#before+1]=w end
+            rest=before
+        else rest=C.digits(rest) end
+        if rest[#rest]=="percent" then rest[#rest]=nil end
+        return name..(#rest>0 and " "..table.concat(rest," ") or ""),name
+    end
+    --// SPOKEN-END
     function C.parse(text,spoken)
-        local line=trim(text:lower():gsub("’","'"):gsub("[,%.!%?;:%s]+"," "):gsub("(%a)%-(%a)","%1 %2"))
+        local line=trim(text:lower():gsub("’","'"):gsub("(%d)%.(%d)","%1\1%2"):gsub("[,%.!%?;:%s]+"," ")
+            :gsub("(%a)%-(%a)","%1 %2"):gsub("\1","."))
+        if spoken then line=C.wake(line) or line end
         local command=line:match("^eclipse (.+)$")
         if spoken and not command then return nil end
         line=command or line
@@ -44736,6 +45564,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local a,n=C.parse(text,spoken)
         if spoken then
             if not s.capture or not s.ready or s.play or s.hold then return end
+            -- "Eclipse" on its own, then the command after a pause
+            if C.wake(trim(text:lower():gsub("[,%.!%?]+"," ")))=="eclipse" then s.awake=now()+6;return feedback("Yes? Say the command.") end
+            if s.awake and now()<s.awake and not C.wake(trim(text:lower():gsub("[,%.!%?]+"," "))) then text="Eclipse "..text;a,n=C.parse(text,true) end
+            s.awake=nil
             local _,count=text:gsub("%S+","")
             measure(now(),count)
             event("Speech",count)
@@ -44840,12 +45672,16 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         s.mic=unavailable and "Unavailable" or "Off"
         s.caption=""
         if g then
+            if UIAPI.Mic then UIAPI.Mic.setListening(false) end
             routeOff(g)
             close(g)
             event("Listening stopped")
         end
         if alive() then feedback(reason or "Eclipse off. Game chat is unchanged.") end
     end
+    -- With the anti VC ban on, Roblox still says voice is off for the account and leaves / joins voice while it works, so
+    -- neither the account check nor a lost input ends listening then.
+    local function bypassed() return VCB~=nil and VCB.state~="idle" end
     local function inputForPlayer()
         -- Default voice places the input on LocalPlayer. Projects may supply it
         -- on the character or under SoundService. Do not create another mic.
@@ -44862,10 +45698,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     local function listen(g)
         if not alive() or s.capture~=g or not g.input then return end
         local input=g.input
-        if not input.Parent or input.Player~=plr then return A.stop("Input disconnected. Reconnect when ready.",true) end
-        if input.Muted or not input.Active or s.play or s.hold then
+        if not input.Parent or input.Player~=plr then
+            if bypassed() then return A.reattach(g) end
+            return A.stop("Input disconnected. Reconnect when ready.",true)
+        end
+        local inactive=not input.Active and not bypassed() -- Active can stay false after the bypass joins voice again
+        if input.Muted or inactive or s.play or s.hold then
             routeOff(g)
-            s.mic=input.Muted and "Muted" or not input.Active and "Inactive" or "Paused for playback"
+            s.mic=input.Muted and "Muted" or inactive and "Inactive" or "Paused for playback"
             V.update()
             return
         end
@@ -44877,7 +45717,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local w=wire(r,input,stt)
         local function valid()
             return alive() and s.capture==g and g.route==r and not s.play and not s.hold
-                and input.Parent and input.Player==plr and input.Active and not input.Muted
+                and input.Parent and input.Player==plr and (input.Active or bypassed()) and not input.Muted
         end
         local function sync()
             if not valid() then return end
@@ -44902,10 +45742,35 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             A.stop("Speech recognition is unavailable in this experience.",true)
         end
     end
+    local function attach(g,input)
+        disconnect(g.links)
+        g.input=input
+        local function changed() connectMic(g) end
+        for _,key in ipairs({"Active","Muted","Player"}) do watch(g.links,input:GetPropertyChangedSignal(key),changed) end
+        watch(g.links,input.AncestryChanged,changed)
+        changed()
+    end
+    -- the bypass is leaving and joining voice: wait for the new mic input
+    function A.reattach(g,tries)
+        tries=tries or 0
+        routeOff(g)
+        s.mic="Reconnecting"
+        V.update()
+        cancelJob(g,"job")
+        g.job=task.delay(1,function()
+            g.job=nil
+            if not alive() or s.capture~=g then return end
+            local ok,input=pcall(inputForPlayer)
+            if ok and input then return attach(g,input) end
+            if tries>=60 or not bypassed() then return A.stop("The mic did not come back. Start listening again.",true) end
+            A.reattach(g,tries+1)
+        end)
+    end
     function A.start()
         if not alive() or s.capture then return end
         local g={links={}}
         s.capture=g
+        if UIAPI.Mic then UIAPI.Mic.setListening(true) end
         s.mic="Checking"
         feedback("Checking Roblox voice access…")
         g.timeout=task.delay(15,function()
@@ -44918,21 +45783,16 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end)
             if not alive() or s.capture~=g then return end
             cancelJob(g,"timeout")
-            if not ok or not allowed then
+            if (not ok or not allowed) and not bypassed() then
                 return A.stop(ok and "Voice is unavailable for this account." or "Roblox could not verify voice access.",true)
             end
             local linked=pcall(function()
                 local input=inputForPlayer()
+                if not input and bypassed() then return A.reattach(g) end
                 if not input then return A.stop("No local audio input. This place must support the voice audio API.",true) end
-                g.input=input
-                local function changed() connectMic(g) end
-                for _,key in ipairs({"Active","Muted","Player"}) do
-                    watch(g.links,input:GetPropertyChangedSignal(key),changed)
-                end
-                watch(g.links,input.AncestryChanged,changed)
                 event("Listening started")
-                s.status="Only a ready mic transcribes. Game voice may still broadcast."
-                changed()
+                s.status="Say Eclipse, then a command. Game voice may still broadcast."
+                attach(g,input)
             end)
             if not linked and s.capture==g then A.stop("This place does not expose a local mic.",true) end
         end)
@@ -45346,15 +46206,18 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         line("Reset restores the Eclipse voice, speed and volume. It leaves your game audio and saved profiles alone.",58)
     end
     function pages.Commands()
-        local guide=C.guide
-        local idx=s.guideIndex or 1
+        local guide={}
+        for i,g in ipairs(C.guide) do guide[i]=g end
+        local every=C.scriptGuide()
+        if #every>0 then table.insert(guide,1,every) end
+        local idx=math.min(s.guideIndex or 1,#guide)
         local group=guide[idx]
         local total=math.ceil(#group/9)
         local page=math.clamp(s.guidePage or 1,1,total)
         local function category(d)
             s.guideIndex=(idx-1+d)%#guide+1;s.guidePage=1;redraw(false)
         end
-        line("Say “Eclipse” first. Tap a phrase to run it. Replace numbers or aura names with your own.",60,true)
+        line("Say “Eclipse” first. Every Eclipse command works with its numbers and player names: “Eclipse, speed fifty”, “Eclipse, turn off noclip”. Tap one to run it.",60,true)
         buttons({"‹ Category",function()category(-1)end},{group.name,function()category(1)end},{"Category ›",function()category(1)end})
         if total>1 then
             buttons({"Previous",function()s.guidePage=(page-2)%total+1;redraw(false)end},
@@ -46050,6 +46913,100 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 return function()info[3](n)end
             end
         end
+        return C.scripted(line)
+    end
+
+    -- Every other Eclipse command, by voice: the same command table as the bar and chat (your custom commands too).
+    local RISKY={kill=true,stop=true,rejoin=true,lastserver=true,serverhop=true,shmost=true,shlowest=true,pinghop=true,join=true,
+        reset=true,tagsync=true,trade=true,customcmd=true,runonload=true}
+    local env={names=cmds}
+    function env.find(n)
+        n=ALIASES[n] or n
+        if H[n] and table.find(cmds,n) then return n end
+    end
+    function env.usage(n) return (UIAPI.CmdList.split(n,cmdDocs[n])) end
+    function env.off(n)
+        if H["un"..n] and table.find(cmds,"un"..n) then return "un"..n end
+        for off,on in pairs(UIAPI.OFF_OF or {}) do if on==n and H[off] then return off end end
+    end
+    function env.people()
+        local out={}
+        for _,p in ipairs(Players:GetPlayers()) do if p~=plr then out[#out+1]={name=p.Name,display=p.DisplayName} end end
+        return out
+    end
+    function C.risky(name)
+        local doc=tostring(cmdDocs[name] or "")
+        return RISKY[name] or doc:find("(owners only",1,true)~=nil or doc:find("tag managers only",1,true)~=nil
+            or (Cfg.customCmds and Cfg.customCmds[name] and UIAPI.Auto.blocked(Cfg.customCmds[name],Cfg.customCmds,ALIASES)~=nil) or false
+    end
+    local function runScript(cmdLine)
+        feedback("Running "..cmdLine)
+        processCommandString(cmdLine)
+    end
+    function C.scripted(line)
+        if line:find("timer",1,true) then return nil end -- the timer has its own words
+        if line=="confirm" or line=="yes" then
+            local ask=s.ask
+            s.ask=nil
+            if not ask or now()>ask.untilT then return function()feedback("Nothing to confirm.")end end
+            return function()runScript(ask.line)end
+        elseif line=="never mind" or line=="nevermind" or line=="no" then
+            return function()s.ask=nil;feedback("Left alone.")end
+        end
+        local anim=line:match("^play animation (.+)$") or line:match("^play (.+)$")
+        if anim and UIAPI.playAnimation then
+            return function()
+                local ok,why=UIAPI.playAnimation(anim)
+                feedback(ok and "Playing "..why or tostring(why))
+            end
+        end
+        local speed=line:match("^animation speed (.+)$") or line:match("^set animation speed to (.+)$")
+        if speed then
+            local list={}
+            for w in speed:gmatch("%S+") do list[#list+1]=w end
+            local n=tonumber(C.digits(list)[1])
+            return function()
+                local rs=_G._pup_reanimState
+                if not n or n<0 or n>3 then return feedback("Animation speed goes from 0 to 3.") end
+                if type(rs)~="table" or not rs.setReanimSpeedStep then return feedback("Reanimate first.") end
+                rs.setReanimSpeedStep(math.floor(n*10+.5));feedback("Animation speed "..n)
+            end
+        end
+        local toRun,name=C.command(line,env)
+        if not toRun then
+            if #line>0 and name and name:find("player",1,true) then return function()feedback(name)end end
+            return nil
+        end
+        if C.risky(name) then
+            return function()
+                s.ask={line=toRun,untilT=now()+12}
+                feedback("Say “Eclipse, confirm” to run "..toRun)
+            end
+        end
+        return function()runScript(toRun)end
+    end
+    for _,pair in ipairs({{"stop animation","stopCurrent"},{"pause animation","togglePause"},{"reverse animation","toggleRewind"}}) do
+        local fn=pair[2]
+        add("Animations",pair[1],function()
+            local rs=_G._pup_reanimState
+            if type(rs)~="table" or not rs[fn] then return feedback("Reanimate first.") end
+            rs[fn]();feedback("Done")
+        end)
+    end
+    for _,pair in ipairs({{"mute my mic",true,"mute mic"},{"unmute my mic",false,"unmute mic"}}) do
+        local on=pair[2]
+        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.mute(on) end;feedback(on and "Muted. Commands still work." or "Mic live") end,pair[3])
+    end
+    for _,pair in ipairs({{"push to talk","talk"},{"push to mute","mute"},{"push to talk off","toggle"}}) do
+        local mode=pair[2]
+        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.setMode(mode) end;feedback("Mic mode: "..mode) end)
+    end
+    add("Mic","activate anti vc ban",function()invoke(H.antivcban,{"run"})end,"turn on anti vc ban")
+    -- shown on the Commands page: every command by name
+    function C.scriptGuide()
+        local g={name="All commands"}
+        for _,e in ipairs(UIAPI.CmdList and UIAPI.CmdList.all and UIAPI.CmdList.all() or {}) do g[#g+1]=e.name end
+        return g
     end
 
 
@@ -46158,6 +47115,17 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         table.insert(cmds,id)
         cmdDocs[id]=id.." - "..description
     end
+    function UIAPI.voiceListening() return s.capture~=nil end
+    H.listen=function(a)
+        local want=tostring(a and a[1] or ""):lower()
+        local on=want=="on" or (want~="off" and s.capture==nil)
+        if on then
+            A.start()
+            note("Voice commands","Say “Eclipse”, then a command")
+        elseif s.capture then C.action("off") end
+    end
+    table.insert(cmds,"listen")
+    cmdDocs.listen="listen [on|off] - Voice commands: say Eclipse and then any command (Roblox turns your speech into text)"
     register("voice","Voice","Personal voice commands, typed actions, timer and conversation mode")
     register("accessibility","Access","Personal captions and private dictation")
     register("speak","Speak","Local speech, favorite voices and saved phrases")
@@ -46231,7 +47199,7 @@ do
             { "Social", "social", "Private contacts, journal and plans for this session." },
             { "Eclipse Finder", "finder", "Browse this game's servers and join one." },
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
-            { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
+            { "Voice chat", "antivcban", "Anti VC ban, self mute, push to talk and mic icons above heads." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
         } },
         { "Community", "Auras, news and credits.", {
@@ -46537,9 +47505,9 @@ do
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
         Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "antiafk", "unantiafk", "antivcban" },
+        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "lastserver", "joinscript", "antivcban", "mic", "micmode", "mickey", "micicons", "listen", "antiafk", "unantiafk", "antivcban" },
         Performance = { "perf", "performance" },
-        Owner = { "owner", "bring", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist" },
+        Owner = { "owner", "bring", "remote", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist" },
         Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
             "barkey", "togglebar", "menusounds", "volume", "mobile" },
     }
@@ -46636,7 +47604,7 @@ end
 -- per command (name, aliases, how to type it, what it does, its off command), Open / Run / Use and a favourite star,
 -- 40 cards a page (cards are made once and reused). Opened by `help` / `commands` / `cmdlist`, the dock and the menus.
 ;(function()
-    local CL = { PER = 40, DANGER = { kill = true, stop = true, rejoin = true, serverhop = true, shmost = true, shlowest = true, pinghop = true } }
+    local CL = { PER = 40, DANGER = { kill = true, stop = true, rejoin = true, lastserver = true, serverhop = true, shmost = true, shlowest = true, pinghop = true } }
     UIAPI.CmdList = CL
     --// CMDLIST-BEGIN
     -- pure: "name usage - what it does" -> usage, description (inline "(also: ...)" notes come out: aliases have their own line)
@@ -46800,6 +47768,17 @@ end
                 cfgSave()
                 if hooks.starred then hooks.starred() end
             end)
+            -- "On load": this command runs when Eclipse starts (more, with values, on the Custom page)
+            c.load = make("TextButton", { Size = UDim2.fromOffset(62, 18), Position = UDim2.new(1, -62, 0, 30), BackgroundTransparency = 1,
+                Text = "On load", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = false }, c.frame)
+            c.load:SetAttribute("EclipseNoFit", true)
+            c.load.MouseButton1Click:Connect(function()
+                if not c.e then return end
+                local on = not UIAPI.Auto.onLoad(c.e.name)
+                local ok, why = UIAPI.Auto.setOnLoad(c.e.name, on)
+                note("Run on load", ok and (c.e.name .. (on and " runs when Eclipse starts" or " no longer runs at start")) or why, ok and LIGHT or RED)
+                if hooks.starred then hooks.starred() end
+            end)
             c.frame.MouseButton1Click:Connect(function()
                 if not c.e then return end
                 L.picked = c.e.name
@@ -46824,6 +47803,12 @@ end
             local fav = favs[e.name] == true
             c.star.Text = fav and "★" or "☆"
             c.star.TextColor3 = fav and Color3.fromRGB(255, 200, 80) or PAL.DIM
+            local AU = UIAPI.Auto
+            c.load.Visible = AU ~= nil and c.btn.Text ~= "Use"
+            if AU then
+                local on = AU.onLoad(e.name)
+                c.load.Text, c.load.TextColor3 = on and "● On load" or "○ On load", on and PAL.GOOD or PAL.DIM
+            end
             c.frame.Visible = true
         end
         function L.paint()
@@ -47436,7 +48421,7 @@ local function createUI()
         { "Tools", "tools" }, { "Movement", "move" }, { "Superfly", "superfly" }, { "Floor", "floor" },
         { "ESP", "esp" }, { "Reanim", "reanim" }, { "Limbs", "limbs" }, { "Alts", "alts" }, { "Alt commands", "altcmds" },
         { "Performance", "performance" }, { "Voice & access", "voice" }, { "Speak", "speak" }, { "Social", "social" },
-        { "Finder", "finder" }, { "Anti VC ban", "antivcban" },
+        { "Finder", "finder" }, { "Voice chat", "antivcban" },
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },

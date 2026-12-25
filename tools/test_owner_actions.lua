@@ -51,13 +51,14 @@ function Players:GetUserIdFromNameAsync(n)
     for _,p in ipairs(people) do if p.Name == n then return p.UserId end end
     error("No account")
 end
+table.find = table.find or function(l, x) for i, v in ipairs(l) do if v == x then return i end end end
 local owner = player(1, "Captain", "Sam", 30)
 local co = player(2, "Manager", "Chris", 0)
 local target = player(3, "Erin23", "Sam", 0)
 local second = player(4, "Erin12", "Sam", 0)
 local third = player(5, "Sam", "Erin23", 0)
 local plr = owner
-local SETTINGS, TAG_EDITORS = { OwnerIds = { [1] = true }, AuditViewers = {} }, { "manager" }
+local SETTINGS, TAG_EDITORS = { OwnerIds = { [1] = true }, AuditViewers = {}, TagSync = { pollSeconds = 20 } }, { "manager" }
 local game = { JobId = "here" }
 local Enum = { PathStatus = {Success=1}, PathWaypointAction = {Jump=2} }
 local pathOK = true
@@ -70,13 +71,8 @@ function game:GetService(key)
         }
     end}
 end
-local task = { spawn = function(fn) fn() end, delay = function(_,f) return {fire=f} end, cancel = function(j) j.closed=true end }
-local UIAPI, dialog, prompts = {}, nil, 0
-function UIAPI.offerBring(who, yes, no)
-    prompts = prompts + 1
-    dialog = {who=who, yes=yes, no=no, dismiss=function() dialog=nil end}
-    return dialog
-end
+local task = { spawn = function(fn, ...) fn(...) end, delay = function(_,f) return {fire=f} end, cancel = function(j) j.closed=true end }
+local UIAPI, PLAYERS = {}, nil
 local H, Moderation = {}, nil
 local Doc, serial = {}, 0
 local HttpService = {}
@@ -140,7 +136,7 @@ plr=target
 local reads=readCount
 for _,cmd in ipairs({"serverban","serverunban","unsban","unserverban","kick","bring"}) do invoke(cmd,"3") end
 assert(not Moderation.bring({4}) and not Moderation.unserverBan({4}))
-assert(saved==0 and readCount==reads and #audited==0 and not dialog)
+assert(saved==0 and readCount==reads and #audited==0)
 plr=owner
 for _,cmd in ipairs({"serverunban","unsban","unserverban"}) do
     setList({entry("sban",70,"here"),entry("sban",70,"here"),entry("sban",70,"there"),
@@ -178,47 +174,39 @@ assert(#Moderation.bringTargets("others")==3)
 setList({entry("ban",4,nil),entry("sban",5,"here")})
 invoke("bring","1,2,3,","@Erin23,4,5")
 assert(saved==n+1 and count("bring",3,"here")==1 and #audited[#audited].targets==1)
-local invite=Doc[text][3]
-assert(invite.to==nil and invite.id:match("^invite:1:"))
-invoke("bring","3");assert(saved==n+1)
+local sentEntry=Doc[text][3]
+assert(sentEntry.id:match("^remote:1:%x+$") and sentEntry.reason=="bring" and audited[#audited].action=="bring")
+invoke("bring","3");assert(saved==n+2,"a second bring is allowed")
+invoke("remote","dance","3");invoke("remote","message","3");assert(saved==n+2,"only the listed commands")
+invoke("remote","message","3","hello","there");assert(saved==n+3 and audited[#audited].action=="remote")
+assert(Doc[text][#Doc[text]].reason=="message hello there")
+-- on the player's side: runs by itself, once, only from an owner who is here, only in this server and in time
 plr=target
-assert(Moderation.pull(true) and prompts==1 and dialog.who==owner and walked==0)
-dialog.no()
-assert(Moderation.pull(true) and not dialog and prompts==1 and walked==0)
-local function offer(id,job,at)
-    local v=entry("bring",3,job,at)
-    v.id="invite:"..id..":"..string.format("%x",serial)
+local did={}
+Moderation.runRemote=function(who,cmd,words) did[#did+1]=who.Name..":"..cmd..(words~="" and ":"..words or "") end
+local k=0
+local function send(from,job,at,line)
+    k=k+1
+    local v=entry("bring",3,job,at);v.id="remote:"..from..":"..string.format("%x",4096+k);v.reason=line
     setList({v});assert(Moderation.pull(true));return v
 end
-offer(4,"here");offer(1,"elsewhere");offer(1,"here",t-101);offer(1,"here",t+45)
-assert(prompts==1)
-offer(1,"here");local oldYes=dialog.yes
-owner.Parent=nil;dialog.yes();owner.Parent=Players
-assert(walked==0 and not dialog)
-offer(1,"here");t=t+121;dialog.yes();assert(walked==0)
-offer(2,"here");assert(dialog.who==co);dialog.no()
-offer(1,"here");pathOK=false;dialog.yes();assert(walked==0)
-offer(1,"here");pathOK=true;oldYes();assert(walked==0)
-dialog.yes();assert(walked==1 and not dialog)
-print("Exact username, ambiguous prefix, deduplication, exclusions, decline, stale and accepted invitations passed")
-local before=prompts
+local v=send(1,"here",t,"bring");assert(did[1]=="Captain:bring")
+setList({v});Moderation.pull(true);assert(#did==1,"once")
+send(4,"here",t,"bring");send(1,"elsewhere",t,"bring");send(1,"here",t-200,"bring");send(1,"here",t-110,"bring");send(1,"here",t,"print(1)")
+assert(#did==1,"not an owner, another server, too old, from before joining, not in the list")
+send(2,"here",t,"message be nice");assert(did[2]=="Manager:message:be nice")
+owner.Parent=nil;send(1,"here",t,"freeze");owner.Parent=Players;assert(#did==2)
+local old=entry("bring",3,"here");old.id="invite:1:ff";setList({old});Moderation.pull(true);assert(#did==2,"an old invitation does nothing")
+print("Remote owner commands: fixed list, owners only, once, this server only passed")
 for _,kind in ipairs({"ban","sban","kick"}) do
-    local v=entry("bring",3,"here");v.id="invite:1:"..string.format("%x",serial)
-    setList({v,entry(kind,3,"here")});assert(Moderation.pull(true))
-    Moderation.checkInvites()
+    local b=entry("bring",3,"here");b.id="remote:1:"..kind:gsub("%W",""):byte().."a";b.reason="bring"
+    setList({b,entry(kind,3,"here")});assert(Moderation.pull(true))
 end
-assert(kickCount==3 and before==prompts and not dialog)
-local current=offer(1,"here")
-local stale=dialog.yes
-setList({current,{type="unknown",userId="9"},entry("sban",3,"here")})
-assert(Moderation.pull(true) and kickCount==4 and not dialog)
-stale();assert(walked==1)
-plr=owner;setList({entry("sban",1,"here")});assert(Moderation.pull(true) and kickCount==4)
-plr=target;offer(1,"here");local late=dialog.yes
+assert(kickCount==3 and #did==2,"a kick or ban goes first")
+plr=owner;setList({entry("sban",1,"here")});assert(Moderation.pull(true) and kickCount==3)
 genv.EclipseActive=false
 for _,cb in ipairs(cleanups) do cb() end
-late()
-assert(not dialog and walked==1)
-print("Mandatory moderation priority, protected owners, shutdown and late acceptance passed")
+plr=target;send(1,"here",t,"bring");assert(#did==2)
+print("Mandatory moderation priority, protected owners and shutdown passed")
 -- END MOCKS
 ]====]
