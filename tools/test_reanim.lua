@@ -66,6 +66,7 @@ end
 
 local notes = {}
 local captures = {}
+local copied = {} -- what the Copy tab asked UIAPI.AnimCopy to do
 local Vector3 = { zero = "ZERO" }
 local function dim(xs, x, ys, y)
     return { X = { Scale = xs, Offset = x }, Y = { Scale = ys, Offset = y } }
@@ -79,6 +80,8 @@ local env = setmetatable({
     UDim = { new = function(...) return { ... } end },
     Vector3 = Vector3,
     Enum = setmetatable({}, { __index = function(_, k) return setmetatable({}, { __index = function(_, v) return k .. "." .. v end }) end }),
+    Theme = { addBackdrop = function() end },
+    Players = { FindFirstChild = function() end },
     PAL = setmetatable({}, { __index = function(_, k) return "PAL." .. k end }),
     RED = "red", LIGHT = "light",
     Cfg = { reanimR6 = true, slowerSteps = 1, fasterSteps = 1 }, cfgSave = function() end,
@@ -126,6 +129,18 @@ local env = setmetatable({
     resolveTargets = function(t) if t == "Bob" then return { { Name = "Bob", DisplayName = "Bobby", Parent = true } } end return {} end,
     UIAPI = {
         syncFns = {}, capturingKey = false,
+        AnimCopy = {
+            around = function() return {} end, text = function(p) return p.DisplayName .. " @" .. p.Name end,
+            find = function(t)
+                if t == "Bob" then return { Name = "Bob", DisplayName = "Bobby", Parent = true } end
+                if t == "" then return { Name = "Near", DisplayName = "Nearest", Parent = true } end
+                return nil, "No player matches " .. t
+            end,
+            start = function(p, auto) copied[#copied + 1] = { "start", p.Name, auto } end,
+            sync = function(p) copied[#copied + 1] = { "sync", p.Name } end, mimic = function(p) copied[#copied + 1] = { "mimic", p.Name } end,
+            stop = function() copied[#copied + 1] = { "stop" } end, unsync = function() copied[#copied + 1] = { "unsync" } end,
+            unmimic = function() copied[#copied + 1] = { "unmimic" } end,
+        },
         keyCapture = function(button, get, onSet, labelFor) captures[#captures + 1] = { button = button, onSet = onSet, get = get, labelFor = labelFor }; return function() button.Text = labelFor(get()) end end,
     },
     genv = { EclipseActive = true },
@@ -232,19 +247,22 @@ attachR.click()
 check(last("setAttach")[3] == nil, "clicking again lets go")
 press("Let go all"); check(last("clearAttach") ~= nil, "let go all")
 
--- Copy: use the same controller as the keybind and never double-start on retarget.
-local who=find(function(o)return o.placeholder=="Player name or display name" end)
-who.Text="  @Bob "
-rs.startMimic=rec("startMimic")
-press("Mimic them")
-check(last("startMimic") and rs.mimicTarget.Name=="Bob","Mimic target and controller")
-press("Sync to them")
-check(last("setSyncTarget")[2].Name=="Bob" and last("startSync"),"initial sync")
-local initial=last("startSync")
-rs.isSyncing=function()return true end
-press("Sync to them")
-check(last("startSync")==initial,"no double start while switching targets")
-rs.isSyncing=nil
+-- Copy: the buttons go through UIAPI.AnimCopy (tools/test_build318.lua), the box or the nearest player picks who
+local who = find(function(o) return o.placeholder == "...or type a name" end)
+local function did(what, name) local c = copied[#copied]; return c and c[1] == what and c[2] == name end
+who.Text = "  @Bob "
+press("Mimic them"); check(did("mimic", "Bob"), "Mimic goes to the typed player")
+press("Sync to them"); check(did("sync", "Bob"), "Sync goes to the typed player")
+press("Copy animations"); check(did("start", "Bob") and copied[#copied][3] == false, "Copy animations of the typed player")
+who.Text = ""
+press("Copy animations"); check(did("start", "Near") and copied[#copied][3] == true, "an empty box follows whoever is nearest")
+who.Text = "zzz"
+local nCopied = #copied
+press("Sync to them"); check(#copied == nCopied and notes[#notes]:find("No player matches", 1, true), "an unknown name is refused with a reason")
+who.Text = ""
+press("Stop copying"); check(did("stop"), "stop copying")
+press("Stop sync"); check(did("unsync"), "stop sync")
+press("Stop mimic"); check(did("unmimic"), "stop mimic")
 -- Copy: sync delay + pair mode
 sliderNamed("Sync delay").o.onChange(1.5); check(last("setSyncDelay")[2] == 1.5, "sync delay")
 sw("Pair mode", "setPairHost")

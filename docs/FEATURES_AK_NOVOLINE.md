@@ -23,7 +23,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 | aimlock | Automatically lock aim onto players | No |  |
 | aitools | Use AI tool helpers for your character | No | loads a third-party tool |
 | ambient | Change map lighting color | Yes |  |
-| animcopy | Copy animations of nearby players | Yes | as reanim > Copy |
+| animcopy | Copy animations of nearby players | Yes | also sync / mimic, and reanim > Copy |
 | animlogger | Log and track animation IDs being played | Yes | as animlog |
 | animrecorder | Record your character animations | Yes | as reanim > Record |
 | antiafk | Prevent getting disconnected for being AFK | Yes |  |
@@ -166,7 +166,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 | unxrays | Revert map translucency | Yes | as unxray |
 | view | View another players camera [user] | Yes | as spectate |
 | voidre | Reanimate character in the void | Yes | as reanim |
-| walkonair | Create an invisible platform under your feet to walk in the air | No |  |
+| walkonair | Create an invisible platform under your feet to walk in the air | Yes | as airwalk (E up, Q down) |
 | walkspeed | alias of !speed | Yes | as speed |
 | ws | alias of !speed | Yes | as speed |
 | xrays | Make the map translucent | Yes | as xray |
@@ -178,7 +178,7 @@ Novoline's reanimation panel (library, states, live, every trick, keys, copy / s
 
 | Command | What it does | Eclipse | Notes |
 |---|---|---|---|
-| airwalk | Walk on air (Space to go up) | Yes |  |
+| airwalk | Walk on air (Space to go up) | Yes | hold E up / Q down (build 318) |
 | clearwaypoints | Delete all saved waypoints | Yes |  |
 | clicktp | Hold Ctrl and click to teleport there | Yes |  |
 | deletewaypoint | Delete a named waypoint | Yes |  |

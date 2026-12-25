@@ -65,6 +65,7 @@ local downloaded = {}
 local spawned = {}
 local env = setmetatable({
     UIAPI = { Neu = { on = function() return false end, edge = function() end }, panels = {}, sync = function() end },
+    Theme = { addBackdrop = function() end },
     Cfg = { dockPos = "bottom" }, H = {}, Pup = {}, cmds = {}, cmdDocs = {}, conns = {}, cleanups = {},
     PAL = { PANEL = "PANEL", CARD = "CARD", TEXT = TEXT, DIM = "DIM", ACCENT = "ACCENT" },
     SETTINGS = { Auras = { assetBase = "https://repo/" } },

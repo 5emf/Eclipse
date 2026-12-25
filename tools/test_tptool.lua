@@ -3,7 +3,7 @@
 -- R6 / R15 standing height, facing kept, respawn, removal.
 local src = io.open(arg[1]):read("a")
 local a = assert(src:find("UIAPI.TpTool = {", 1, true))
-local b = assert(src:find("-- rejoin kicks you first on a solo server", a, true))
+local b = assert(src:find("function H.rejoin(a)", a, true))
 local block = src:sub(a, b - 1)
 
 local fails = 0

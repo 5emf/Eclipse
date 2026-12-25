@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-317" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-318" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -225,6 +225,12 @@ end
 
 -- Downloads an image URL to Eclipse/<tag>_<hash>.<ext> and loads it as a
 -- custom asset (needs getcustomasset/getsynasset and writefile). Cached by URL.
+-- pure: a page / error text (HTML, XML, JSON) that a link gave instead of a picture or sound (build 318: it used
+-- to be saved as a .png and then loaded blank from the cache for good)
+function UIAPI.notMedia(body)
+    local head = tostring(body or ""):sub(1, 64):gsub("^\239\187\191", ""):match("^%s*(.)")
+    return head == nil or head == "<" or head == "{"
+end
 local function urlImageAsset(url, tag)
     local getAsset = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
     if not getAsset then return nil end
@@ -238,13 +244,17 @@ local function urlImageAsset(url, tag)
     end)
     if isfile then
         local ok, exists = pcall(isfile, file)
+        if ok and exists and tag == "theme" and readfile then
+            local okR, old = pcall(readfile, file)
+            if okR and type(old) == "string" and UIAPI.notMedia(old) then exists = false end
+        end
         if ok and exists then
             local ok2, out = pcall(getAsset, file)
             if ok2 and type(out) == "string" and out ~= "" then return out end
         end
     end
     local ok, body = pcall(function() return game:HttpGet(url) end)
-    if ok and type(body) == "string" and #body > 64 and writefile then
+    if ok and type(body) == "string" and #body > 64 and writefile and not UIAPI.notMedia(body) then
         pcall(writefile, file, body)
         local ok2, out = pcall(getAsset, file)
         if ok2 and type(out) == "string" and out ~= "" then return out end
@@ -270,7 +280,7 @@ local function resolveImageSource(raw, tag)
     if s:find("^https?://") then
         local tex = urlImageAsset(s, tag)
         if tex then return tex end
-        return nil, "Download failed (needs getcustomasset + writefile)"
+        return nil, "Download failed: use a direct picture link (needs getcustomasset + writefile)"
     end
     return nil, "Not an image id, asset or image URL"
 end
@@ -441,6 +451,7 @@ local Cfg = {
     tags = {},         -- old format (one look per UserId); moved into tagDefs on load
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
+    airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
     tagsHidden = false, -- hide every nametag on your own screen (others still see theirs)
     skipIntro = false, -- start without the brand intro
     brandVer = 0,      -- 1 = the Eclipse rebrand's one-time switch to the Eclipse theme has run (Theme.load)
@@ -596,6 +607,7 @@ do
         end
     end
     cfgSave = function(now)
+        if UIAPI and UIAPI.queueSync then UIAPI.queueSync() end -- other windows showing this setting follow
         if not writefile then
             if now == true then warn("[Eclipse] File writes unavailable. Key changes are session-only.") end
             return
@@ -786,6 +798,7 @@ local function sendFlatNotification(title, text, color)
         TextWrapped = true,
     }, nFrame)
     pcall(function() body:SetAttribute("EclipseNoFit", true) end)
+    if Theme and Theme.addBackdrop then pcall(Theme.addBackdrop, nFrame, 0) end
 
     TweenService:Create(nFrame, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
         { Size = UDim2.new(1, 0, 0, h) }):Play()
@@ -5867,7 +5880,7 @@ local PUP_PERF = {
 }
 
 local PUP_MOVE = {
-    { name = "airwalk", args = "", desc = "Walk on air (Space to go up)", aliases = { "aw" } },
+    { name = "airwalk", args = "", desc = "Walk on air: E goes up, Q goes down (keys and speed in the Movement window)", aliases = { "aw" } },
     { name = "autoflashback", args = "", desc = "Go back to where you died every time you respawn", aliases = { "autofb" } },
     { name = "balloonfloat", args = "", desc = "Float up slowly holding a balloon", aliases = { "balloon" } },
     { name = "cframefly", args = "<speed>", desc = "Fly by moving your position directly, gets past some anticheats", aliases = { "cfly" } },
@@ -5926,7 +5939,7 @@ local PUP_MOVE = {
     { name = "tweengoto", args = "<p>", desc = "Glide to a player", aliases = { "tweento", "tgoto" } },
     { name = "tweenpos", args = "<x> <y> <z> <speed>", desc = "Glide smoothly to x y z coordinates", aliases = {} },
     { name = "tweenspeed", args = "<n>", desc = "Set tweengoto speed in studs per second", aliases = {} },
-    { name = "unairwalk", args = "", desc = "Disable airwalk", aliases = { "uaw" } },
+    { name = "unairwalk", args = "", desc = "Turn airwalk off", aliases = { "uaw" } },
     { name = "unautoflashback", args = "", desc = "Turn off auto flashback", aliases = {} },
     { name = "unballoonfloat", args = "", desc = "Turn off balloon", aliases = {} },
     { name = "uncframefly", args = "", desc = "Turn off cframe fly", aliases = {} },
@@ -7619,6 +7632,7 @@ function UIAPI.keyCapture(button, getName, onSet, labelFor, canClear)
                 onSet(name)
                 UIAPI.keySetAt = os.clock()
                 stop()
+                UIAPI.queueSync()
             end)
             table.insert(conns, conn)
         end)
@@ -7632,9 +7646,11 @@ function UIAPI.keyCapture(button, getName, onSet, labelFor, canClear)
             if okCur and (cur == nil or cur == "" or cur == "None") then return end
             onSet("")
             pcall(show)
+            UIAPI.queueSync()
         end)
     end
     show()
+    UIAPI.bindPaint(button, function() if not listening then show() end end) -- the same key may show in two windows
     return show
 end
 
@@ -8747,8 +8763,12 @@ do
     Theme.image = nil                                     -- { src, tex, visibility }
     local DEFAULT_VISIBILITY = 0.35
 
+    -- Every surface uses this one painter. In the Kingdom Hearts style a window's body is a picture
+    -- (EclipseKHPanelFill) drawn over the layer: there the image is drawn solid and the panel body is made as
+    -- see-through as the image should be visible, which gives the same mix (before build 318 it hid the image).
     local function paintBackdrop(frame, rec)
         local img = Theme.image
+        local khFill = frame:FindFirstChild("EclipseKHPanelFill")
         if img and img.tex and frame.Parent then
             if not (rec.layer and rec.layer.Parent == frame) then
                 local layer = Instance.new("ImageLabel")
@@ -8757,32 +8777,83 @@ do
                 layer.BorderSizePixel = 0
                 layer.ScaleType = Enum.ScaleType.Crop
                 layer.Active = false
-                pcall(function() layer.ZIndex = 0 end)
+                -- under Global order a surface raised over the rest (dock, flyout, lists) needs its layer raised too
+                pcall(function() layer.ZIndex = rec.sibling and 0 or math.max(0, frame.ZIndex - 1) end)
                 pcall(function() layer.Interactable = false end)
                 make("UICorner", { CornerRadius = UDim.new(0, rec.radius) }, layer)
                 layer.Parent = frame
                 rec.layer = layer
             end
             rec.layer.Image = img.tex
-            rec.layer.ImageTransparency = 1 - img.visibility
+            rec.layer.ImageTransparency = khFill and 0 or 1 - img.visibility
             rec.layer.BackgroundColor3 = frame.BackgroundColor3
             rec.layer.BackgroundTransparency = rec.transparency
+            if khFill then khFill.ImageTransparency = img.visibility end
             frame.BackgroundTransparency = 1
+            rec.painted = true
         else
             if rec.layer then pcall(function() rec.layer:Destroy() end); rec.layer = nil end
-            if frame.Parent then frame.BackgroundTransparency = rec.transparency end
+            if khFill then khFill.ImageTransparency = 0 end
+            if rec.painted and frame.Parent then frame.BackgroundTransparency = rec.transparency end
+            rec.painted = nil
         end
     end
 
     local function paintAllBackdrops()
         for frame, rec in pairs(Theme.backdrops) do pcall(paintBackdrop, frame, rec) end
     end
+    Theme.paintBackdrops = paintAllBackdrops
+    function Theme.paintBackdrop(frame)
+        local rec = Theme.backdrops[frame]
+        if rec then pcall(paintBackdrop, frame, rec) end
+    end
 
     -- radius: the window's UICorner radius, so the image keeps its rounded corners.
     function Theme.addBackdrop(frame, radius)
-        local rec = { radius = radius or 8, transparency = frame.BackgroundTransparency, layer = nil }
+        -- a Kingdom Hearts face on the frame keeps the real value in an attribute (the frame itself reads 1)
+        local okA, faced = pcall(function() return frame:GetAttribute("EclipseKHFaceBgT") end)
+        local rec = { radius = radius or 8, transparency = okA and faced or frame.BackgroundTransparency, layer = nil }
+        local sg = frame:FindFirstAncestorWhichIsA("LayerCollector")
+        local okZ, zb = pcall(function() return sg.ZIndexBehavior end)
+        rec.sibling = okZ and zb == Enum.ZIndexBehavior.Sibling
         Theme.backdrops[frame] = rec
+        -- the layer carries the surface's colour: follow it (theme, skins). The connection also keeps the frame's
+        -- handle alive, so the weak table above cannot forget a surface that is still on screen.
+        frame:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+            if rec.layer and rec.layer.Parent == frame then rec.layer.BackgroundColor3 = frame.BackgroundColor3 end
+        end)
         pcall(paintBackdrop, frame, rec)
+    end
+
+    -- the picture behind what the player typed. On top of resolveImageSource: a picture file in the executor's
+    -- workspace ("wall.png" or "Eclipse/wall.png": full size, no upload), and a Decal id, which an ImageLabel
+    -- cannot show, is swapped for the image inside it.
+    function Theme.resolveBackdrop(raw)
+        local src = tostring(raw or ""):match("^%s*(.-)%s*$")
+        if src:lower():match("%.%w+$") and not src:find("://", 1, true) and not src:find("^rbx") then
+            local getAsset = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
+            if not getAsset or not isfile then return nil, "This executor cannot load picture files" end
+            for _, path in ipairs({ src, "Eclipse/" .. src }) do
+                local okF, there = pcall(isfile, path)
+                if okF and there then
+                    local okA, tex = pcall(getAsset, path)
+                    if okA and type(tex) == "string" and tex ~= "" then return tex end
+                    return nil, "Could not load " .. path
+                end
+            end
+            return nil, "No file " .. src .. " in the executor's workspace (or its Eclipse folder)"
+        end
+        local tex, err = resolveImageSource(src, "theme")
+        local id = tex and tex:match("^rbxassetid://(%d+)$")
+        if id then
+            pcall(function()
+                for _, o in ipairs(game:GetObjects("rbxassetid://" .. id)) do
+                    if o:IsA("Decal") and o.Texture ~= "" then tex = o.Texture end
+                    pcall(function() o:Destroy() end)
+                end
+            end)
+        end
+        return tex, err
     end
 
     local function saveImage()
@@ -8794,8 +8865,11 @@ do
     -- raw: anything resolveImageSource accepts. visibility: 0..1, nil keeps the
     -- current value. Downloads image URLs, so it yields. Returns ok, message.
     function Theme.setImage(raw, visibility)
-        local tex, err = resolveImageSource(raw, "theme")
+        Theme.imageGen = (Theme.imageGen or 0) + 1
+        local gen = Theme.imageGen
+        local tex, err = Theme.resolveBackdrop(raw)
         if not tex then return false, err end
+        if gen ~= Theme.imageGen then return false, "A newer background image was picked" end
         local keep = Theme.image and Theme.image.visibility or DEFAULT_VISIBILITY
         local v = tonumber(visibility)
         Theme.image = { src = tostring(raw), tex = tex, visibility = math.clamp(v or keep, 0, 1) }
@@ -8813,6 +8887,7 @@ do
     end
 
     function Theme.clearImage()
+        Theme.imageGen = (Theme.imageGen or 0) + 1 -- a download still running must not bring it back
         Theme.image = nil
         paintAllBackdrops()
         saveImage()
@@ -8822,9 +8897,16 @@ do
     function Theme.loadImage()
         local saved = type(Cfg.theme) == "table" and Cfg.theme.image
         if type(saved) ~= "table" or type(saved.src) ~= "string" or saved.src == "" then return end
+        Theme.imageGen = (Theme.imageGen or 0) + 1
+        local gen = Theme.imageGen
         task.spawn(function()
-            local tex = resolveImageSource(saved.src, "theme")
-            if not tex or genv.EclipseActive ~= true then return end
+            local tex
+            for try = 1, 3 do -- one failed download at start-up used to mean no image for the whole session
+                tex = Theme.resolveBackdrop(saved.src)
+                if tex or gen ~= Theme.imageGen or genv.EclipseActive ~= true then break end
+                task.wait(4 * try)
+            end
+            if not tex or gen ~= Theme.imageGen or genv.EclipseActive ~= true then return end
             local v = tonumber(saved.visibility) or DEFAULT_VISIBILITY
             Theme.image = { src = saved.src, tex = tex, visibility = math.clamp(v, 0, 1) }
             paintAllBackdrops()
@@ -8836,7 +8918,7 @@ do
     function Theme.applyImageArgs(args)
         local first = args[1]
         if not first or first == "" then
-            return false, "theme image <id | rbxassetid | image URL | off> [visibility 0-100]"
+            return false, "theme image <id | rbxassetid | image URL | file in workspace | off> [visibility 0-100]"
         end
         local l = first:lower()
         if l == "off" or l == "none" or l == "clear" then
@@ -8845,6 +8927,9 @@ do
         end
         local pct = tonumber(args[2])
         if tonumber(first) and #first <= 3 and not args[2] then
+            if not Theme.image and type(Cfg.theme) == "table" and type(Cfg.theme.image) == "table" then
+                return false, "The background image is still loading (or its download failed)"
+            end
             return Theme.setImageVisibility(tonumber(first) / 100)
         end
         if args[2] and not pct then return false, "Visibility must be a number 0-100" end
@@ -8923,6 +9008,10 @@ do
     -- tinted art as a layer: colour, alpha; nil = not tinted art / not showing
     local function artLayer(img)
         if prop(img, "Visible") == false then return nil end
+        if prop(img, "Name") == "EclipseBackdrop" then -- the background image: its base colour, while that still dominates
+            if (prop(img, "ImageTransparency") or 0) < 0.4 then return nil end
+            return img.BackgroundColor3, 1 - (prop(img, "BackgroundTransparency") or 0)
+        end
         local tr = prop(img, "ImageTransparency") or 0
         if (prop(img, "Image") or "") == "" or tr >= 0.95 then return nil end
         local tone = Theme.toneOf(img)
@@ -9106,6 +9195,43 @@ UIAPI.syncFns = {}
 
 function UIAPI.sync()
     for _, fn in pairs(UIAPI.syncFns) do pcall(fn) end
+end
+
+-- Bound widgets (build 318, owner: "fix bugs and syncing between changes"): a switch / slider / dropdown tied to
+-- the setting it shows, so a command, a key or another window changing that setting moves it too. Every cfgSave
+-- queues one pass (UIAPI.queueSync), as does every command (UIAPI.sync). get() returns the value to show (nil =
+-- leave it); obj.set never fires the widget's own onChange, so nothing loops.
+UIAPI.bound = {}
+function UIAPI.bind(obj, get)
+    table.insert(UIAPI.bound, { obj = obj, get = get, root = obj.root })
+    return obj
+end
+-- anything else that draws a setting (a button's text, a box): fn repaints it
+function UIAPI.bindPaint(root, fn)
+    table.insert(UIAPI.bound, { paint = fn, root = root })
+    return fn
+end
+function UIAPI.syncBound()
+    for i = #UIAPI.bound, 1, -1 do
+        local b = UIAPI.bound[i]
+        if b.root and not b.root.Parent then
+            table.remove(UIAPI.bound, i)
+        elseif b.paint then
+            pcall(b.paint)
+        elseif not (b.obj.isDragging and b.obj.isDragging()) then
+            local ok, v = pcall(b.get)
+            if ok and v ~= nil and b.obj.get() ~= v then pcall(b.obj.set, v) end
+        end
+    end
+end
+UIAPI.syncFns.bound = UIAPI.syncBound
+function UIAPI.queueSync()
+    if UIAPI.syncQueued then return end
+    UIAPI.syncQueued = true
+    task.delay(0.1, function()
+        UIAPI.syncQueued = false
+        if genv.EclipseActive == true then UIAPI.syncBound() end
+    end)
 end
 
 function UIAPI.togglePanel(key)
@@ -9800,7 +9926,7 @@ local function uiSwitch(parent, text, pos, width, value, onChange)
     corner(knob, 8)
     if UIAPI.Neu.on() then UIAPI.Neu.edge(pill, true); UIAPI.Neu.edge(knob, false) end
     local state = value and true or false
-    local obj = {}
+    local obj = { root = row }
     local function paint()
         TweenService:Create(pill, TweenInfo.new(0.15), { BackgroundColor3 = state and PAL.GOOD or PAL.ELEVATED }):Play()
         TweenService:Create(knob, TweenInfo.new(0.15), {
@@ -9867,7 +9993,7 @@ local function uiSlider(parent, text, pos, width, o)
     }, holder)
 
     local value = tonumber(o.value) or o.min
-    local obj = {}
+    local obj = { root = holder }
     local function show()
         local span = o.max - o.min
         local a = span > 0 and (value - o.min) / span or 0
@@ -9962,6 +10088,7 @@ do
             BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true }, gui)
         corner(card, 12)
         stroke(card, PAL.STROKE, 1, 0)
+        Theme.addBackdrop(card, 12)
         label(card, { Position = UDim2.fromOffset(16, 12), Size = UDim2.new(1, -32, 0, 20), Text = tostring(title or "Are you sure?"),
             Font = Enum.Font.GothamBold, TextSize = 14 })
         local msg = label(card, { Position = UDim2.fromOffset(16, 38), Size = UDim2.new(1, -32, 0, 60), Text = tostring(message or ""),
@@ -10031,6 +10158,7 @@ local function uiDropdown(parent, prefix, size, pos, options, index, onSelect)
     function obj.value() return list()[obj.index] end
     obj.refresh = show
     obj.button = b
+    obj.root = b
 
     local function close()
         if openDropdown and openDropdown.owner == obj then
@@ -10066,9 +10194,14 @@ local function uiDropdown(parent, prefix, size, pos, options, index, onSelect)
         local listW = math.max(120, b.AbsoluteSize.X)
         local x = math.max(4, math.min(abs.X - base.X, sg.AbsoluteSize.X - listW - 4)) -- kept on screen
         y = math.max(4, y)
+        -- the list scrolls and lays out its children, so its colour / background image sit on a frame behind it
+        local back = make("Frame", { Name = "Back", Size = UDim2.fromOffset(listW, h), Position = UDim2.fromOffset(x, y),
+            BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.02, BorderSizePixel = 0, ZIndex = 200 }, holder)
+        corner(back, 8)
+        Theme.addBackdrop(back, 8)
         local frame = make("ScrollingFrame", {
             Name = "List", Size = UDim2.fromOffset(listW, h),
-            Position = UDim2.fromOffset(x, y), BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.02,
+            Position = UDim2.fromOffset(x, y), BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 1,
             BorderSizePixel = 0, ZIndex = 200, ScrollBarThickness = 3, ScrollBarImageColor3 = PAL.DIM,
             CanvasSize = UDim2.fromOffset(0, #l * rowH + 6), Active = true,
         }, holder)
@@ -10115,6 +10248,418 @@ table.insert(conns, UserInputService.InputBegan:Connect(function(input)
         openDropdown = nil
     end
 end))
+
+-- Airwalk (`airwalk` / aw, `unairwalk` / uaw; build 318, owner: "Make airwalk controlled by q and e keys to go up
+-- and down like AK Admin"). An invisible platform under your feet that you walk on: hold E to go up, Q to go down
+-- (Cfg.airwalkUp / airwalkDown, Up / Down buttons on a phone), Space stays a normal jump. AK Admin's own
+-- walkonair is a runtime download that is not in its dump (only its description is), so this is written from scratch;
+-- it replaces the engine's version, which could only go up.
+UIAPI.Airwalk = { on = false, conns = {}, part = nil, floorY = nil, hold = 0, pad = nil }
+do
+    local AW = UIAPI.Airwalk
+    AW.THICK = 1
+    --// AIRWALK-BEGIN
+    -- pure: which way the keys go: 1 up, -1 down, 0 neither or both
+    function AW.dir(up, down) return (up and 1 or 0) - (down and 1 or 0) end
+    -- pure: the platform's top for this frame. feet = height of your feet; onGround = standing on something that is
+    -- not the platform. Stepping onto higher ground takes the platform along; a drop past it (teleport, fall) re-bases.
+    function AW.base(floorY, feet, onGround)
+        if not floorY or floorY ~= floorY or feet < floorY - 6 then return feet end
+        if onGround and feet > floorY + 0.3 then return feet end
+        return floorY
+    end
+    --// AIRWALK-END
+    function AW.speed() return math.clamp(tonumber(Cfg.airwalkSpeed) or 24, 4, 150) end
+
+    local function body()
+        local char = plr.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if root and hum and hum.Health > 0 then return char, root, hum end
+    end
+    local function keyHeld(name)
+        local ok, down = pcall(function() return UserInputService:IsKeyDown(Enum.KeyCode[name]) end)
+        return ok and down == true
+    end
+    -- something else moves you or uses the keys: the platform steps aside until it is done
+    function AW.paused(hum)
+        if hum.Sit or hum.PlatformStand then return true end
+        if UIAPI.IFly and UIAPI.IFly.flying then return true end
+        if Pup.state.flying() or Pup.state.superfly() then return true end
+        return false
+    end
+    function AW.input()
+        if AW.hold ~= 0 then return AW.hold end
+        if UserInputService:GetFocusedTextBox() or UIAPI.capturingKey then return 0 end
+        if UIAPI.Extra and UIAPI.Extra.isOn and UIAPI.Extra.isOn("freecam") then return 0 end
+        return AW.dir(keyHeld(Cfg.airwalkUp), keyHeld(Cfg.airwalkDown))
+    end
+    -- the first solid thing straight above (dy > 0) or below the root, not counting bodies or the platform
+    local function cast(char, root, dy)
+        local skip = { char, AW.part, workspace.CurrentCamera }
+        local real = pupModel("get_real_character")
+        if real then skip[#skip + 1] = real end
+        for _, p in ipairs(Players:GetPlayers()) do if p.Character then skip[#skip + 1] = p.Character end end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = skip
+        pcall(function() params.RespectCanCollide = true end)
+        return workspace:Raycast(root.Position, Vector3.new(0, dy, 0), params)
+    end
+    -- how far you can really go: the map above your head / under your feet stops you
+    local function room(char, root, lift, dy)
+        local reach = dy > 0 and root.Size.Y / 2 + 1.5 or lift
+        local hit = cast(char, root, dy > 0 and reach + dy or dy - reach)
+        if not hit then return dy end
+        local left = math.max(0, math.abs(hit.Position.Y - root.Position.Y) - reach)
+        return dy > 0 and math.min(dy, left) or -math.min(-dy, left)
+    end
+
+    function AW.step(dt)
+        local char, root, hum = body()
+        if not char then AW.floorY = nil; return end
+        if AW.char ~= char then AW.char, AW.floorY = char, nil end -- respawned, or reanim swapped the body
+        if not (AW.part and AW.part.Parent) then
+            AW.part = make("Part", { Name = "EclipseAirwalk", Size = Vector3.new(12, AW.THICK, 12), Anchored = true, CanCollide = true,
+                CanTouch = false, Transparency = 1, CastShadow = false, Material = Enum.Material.SmoothPlastic }, workspace)
+        end
+        if AW.paused(hum) then
+            AW.floorY = nil
+            AW.part.CanCollide = false
+            return
+        end
+        local lift = UIAPI.TpTool.lift(hum, root) - 0.1
+        local feet = root.Position.Y - lift
+        -- the ray decides, not FloorMaterial: that also names the platform, and still does on a jump's first frame
+        AW.floorY = AW.base(AW.floorY, feet, AW.floorY ~= nil and feet > AW.floorY + 0.3 and cast(char, root, -(lift + 0.3)) ~= nil)
+        local dir = AW.input()
+        if dir ~= 0 then
+            local dy = room(char, root, lift, dir * AW.speed() * math.min(dt, 0.1))
+            -- you are carried with the platform, so any speed stays smooth and it never passes through you
+            root.CFrame = root.CFrame + Vector3.new(0, dy, 0)
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
+            AW.floorY = feet + dy
+        end
+        AW.part.CanCollide = true
+        AW.part.CFrame = CFrame.new(root.Position.X, AW.floorY - AW.THICK / 2, root.Position.Z)
+    end
+
+    -- phones: two hold buttons
+    local function showPad()
+        if not (UIAPI.Mobile and UIAPI.Mobile.on()) then return end
+        local g = Instance.new("ScreenGui")
+        g.Name, g.ResetOnSpawn, g.DisplayOrder = "EclipseAirwalkPad", false, 60
+        for i, d in ipairs({ { "Up", 1 }, { "Down", -1 } }) do
+            local b = make("TextButton", { Size = UDim2.fromOffset(64, 52), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -96, 1, -190 + (i - 1) * 60),
+                BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.2, Text = d[1], TextColor3 = PAL.TEXT, TextSize = 14,
+                Font = Enum.Font.GothamBold, AutoButtonColor = false }, g)
+            corner(b, 12)
+            local function touch(input) return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 end
+            b.InputBegan:Connect(function(input) if touch(input) then AW.hold = d[2] end end)
+            b.InputEnded:Connect(function(input) if touch(input) and AW.hold == d[2] then AW.hold = 0 end end)
+        end
+        parentGui(g)
+        AW.pad = g
+    end
+
+    function AW.stop()
+        for _, c in ipairs(AW.conns) do pcall(function() c:Disconnect() end) end
+        AW.conns, AW.on, AW.floorY, AW.hold = {}, false, nil, 0
+        if AW.part then pcall(function() AW.part:Destroy() end); AW.part = nil end
+        if AW.pad then pcall(function() AW.pad:Destroy() end); AW.pad = nil end
+    end
+    function AW.start()
+        AW.stop()
+        AW.on = true
+        AW.conns = { RunService.Heartbeat:Connect(function(dt) pcall(AW.step, dt) end) }
+        pcall(showPad)
+    end
+    function H.airwalk()
+        AW.start()
+        note("Airwalk", string.format("On: hold %s to go up, %s to go down", Cfg.airwalkUp, Cfg.airwalkDown), LIGHT)
+        if UIAPI.sync then UIAPI.sync() end
+    end
+    function H.unairwalk()
+        AW.stop()
+        note("Airwalk", "Off")
+        if UIAPI.sync then UIAPI.sync() end
+    end
+    table.insert(cleanups, AW.stop)
+end
+
+-- Copy / sync / mimic another player (build 318, owner: "Make anim copy/mimic/sync similar to AK Admins"). AK Admin's
+-- !animcopy is described as "Copy animations of nearby players"; its code is a runtime download that is not in the
+-- dump, so this is written from scratch:
+--   animcopy [player|nearest] / unanimcopy  their playing animations on your own character, kept up live
+--   sync <player|nearest> / unsync          every joint of theirs on your reanimated body (the engine's sync)
+--   mimic <player|nearest> / unmimic        the same, and you move with them (the engine's mimic)
+-- No player = whoever is nearest; animcopy then keeps following the nearest one as you walk about.
+UIAPI.AnimCopy = { target = nil, auto = false, mine = {} }
+do
+    local C = UIAPI.AnimCopy
+    C.SCAN, C.DRIFT, C.SWITCH = 0.1, 0.2, 1 -- seconds between looks at them / allowed lag / between nearest checks
+
+    --// ANIMCOPY-BEGIN
+    -- pure: which animations to play from what they are playing: { [id] = { speed, weight, time, looped, priority } }.
+    -- Leaves out silent tracks and Eclipse's own signal tracks (almost no weight, or absurd speeds).
+    function C.plan(list)
+        local out = {}
+        for _, t in ipairs(list) do
+            local id = tostring(t.id or "")
+            if id ~= "" and t.playing and t.weight >= 0.02 and math.abs(t.speed) < 100 then
+                local have = out[id]
+                if not have or t.weight > have.weight then out[id] = t end
+            end
+        end
+        return out
+    end
+    -- pure: does our copy have to jump to their time? Looping ones are compared round the loop.
+    function C.drifted(mine, theirs, len, looped, slack)
+        local d = math.abs(mine - theirs)
+        if looped and len > 0 then d = d % len; d = math.min(d, len - d) end
+        return d > slack
+    end
+    -- pure: move on to someone nearer only when clearly nearer (or the current one is gone)
+    function C.better(current, nearest)
+        return nearest ~= nil and (current == nil or nearest < current * 0.6)
+    end
+    --// ANIMCOPY-END
+
+    local function rootOf(p)
+        local c = p.Character
+        return c and (c:FindFirstChild("HumanoidRootPart") or c.PrimaryPart)
+    end
+    local function animatorOf(char)
+        local h = char and char:FindFirstChildOfClass("Humanoid")
+        return h and h:FindFirstChildOfClass("Animator"), h
+    end
+    local function distTo(p)
+        local a, b = rootOf(plr), rootOf(p)
+        return a and b and (a.Position - b.Position).Magnitude or nil
+    end
+    -- everyone with a body, nearest first: { p, d }
+    function C.around()
+        local out = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            local d = p ~= plr and distTo(p)
+            if d then out[#out + 1] = { p = p, d = d } end
+        end
+        table.sort(out, function(x, y) return x.d < y.d end)
+        return out
+    end
+    function C.text(p, d)
+        d = d or distTo(p)
+        return p.DisplayName .. " @" .. p.Name .. (d and string.format("  (%d studs)", math.floor(d + 0.5)) or "")
+    end
+    -- "" / "nearest" = the nearest player, else by name -> player, or nil and why
+    function C.find(text)
+        text = tostring(text or ""):match("^%s*(.-)%s*$")
+        if text == "" or text:lower() == "nearest" then
+            local first = C.around()[1]
+            if first then return first.p end
+            return nil, "Nobody is near you"
+        end
+        for _, p in ipairs(resolveTargets((text:gsub("^@", "")))) do if p ~= plr then return p end end
+        return nil, "No player matches " .. text
+    end
+    local function reanimated()
+        local api = pupApi()
+        return api ~= nil and type(api.is_reanimated) == "function" and api.is_reanimated() == true
+    end
+
+    -- your own animations make room: the Animate script is paused and its tracks stop
+    local function takeOver(char)
+        local animate = char:FindFirstChild("Animate")
+        if animate and animate:IsA("LocalScript") and animate.Enabled then
+            animate.Enabled = false
+            C.animate = animate
+        end
+        local animator = animatorOf(char)
+        for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+            if t.WeightTarget >= 0.02 and math.abs(t.Speed) < 100 then t:Stop(0.15) end
+        end
+        C.char = char
+    end
+    local function giveBack()
+        for _, m in pairs(C.mine) do pcall(function() m.track:Stop(0.15); m.track:Destroy() end) end
+        C.mine = {}
+        if C.animate and C.animate.Parent then pcall(function() C.animate.Enabled = true end) end
+        C.animate, C.char = nil, nil
+    end
+
+    function C.stop(why)
+        if C.conn then pcall(function() C.conn:Disconnect() end); C.conn = nil end
+        local was = C.target ~= nil
+        giveBack()
+        C.target, C.auto = nil, false
+        if why and was then note("Animcopy", why) end
+        return was
+    end
+
+    local function look()
+        local char = plr.Character
+        local animator, hum = animatorOf(char)
+        if not animator or hum.Health <= 0 then return end
+        if char ~= C.char then giveBack(); takeOver(char) end
+        local theirs = animatorOf(C.target.Character)
+        if not theirs then return end -- they are respawning
+        local list = {}
+        for _, t in ipairs(theirs:GetPlayingAnimationTracks()) do
+            list[#list + 1] = { id = t.Animation and t.Animation.AnimationId, playing = t.IsPlaying, weight = t.WeightTarget,
+                speed = t.Speed, time = t.TimePosition, looped = t.Looped, priority = t.Priority }
+        end
+        local want = C.plan(list)
+        for id, m in pairs(C.mine) do
+            if not want[id] then
+                m.track:Stop(0.15)
+                m.track:Destroy()
+                C.mine[id] = nil
+            end
+        end
+        for id, t in pairs(want) do
+            local m = C.mine[id]
+            if not m then
+                local an = Instance.new("Animation")
+                an.AnimationId = id
+                local ok, track = pcall(function() return animator:LoadAnimation(an) end)
+                if ok and track then
+                    track.Priority, track.Looped = t.priority, t.looped
+                    track:Play(0.15, t.weight, t.speed)
+                    m = { track = track }
+                    C.mine[id] = m
+                end
+            elseif not m.track.IsPlaying and t.looped then
+                m.track:Play(0.1, t.weight, t.speed)
+            end
+            if m then
+                local track = m.track
+                if track.Speed ~= t.speed then track:AdjustSpeed(t.speed) end
+                if math.abs(track.WeightTarget - t.weight) > 0.02 then track:AdjustWeight(t.weight, 0.1) end
+                -- Length is 0 until the animation has downloaded
+                if track.Length > 0 and C.drifted(track.TimePosition, t.time, track.Length, t.looped, C.DRIFT) then track.TimePosition = t.time end
+            end
+        end
+    end
+
+    local function step()
+        local now = os.clock()
+        if now < (C.nextScan or 0) then return end
+        C.nextScan = now + C.SCAN
+        if C.auto and now >= (C.nextSwitch or 0) then
+            C.nextSwitch = now + C.SWITCH
+            local first = C.around()[1]
+            local cur = C.target.Parent and distTo(C.target) or nil
+            if first and first.p ~= C.target and C.better(cur, first.d) then
+                C.target = first.p
+                if UIAPI.sync then UIAPI.sync() end
+            end
+        end
+        if not C.target.Parent then
+            if not C.auto then C.stop(C.target.DisplayName .. " left") end
+            return
+        end
+        if reanimated() then -- reanim switched on meanwhile: its body is posed by the engine, so sync takes over
+            local p = C.target
+            C.stop()
+            C.sync(p)
+            return
+        end
+        look()
+    end
+
+    -- auto: keep following whoever is nearest
+    function C.start(p, auto)
+        if reanimated() then return C.sync(p) end
+        C.stop()
+        if not animatorOf(plr.Character) then note("Animcopy", "No character to animate", RED); return false end
+        C.target, C.auto, C.nextScan, C.nextSwitch = p, auto == true, 0, os.clock() + C.SWITCH
+        C.conn = RunService.Heartbeat:Connect(function()
+            local ok, err = pcall(step)
+            if not ok and C.lastErr ~= err then C.lastErr = err; warn("Eclipse animcopy: " .. tostring(err)) end
+        end)
+        local _, mine = animatorOf(plr.Character)
+        local _, theirs = animatorOf(p.Character)
+        local rigs = mine and theirs and mine.RigType ~= theirs.RigType
+        note("Animcopy", (auto and "Copying whoever is nearest, now " or "Copying ") .. p.DisplayName
+            .. (rigs and ". They use the other rig (R6 / R15), so some animations will not show; use sync" or ""), rigs and GREY or LIGHT)
+        return true
+    end
+
+    -- runs job(rs) with reanim on, switching it on first when needed
+    local function withReanim(what, job)
+        task.spawn(function()
+            local rs = Pup.panelState()
+            if not rs then return end
+            if not reanimated() then
+                note("Reanim", "Reanimating first...")
+                Pup.setActive(true)
+                local t0 = os.clock()
+                while not reanimated() and os.clock() - t0 < 10 do task.wait(0.1) end
+                task.wait(0.3)
+                rs = Pup.panelState()
+            end
+            if not rs or not reanimated() then note(what, "Reanim did not start, try again", RED); return end
+            local ok, err = pcall(job, rs)
+            if not ok then note(what, tostring(err):sub(1, 90), RED) end
+            if UIAPI.sync then UIAPI.sync() end
+        end)
+        return true
+    end
+    function C.unmimic()
+        local api = pupApi()
+        if api and api.mimic_stop and api.mimic_active and api.mimic_active() then pcall(api.mimic_stop, "Mimic off"); return true end
+        return false
+    end
+    function C.unsync()
+        local rs = _G._pup_reanimState
+        if type(rs) == "table" and rs.isSyncing and rs.isSyncing() then pcall(rs.stopSync, "Sync off"); return true end
+        return false
+    end
+    function C.sync(p)
+        C.stop()
+        return withReanim("Sync", function(rs)
+            if not p.Parent then error(p.DisplayName .. " left", 0) end
+            C.unmimic()
+            local on = rs.isSyncing and rs.isSyncing()
+            rs.setSyncTarget(p)
+            if not on and rs.startSync() == false then return end -- the engine has said why
+            note("Sync", "Moving like " .. p.DisplayName, LIGHT)
+        end)
+    end
+    function C.mimic(p)
+        C.stop()
+        return withReanim("Mimic", function(rs)
+            if not p.Parent then error(p.DisplayName .. " left", 0) end
+            if type(rs.startMimic) ~= "function" then error("Not available in this engine", 0) end
+            rs.mimicTarget = p
+            rs.startMimic() -- the engine notes who you move with, or why not
+        end)
+    end
+
+    local function off(a) local w = tostring(a[1] or ""):lower(); return w == "off" or w == "stop" end
+    local function command(name, doc, unDoc, go, stop)
+        H[name] = function(a)
+            if off(a) then H["un" .. name](a); return end
+            local text = table.concat(a, " ")
+            local p, why = C.find(text)
+            if not p then note(name, why, RED); return end
+            go(p, text == "" or text:lower() == "nearest")
+        end
+        H["un" .. name] = function() if not stop() then note(name, "Not on") end end
+        table.insert(cmds, name)
+        table.insert(cmds, "un" .. name)
+        cmdDocs[name] = name .. " [player|nearest|off] - " .. doc
+        cmdDocs["un" .. name] = "un" .. name .. " - " .. unDoc
+        PLAYER_ARG[name] = 1
+    end
+    command("animcopy", "Copy the animations a nearby player is playing, live (no name = whoever is nearest)", "Stop copying animations",
+        C.start, function() return C.stop("Stopped copying") end)
+    command("sync", "Pose your reanimated body exactly like a player's while you walk freely", "Stop syncing", function(p) C.sync(p) end, C.unsync)
+    command("mimic", "Pose like a player and move with them (reanimated)", "Stop mimicking", function(p) C.mimic(p) end, C.unmimic)
+    ALIASES.copyanims, ALIASES.uncopyanims, ALIASES.animsync = "animcopy", "unanimcopy", "sync"
+    table.insert(cleanups, function() C.stop() end)
+end
 
 ------------------------------------------------------------------------
 -- Orbit / tail / wings panels
@@ -10287,7 +10832,23 @@ function buildMovementPanel(screenGui)
     table.insert(syncers, function() if not sp.isDragging() then sp.set(S.flySpeed()) end end)
     sectionTitle(body, add, "Body")
     switch("Noclip", function() return S.noclip() end, function(on) H[on and "noclip" or "unnoclip"]({}) end)
-    switch("Airwalk (Space to rise)", function() return S.on("airwalk") end, function(on) H[on and "airwalk" or "unairwalk"]({}) end)
+    local AW = UIAPI.Airwalk
+    switch("Airwalk", function() return AW.on end, function(on) H[on and "airwalk" or "unairwalk"]({}) end)
+    local ky = add(36)
+    local kw = (IW - 8) / 2
+    for i, d in ipairs({ { "airwalkUp", "Up: " }, { "airwalkDown", "Down: " } }) do
+        local kb = uiButton(body, "", UDim2.fromOffset(kw, 28), UDim2.fromOffset(12 + (i - 1) * (kw + 8), ky), function() end)
+        kb.TextSize = 12
+        UIAPI.keyCapture(kb, function() return Cfg[d[1]] end, function(name)
+            if name == "" or name:find("Mouse", 1, true) then note("Airwalk", "Pick a keyboard key", RED); return end
+            Cfg[d[1]] = name
+            cfgSave(true)
+        end, function(k) return d[2] .. tostring(k) end, false)
+    end
+    UIAPI.bind(uiSlider(body, "Airwalk up / down speed", UDim2.fromOffset(12, add(48)), IW, {
+        min = 4, max = 150, step = 2, value = AW.speed(), format = function(v) return string.format("%d studs/s", v) end,
+        onChange = function(v) Cfg.airwalkSpeed = v; cfgSave() end,
+    }), AW.speed)
     switch("Swim", function() return S.swimming() end, function(on) H[on and "swim" or "unswim"]({}) end)
     UIAPI.syncFns.move = function()
         if not f.Visible then return end
@@ -11613,6 +12174,7 @@ local function buildReanimPanel(screenGui)
         }, page)
         corner(paste, 10)
         stroke(paste, PAL.STROKE, 1, 0)
+        Theme.addBackdrop(paste, 10)
         label(paste, { Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -24, 0, 18), Text = "Paste keyframes (Lua table or recorder JSON)",
             Font = Enum.Font.GothamBold, ZIndex = 21 })
         local pasteName = uiBox(paste, UDim2.fromOffset(12, 32), UDim2.new(1, -24, 0, 28), "Name (optional)")
@@ -12185,38 +12747,42 @@ local function buildReanimPanel(screenGui)
     do
         local body, add = scrollBody(pages.Copy, 0)
         sectionTitle(body, add, "Copy another player")
-        local who = uiBox(body, UDim2.fromOffset(12, add(36)), UDim2.fromOffset(IW, 28), "Player name or display name")
-        local function target()
-            for _, p in ipairs(resolveTargets(who.Text:match("^%s*(.-)%s*$"):gsub("^@", ""))) do
-                if p ~= plr then return p end
-            end
-            note("Reanim", "No player matches", RED)
-            return nil
+        local C = UIAPI.AnimCopy
+        -- players around you, nearest first; an empty box uses the picked one, else whoever is nearest
+        local picked
+        local function around()
+            local out = { "Nearest player" }
+            if picked and picked.Parent then out[1] = C.text(picked); out[2] = "Nearest player" end
+            for _, e in ipairs(C.around()) do if e.p ~= picked then out[#out + 1] = C.text(e.p, e.d) end end
+            return out
         end
-        local y = add(38)
-        uiButton(body, "Sync to them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
-            local p = target()
-            if not p then return end
-            local rs = RS()
-            local active = rs and rs.isSyncing and rs.isSyncing()
-            call("setSyncTarget", p)
-            if not active then call("startSync") end
+        local whoDd
+        whoDd = uiDropdown(body, "Player: ", UDim2.fromOffset(IW, 28), UDim2.fromOffset(12, add(36)), around, 1, function(_, text)
+            local name = tostring(text):match("@(%S+)")
+            picked = name and Players:FindFirstChild(name) or nil
+            whoDd.set(1)
         end)
-        uiButton(body, "Stop sync", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
-            call("stopSync", "Sync off")
-        end)
-        y = add(38)
-        uiButton(body, "Mimic them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
-            local p, rs = target(), RS()
-            if not p then return end
-            if not rs or not rs.startMimic then note("Reanim", "Reanimate first", RED); return end
-            rs.mimicTarget = p
-            call("startMimic")
-        end)
-        uiButton(body, "Stop mimic", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), function()
-            local api = pupApi()
-            if api and api.mimic_stop then pcall(api.mimic_stop, "Mimic off") end
-        end)
+        local who = uiBox(body, UDim2.fromOffset(12, add(36)), UDim2.fromOffset(IW, 28), "...or type a name")
+        local function target()
+            local typed = who.Text:match("^%s*(.-)%s*$"):gsub("^@", "")
+            local p, why
+            if typed ~= "" then p, why = C.find(typed)
+            elseif picked and picked.Parent then p = picked
+            else p, why = C.find("") end
+            if not p then note("Reanim", why, RED) end
+            return p
+        end
+        local function pair(a, goA, b, goB)
+            local y = add(38)
+            uiButton(body, a, UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), goA)
+            uiButton(body, b, UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12 + (IW + 8) / 2, y), goB)
+        end
+        pair("Copy animations", function() local p = target(); if p then C.start(p, who.Text == "" and not picked) end end,
+            "Stop copying", function() C.stop("Stopped copying") end)
+        pair("Sync to them", function() local p = target(); if p then C.sync(p) end end,
+            "Stop sync", function() C.unsync() end)
+        pair("Mimic them", function() local p = target(); if p then C.mimic(p) end end,
+            "Stop mimic", function() C.unmimic() end)
         local copyLbl = label(body, { Position = UDim2.fromOffset(12, add(24)), Size = UDim2.fromOffset(IW, 20), Text = "", TextColor3 = PAL.DIM, TextSize = 11 })
         do
             local delay = uiSlider(body, "Sync delay (seconds behind them)", UDim2.fromOffset(12, add(48)), IW, {
@@ -12227,7 +12793,7 @@ local function buildReanimPanel(screenGui)
             switch(body, add, "Pair mode (let Eclipse users sync to you)", function() return RS().pairHost end, function(on) call("setPairHost", on) end)
         end
         sectionTitle(body, add, "Record their animation")
-        y = add(38)
+        local y = add(38)
         uiButton(body, "Record them", UDim2.fromOffset((IW - 8) / 2, 30), UDim2.fromOffset(12, y), function()
             local p = target()
             if not p then return end
@@ -12243,15 +12809,16 @@ local function buildReanimPanel(screenGui)
             recLbl.Text = (s and s.active) and string.format("Recording %s - %ds", s.player.DisplayName, math.floor(s.elapsed or 0))
                 or "Saved recordings go to Custom > Your animations"
         end)
-        label(body, { Position = UDim2.fromOffset(12, add(44)), Size = UDim2.fromOffset(IW, 40), TextWrapped = true, TextSize = 11,
-            TextColor3 = PAL.DIM, Text = "Sync plays their current moves on your reanimated body. Mimic follows their movement and pose." })
+        label(body, { Position = UDim2.fromOffset(12, add(84)), Size = UDim2.fromOffset(IW, 80), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
+            TextYAlignment = Enum.TextYAlignment.Top, Text = "Copy plays the animations they are playing on your own character, no reanim needed. Sync copies every joint onto your reanimated body while you walk freely. Mimic also moves you with them. Sync and Mimic switch reanim on by themselves." })
         table.insert(syncers, function()
             local rs, api = RS(), pupApi()
             local syncing = rs and type(rs.isSyncing) == "function" and rs.isSyncing()
             local mimic = api and api.mimic_active and api.mimic_active()
             local following = mimic and api.mimic_target and api.mimic_target()
-            copyLbl.Text = "Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
-                .. "    Mimic: " .. (following and following.DisplayName or mimic and "on" or "off")
+            whoDd.refresh()
+            copyLbl.Text = "Copy: " .. (C.target and C.target.DisplayName or "off") .. "   Sync: " .. (syncing and ("on" .. (rs.syncTarget and (" - " .. rs.syncTarget.DisplayName) or "")) or "off")
+                .. "   Mimic: " .. (following and following.DisplayName or mimic and "on" or "off")
         end)
     end
 
@@ -12396,7 +12963,11 @@ local function buildReanimPanel(screenGui)
                 end
                 box.Text = value()
             end)
-            table.insert(syncers, function() if speedBar.Visible and not UIAPI.capturingKey then paint() end end)
+            table.insert(syncers, function()
+                if not speedBar.Visible then return end
+                if not UIAPI.capturingKey then paint() end
+                if not box:IsFocused() then box.Text = value() end -- also set on the Main tab
+            end)
         end
         speedKey(0, "speedDown", "slowerSteps", "-")
         speedKey(IW-86, "speedUp", "fasterSteps", "+")
@@ -19687,7 +20258,8 @@ end)()
         local f = uiWindow(screenGui, "shaders", "Shaders", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
         local body, add = scrollBody(f, 42)
         local IW = W - 40
-        local sw = uiSwitch(body, "Shaders on (only you see them)", UDim2.fromOffset(12, add(32)), IW, Cfg.shaders.on == true, function(on) F.shaderSet(on) end)
+        local sw = UIAPI.bind(uiSwitch(body, "Shaders on (only you see them)", UDim2.fromOffset(12, add(32)), IW, Cfg.shaders.on == true, function(on) F.shaderSet(on) end),
+            function() return Cfg.shaders.on == true end)
         local sliders = {}
         for _, d in ipairs(F.SHADER_SLIDERS) do
             local label_, key, mn, mx, step, fmt = d[1], d[2], d[3], d[4], d[5], d[6]
@@ -19695,6 +20267,7 @@ end)()
                 min = mn, max = mx, step = step, value = F.shaderValues()[key], format = function(v) return string.format(fmt, v) end,
                 onChange = function(v) Cfg.shaders[key] = v; if Cfg.shaders.on then F.shaderApply() end; cfgSave() end,
             })
+            UIAPI.bind(sliders[key], function() return F.shaderValues()[key] end)
         end
         uiButton(body, "Back to the default look", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function()
             for k in pairs(F.SHADER_DEFAULTS) do Cfg.shaders[k] = nil end
@@ -19808,6 +20381,7 @@ end)()
             min = 0.1, max = 3, step = 0.1, value = F.vcGain(), format = function(v) return string.format("%.1fx", v) end,
             onChange = function(v) Cfg.vcGain = v; F.vcApplyGain(); cfgSave() end,
         })
+        UIAPI.bind(gain, F.vcGain)
         local half = (IW - 8) / 2
         local listFrame = make("ScrollingFrame", { Position = UDim2.fromOffset(16, 134), Size = UDim2.fromOffset(IW, HGT - 196),
             BackgroundColor3 = PAL.CARD, BackgroundTransparency = 0.35, BorderSizePixel = 0, ScrollBarThickness = 3,
@@ -19948,11 +20522,12 @@ end)()
             Cfg.rewindKey = name
             cfgSave(true)
         end, function(v) return tostring(v or "R") end, false)
-        uiSlider(f, "How far back", UDim2.fromOffset(16, 124), IW, {
+        UIAPI.bind(uiSlider(f, "How far back", UDim2.fromOffset(16, 124), IW, {
             min = 5, max = 180, step = 5, value = math.clamp(tonumber(Cfg.rewindSeconds) or 60, 5, 180),
             format = function(v) return string.format("%d s", v) end,
             onChange = function(v) Cfg.rewindSeconds = v; cfgSave() end,
-        })
+        }), function() return tonumber(Cfg.rewindSeconds) end)
+        UIAPI.bind(sw, function() return F.rw.on == true end)
         local stored = label(f, { Position = UDim2.fromOffset(16, 176), Size = UDim2.fromOffset(IW, 18), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
         label(f, { Position = UDim2.fromOffset(16, 198), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             Text = "While it records, hold the key to walk back in time with your animations. On a phone a hold button appears instead. Others see you move back too (it is your own character)." })
@@ -21491,10 +22066,10 @@ end)()
             { "hud", "Speed readout (+ sprint / crouch buttons on phones)" },
         }
         for _, s in ipairs(switches) do
-            uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
+            UIAPI.bind(uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
                 setKey(s[1], v and true or false)
                 if s[1] == "hud" and V.on then V.hud(v) end
-            end)
+            end), function() return V.cfg()[s[1]] == true end)
         end
         local half = (IW - 8) / 2
         local ky = add(38)
@@ -21522,6 +22097,7 @@ end)()
                         setKey(key, v)
                         if key == "walkSpeed" and V.on then local _, h = myChar(); if h then h.WalkSpeed = v end end
                     end })
+                UIAPI.bind(sliders[key], function() return V.cfg()[key] end)
             end
         end
         sectionTitle(body, add, "Animations (Evade pack)")
@@ -21548,15 +22124,15 @@ end)()
                 refreshDrops()
             end)
         end
-        uiSwitch(body, "Play the pack's animations", UDim2.fromOffset(12, add(32)), IW, c.animOn, function(v)
+        UIAPI.bind(uiSwitch(body, "Play the pack's animations", UDim2.fromOffset(12, add(32)), IW, c.animOn, function(v)
             setKey("animOn", v and true or false)
             V.animEnsure()
             if v and #V.pack == 0 then load(V.cfg().animAsset) end
-        end)
-        uiSwitch(body, "Keep running while reanimated (others see it where the game ragdolls you)", UDim2.fromOffset(12, add(32)), IW, c.reanim, function(v)
+        end), function() return V.cfg().animOn == true end)
+        UIAPI.bind(uiSwitch(body, "Keep running while reanimated (others see it where the game ragdolls you)", UDim2.fromOffset(12, add(32)), IW, c.reanim, function(v)
             setKey("reanim", v and true or false)
             if not v and V.reanimOn() then V.animStop() end
-        end)
+        end), function() return V.cfg().reanim == true end)
         local ay = add(38)
         local abox = uiBox(body, UDim2.fromOffset(12, ay), UDim2.fromOffset(IW - 100, 30), "pack asset ids (first fills slots first)", c.animAsset)
         uiButton(body, "Load pack", UDim2.fromOffset(92, 30), UDim2.fromOffset(12 + IW - 92, ay), function()
@@ -21581,8 +22157,9 @@ end)()
                     if V.anim.track then pcall(function() V.anim.track:Stop(0.15) end); V.anim.track, V.anim.trackId = nil, nil end
                 end)
         end
-        uiSlider(body, "Animation speed matches this movement speed", UDim2.fromOffset(12, add(48)), IW, { min = 10, max = 150, step = 1,
-            value = c.animRefSpeed, format = function(v) return string.format("%.0f studs/s", v) end, onChange = function(v) setKey("animRefSpeed", v) end })
+        UIAPI.bind(uiSlider(body, "Animation speed matches this movement speed", UDim2.fromOffset(12, add(48)), IW, { min = 10, max = 150, step = 1,
+            value = c.animRefSpeed, format = function(v) return string.format("%.0f studs/s", v) end, onChange = function(v) setKey("animRefSpeed", v) end }),
+            function() return V.cfg().animRefSpeed end)
         label(body, { Position = UDim2.fromOffset(12, add(76)), Size = UDim2.fromOffset(IW, 72), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
             Text = "Reanimated: the animations play through the reanim engine, so others see them in games where reanim ragdolls you. Not reanimated: only you see them (Roblox only loads uploaded animations in games their owner owns). The animations are also saved to Your animations > Evade in the reanim window." })
@@ -21592,7 +22169,7 @@ end)()
             cfgSave()
             local d = V.cfg()
             for k, s in pairs(sliders) do pcall(s.set, d[k]) end
-            note("Evade movement", "Back to the defaults (reopen the window to refresh the switches)", LIGHT)
+            note("Evade movement", "Back to the defaults", LIGHT)
         end)
         label(body, { Position = UDim2.fromOffset(12, add(64)), Size = UDim2.fromOffset(IW, 60), TextWrapped = true, TextSize = 11, TextColor3 = PAL.DIM,
             TextYAlignment = Enum.TextYAlignment.Top, RichText = false,
@@ -24937,44 +25514,44 @@ end)()
             { "anims", "Flying animations" }, { "rod", "Others see them: pose through the game's ragdoll remote (Alts' ragdoll name)" }, { "effects", "Shockwave, wind and dust (only you see them)" },
             { "sounds", "Boost sounds" }, { "pad", "Phone buttons (FLY / LAND, BOOST)" },
         }) do
-            uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
+            UIAPI.bind(uiSwitch(body, s[2], UDim2.fromOffset(12, add(32)), IW, c[s[1]], function(v)
                 I.setKey(s[1], v and true or false)
                 if s[1] == "anims" and not v then I.animStop() end
                 if s[1] == "pad" then I.pad(I.mode) end
-            end)
+            end), function() return I.cfg()[s[1]] == true end)
         end
         for _, d in ipairs({
             { "Floating speed", "floatSpeed", 10, 400, 5, "%.0f" }, { "Boost speed", "flySpeed", 50, 3000, 25, "%.0f" },
             { "Speed in space (x)", "spaceMult", 1, 10, 0.5, "%.1f" }, { "Boost FOV", "boostFov", 70, 120, 1, "%.0f" },
         }) do
             local key, fmt = d[2], d[6]
-            uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = c[key],
-                format = function(v) return string.format(fmt, v) end, onChange = function(v) I.setKey(key, v) end })
+            UIAPI.bind(uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = c[key],
+                format = function(v) return string.format(fmt, v) end, onChange = function(v) I.setKey(key, v) end }), function() return I.cfg()[key] end)
         end
         header("Space")
         local spSw = uiSwitch(body, "Space above the atmosphere", UDim2.fromOffset(12, add(32)), IW, sc.on, function(v) S.setOn(v) end)
-        uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
+        UIAPI.bind(uiSwitch(body, "Cinematic way back down (clouds, heat, soft landing)", UDim2.fromOffset(12, add(32)), IW, sc.cinematic ~= false, function(v)
             S.setKey("cinematic", v and true or false)
-        end)
+        end), function() return S.cfg().cinematic ~= false end)
         do -- the Millennium Falcon (UIAPI.Station)
             local ST = UIAPI.Station
             if ST then
-                uiSwitch(body, "Millennium Falcon in space (with a label like the planets)", UDim2.fromOffset(12, add(32)), IW, sc.station ~= false, function(v)
+                UIAPI.bind(uiSwitch(body, "Millennium Falcon in space (with a label like the planets)", UDim2.fromOffset(12, add(32)), IW, sc.station ~= false, function(v)
                     ST.setKey("station", v and true or false)
-                end)
-                uiSwitch(body, "Falcon textures and panel details", UDim2.fromOffset(12, add(32)), IW, sc.stationTextures ~= false, function(v)
+                end), function() return S.cfg().station ~= false end)
+                UIAPI.bind(uiSwitch(body, "Falcon textures and panel details", UDim2.fromOffset(12, add(32)), IW, sc.stationTextures ~= false, function(v)
                     ST.setKey("stationTextures", v and true or false)
-                end)
-                uiSwitch(body, "Falcon floats while unoccupied", UDim2.fromOffset(12, add(32)), IW, sc.stationFloat == true, function(v)
+                end), function() return S.cfg().stationTextures ~= false end)
+                UIAPI.bind(uiSwitch(body, "Falcon floats while unoccupied", UDim2.fromOffset(12, add(32)), IW, sc.stationFloat == true, function(v)
                     ST.setKey("stationFloat", v and true or false)
-                end)
+                end), function() return S.cfg().stationFloat == true end)
                 uiButton(body, "Board the Falcon (starboard ramp)", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(38)), function() ST.dock() end)
             end
         end
         for _, d in ipairs({ { "Edge of the atmosphere (studs up)", "height", 200, 20000, 50 }, { "Thin-air zone below it", "fade", 0, 3000, 50 } }) do
             local key = d[2]
-            uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = sc[key],
-                format = function(v) return string.format("%.0f", v) end, onChange = function(v) S.setKey(key, v) end })
+            UIAPI.bind(uiSlider(body, d[1], UDim2.fromOffset(12, add(48)), IW, { min = d[3], max = d[4], step = d[5], value = sc[key],
+                format = function(v) return string.format("%.0f", v) end, onChange = function(v) S.setKey(key, v) end }), function() return S.cfg()[key] end)
         end
         local hb2 = (IW - 8) / 2
         local by = add(38)
@@ -24991,9 +25568,9 @@ end)()
         local RSun = UIAPI.RealSun
         local sunSw = uiSwitch(body, "Realistic sun (replaces Roblox's sun, follows the game's time)", UDim2.fromOffset(12, add(32)), IW,
             RSun and RSun.cfg().on or false, function(v) if RSun then RSun.setOn(v) end end)
-        uiSlider(body, "Sun size (degrees across the sky)", UDim2.fromOffset(12, add(48)), IW, { min = 1, max = 20, step = 0.5,
+        UIAPI.bind(uiSlider(body, "Sun size (degrees across the sky)", UDim2.fromOffset(12, add(48)), IW, { min = 1, max = 20, step = 0.5,
             value = RSun and RSun.cfg().size or 4, format = function(v) return string.format("%.1f", v) end,
-            onChange = function(v) if RSun then RSun.setKey("size", v) end end })
+            onChange = function(v) if RSun then RSun.setKey("size", v) end end }), function() return RSun and RSun.cfg().size end)
         local sunStatus = label(body, { Position = UDim2.fromOffset(12, add(36)), Size = UDim2.fromOffset(IW, 32), TextWrapped = true, TextSize = 11,
             TextColor3 = PAL.DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" })
         local t = 0
@@ -32984,7 +33561,7 @@ do
 
     local function frameWindow(f)
         if f:FindFirstChild(TAG .. "PanelFill") then return end
-        if K.img.panelFill then K.panel(f, 0) end
+        if K.img.panelFill then K.panel(f, 0); if Theme.paintBackdrop then Theme.paintBackdrop(f) end end
         if K.img.pill then K.pill(f, UDim2.new(0.55, 0, 0, 30), UDim2.fromOffset(8, 5), 0) end
     end
 
@@ -33293,6 +33870,7 @@ do
         if not quiet then cfgSave() end
         if UIAPI.SelfHud then pcall(UIAPI.SelfHud.refresh) end -- the self HUD comes and goes with this style
         if UIAPI.Menu then pcall(UIAPI.Menu.styleChanged) end -- so does the menu
+        if Theme.paintBackdrops then Theme.paintBackdrops() end
         return true, "UI style: " .. Cfg.uiStyle
     end
 
@@ -34079,12 +34657,12 @@ end
         local nameLbl = label(view, { Position = UDim2.fromOffset(10, 6), Size = UDim2.new(1, -20, 0, 18), TextSize = 13, Font = Enum.Font.GothamBold, Text = "" })
         local models, modelsFor = {}, nil
 
-        uiSlider(f, "Size", UDim2.fromOffset(16, 302), 264, { min = 0.4, max = 3, step = 0.1, value = L.size,
-            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.size = v end })
-        uiSlider(f, "Speed", UDim2.fromOffset(16, 346), 264, { min = 0, max = 4, step = 0.1, value = L.speed,
-            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.speed = v end })
-        uiSlider(f, "Height", UDim2.fromOffset(16, 390), 264, { min = -3, max = 12, step = 0.5, value = L.height,
-            format = function(v) return string.format("%+.1f", v) end, onChange = function(v) L.height = v end })
+        UIAPI.bind(uiSlider(f, "Size", UDim2.fromOffset(16, 302), 264, { min = 0.4, max = 3, step = 0.1, value = L.size,
+            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.size = v end }), function() return L.size end)
+        UIAPI.bind(uiSlider(f, "Speed", UDim2.fromOffset(16, 346), 264, { min = 0, max = 4, step = 0.1, value = L.speed,
+            format = function(v) return string.format("%.1fx", v) end, onChange = function(v) L.speed = v end }), function() return L.speed end)
+        UIAPI.bind(uiSlider(f, "Height", UDim2.fromOffset(16, 390), 264, { min = -3, max = 12, step = 0.5, value = L.height,
+            format = function(v) return string.format("%+.1f", v) end, onChange = function(v) L.height = v end }), function() return L.height end)
 
         -- middle: every pattern, searchable
         local search = make("TextBox", { Position = UDim2.fromOffset(294, 46), Size = UDim2.fromOffset(160, 28), BackgroundColor3 = PAL.PANEL,
@@ -35631,6 +36209,7 @@ ALIASES.elite = "hub"
     local function build(screenGui)
         local f = make("Frame", { Name = "EclipseDock", BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true, ZIndex = 20 }, screenGui)
         surface(f, 20)
+        Theme.addBackdrop(f, 20)
         D.frame = f
         D.scale = make("UIScale", {}, f)
         D.grip = make("TextButton", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -4), Size = UDim2.fromOffset(40, 14),
@@ -35720,6 +36299,7 @@ ALIASES.elite = "hub"
         local fit = make("UIScale", {}, S)
         local head = make("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, ZIndex = 21 }, S)
         surface(head, 11)
+        Theme.addBackdrop(head, 11)
         local title = make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "E C L I P S E", TextColor3 = Color3.new(1, 1, 1),
             TextSize = 14, Font = Enum.Font.GothamBlack, ZIndex = 22 }, head)
         local shine = make("UIGradient", { Offset = Vector2.new(-1, 0), Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(140, 145, 160)),
@@ -35767,6 +36347,7 @@ ALIASES.elite = "hub"
         local P = make("Frame", { Name = "EclipseProfile", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 270, 0.5, 0),
             Size = UDim2.fromOffset(250, 318), BackgroundColor3 = PAL.PANEL, BorderSizePixel = 0, Active = true, ZIndex = 40 }, screenGui)
         surface(P, 18)
+        Theme.addBackdrop(P, 18)
         D.profile = P
         local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 14), Size = UDim2.fromOffset(84, 84),
             BackgroundColor3 = PAL.CARD, BorderSizePixel = 0, ZIndex = 41 }, P)
@@ -41976,6 +42557,7 @@ end)()
         BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.08, BorderSizePixel = 0 }, gui)
     PL.frame = f
     corner(f, 16)
+    Theme.addBackdrop(f, 16)
     local rim = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, f)
     local rimG = make("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, PAL.ACCENT),
         ColorSequenceKeypoint.new(0.5, PAL.STROKE), ColorSequenceKeypoint.new(1, PAL.ACCENT) }) }, rim)
@@ -44633,6 +45215,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             BackgroundColor3=PAL.PANEL,BorderSizePixel=0},hud)
         corner(strip,12)
         stroke(strip,PAL.STROKE,1,.15)
+        Theme.addBackdrop(strip,12)
         status=label(strip,{Position=px(10,3),TextWrapped=true,TextSize=12,TextColor3=PAL.TEXT})
         dynamicNotice=label(strip,{Name="Confirmation",Text="",Size=ud(1,-20,0,40),Position=ud(0,10,1,-42),
             Visible=false,TextWrapped=true,TextSize=12,TextColor3=PAL.TEXT})
@@ -46028,11 +46611,11 @@ do
     UIAPI.CMD_CATEGORIES = { "Windows", "Movement", "Reanim", "Character", "Camera", "Players", "Tools & auras", "Alts",
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
-        Movement = { "moveui", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
+        Movement = { "moveui", "airwalk", "unairwalk", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
         Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
-        Reanim = { "reanim", "anim", "limbs" },
+        Reanim = { "reanim", "anim", "limbs", "animcopy", "sync", "mimic" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "giveaura", "takeaura", "auras" },
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
@@ -46595,6 +47178,11 @@ local function createUI()
         prefixBox.Text = table.concat(list, ", ")
         note("Prefix", table.concat(list, "  "), LIGHT)
     end)
+    local shownPrefixes = prefixBox.Text
+    UIAPI.bindPaint(prefixBox, function() -- the `prefix` command; text you are still editing is left alone
+        local now = table.concat(Cfg.prefixes, ", ")
+        if now ~= shownPrefixes and not prefixBox:IsFocused() then prefixBox.Text, shownPrefixes = now, now end
+    end)
 
     fieldLabel(gen, "Show/hide the whole UI: click, then press the key", 64)
     local uiKeyBtn = actionButton(gen, "", UDim2.new(0, 15, 0, 84), UDim2.new(1, -30, 0, 28))
@@ -46620,6 +47208,7 @@ local function createUI()
     introBtn.TextSize = 11
     local function introText() introBtn.Text = Cfg.skipIntro and "Intro: off" or "Intro: on" end
     introText()
+    UIAPI.bindPaint(introBtn, introText)
     introBtn.MouseButton1Click:Connect(function()
         Cfg.skipIntro = not Cfg.skipIntro
         cfgSave()
@@ -46700,18 +47289,18 @@ local function createUI()
         local LABELS = { "Mobile mode: auto (phones / tablets)", "Mobile mode: on", "Mobile mode: off" }
         local now = 1
         for i, m in ipairs(MODES) do if m == Cfg.mobileMode then now = i end end
-        uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 376), LABELS, now, function(i)
+        UIAPI.bind(uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 376), LABELS, now, function(i)
             local ok, msg = UIAPI.Mobile.set(MODES[i])
             note("Mobile", msg, ok and LIGHT or RED)
-        end)
+        end), function() return table.find(MODES, Cfg.mobileMode) or 1 end)
     end
     fieldLabel(gen, "Shift lock button on screen (tap to turn shift lock on / off, drag to move)", 416)
     do
         local MODES = { "auto", "on", "off" }
         local LABELS = { "Shift lock button: auto (phones / tablets)", "Shift lock button: always", "Shift lock button: never" }
-        uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 436), LABELS, table.find(MODES, Cfg.shiftlockButton) or 1, function(i)
+        UIAPI.bind(uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 436), LABELS, table.find(MODES, Cfg.shiftlockButton) or 1, function(i)
             H.shiftlockbutton({ MODES[i] })
-        end)
+        end), function() return table.find(MODES, Cfg.shiftlockButton) or 1 end)
     end
     -- the three volume sliders sit at the top of General (build 257): everything above moves down to make room
     UIAPI.VOL_TOP = 158
@@ -46749,13 +47338,13 @@ local function createUI()
     local look = pages.Look
     fieldLabel(look, "UI style (Kingdom Hearts: blue menus, glove / Sword Art Online: light panels, icon menu)", 4)
     local KH = UIAPI.KHStyle
-    uiDropdown(look, "UI style: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 24), KH.STYLES,
+    UIAPI.bind(uiDropdown(look, "UI style: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 24), KH.STYLES,
         table.find(KH.STYLES, Cfg.uiSkin or Cfg.uiStyle) or 1, function(_, name)
             task.spawn(function()
                 local ok, msg = KH.set(name)
                 note("UI style", msg, ok and LIGHT or RED)
             end)
-        end)
+        end), function() return table.find(KH.STYLES, Cfg.uiSkin or Cfg.uiStyle or "Standard") end)
     -- (the menu sounds switch is gone: Settings > General "Script volume" mutes / sets every Eclipse sound)
     local hudBtn = actionButton(look, "", UDim2.new(0, 15, 0, 58), UDim2.new(1, -30, 0, 28))
     hudBtn.TextSize = 12
@@ -46769,6 +47358,7 @@ local function createUI()
         end
     end
     hudText()
+    UIAPI.bindPaint(hudBtn, hudText)
     hudBtn.MouseButton1Click:Connect(function()
         task.spawn(function()
             local ok, msg = UIAPI.SelfHud.set(not Cfg.selfHud)
@@ -46836,7 +47426,7 @@ local function createUI()
     end)
 
     y = y + 6
-    fieldLabel(look, "Background image: id, rbxassetid, image URL or off [visibility 0-100]", y)
+    fieldLabel(look, "Background image, every window: id, link, file in workspace or off [0-100]", y)
     local imageBox = fieldBox(look, y + 20, Theme.image and Theme.image.src or ((type(Cfg.theme) == "table" and type(Cfg.theme.image) == "table" and Cfg.theme.image.src) or ""))
     imageBox.PlaceholderText = "e.g. 1234567890 60"
     local imageApply = actionButton(look, "Apply", UDim2.new(1, -85, 0, y + 20), UDim2.new(0, 70, 0, 28))
@@ -46848,17 +47438,29 @@ local function createUI()
             if Theme.image then imageBox.Text = Theme.image.src elseif ok then imageBox.Text = "" end
         end)
     end)
+    local shownImage = imageBox.Text
+    UIAPI.bindPaint(imageBox, function() -- `theme image ...` typed as a command
+        local im = type(Cfg.theme) == "table" and Cfg.theme.image
+        local now = type(im) == "table" and im.src or ""
+        if now ~= shownImage and not imageBox:IsFocused() then imageBox.Text, shownImage = now, now end
+    end)
     y = y + 60
+    UIAPI.bind(uiSlider(look, "Background image visibility", UDim2.new(0, 15, 0, y), 340, {
+        min = 0, max = 1, step = 0.05, value = Theme.image and Theme.image.visibility or 0.35,
+        format = function(v) return math.floor(v * 100 + 0.5) .. "%" end,
+        onChange = function(v) Theme.setImageVisibility(v) end,
+    }), function() return Theme.image and Theme.image.visibility end)
+    y = y + 50
 
     fieldLabel(look, "Script font (every window; Default = original fonts)", y)
     local fontChoices = UIFont.choices()
-    uiDropdown(look, "Font: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, y + 20), fontChoices,
+    UIAPI.bind(uiDropdown(look, "Font: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, y + 20), fontChoices,
         table.find(fontChoices, Cfg.uiFont) or 1, function(_, name)
             task.spawn(function()
                 local ok, msg = UIFont.set(name)
                 note("Font", msg, ok and LIGHT or RED)
             end)
-        end)
+        end), function() return table.find(fontChoices, Cfg.uiFont) or 1 end)
     y = y + 56
 
     -- applied a moment after the slider stops, not on every step of a drag
@@ -46874,6 +47476,7 @@ local function createUI()
             end)
         end,
     })
+    UIAPI.bind(scaleSlider, function() return UIFont.scale end)
     actionButton(look, "Reset text size", UDim2.new(0, 15, 0, y + 48), UDim2.new(1, -30, 0, 26)).MouseButton1Click:Connect(function()
         scaleSlider.set(1)
         local ok, msg = UIFont.setScale(1)
@@ -46884,13 +47487,13 @@ local function createUI()
     -- custom mouse cursor
     local Cur = UIAPI.Cursor
     fieldLabel(look, "Cursor (Custom: image id or URL below; its top-left corner points)", y)
-    uiDropdown(look, "Cursor: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, y + 20), Cur.CHOICES,
+    UIAPI.bind(uiDropdown(look, "Cursor: ", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, y + 20), Cur.CHOICES,
         table.find(Cur.CHOICES, Cfg.cursor) or 1, function(_, name)
             task.spawn(function()
                 local ok, msg = Cur.set(name)
                 note("Cursor", msg, ok and LIGHT or RED)
             end)
-        end)
+        end), function() return table.find(Cur.CHOICES, Cfg.cursor) or 1 end)
     local curBox = fieldBox(look, y + 56, Cfg.cursorImage or "")
     curBox.PlaceholderText = "custom cursor image id or URL"
     actionButton(look, "Use", UDim2.new(1, -85, 0, y + 56), UDim2.new(0, 70, 0, 28)).MouseButton1Click:Connect(function()
@@ -46900,11 +47503,11 @@ local function createUI()
             note("Cursor", msg, ok and LIGHT or RED)
         end)
     end)
-    uiSlider(look, "Cursor size", UDim2.new(0, 15, 0, y + 92), 340, {
+    UIAPI.bind(uiSlider(look, "Cursor size", UDim2.new(0, 15, 0, y + 92), 340, {
         min = 16, max = 128, step = 2, value = Cfg.cursorSize or 40,
         format = function(v) return math.floor(v) .. " px" end,
         onChange = function(v) Cur.setSize(v) end,
-    })
+    }), function() return tonumber(Cfg.cursorSize) end)
     y = y + 140
     look.CanvasSize = UDim2.new(0, 0, 0, y)
 

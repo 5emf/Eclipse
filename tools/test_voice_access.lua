@@ -160,7 +160,7 @@ local function uiWindow(p,key,title,size,pos)
     UIAPI.panels[key]=f
     return f
 end
-local Theme={presets=VOICE_PRESETS,usePreset=function(name)UIAPI.theme=name end}
+local Theme={addBackdrop=function()end,presets=VOICE_PRESETS,usePreset=function(name)UIAPI.theme=name end}
 UIAPI.KHStyle={STYLES={"Standard","Kingdom Hearts","Sword Art Online",VOICE_STYLES}}
 local Aura={order={"reaper","rose_inferno","locked"}}
 local worn,wears=nil,0
