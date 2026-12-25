@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-324" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-325" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -6681,8 +6681,10 @@ do
     -- pure: is your mic open? r = what can be read: icon (the top bar's image or nil), muted / active (the mic device),
     -- paused (voice's publish switch); anything unreadable is nil. Any one clear sign is enough -> what told us, or nil.
     function VCB.openSign(r)
-        if type(r.icon) == "string" and r.icon ~= "" and not r.icon:lower():find("muted", 1, true)
-            and r.icon:find("VoiceChat", 1, true) then return "the top bar icon" end
+        local icon = type(r.icon) == "string" and r.icon:lower() or ""
+        -- ("Unmuted0.png" holds the word "muted": build 324 took an open mic for a closed one)
+        local shut = icon == "" or icon:gsub("unmuted", ""):find("muted", 1, true) or icon:find("connecting", 1, true) or icon:find("error", 1, true)
+        if not shut then return "the top bar icon" end
         if r.muted == false and r.paused == false then return "the mic device and the voice switch" end
         if r.paused == false and r.muted == nil then return "the voice switch" end
         if r.muted == false and r.active == true and r.paused == nil then return "the mic device" end
@@ -6733,6 +6735,15 @@ do
                     micToggle and "found" or "MISSING", iconHolder and "found" or "MISSING", redDot and "found" or "missing"))
 
                 VCB.goOn, VCB.waiting = nil, true
+                if UIAPI and UIAPI.Mic and UIAPI.Mic.unstick then UIAPI.Mic.unstick() end -- a self mute of ours must not hide your unmute
+                -- leaveVoice / joinVoice take their time: wait for them (10 s at most)
+                local function finish(name)
+                    local done, okV, why = false, nil, nil
+                    task.spawn(function() okV, why = pcall(function() voiceService[name](voiceService) end); done = true end)
+                    local t = 0
+                    while not done and t < 10 do task.wait(0.25); t = t + 0.25 end
+                    VCB.log(name .. (not done and ": no answer after 10 s" or okV and ": done" or ": " .. tostring(why)))
+                end
                 say("Unmute your mic in Roblox's top bar. Already unmuted? Press Continue.")
                 note("Anti VC Ban", "Unmute your mic to continue")
                 -- everything that can tell, read again each time
@@ -6766,7 +6777,7 @@ do
                 pcall(function() UIAPI.Mic.device(plr).Muted = false end)
                 task.wait(4)
                 say("Leaving voice chat")
-                task.spawn(function() pcall(function() voiceService:leaveVoice() end) end)
+                finish("leaveVoice")
                 task.wait(2)
                 if type(getconnections) == "function" then
                     local okC, list = pcall(getconnections, voiceInternal.StateChanged)
@@ -6793,7 +6804,7 @@ do
                 end
                 task.wait(1)
                 say("Joining voice chat again")
-                task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
+                finish("joinVoice")
                 task.wait(2)
                 findMicNodes()
 
@@ -44711,9 +44722,20 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     local shown = {}
     local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
     MC.repaint = paint
-    -- Voice is closed in two places: Roblox's publish switch (others stop hearing you) and the mic device. While Eclipse
-    -- listens for voice commands the device stays open, but only once the publish switch reads closed.
+    -- A mute is Roblox's publish switch (others stop hearing you), nothing else. Builds 322-324 also muted the mic device,
+    -- and Roblox's own mic button does not undo that: you stayed silent, anti VC ban never saw your mic open and voice
+    -- commands heard nothing. The device is only muted when the switch does not close, and given back as soon as it does.
     -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
+    function MC.unstick()
+        if not MC.devMuted then return end
+        local d = MC.devMuted
+        MC.devMuted = nil
+        pcall(function() d.Muted = false end)
+    end
+    local function muteDevice()
+        local d = MC.device(plr)
+        if d and not d.Muted and pcall(function() d.Muted = true end) then MC.devMuted = d end
+    end
     function MC.apply()
         if VCB.state == "running" then paint(); return end
         local once = not MC.managed()
@@ -44721,13 +44743,16 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
         local okP = pcall(function() internal:PublishPause(want) end)
         local d = MC.device(plr)
-        local reads = paused()
-        local closed = okP and reads ~= false -- (an executor that cannot read it back: trust the call, as older builds did)
-        local dev = want and not (MC.listening and closed)
-        if d then
-            pcall(function() d.Muted = dev end)
-            if VCB.state == "active" and not dev and not d.Active then pcall(function() d.Active = true end) end
+        if want then
+            if not okP then muteDevice() end
+        else
+            MC.devMuted = nil
+            if d then
+                if d.Muted then pcall(function() d.Muted = false end) end
+                if VCB.state == "active" and not d.Active then pcall(function() d.Active = true end) end
+            end
         end
+        if want ~= MC.applied then MC.wrongSince = nil end
         MC.dev, MC.applied = d, want
         VCB.muted, MC.mine = want, want
         if once then MC.base = nil end
@@ -44739,14 +44764,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.base, MC.held = on and true or false, false
         MC.apply()
     end
-    function MC.setListening(on) 
-        MC.listening = on and true or false
-        if not MC.managed() then
-            if not (MC.mine and paused() == true) then return end -- not muted by Eclipse: Roblox's button decides
-            MC.base = true
-        end
-        MC.apply()
-    end
+    function MC.setListening(on) MC.listening = on and true or false end
     function MC.setMode(mode)
         if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
         Cfg.micMode = mode
@@ -44972,7 +44990,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             local d = MC.device(plr)
             local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
             local p = paused()
-            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and d.Muted and (not want or (MC.listening and p ~= false))) then MC.apply() end
+            if d ~= MC.dev or want ~= MC.applied or (p ~= nil and p ~= want) or (d and not want and d.Muted) then MC.apply() end
+            if want and p == false then -- the switch says open although it should be closed: a second later the device closes
+                MC.wrongSince = MC.wrongSince or now
+                if now - MC.wrongSince >= 1 then muteDevice() end
+            else
+                MC.wrongSince = nil
+                if p == true then MC.unstick() end
+            end
         end
         if MC.deaf then MC.keepDeaf() end
         if VCB.state == "active" and VCB.micToggle then
@@ -44988,7 +45013,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end
         end
     end))
-    if Cfg.micMode ~= "toggle" then MC.base = Cfg.micMode == "talk" end
+    if Cfg.micMode ~= "toggle" then MC.base = true end -- starting Eclipse never opens your mic by itself
     if VCB.state == "active" then MC.base = MC.device(plr) == nil or paused() ~= false end
     task.defer(MC.apply)
 
@@ -45077,7 +45102,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local out = { "Eclipse build " .. tostring(SCRIPT_BUILD) .. ", place " .. tostring(game.PlaceId),
             "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
             "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
-                .. ", voice switch paused " .. tostring(paused()) }
+                .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil) }
         local d = MC.device(plr)
         out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
             or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
@@ -45789,7 +45814,8 @@ end)()
             if bypassed() then return A.reattach(g) end
             return A.stop("Input disconnected. Reconnect when ready.",true)
         end
-        local inactive=not input.Active and not bypassed() -- Active can stay false after the bypass joins voice again
+        local ours=UIAPI.Mic and UIAPI.Mic.mine
+        local inactive=not input.Active and not bypassed() and not ours -- Active can stay false after the bypass joins voice again
         if input.Muted or inactive or s.play or s.hold then
             routeOff(g)
             s.mic=input.Muted and "Muted" or inactive and "Inactive" or "Paused for playback"
@@ -45804,7 +45830,7 @@ end)()
         local w=wire(r,input,stt)
         local function valid()
             return alive() and s.capture==g and g.route==r and not s.play and not s.hold
-                and input.Parent and input.Player==plr and (input.Active or bypassed()) and not input.Muted
+                and input.Parent and input.Player==plr and (input.Active or bypassed() or (UIAPI.Mic and UIAPI.Mic.mine)) and not input.Muted
         end
         local function sync()
             if not valid() then return end

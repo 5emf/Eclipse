@@ -87,7 +87,7 @@ local function setup(opts)
         wait = function(t)
             clock = clock + (t or 0)
             if clock >= (opts.openAt or 3) then
-                if opts.topbar then icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png" end
+                if opts.topbar then icon.Image = "rbxasset://textures/ui/VoiceChat/MicLight/Unmuted0.png" end
                 if opts.publishOpens ~= false then paused = false end
             end
         end,
@@ -153,6 +153,8 @@ end
 do
     local V = setup({ handlers = 1 }).VCB
     local on, off = "rbxasset://textures/ui/VoiceChat/MicLight/Unmuted0.png", "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
+    check(V.openSign({ icon = on, paused = true }) and V.openSign({ icon = on, muted = true, paused = true }), "Unmuted0.png is an open mic")
+    check(not V.openSign({ icon = "rbxasset://textures/ui/VoiceChat/MicLight/Connecting.png" }), "still connecting")
     check(V.openSign({ icon = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png", paused = true }), "icon open")
     check(not V.openSign({ icon = off, muted = true, paused = true }) and not V.openSign({}) and not V.openSign({ icon = "" }), "muted or nothing to read")
     check(V.openSign({ icon = off, muted = false, paused = false }), "a stale muted icon does not hide an open mic")
