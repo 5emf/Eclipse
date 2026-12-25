@@ -142,7 +142,7 @@ do
                 if c == "AudioAnalyzer" then setmetatable(o, { __index = function(_, k) if k == "PeakLevel" then return sounding() and 0.02 or 0 end end }) end
                 return o
             end, label = function() return { SetAttribute = function() end } end, corner = function() end, stroke = function() return {} end, parentGui = function() end, PAL = {},
-            UDim2 = { new = function() end, fromOffset = function() end, fromScale = function() end }, Color3 = { fromRGB = function() end }, note = function(_, m) W.notes[#W.notes + 1] = m end, LIGHT = 1, RED = 2,
+            UDim2 = { new = function() end, fromOffset = function() end, fromScale = function() end }, Vector2 = { new = function() end }, Color3 = { fromRGB = function() end }, note = function(_, m) W.notes[#W.notes + 1] = m end, LIGHT = 1, RED = 2,
             firesignal = function() if kind == "manager" then W.presses = W.presses + 1; W.manager = not W.manager; W.pic.Image = "rbxasset://x/MicLight/" .. (W.manager and "Unmuted0.png" or "Muted.png") end end,
             task = { spawn = thread, defer = function(f) f() end, delay = function() end, wait = function(n) return coroutine.yield(n) end } }, { __index = _G })
         assert(load(slice("-- BEGIN ECLIPSE MIC\n", "-- END ECLIPSE MIC"), "mic", "t", env))()
@@ -178,6 +178,17 @@ do
     F.MC.mute(true); F.run(1); check(F.closed and not F.active and F.presses == 1, "a Roblox voice manager with its own mind: muting presses its button once")
     F.run(3); check(F.closed and F.presses == 1, "and it stays muted")
     F.MC.mute(false); F.run(3); check(F.sounding() and F.presses == 2 and F.MC.way == 1, "unmuting too, and it stays open")
+    -- Eclipse's voice display without anti VC ban: Roblox's button stays in charge and follows
+    local G = world("manager"); G.env.VCB.state = "idle"; G.env.UIAPI.isAltClient = function() return false end; G.manager = true; G.pic.Image = "rbxasset://x/MicLight/Unmuted0.png"; G.active = true; G.closed = false
+    G.run(1); check(not G.MC.pill, "no mic button of its own by default")
+    G.env.Cfg.micUi = true; G.run(1); check(G.MC.pill and not G.MC.muted() and G.toggle.Visible, "always show: the button is there, Roblox's stays")
+    check((G.MC.pillLevel or 0) > 0.01, "the line shows your level")
+    G.MC.press(); G.run(2); check(G.closed and not G.active and G.presses == 1 and G.MC.muted(), "muted through Roblox's own button")
+    G.MC.press(); G.run(2); check(G.sounding() and G.presses == 2 and not G.MC.muted(), "and open again")
+    G.MC.setDeafened(true); G.run(1); check(G.closed and G.MC.deaf and G.MC.buttonText():find("Deafened", 1, true), "deafen: mic closed, everyone muted")
+    G.MC.setDeafened(false); G.run(1); check(G.sounding() and not G.MC.deaf, "undeafen: the mic is open as before")
+    G.MC.mute(true); G.run(1); G.MC.setDeafened(true); G.run(1); G.MC.setDeafened(false); G.run(1); check(G.closed and not G.MC.deaf, "it was muted before: stays muted")
+    G.MC.setDeafened(true); G.run(1); G.MC.mute(false); G.run(1); check(G.sounding() and not G.MC.deaf and not G.MC.deafMic, "unmuting ends it")
     local B = world("active"); B.MC.mute(false); B.run(6); check(B.sounding() and B.MC.way == 2, "a mic that must also be set here: the second way (" .. tostring(B.MC.way) .. ")")
     local C = world("old"); C.MC.mute(false); C.run(8); check(not C.closed and C.MC.way == 1 and not C.MC.unsure and #C.notes == 0 and C.MC.told == "not needed (older voice)", "older voice: the switch is the mic, no false alarm")
     C.allowed = false; C.internal.VoiceChatState = { Name = "Ended" }; C.run(2)
@@ -244,7 +255,7 @@ do
     ev:fire(nil, nil, { { userId = 3, isSignalActive = false } }); for _ = 1, 40 do tick() end; check(not MC.items[3].gui.Enabled, "and goes away")
     people = { plr, old }; tick(); check(it.gui.dead and m.analyzer.dead and not MC.items[2], "someone leaving takes their icon along")
     check(table.concat(MC.report(), "\n"):find("Player 2: device none", 1, true), "the voice report builds")
-    VCB.state = "idle"; tick(); check(not next(MC.items) and not next(MC.meters), "off with the bypass")
+    VCB.state = "idle"; Cfg.micUi = true; tick(); check(next(MC.items), "icons without the bypass when always shown"); Cfg.micUi = false; tick(); check(not next(MC.items) and not next(MC.meters), "off with the bypass")
 end
 
 -- custom commands and run on load --------------------------------------------------------------------------------

@@ -63,3 +63,14 @@ Also in Roblox's API (names from the @rbxts/types typings, not tried): `VoiceCha
 - Roblox's voice manager takes your mic off its list of users when voice ends and puts it back on "Joined". If it misses that (the
   bypass disables the handler in between), it closes the mic as soon as the server says it records, and its own mic button is ignored.
   Build 330 therefore tells the disabled handler about the rejoin before it goes quiet for good.
+
+## How the others build their voice UI (read for build 332)
+
+| | M7 V2 | AK Admin | Eclipse 332 |
+|---|---|---|---|
+| Needs the bypass | no, every switch works alone | no UI, only `mute` / `unmute` | no with "Always show it" |
+| Icons above heads | AudioAnalyzer per mic, 5 times a second, 42 studs, click = mute | - | the same idea, 10 times a second, 80 studs, plus voice's own talking flag |
+| Self mute | sets the device's Muted and Active on this PC and the publish switch | publish switch | Roblox's own button, publish switch, server remote |
+| Deafen | everyone + yourself | - | the same, and your mic comes back as it was |
+| Status | banner "SELF MUTED / TALKING 00:12" | - | draggable button with state, clock and your level |
+| Someone joins while deafened | muted at once | - | muted within half a second |

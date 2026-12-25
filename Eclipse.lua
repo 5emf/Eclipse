@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-331" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-332" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -452,7 +452,7 @@ local Cfg = {
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
     preloadedSig = "", -- the preloaded list this device's downloads were last checked against
-    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, micHearMuted = false, -- voice chat window (UIAPI.Mic)
+    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, micUi = false, micHearMuted = false, -- voice chat window (UIAPI.Mic)
     runOnLoad = {}, customCmds = {}, -- commands run when Eclipse starts; name -> "command; command" (UIAPI.Auto)
     slowerSteps2 = 10, fasterSteps2 = 10, -- the second pair of reanim speed keys (0.1x steps)
     airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
@@ -44999,12 +44999,12 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             if not publish(true) then muteDevice() end
             if (want ~= MC.wasMuted or MC.force) and not MC.hears() then -- as Roblox's own mute does
                 tellServer(false)
-                if VCB.state == "active" then syncRoblox(false) end
+                syncRoblox(false)
             end
         else
             MC.devMuted, MC.wrongSince = nil, nil
             if d and d.Muted then pcall(function() d.Muted = false end) end
-            if once then publish(false); tellServer(true) elseif not MC.opening then MC.open() end
+            if once then syncRoblox(true); publish(false); tellServer(true) elseif not MC.opening then MC.open() end
         end
         if once then MC.base = nil end
         if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
@@ -45013,7 +45013,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
     VCB.applyPaused = function(value) MC.base = value and true or false; MC.force = true; MC.apply(); MC.force = nil end
     function MC.mute(on)
-        if not on then MC.reopens = 0 end
+        if not on then
+            MC.reopens = 0
+            if MC.deafMic then -- speaking again: you hear the others again as well
+                local was = MC.deafMic
+                MC.deafMic = nil
+                if not was.deaf then MC.setDeaf(false) end
+            end
+        end
         MC.base, MC.held = on and true or false, false
         MC.force = true -- asked for by hand: Roblox's button is brought in line even if Eclipse believed this already
         MC.apply()
@@ -45071,6 +45078,24 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.deafened = {}
         paint()
     end
+    -- deafen: you hear nobody and nobody hears you; undeafen gives your mic back the way it was. Unmuting ends it too.
+    function MC.setDeafened(on)
+        on = on and true or false
+        if on == (MC.deafMic ~= nil) then return end
+        if on then
+            local was = { base = MC.base, muted = MC.muted(), deaf = MC.deaf }
+            MC.setDeaf(true)
+            MC.mute(true)
+            MC.deafMic = was
+        else
+            local was = MC.deafMic
+            MC.deafMic = nil
+            if not was.deaf then MC.setDeaf(false) end
+            if not was.muted then MC.mute(false)
+            elseif Cfg.micMode ~= "toggle" then MC.base = was.base; MC.apply() end
+        end
+        paint()
+    end
     function MC.keepDeaf()
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr and not Mute.players[p.UserId] then MC.deafened[p.UserId] = true; Mute.set(p, true) end
@@ -45079,7 +45104,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end
 
     ------------------------------------------------------------ mic icons above heads
-    function MC.iconsOn() return Cfg.micIcons ~= false and VCB.state == "active" and not UIAPI.isAltClient() end
+    function MC.iconsOn() return Cfg.micIcons ~= false and (VCB.state == "active" or Cfg.micUi == true) and not UIAPI.isAltClient() end
     -- Games on Roblox's older voice have no mic device to measure: voice's participant list says who is talking there.
     MC.signals = {}
     pcall(function()
@@ -45093,6 +45118,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     pcall(function() -- voice's own opinion on whether your mic gives sound (for `vc debug`)
         table.insert(conns, internal.PlayerMicActivitySignalChange:Connect(function(info)
             if type(info) == "table" and info.isActive == true then MC.voiceHeard = os.clock() end
+            if type(info) == "table" then MC.selfTalks = info.isActive == true end
         end))
     end)
     local function dropMeter(uid)
@@ -45151,6 +45177,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.items[p.UserId] = it
         return it
     end
+    -- a short glide between two steps, so the icons do not jump ten times a second
+    local function glide(obj, props)
+        if TweenService and not UIAPI.lowEnd() then
+            if pcall(function() TweenService:Create(obj, TweenInfo.new(0.14, Enum.EasingStyle.Quad), props):Play() end) then return end
+        end
+        for k, v in pairs(props) do obj[k] = v end
+    end
     local function stepIcons(now)
         MC.loadArt()
         local here = {}
@@ -45170,10 +45203,18 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 if it.gui.Enabled ~= on then it.gui.Enabled = on end
                 if on then
                     it.pic.Image = muted and MC.art.off or MC.art.on
-                    it.pic.ImageColor3 = muted and Color3.fromRGB(255, 95, 112) or Color3.new(1, 1, 1)
-                    it.ring.BackgroundColor3 = muted and Color3.fromRGB(255, 95, 112) or Color3.fromRGB(120, 255, 176)
-                    it.ring.Size = UDim2.fromScale(0.78 + loud * 0.22, 0.78 + loud * 0.22)
-                    it.ring.BackgroundTransparency = muted and 0.55 or 0.75 - loud * 0.45
+                    -- louder = greener and wider; muted = a still red ring on a dark red chip
+                    local c = muted and Color3.fromRGB(255, 95, 112) or Color3.fromRGB(math.floor(235 - loud * 115), 255, math.floor(245 - loud * 69))
+                    local size = muted and 0.84 or 0.78 + loud * 0.22
+                    if it.muted ~= muted then
+                        it.muted = muted
+                        it.chip.BackgroundColor3 = muted and Color3.fromRGB(46, 14, 22) or Color3.fromRGB(18, 18, 22)
+                    end
+                    if not (muted and it.still) then
+                        glide(it.pic, { ImageColor3 = c })
+                        glide(it.ring, { BackgroundColor3 = c, Size = UDim2.fromScale(size, size), BackgroundTransparency = muted and 0.55 or 0.75 - loud * 0.45 })
+                    end
+                    it.still = muted
                 end
             end
         end
@@ -45191,11 +45232,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     function MC.buttonText()
         local muted, mode = MC.muted(), Cfg.micMode
         local key = Cfg.micKey ~= "" and Cfg.micKey or "here"
+        if MC.offline() then return "Voice disconnected" end
+        if MC.deafMic then return "Deafened  " .. MC.clock(os.clock() - (MC.since or os.clock())) end
         if mode == "talk" and muted then return "Hold " .. key .. " to talk" end
         if mode == "mute" and not muted then return "Live - hold " .. key .. " to mute" end
         return (muted and "Muted  " or "Live  ") .. MC.clock(os.clock() - (MC.since or os.clock()))
     end
-    local function wantPill() return VCB.state == "active" or Cfg.micMode ~= "toggle" end
+    local function wantPill() return VCB.state == "active" or Cfg.micMode ~= "toggle" or (Cfg.micUi == true and not UIAPI.isAltClient()) end
     local function buildPill()
         MC.loadArt()
         local gui = make("ScreenGui", { Name = "EclipseMicButton", ResetOnSpawn = false, DisplayOrder = 44, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
@@ -45210,7 +45253,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local text = label(b, { Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -40, 1, 0), Text = "", TextSize = 12, Font = Enum.Font.GothamBold,
             TextTruncate = Enum.TextTruncate.AtEnd })
         pcall(function() text:SetAttribute("EclipseNoFit", true); f:SetAttribute("EclipseSound", "none") end)
+        local level = make("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -4), Size = UDim2.fromOffset(0, 2), BackgroundColor3 = LIVE, BorderSizePixel = 0 }, f)
+        corner(level, 1)
         b.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then MC.setDeafened(not MC.deafMic); return end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 MC.press()
                 local c
@@ -45220,7 +45266,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end
         end)
         parentGui(gui)
-        MC.pill = { gui = gui, frame = f, img = img, text = text, rim = rim }
+        MC.pill = { gui = gui, frame = f, img = img, text = text, rim = rim, line = level }
     end
     local function paintPill()
         if not wantPill() then
@@ -45236,6 +45282,19 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if L.text.Text ~= t then L.text.Text = t end
     end
     shown[#shown + 1] = paintPill
+    -- the line under the text shows that your mic gives sound
+    local function stepLevel()
+        local L = MC.pill
+        if not L then return end
+        local peak = 0
+        if not MC.muted() then
+            peak = ownLevel()
+            if peak == 0 and MC.selfTalks and not MC.device(plr) then peak = 0.12 end
+        end
+        MC.pillLevel = MC.smooth(MC.pillLevel, peak)
+        local w = math.floor(math.min(1, MC.pillLevel * 4) * 150)
+        if w ~= L.width then L.width = w; glide(L.line, { Size = UDim2.fromOffset(w, 2) }) end
+    end
     table.insert(VCB.listeners, function()
         if VCB.state == "running" then MC.handedOver, MC.way, MC.reopens = nil, nil, 0 end -- a new run starts afresh
         paint()
@@ -45252,6 +45311,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                 if not ok then MC.iconError = tostring(err) end -- shown by `vc debug`
             end
         elseif next(MC.items) or next(MC.meters) then MC.clearIcons() end
+        if MC.pill and now - (MC.levelAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then MC.levelAt = now; pcall(stepLevel) end
         -- ten times a second while the bypass is on: note what changes, and close at once what should be closed
         if VCB.state == "active" and now - (MC.seenAt or 0) >= 0.1 then
             MC.seenAt = now
@@ -45306,6 +45366,10 @@ cmdDocs.roll = "roll - Roll for one of your auras"
                     MC.shutSince = nil
                 end
             end
+        end
+        if not MC.managed() and (MC.pill or Cfg.micUi) then -- Roblox's own button was used: the clock starts again
+            local m = MC.muted()
+            if m ~= MC.sawMuted then MC.sawMuted, MC.since = m, now; paint() end
         end
         if MC.deaf then MC.keepDeaf() end
         if VCB.state == "active" and VCB.micToggle and not MC.handedOver then
@@ -45365,10 +45429,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             function(v) return v == "" and "none (click to set)" or v end, true)
         if type(paintKey) == "function" then syncers[#syncers + 1] = function() if not UIAPI.capturingKey then paintKey() end end end
         hint("Without push to talk the key switches self mute. On a phone, hold the floating mic button.", 28)
+        switch("Deafen (you hear nobody, nobody hears you)", function() return MC.deafMic ~= nil end, MC.setDeafened)
+        sectionTitle(body, add, "Eclipse's voice display")
+        switch("Always show it (no anti VC ban needed)", function() return Cfg.micUi == true end, function(on) Cfg.micUi = on; cfgSave(); paint() end)
+        hint("The floating mic button with your level, and mic icons above heads. Roblox's own mic button stays and follows it. Right-click the floating button to deafen.", 42)
         sectionTitle(body, add, "Everyone else")
         switch("Mute everyone (only for you)", function() return MC.deaf end, MC.setDeaf)
         switch("Mic icons above heads", function() return Cfg.micIcons ~= false end, function(on) Cfg.micIcons = on; cfgSave() end)
-        hint("Shown while anti VC ban is active, because Roblox's own icons stop working then. Click one to mute that player for you.", 40)
+        hint("They show who talks and how loud. Click one to mute that player for you.", 28)
         sectionTitle(body, add, "Voice commands")
         local lb = uiButton(body, "", UDim2.fromOffset(IW, 32), UDim2.fromOffset(12, add(38)), function() H.listen({ UIAPI.voiceListening() and "off" or "on" }) end)
         syncers[#syncers + 1] = function() lb.Text = UIAPI.voiceListening() and "Stop listening" or "Start listening" end
@@ -45405,7 +45473,15 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         Cfg.micKey = found; cfgSave(); paint()
         note("Mic", found == "" and "Mic key cleared" or "Mic key: " .. found, LIGHT)
     end)
-    command("micicons", "micicons [on|off] - Mic icons above heads while anti VC ban is active", function(a)
+    command("deafen", "deafen [on|off] - You hear nobody and nobody hears you; off gives your mic back as it was", function(a)
+        MC.setDeafened(parseToggle(a[1], MC.deafMic == nil))
+        note("Mic", MC.deafMic and "Deafened" or "You hear everyone again", LIGHT)
+    end)
+    command("micui", "micui [on|off] - Eclipse's mic button and mic icons above heads, also without anti VC ban", function(a)
+        Cfg.micUi = parseToggle(a[1], Cfg.micUi ~= true); cfgSave(); paint()
+        note("Mic", "Eclipse's voice display " .. (Cfg.micUi and "always on" or "only with anti VC ban or push to talk"), LIGHT)
+    end)
+    command("micicons", "micicons [on|off] - Mic icons above heads (part of Eclipse's voice display)", function(a)
         Cfg.micIcons = parseToggle(a[1], Cfg.micIcons ~= false); cfgSave()
         note("Mic", "Mic icons " .. (Cfg.micIcons and "on" or "off"), LIGHT)
     end)
