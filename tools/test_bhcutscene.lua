@@ -48,7 +48,7 @@ local size = tonumber(src:match('FILE = { "Swallowed_v1.lua", (%d+),'))
 local f = assert(io.open("assets/blackhole/Swallowed_v1.lua", "rb"))
 local body = f:read("a"); f:close()
 ok(size == #body, "pinned size matches the file (" .. tostring(size) .. " vs " .. #body .. ")")
-local pa = assert(src:find("    function I.parseKeyframes(src)", 1, true))
+local pa = assert(src:find("    I.POSE_FN = {", 1, true))
 local pb = assert(src:find("    -- pure: the pose table at time t", pa, true))
 local I = {}
 assert(load("local I = ...\n" .. src:sub(pa, pb - 1), "parse", "t", setmetatable({ CFrame = { new = function(...) return { ... } end } }, { __index = _G })))(I)

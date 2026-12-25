@@ -6,11 +6,14 @@ Run it by hand the same way:  python3 tools/import_anims.py [--keep]
 
 What it reads (by content, not by name):
   * keyframe tables in Lua: `return { ["Name"] = { {Time = .., Data = { ["Part"] = CFrame.new(..) }}, ... } }`
-    (also without the name wrapper), in .lua / .dat / .txt files
+    (also without the name wrapper), in .lua / .dat / .txt files. A pose may be a product:
+    `CFrame.new(..) * CFrame.Angles(math.rad(..), ..)`, fromEulerAnglesXYZ / YXZ, fromOrientation, identity.
+    Only a frame's Data block counts (some exporters add a second table measured from the root). Several
+    named animations in one file are kept apart
   * keyframes in JSON, wherever they sit in the file (a whole file, or lists under keys of a bigger
     JSON, each its own animation named after its key): a list of `{t | Time | time, d | Data | data |
     Poses | poses}` frames whose parts are 12 or 3 numbers, `{"CFrame": {"Orientation": [rx, ry, rz]
-    (radians), "Position": [x, y, z]}}` (or Orientation / Position without the CFrame level) or a
+    (radians, X-Y-Z order), "Position": [x, y, z]}}` (or Orientation / Position without the CFrame level) or a
     "CFrame.new(...)" string; also in .dat / .txt files whose text is JSON
   * recordings split over several files: a `{"type": "recorded_cache", "stamp", "parts": [...]}`
     manifest's part files (each a frame list) are joined in order into one animation, "Recorded <stamp>"
@@ -23,11 +26,13 @@ What it writes:
 Several files with the same name (Foo.lua, custom_Foo.dat, custom_Foo.json): files with exactly the same
 keyframes are imported once; different ones are all kept and numbered: Foo, Foo 2, Foo 3 ... (.lua first,
 then .dat, .txt, .json, then by path). An animation with the name of one already in anims/ replaces it.
+A recording that rewinds onto itself has the overlap cut; different poses at one time are spread up to the next.
 anims/incoming/ is emptied afterwards unless --keep is given.
 """
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -37,7 +42,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANIMS = os.path.join(ROOT, "anims")
 INCOMING = os.path.join(ANIMS, "incoming")
-NUM = r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 PRIORITY = {".lua": 0, ".dat": 1, ".txt": 2, ".json": 3}
 MAX_ZIP_TOTAL = 4 * 1024 ** 3  # refuse zips that would unpack past 4 GB
 
@@ -70,35 +75,162 @@ def file_name(label):
     return re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_") + ".lua"
 
 
-def parse_lua(text):
-    """Keyframes from a Lua keyframe table, or None. Returns [(time, [(part, [numbers])])]."""
-    if "CFrame.new" not in text or not re.search(r"\bTime\s*=", text):
-        return None
-    starts = [(m.start(), m.group(1)) for m in re.finditer(r"\bTime\s*=\s*(" + NUM + ")", text)]
-    frames = []
-    for i, (pos, t) in enumerate(starts):
-        end = starts[i + 1][0] if i + 1 < len(starts) else len(text)
-        data = []
-        for pm in re.finditer(r'\[\s*"((?:[^"\\]|\\.)*)"\s*\]\s*=\s*CFrame\.new\(([^)]*)\)', text[pos:end]):
-            nums = re.findall(NUM, pm.group(2))
-            if len(nums) in (0, 3, 12):
-                data.append((pm.group(1), nums))
-        if data:
-            frames.append((float(t), data))
-    return frames
+TERM = r"CFrame\.\w+(?:\s*\((?:[^()]|\([^()]*\))*\))?"
+POSE = re.compile(r"""(?:\[\s*(?:"([^"]*)"|'([^']*)')\s*\]|\b([A-Za-z_]\w*))\s*=\s*(""" + TERM + r"(?:\s*\*\s*" + TERM + r")*)")
+SIMPLE = re.compile(r'\[\s*"([^"]*)"\s*\]\s*=\s*CFrame\.new\(([^()]*)\)')
+PLAIN = re.compile(r"CFrame\.new\(([^()]*)\)\Z")
+HEADER = re.compile(r"""\[\s*(?:"([^"]*)"|'([^']*)')\s*\]\s*=\s*\{\s*\{""")
 
 
-TIME_KEYS = ("t", "Time", "time")
-DATA_KEYS = ("d", "Data", "data", "Poses", "poses")
+def euler_xyz(rx, ry, rz):
+    """Roblox CFrame.Angles / fromEulerAnglesXYZ (radians): the 9 rotation numbers, R = Rx * Ry * Rz."""
+    cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
+    return [cy * cz, -cy * sz, sy,
+            cx * sz + sx * sy * cz, cx * cz - sx * sy * sz, -sx * cy,
+            sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy]
 
 
-def from_orientation(rx, ry, rz):
-    """Roblox CFrame.fromOrientation (= fromEulerAnglesYXZ, radians): the 9 rotation numbers, R = Ry * Rx * Rz."""
-    import math
+def euler_yxz(rx, ry, rz):
+    """Roblox CFrame.fromOrientation / fromEulerAnglesYXZ (radians): R = Ry * Rx * Rz."""
     cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
     return [cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
             cx * sz, cx * cz, -sx,
             -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx]
+
+
+def multiply(a, b):
+    """Two 12-number CFrames (x, y, z, rows of the rotation) -> their product."""
+    out = [a[i] + sum(a[3 + i * 3 + k] * b[k] for k in range(3)) for i in range(3)]
+    for i in range(3):
+        for j in range(3):
+            out.append(sum(a[3 + i * 3 + k] * b[3 + k * 3 + j] for k in range(3)))
+    return out
+
+
+def lua_number(s):
+    m = re.fullmatch(r"\s*(-?)\s*math\.rad\s*\(\s*(" + NUM + r")\s*\)\s*", s)
+    if m:
+        return math.radians(float(m.group(2))) * (-1 if m.group(1) else 1)
+    m = re.fullmatch(r"\s*(" + NUM + r")\s*", s)
+    return float(m.group(1)) if m else None
+
+
+EULER = {"Angles": euler_xyz, "fromEulerAnglesXYZ": euler_xyz, "fromEulerAnglesYXZ": euler_yxz, "fromOrientation": euler_yxz}
+ONE = [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0]
+
+
+def pose_numbers(expr):
+    """A pose's Lua expression -> its 0 / 3 / 12 numbers (kept as written when it is a plain CFrame.new), or None."""
+    m = PLAIN.match(expr)
+    if m:
+        args = [x.strip() for x in m.group(1).split(",")] if m.group(1).strip() else []
+        if len(args) in (0, 3, 12) and all(re.fullmatch(NUM, x) for x in args):
+            return args
+    total = None
+    for t in re.finditer(TERM, expr):
+        name, _, rest = t.group(0)[7:].partition("(")
+        name, rest = name.strip(), rest.strip()
+        args = [lua_number(x) for x in rest[:-1].split(",")] if rest[:-1].strip() else []
+        if any(a is None for a in args):
+            return None
+        if name == "identity" and not args:
+            cf = [0.0, 0, 0] + ONE
+        elif name == "new" and len(args) in (0, 3, 12):
+            cf = args if len(args) == 12 else (args or [0.0, 0, 0]) + ONE
+        elif name in EULER and len(args) == 3:
+            cf = [0.0, 0, 0] + EULER[name](*args)
+        else:
+            return None
+        total = cf if total is None else multiply(total, cf)
+    return total
+
+
+def parse_lua_all(text):
+    """Every named animation in a Lua keyframe file -> ([(name, [(time, [(part, numbers)])])], poses not understood)."""
+    if "CFrame." not in text or not re.search(r"\bTime\s*=", text):
+        return [], 0
+    heads = [(m.start(), m.group(1) or m.group(2)) for m in HEADER.finditer(text)]
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"\bTime\s*=\s*(" + NUM + ")", text)]
+    out, unread, h = [(None, [])], 0, 0
+    data_at = re.compile(r"\bData\s*=\s*\{")
+    for i, (pos, t) in enumerate(starts):
+        while h < len(heads) and heads[h][0] < pos:
+            if out[-1][1]:
+                out.append((heads[h][1], []))
+            else:
+                out[-1] = (heads[h][1], [])
+            h += 1
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(text)
+        m = data_at.search(text, pos, end)
+        if m:
+            pos = m.end()
+            stop = text.find("}", pos, end)
+            end = stop if stop >= 0 else end
+        data = []
+        simple = SIMPLE.findall(text, pos, end)  # nearly every file: plain CFrame.new poses only
+        if m and len(simple) == text.count("CFrame", pos, end) and text.find("*", pos, end) < 0:
+            data = [(p, [x.strip() for x in a.split(",")] if a.strip() else []) for p, a in simple]
+            data = [d for d in data if len(d[1]) in (0, 3, 12)]
+            unread += len(simple) - len(data)
+            if data:
+                out[-1][1].append((float(t), data))
+            continue
+        for pm in POSE.finditer(text, pos, end):
+            n = pose_numbers(pm.group(4))
+            if n is None:
+                unread += 1
+            else:
+                data.append((pm.group(1) or pm.group(2) or pm.group(3), n))
+        if data:
+            out[-1][1].append((float(t), data))
+    return [(n, f) for n, f in out if f], unread
+
+
+def parse_lua(text):
+    """Keyframes of a file's first animation, or None. Returns [(time, [(part, numbers)])]."""
+    found = parse_lua_all(text)[0]
+    return found[0][1] if found else None
+
+
+def looks_different(a, b, by=0.002):
+    a, b = dict(a), dict(b)
+    if a.keys() != b.keys():
+        return True
+    for k, n in a.items():
+        m = b[k]
+        if len(n) != len(m) or any(abs(float(x) - float(y)) > by for x, y in zip(n, m)):
+            return True
+    return False
+
+
+def settle_times(frames):
+    """Frames in playing order with clean times. A recording that jumps back a little (it was rewound and went on
+    from there) loses the part it rewound over, instead of having both takes shuffled together; different poses
+    at one time (clocks rounded too coarsely) are spread up to the next time."""
+    out = []
+    for f in frames:
+        if out and f[0] < out[-1][0]:
+            if out[-1][0] - f[0] > 2:
+                return sorted(frames, key=lambda x: x[0])
+            while out and out[-1][0] >= f[0]:
+                out.pop()
+        out.append(f)
+    i = 0
+    while i < len(out):
+        j = i + 1
+        while j < len(out) and out[j][0] == out[i][0]:
+            j += 1
+        if j - i > 1 and j < len(out):
+            t, gap = out[i][0], out[j][0] - out[i][0]
+            if gap <= 0.05 and any(looks_different(out[k][1], out[i][1]) for k in range(i + 1, j)):
+                for k in range(i + 1, j):
+                    out[k] = (t + gap * (k - i) / (j - i), out[k][1])
+        i = j
+    return out
+
+
+TIME_KEYS = ("t", "Time", "time")
+DATA_KEYS = ("d", "Data", "data", "Poses", "poses")
 
 
 def part_numbers(v):
@@ -106,8 +238,8 @@ def part_numbers(v):
     if isinstance(v, list) and len(v) in (3, 12) and all(isinstance(x, (int, float)) for x in v):
         return v
     if isinstance(v, str) and "CFrame.new" in v:
-        nums = re.findall(NUM, v[v.index("CFrame.new"):])
-        return nums if len(nums) in (0, 3, 12) else None
+        m = re.search(TERM + r"(?:\s*\*\s*" + TERM + r")*", v)
+        return pose_numbers(m.group(0)) if m else None
     if isinstance(v, dict):
         c = v.get("CFrame", v)
         if isinstance(c, (list, str)):
@@ -115,7 +247,7 @@ def part_numbers(v):
         if isinstance(c, dict) and ("Orientation" in c or "Position" in c):
             o, pos = c.get("Orientation") or [0, 0, 0], c.get("Position") or [0, 0, 0]
             try:
-                return [float(x) for x in pos[:3]] + from_orientation(*(float(x) for x in o[:3]))
+                return [float(x) for x in pos[:3]] + euler_xyz(*(float(x) for x in o[:3]))
             except (TypeError, ValueError):
                 return None
     return None
@@ -185,15 +317,13 @@ def animations(path, text):
     ext = os.path.splitext(path)[1].lower()
     found = []
     if ext != ".json":
-        fr = parse_lua(text)
-        if fr:
-            found = [(None, fr)]
+        found = parse_lua_all(text)[0]
     if not found:
         try:
             found = json_animations(json.loads(text))
         except ValueError:
             found = []
-    good = [(n, sorted(f, key=lambda x: x[0])) for n, f in found if len(f) >= 2]
+    good = [(n, settle_times(f)) for n, f in found if len(f) >= 2]
     if not good:
         return None, ("fewer than two keyframes" if found else "not a keyframe animation")
     return good, None
@@ -301,7 +431,7 @@ def run(incoming=INCOMING, anims=ANIMS, keep=False):
         return hashlib.sha1(body(frames).encode("utf-8")).hexdigest()
 
     for name, frames, rel, n in recs:
-        frames = sorted(frames, key=lambda x: x[0])
+        frames = settle_times(frames)
         groups.setdefault(base_name(name), []).append((-1, rel + " (" + str(n) + " parts joined)", fingerprint(frames), (lambda fr=frames: fr)))
     for dirpath, _, files in os.walk(incoming):
         for f in sorted(files):
@@ -324,7 +454,8 @@ def run(incoming=INCOMING, anims=ANIMS, keep=False):
                 log.append("skipped " + rel + ": " + why)
                 continue
             for i, (inner, frames) in enumerate(found):
-                b = base_name(inner if (inner and len(found) > 1) else f)
+                # several named animations in one Lua file: the first keeps the file's name
+                b = base_name(inner if (inner and len(found) > 1 and (i > 0 or text.lstrip()[:1] in ("[", "{"))) else f)
                 if b:
                     def load(p=path, i=i):
                         return animations(p, open(p, encoding="utf-8", errors="replace").read())[0][i][1]

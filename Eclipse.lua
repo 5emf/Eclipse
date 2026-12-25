@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-320" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-321" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -451,6 +451,7 @@ local Cfg = {
     tags = {},         -- old format (one look per UserId); moved into tagDefs on load
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
+    preloadedSig = "", -- the preloaded list this device's downloads were last checked against
     airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
     tagsHidden = false, -- hide every nametag on your own screen (others still see theirs)
     skipIntro = false, -- start without the brand intro
@@ -24272,6 +24273,28 @@ end)()
         local f = I.KF.files[name]
         return f and (I.KF.dir .. "/" .. f[1]) or nil
     end
+    -- pure (apart from CFrame): the text of one pose -> CFrame, or nil. Besides CFrame.new(0 / 3 / 12 numbers) it
+    -- takes products such as `CFrame.new(..) * CFrame.Angles(math.rad(..), ..)` (build 321: those lost their rotation).
+    I.POSE_FN = { new = "new", Angles = "Angles", fromEulerAnglesXYZ = "Angles", fromEulerAnglesYXZ = "fromOrientation",
+        fromOrientation = "fromOrientation" }
+    function I.poseOf(expr)
+        local total
+        for fn, args in tostring(expr):gmatch("CFrame%.(%a+)%s*(%b())") do
+            local n = {}
+            for v in args:sub(2, -2):gmatch("[^,]+") do
+                v = v:match("^%s*(.-)%s*$")
+                local sign, deg = v:match("^(%-?)%s*math%.rad%s*%(%s*(.-)%s*%)$")
+                local num = tonumber(deg or v)
+                if not num then return nil end
+                n[#n + 1] = deg and math.rad(num) * (sign == "-" and -1 or 1) or num
+            end
+            fn = I.POSE_FN[fn]
+            if not fn or not (fn == "new" and (#n == 0 or #n == 12) or #n == 3) then return nil end
+            local cf = CFrame[fn](table.unpack(n))
+            total = total and total * cf or cf
+        end
+        return total
+    end
     -- pure (apart from CFrame.new): a keyframe file's text -> { {Time, Data = {part = CFrame}} } in time
     -- order, and the animation's name. Reads `{Time = t, Data = { ["Part"] = CFrame.new(...) }}` entries, with
     -- or without the `return { ["Name"] = ... }` wrapper; nil when there are fewer than two keyframes.
@@ -24283,13 +24306,9 @@ end)()
             local time = tonumber(t)
             if time then
                 local data, any = {}, false
-                for part, args in body:gmatch('%[%s*"([^"]+)"%s*%]%s*=%s*CFrame%.new%(([^%)]*)%)') do
-                    local n = {}
-                    for v in args:gmatch("[^,%s]+") do n[#n + 1] = tonumber(v) or 0 end
-                    if #n == 0 or #n == 3 or #n == 12 then
-                        data[part] = CFrame.new(table.unpack(n))
-                        any = true
-                    end
+                for part, expr in body:gmatch('%[%s*"([^"]+)"%s*%]%s*=%s*([^%[}]+)') do
+                    local cf = I.poseOf(expr)
+                    if cf then data[part], any = cf, true end
                 end
                 if any then out[#out + 1] = { Time = time, Data = data } end
             end
@@ -39076,6 +39095,62 @@ end)()
             if genv.EclipseActive ~= true then return end
             local ok, r = pcall(AK.run, false)
             if ok and r and r.done then note("AK animations", AK.text(r), LIGHT) end
+        end)
+    end
+end)()
+
+-- Preloaded animations already on this device are kept by name, and favourites, keys and states play that file
+-- straight away. When the repository's list changes (build 321: about 50 of them were repaired), every downloaded file
+-- whose size no longer matches is fetched again once, so those play the new version too.
+;(function()
+    local AR = { DIR = "Eclipse/preloaded", INDEX = "anims/index_v1.json" }
+    UIAPI.AnimRefresh = AR
+    -- pure: which of the downloaded files are out of date. have = { [file] = size }, list = the index
+    function AR.stale(have, list)
+        local out = {}
+        for _, e in ipairs(type(list) == "table" and list or {}) do
+            local size = type(e) == "table" and type(e.file) == "string" and have[e.file]
+            if size and tonumber(e.bytes) and size ~= e.bytes then out[#out + 1] = e end
+        end
+        return out
+    end
+    function AR.run()
+        if not (listfiles and readfile and writefile and isfolder and isfolder(AR.DIR)) then return 0 end
+        local files = listfiles(AR.DIR)
+        if #files == 0 then return 0 end
+        local text = game:HttpGet(SETTINGS.Auras.assetBase .. AR.INDEX)
+        local list = HttpService:JSONDecode(text)
+        local sig = UIAPI.AKImport.sig(text)
+        if Cfg.preloadedSig == sig then return 0 end
+        local have = {}
+        for _, path in ipairs(files) do
+            local ok, body = pcall(readfile, path)
+            local name = tostring(path):match("([^/\\]+)$")
+            if ok and type(body) == "string" and name then have[name] = #body end
+            task.wait() -- a file a frame: some are several megabytes
+        end
+        local done, failed = 0, 0
+        for _, e in ipairs(AR.stale(have, list)) do
+            if genv.EclipseActive ~= true then return done end
+            local ok, body = pcall(function() return game:HttpGet(SETTINGS.Auras.assetBase .. "anims/" .. e.file:gsub(" ", "%%20")) end)
+            local path = AR.DIR .. "/" .. e.file
+            if ok and type(body) == "string" and #body == e.bytes and pcall(writefile, path, body) then
+                done = done + 1
+                local rs = _G._pup_reanimState
+                if type(rs) == "table" and rs.localAnimCache then rs.localAnimCache[path], rs.localAnimCache[path .. "#R6"] = nil, nil end
+            else
+                failed = failed + 1
+            end
+            task.wait(0.2)
+        end
+        if failed == 0 then Cfg.preloadedSig = sig; cfgSave() end -- otherwise the next start tries again
+        return done
+    end
+    if type(task) == "table" and task.delay then
+        task.delay(12, function()
+            if genv.EclipseActive ~= true then return end
+            local ok, n = pcall(AR.run)
+            if ok and n > 0 then note("Animations", n .. " downloaded animation(s) updated to the repaired version", LIGHT) end
         end)
     end
 end)()

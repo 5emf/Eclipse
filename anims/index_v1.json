@@ -17,7 +17,7 @@
  {
   "name": "Animation",
   "file": "Animation.lua",
-  "bytes": 681026
+  "bytes": 1434392
  },
  {
   "name": "Anita 1",
@@ -72,7 +72,7 @@
  {
   "name": "Ariana Event Scaled",
   "file": "Ariana_Event_Scaled.lua",
-  "bytes": 17477803
+  "bytes": 17473828
  },
  {
   "name": "Ariana Intro",
@@ -417,12 +417,12 @@
  {
   "name": "Come Here",
   "file": "Come_Here.lua",
-  "bytes": 151060
+  "bytes": 322914
  },
  {
   "name": "Come Here 2",
   "file": "Come_Here_2.lua",
-  "bytes": 126603
+  "bytes": 267731
  },
  {
   "name": "Corpse Dance",
@@ -447,7 +447,7 @@
  {
   "name": "Cute Sit Hug",
   "file": "Cute_Sit_Hug.lua",
-  "bytes": 215215
+  "bytes": 489665
  },
  {
   "name": "Dada Nova",
@@ -707,7 +707,7 @@
  {
   "name": "Dumbo Event",
   "file": "Dumbo_Event.lua",
-  "bytes": 9516911
+  "bytes": 9519804
  },
  {
   "name": "E Girl Dance",
@@ -1062,12 +1062,12 @@
  {
   "name": "Freaky Dance 1",
   "file": "Freaky_Dance_1.lua",
-  "bytes": 3016662
+  "bytes": 2988374
  },
  {
   "name": "Freaky Dance 2",
   "file": "Freaky_Dance_2.lua",
-  "bytes": 3047443
+  "bytes": 2991474
  },
  {
   "name": "Freaky Dance V1",
@@ -1132,7 +1132,7 @@
  {
   "name": "Glitch 2",
   "file": "Glitch_2.lua",
-  "bytes": 159771
+  "bytes": 357761
  },
  {
   "name": "Glitch Dive Intro",
@@ -1507,7 +1507,7 @@
  {
   "name": "Idle 3 5",
   "file": "Idle_3_5.lua",
-  "bytes": 1070804
+  "bytes": 2419901
  },
  {
   "name": "Idle 4",
@@ -1517,17 +1517,17 @@
  {
   "name": "Idle 4 5",
   "file": "Idle_4_5.lua",
-  "bytes": 226443
+  "bytes": 498147
  },
  {
   "name": "Idle 5",
   "file": "Idle_5.lua",
-  "bytes": 511139
+  "bytes": 1191899
  },
  {
   "name": "Idle 5 5",
   "file": "Idle_5_5.lua",
-  "bytes": 762830
+  "bytes": 1713339
  },
  {
   "name": "Idle 6",
@@ -1537,17 +1537,17 @@
  {
   "name": "Idle 6 5",
   "file": "Idle_6_5.lua",
-  "bytes": 35240
+  "bytes": 69381
  },
  {
   "name": "Idle 7",
   "file": "Idle_7.lua",
-  "bytes": 203773
+  "bytes": 413682
  },
  {
   "name": "Idle 7 5",
   "file": "Idle_7_5.lua",
-  "bytes": 470805
+  "bytes": 1079956
  },
  {
   "name": "Idle 8",
@@ -1557,17 +1557,17 @@
  {
   "name": "Idle 8 5",
   "file": "Idle_8_5.lua",
-  "bytes": 933644
+  "bytes": 1635790
  },
  {
   "name": "Idle 9",
   "file": "Idle_9.lua",
-  "bytes": 76893
+  "bytes": 174834
  },
  {
   "name": "Idle 9 5",
   "file": "Idle_9_5.lua",
-  "bytes": 267217
+  "bytes": 615140
  },
  {
   "name": "Inflate Man",
@@ -1762,7 +1762,7 @@
  {
   "name": "Krill Dance 1",
   "file": "Krill_Dance_1.lua",
-  "bytes": 5543349
+  "bytes": 2645436
  },
  {
   "name": "Krill Intro",
@@ -1792,7 +1792,7 @@
  {
   "name": "Let Him Cook",
   "file": "Let_Him_Cook.lua",
-  "bytes": 13266
+  "bytes": 24794
  },
  {
   "name": "Lift You Off Your Feet",
@@ -1802,7 +1802,7 @@
  {
   "name": "Like A River",
   "file": "Like_A_River.lua",
-  "bytes": 3555550
+  "bytes": 3499471
  },
  {
   "name": "Limb Rise",
@@ -2037,7 +2037,7 @@
  {
   "name": "New Emote 3",
   "file": "New_Emote_3.lua",
-  "bytes": 179850
+  "bytes": 390276
  },
  {
   "name": "Nicole Intro",
@@ -2102,7 +2102,7 @@
  {
   "name": "Niko Transitional Twerk",
   "file": "Niko_Transitional_Twerk.lua",
-  "bytes": 1218540
+  "bytes": 1218899
  },
  {
   "name": "Niko Twerk",
@@ -3095,6 +3095,11 @@
   "bytes": 265603
  },
  {
+  "name": "Run Rampage 2",
+  "file": "Run_Rampage_2.lua",
+  "bytes": 262998
+ },
+ {
   "name": "Runaeay",
   "file": "Runaeay.lua",
   "bytes": 403467
@@ -3407,7 +3412,7 @@
  {
   "name": "Sharp Baliando",
   "file": "Sharp_Baliando.lua",
-  "bytes": 57300
+  "bytes": 125914
  },
  {
   "name": "Sharp Ban",
@@ -3422,7 +3427,7 @@
  {
   "name": "Sharp Body Tea",
   "file": "Sharp_Body_Tea.lua",
-  "bytes": 36195
+  "bytes": 79118
  },
  {
   "name": "Sharp Channel",
@@ -3447,7 +3452,7 @@
  {
   "name": "Sharp Do Your Own Thing",
   "file": "Sharp_Do_Your_Own_Thing.lua",
-  "bytes": 167083
+  "bytes": 387046
  },
  {
   "name": "Sharp Dont Peak",
@@ -3477,17 +3482,17 @@
  {
   "name": "Sharp Gon",
   "file": "Sharp_Gon.lua",
-  "bytes": 133626
+  "bytes": 308770
  },
  {
   "name": "Sharp Hello",
   "file": "Sharp_Hello.lua",
-  "bytes": 2779294
+  "bytes": 4254480
  },
  {
   "name": "Sharp Hit It",
   "file": "Sharp_Hit_It.lua",
-  "bytes": 189028
+  "bytes": 448963
  },
  {
   "name": "Sharp I Love You Dada",
@@ -3512,7 +3517,7 @@
  {
   "name": "Sharp Jason Dwerk",
   "file": "Sharp_Jason_Dwerk.lua",
-  "bytes": 980147
+  "bytes": 2245084
  },
  {
   "name": "Sharp Keyframe",
@@ -3537,7 +3542,7 @@
  {
   "name": "Sharp Make It Jump",
   "file": "Sharp_Make_It_Jump.lua",
-  "bytes": 107592
+  "bytes": 252374
  },
  {
   "name": "Sharp Nasty",
@@ -3552,12 +3557,12 @@
  {
   "name": "Sharp One Dance",
   "file": "Sharp_One_Dance.lua",
-  "bytes": 177062
+  "bytes": 391045
  },
  {
   "name": "Sharp Point",
   "file": "Sharp_Point.lua",
-  "bytes": 69224
+  "bytes": 159299
  },
  {
   "name": "Sharp Robin",
@@ -3577,7 +3582,7 @@
  {
   "name": "Sharp Shape Of You",
   "file": "Sharp_Shape_Of_You.lua",
-  "bytes": 249470
+  "bytes": 592932
  },
  {
   "name": "Sharp Slow Grind",
@@ -3607,17 +3612,17 @@
  {
   "name": "Sharp Strut",
   "file": "Sharp_Strut.lua",
-  "bytes": 152932
+  "bytes": 331660
  },
  {
   "name": "Sharp Tap Tap",
   "file": "Sharp_Tap_Tap.lua",
-  "bytes": 190954
+  "bytes": 455213
  },
  {
   "name": "Sharp Throw It",
   "file": "Sharp_Throw_It.lua",
-  "bytes": 184220
+  "bytes": 427619
  },
  {
   "name": "Sharp To The Ground",
@@ -3672,7 +3677,7 @@
  {
   "name": "She Will",
   "file": "She_Will.lua",
-  "bytes": 184537
+  "bytes": 411154
  },
  {
   "name": "Shiki",
@@ -3862,7 +3867,7 @@
  {
   "name": "Super Sonic",
   "file": "Super_Sonic.lua",
-  "bytes": 1474837
+  "bytes": 1474838
  },
  {
   "name": "Swinger",
@@ -3927,17 +3932,17 @@
  {
   "name": "Thriller",
   "file": "Thriller.lua",
-  "bytes": 3076689
+  "bytes": 3076693
  },
  {
   "name": "Thriller Event",
   "file": "Thriller_Event.lua",
-  "bytes": 3077711
+  "bytes": 3076711
  },
  {
   "name": "Thriller Event Scaled",
   "file": "Thriller_Event_Scaled.lua",
-  "bytes": 3081214
+  "bytes": 3080214
  },
  {
   "name": "Thrust Down Sydrome",
@@ -4117,7 +4122,7 @@
  {
   "name": "Twerk",
   "file": "Twerk.lua",
-  "bytes": 1366716
+  "bytes": 1366717
  },
  {
   "name": "Twerk 1",
@@ -4192,7 +4197,7 @@
  {
   "name": "Uni Clone 27",
   "file": "Uni_Clone_27.lua",
-  "bytes": 3120029
+  "bytes": 1430110
  },
  {
   "name": "Uni Confident",
@@ -4722,7 +4727,7 @@
  {
   "name": "Unicorn Happy Time 3",
   "file": "Unicorn_Happy_Time_3.lua",
-  "bytes": 525590
+  "bytes": 262622
  },
  {
   "name": "Unicorn Idle",

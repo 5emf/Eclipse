@@ -1446,3 +1446,55 @@ imported Z_Dog_Run.lua <- Unicorns Workspace/Z_Dog_Run.lua (41 keyframes)
 same Unicorns Workspace/custom_Z_Dog_Run.dat: same keyframes as Z_Dog_Run.lua
 imported Zooming.lua <- Unicorns Workspace/Zooming.lua (1202 keyframes)
 same Unicorns Workspace/custom_Zooming_.dat: same keyframes as Zooming.lua
+repaired later (tools/import_anims.py fixes: poses written as products, event angles in X-Y-Z order, only the Data table, overlaps cut), read again from the same source files:
+repaired Animation.lua
+repaired Ariana_Event_Scaled.lua
+repaired Carti_Event.lua
+repaired Come_Here.lua
+repaired Come_Here_2.lua
+repaired Cute_Sit_Hug.lua
+repaired Dumbo_Event.lua
+repaired Freaky_Dance_1.lua
+repaired Freaky_Dance_2.lua
+repaired Glitch_2.lua
+repaired Idle_3.lua
+repaired Idle_3_5.lua
+repaired Idle_4_5.lua
+repaired Idle_5.lua
+repaired Idle_5_5.lua
+repaired Idle_6.lua
+repaired Idle_6_5.lua
+repaired Idle_7.lua
+repaired Idle_7_5.lua
+repaired Idle_8_5.lua
+repaired Idle_9.lua
+repaired Idle_9_5.lua
+repaired Krill_Dance_1.lua
+repaired Let_Him_Cook.lua
+repaired Like_A_River.lua
+repaired New_Emote_3.lua
+repaired Niko_Transitional_Twerk.lua
+repaired Sharp_Baliando.lua
+repaired Sharp_Body_Tea.lua
+repaired Sharp_Do_Your_Own_Thing.lua
+repaired Sharp_Gon.lua
+repaired Sharp_Hello.lua
+repaired Sharp_Hit_It.lua
+repaired Sharp_Jason_Dwerk.lua
+repaired Sharp_Make_It_Jump.lua
+repaired Sharp_One_Dance.lua
+repaired Sharp_Point.lua
+repaired Sharp_Shape_Of_You.lua
+repaired Sharp_Strut.lua
+repaired Sharp_Tap_Tap.lua
+repaired Sharp_Throw_It.lua
+repaired She_Will.lua
+repaired Super_Sonic.lua
+repaired Thriller.lua
+repaired Thriller_Event.lua
+repaired Thriller_Event_Scaled.lua
+repaired Transitional_Fly.lua
+repaired Twerk.lua
+repaired Uni_Clone_27.lua
+repaired Unicorn_Happy_Time_3.lua
+imported Run_Rampage_2.lua <- second animation inside Unicorn_Happy_Time_3.lua

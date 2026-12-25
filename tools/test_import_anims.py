@@ -1,3 +1,4 @@
+import math
 import json, os, shutil, sys, tempfile, unittest, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import import_anims as ia
@@ -77,15 +78,45 @@ class JsonTest(unittest.TestCase):
     def put(self, rel, obj):
         open(os.path.join(self.inc, rel), "w").write(obj if isinstance(obj, str) else json.dumps(obj))
 
-    def test_orientation_matches_roblox(self):
-        import math
-        r = ia.from_orientation(0, math.pi / 2, 0)  # quarter turn about Y: x -> -z
-        self.assertAlmostEqual(r[2], 1)
-        self.assertAlmostEqual(r[6], -1)
-        r = ia.from_orientation(0.3, 0.5, 0.7)
-        rows = [r[0:3], r[3:6], r[6:9]]
-        for i in range(3):  # a rotation: orthonormal rows
-            self.assertAlmostEqual(sum(x * x for x in rows[i]), 1)
+    def test_event_angles_are_xyz(self):
+        # the event files' second angle never passes 90 degrees and the first does: X-Y-Z (ToEulerAnglesXYZ)
+        x, z = ia.euler_xyz(1.7, 0, 0), ia.euler_xyz(0, 0, 0.6)
+        both = ia.multiply([0, 0, 0] + x, [0, 0, 0] + z)[3:]
+        for a, b in zip(ia.euler_xyz(1.7, 0, 0.6), both):
+            self.assertAlmostEqual(a, b)
+        n = ia.part_numbers({"CFrame": {"Orientation": [0.3, 0.5, 0.7], "Position": [1, 2, 3]}})
+        self.assertEqual(n[:3], [1, 2, 3])
+        self.assertAlmostEqual(n[3 + 2], math.sin(0.5))  # R02 = sin(y) only in X-Y-Z order
+
+    def test_poses_written_as_products_keep_their_rotation(self):
+        n = ia.pose_numbers("CFrame.new(1, 2, 3) * CFrame.Angles(math.rad(90), math.rad(0), math.rad(-0.0))")
+        self.assertEqual([round(v, 6) for v in n], [1, 2, 3, 1, 0, 0, 0, 0, -1, 0, 1, 0])
+        n = ia.pose_numbers("CFrame.Angles(0, math.rad(90), 0) * CFrame.new(0, 0, 5)")
+        self.assertEqual([round(v, 6) for v in n[:3]], [5, 0, 0])
+        self.assertEqual(ia.pose_numbers("CFrame.new(.5, -.25, 0)"), [".5", "-.25", "0"])
+        self.assertIsNone(ia.pose_numbers("CFrame.lookAt(a, b)"))
+
+    def test_only_the_data_block_counts(self):
+        f = 'return {["A"]={{Time=0,Data={["Head"]=CFrame.new(1,0,0)}, Root=CFrame.new(9,9,9), World={["Head"]=CFrame.new(50,0,0)}},{Time=.5,Data={["Head"]=CFrame.new(2,0,0)}}}}'
+        fr = ia.parse_lua(f)
+        self.assertEqual([(t, d) for t, d in fr], [(0.0, [("Head", ["1", "0", "0"])]), (0.5, [("Head", ["2", "0", "0"])])])
+
+    def test_two_animations_in_one_file_stay_apart(self):
+        one = '{Time=0,Data={["Head"]=CFrame.new(%d,0,0)}},{Time=1,Data={["Head"]=CFrame.new(%d,0,0)}}'
+        text = 'return {["Run"]={' + one % (1, 2) + '},["Run 2"]={' + one % (3, 4) + "}}"
+        found, _ = ia.animations("x.lua", text)
+        self.assertEqual([(n, [d[0][1][0] for _, d in f]) for n, f in found], [("Run", ["1", "2"]), ("Run 2", ["3", "4"])])
+
+    def test_times(self):
+        def fr(*tv):
+            return [(t, [("Head", [str(v), "0", "0"])]) for t, v in tv]
+        # rewound from 3 to 1 and went on: the part rewound over is cut
+        self.assertEqual(ia.settle_times(fr((0, 0), (1, 1), (2, 2), (3, 3), (2, 20), (3, 30))), fr((0, 0), (1, 1), (2, 20), (3, 30)))
+        self.assertEqual([round(t, 3) for t, _ in ia.settle_times(fr((0, 0), (0.1, 1), (0.1, 2), (0.14, 3)))], [0, 0.1, 0.12, 0.14])
+        same = fr((0, 0), (0.1, 1), (0.1, 1), (0.14, 3))
+        self.assertEqual(ia.settle_times(same), same)
+        cut = fr((0, 0), (0.1, 1), (0.1, 2), (0.9, 3))  # a hold and a hard cut stay
+        self.assertEqual(ia.settle_times(cut), cut)
 
     def test_event_files_poses_orientation(self):
         ev = [{"Time": t, "Poses": {"Head": {"CFrame": {"Orientation": [0, 0.5 * t, 0], "Position": [0, 0, 0]}}}} for t in (0, 1, 2)]
