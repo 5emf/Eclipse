@@ -10,6 +10,8 @@
 - Games are original. Genres are fine (snake, falling blocks, maze chase, fixed shooter); recreations of a specific game's name, characters or look are not.
 - Commercial game files (ROMs, id Software WADs) never go in this public repo. Players put them in their executor folder (`Eclipse/roms`, `Eclipse/gba`, `Eclipse/doom`). The same goes for Nintendo's GBA BIOS: the repo ships the free Cult-of-GBA BIOS (MIT) in `assets/gba`. Freely licensed data such as Freedoom is fine.
 
+- **No commands for single settings.** (Owner: "Stop making specific toggles commands when not really necessary and remove commands based on this".) A command is for something you do or start while playing (fly, esp, freecam, reanim, tp), or it opens a window. A saved preference gets a switch in its window and no command. Build 333 removed: antiafk, barkey, togglebar, uikey, mobile, shiftlockbutton, hidetags / showtags (`toggletags` stays), selfhud, lowend, reanimr6, realsun, altlite, micmode, mickey, micicons, micui, deafen. `UIAPI.MOVED` tells someone who types one where it is now; notes further down that still name these commands are history. The switches call `UIAPI.setLowEnd`, `UIAPI.setBarKey`, `UIAPI.Fx.slButtonSet`, `UIAPI.setTagsHidden`, `UIAPI.Mobile.set`. Left because no window has them: neu, dock, statusbar, profile, altragdoll.
+
 ## How the script is put together
 - `Eclipse.lua` is the loadstring entry. Bump `SCRIPT_BUILD` with every change; a newer build replaces a running older one.
 - Large parts are separate, version-named files that are downloaded and cached on first use: `engine/engine-<hash>.lua` (reanimation and movement), `emu/gameboy-<hash>.lua`, `emu/gba-<hash>.lua` and `emu/doom-<hash>.lua`. Their size and version are pinned in the main script.

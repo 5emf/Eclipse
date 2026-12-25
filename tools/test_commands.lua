@@ -19,7 +19,7 @@ for _, c in ipairs(env.PUP_PERF) do
     table.insert(env.cmds, c.name)
     env.cmdDocs[c.name] = env.cmdDocs[c.name] or (c.name .. " - " .. c.desc)
 end
-for _, n in ipairs({ "cursor", "altcmds", "alt", "uistyle", "selfhud", "limbs", "menu" }) do
+for _, n in ipairs({ "cursor", "altcmds", "alt", "uistyle", "limbs", "menu" }) do
     table.insert(env.cmds, n)
     env.cmdDocs[n] = env.cmdDocs[n] or (n .. " - test")
 end
@@ -36,10 +36,29 @@ local rows = U.mergeOffDocs(env.cmds, env.cmdDocs)
 local byName = {}
 for _, r in ipairs(rows) do byName[r.name] = r end
 for _, pair in ipairs({ { "esp", "unesp" }, { "aura", "unaura" }, { "infbaseplate", "uninfbaseplate" }, { "hide", "unhide" },
-    { "mute", "unmute" }, { "antiafk", "unantiafk" }, { "hidetags", "showtags" }, { "form", "unform" } }) do
+    { "mute", "unmute" }, { "form", "unform" } }) do
     local on, off = pair[1], pair[2]
     check(byName[on] and not byName[off] and byName[on].doc:find("off: " .. off, 1, true) ~= nil,
         string.format("%-12s carries %s", on, off))
+end
+-- single settings are not commands: each of these lives in a window, and typing one says where
+do
+    local from = src:find("UIAPI.MOVED = {}", 1, true)
+    local to = src:find("\nend\n", src:find("local function processCommandString(input)", from, true), true)
+    local said, ran = {}, {}
+    local e = setmetatable({ UIAPI = {}, matchPrefix = function(s) return s end, Cfg = {}, ALIASES = {}, H = { fly = function() ran[1] = true end }, cmds = { "fly" }, LIGHT = 1, RED = 2,
+        splitArgs = function(s) local o = {}; for w in s:gmatch("%S+") do o[#o + 1] = w end; return o end, note = function(_, m) said[#said + 1] = m end }, { __index = _G })
+    e.table = setmetatable({ find = function(l, v) for i, x in ipairs(l) do if x == v then return i end end end }, { __index = table })
+    local run = assert(load(src:sub(from, to + 4) .. "\nreturn processCommandString", "moved", "t", e))()
+    run("lowend off"); check(#said == 1 and said[1]:find("Performance window", 1, true), "a removed command says where its switch is")
+    run("whatever"); run("fly"); check(#said == 1 and ran[1], "others behave as before")
+    local n, bad = 0, {}
+    for name in pairs(e.UIAPI.MOVED) do
+        n = n + 1
+        if src:find("function H." .. name .. "(", 1, true) or src:find("cmdDocs." .. name .. " =", 1, true) or src:find("\n    " .. name .. " = \"" .. name .. " ", 1, true)
+            or src:find('command("' .. name .. '"', 1, true) or src:find("ALIASES." .. name .. " =", 1, true) then bad[#bad + 1] = name end
+    end
+    check(n > 25 and #bad == 0, "none of them is a command or an alias any more (" .. table.concat(bad, ", ") .. ")")
 end
 local leftover = {}
 check(not src:lower():find("antikick", 1, true) and not src:find("allowBring", 1, true),

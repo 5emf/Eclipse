@@ -143,9 +143,8 @@ local Players={GetPlayers=function() return people end}
 local VCB={state="idle"}
 local Hide={uiHidden=false,setUI=nil}
 function Hide.setUI(v)Hide.uiHidden=v end
-function H.lowend(a)Cfg.lowEnd=a[1];performance=performance+1 end
 local UserInputService={InputBegan=signal(),GetFocusedTextBox=function()end,IsKeyDown=function()return false end}
-local UIAPI={lowEnd=function()return Cfg.lowEnd=="on"end,panels={},syncFns={},focusWindow=function() end}
+local UIAPI={setLowEnd=function(m)Cfg.lowEnd=m;performance=performance+1 end,lowEnd=function()return Cfg.lowEnd=="on"end,panels={},syncFns={},focusWindow=function() end}
 local settingsFrame={Visible=false}
 local function note()alarm=alarm+1 end
 local function noop()end

@@ -236,7 +236,7 @@ Cfg.shiftlockButton = "off"
 check(F.slButtonWanted() == false, "off: never")
 
 -- commands
-for _, c in ipairs({ "shaders", "vcbooster", "rewind", "animbundle", "shiftlockbutton", "allowshiftlock", "freecamspeed", "fcgoto" }) do
+for _, c in ipairs({ "shaders", "vcbooster", "rewind", "animbundle", "allowshiftlock", "freecamspeed", "fcgoto" }) do
     check(type(H[c]) == "function" and cmdDocs[c] ~= nil, "command " .. c)
 end
 check(ALIASES.reverse == "rewind" and ALIASES.ab == "animbundle" and ALIASES.vcboost == "vcbooster", "aliases (reverse, ab, vcboost)")

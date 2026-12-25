@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-332" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-333" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -3066,7 +3066,7 @@ function Tags.declutter()
 end
 function Tags.stepView()
     -- `hide <player>` hides their tag too (the billboard is not under their head any more);
-    -- Cfg.tagsHidden (hidetags / Settings) hides them all, on your screen only
+    -- Cfg.tagsHidden (`toggletags` / Settings) hides them all, on your screen only
     local all = not Cfg.tagsHidden
     for uid, g in pairs(Tags.gui) do
         local show = all and Hide.map[uid] == nil
@@ -6897,16 +6897,16 @@ local cmds = {
     "hide", "unhide", "mute", "unmute",
     "tp",
     "aura", "unaura", "giveaura", "takeaura", "auras", "auraids",
-    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
+    "tagui", "taglist", "tagsync", "tagrefresh", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
     "reanim", "alts", "form", "unform", "bring", "remote",
-    "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
+    "prefix", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
     sban = "serverban", unserverban = "serverunban", unsban = "serverunban", audit = "auditlog", auradebug = "peeraura",
     vc = "antivcban", voicechat = "antivcban", antivc = "antivcban",
-    anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
+    anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
 }
@@ -6936,8 +6936,6 @@ local cmdDocs = {
     bans = "bans - List players banned from the script (owners only)",
     blacklist = "blacklist - Owners: blacklist menu (everyone banned from the script, unban, add) (also: bl, banlist)",
     doom = "doom - Doom (1993): plays your WAD from the Eclipse/doom folder",
-    antiafk = "antiafk [on|off] - Keep Roblox from disconnecting you for being idle (also in Settings)",
-    unantiafk = "unantiafk - Turn anti-AFK off",
     finder = "finder - Eclipse Finder: browse this game's servers and join one (also: servers, serverbrowser)",
     serverhop = "serverhop - Join another server, picked at random (Eclipse Finder; also: shop, sh)",
     shmost = "shmost - Join the fullest server (Eclipse Finder)",
@@ -6948,8 +6946,6 @@ local cmdDocs = {
     performance = "performance - Performance panel: FPS unlock, anti-lag, low graphics, no fog / shadows / effects (also: boost)",
     perf = "perf - How long start-up and first-time actions took (for tuning the script)",
     tagrefresh = "tagrefresh - Load tags, auras and bans from the repository again and redraw every tag (running the script again does the same)",
-    hidetags = "hidetags - Hide every nametag, only on your screen; showtags brings them back (also: notags, tagsoff)",
-    showtags = "showtags - Show nametags again after hidetags (also: tagson)",
     toggletags = "toggletags - Hide or show every nametag on your screen (also: tags)",
     tagsync = "tagsync [pull|push] - Shared tags in the repository (token goes in Settings, never in chat)",
     taglist = "taglist [add|remove <tag> <users...>] [new|delete <name>] - All tags and their members; add many players at once",
@@ -6965,7 +6961,6 @@ local cmdDocs = {
     unform = "unform - Your alts leave the formation and land beside you (also: altstop)",
     reanim = "reanim [on|off | import <ID or keyframe link>] - Reanimation panel for your own imported animations; on/off toggles reanimation. Also: anim, reanimui",
     prefix = "prefix [add|remove|set] [chars] - Chat command prefixes",
-    uikey = "uikey [key] - Key that shows/hides the script UI",
     settings = "settings - Toggles the settings window",
     theme = "theme [preset | role color | reset | image <id|url|off> [0-100]] - Script UI colours and background image (also in Settings)",
     kill = "kill - Terminates the script and removes everything",
@@ -7333,15 +7328,6 @@ function H.shmost() UIAPI.finder.start("most"); note("Eclipse Finder", "Looking 
 function H.shlowest() UIAPI.finder.start("lowest"); note("Eclipse Finder", "Looking for the emptiest server...", LIGHT) end
 
 -- antiafk [on|off] (no argument: switch)
-function H.antiafk(a)
-    local l = a and a[1] and a[1]:lower()
-    local on
-    if l == "on" or l == "1" or l == "true" then on = true elseif l == "off" or l == "0" or l == "false" then on = false else on = not UIAPI.antiAfk.on end
-    UIAPI.antiAfk.set(on)
-    note("Anti-AFK", on and "On - you will not be disconnected for being idle" or "Off", on and LIGHT or GREY)
-end
-function H.unantiafk() H.antiafk({ "off" }) end
-
 function H.blacklist()
     if not ownerOnly() then return end
     UIAPI.togglePanel("blacklist")
@@ -7534,8 +7520,6 @@ function UIAPI.setTagsHidden(on, quiet)
     if UIAPI.tagsVisChanged then pcall(UIAPI.tagsVisChanged) end
     if not quiet then note("Nametags", Cfg.tagsHidden and "Hidden on your screen" or "Shown", LIGHT) end
 end
-function H.hidetags() UIAPI.setTagsHidden(true) end
-function H.showtags() UIAPI.setTagsHidden(false) end
 function H.toggletags() UIAPI.setTagsHidden(not Cfg.tagsHidden) end
 
 -- tagsync          status
@@ -7668,7 +7652,7 @@ function H.prefix(a)
     note("Prefix", table.concat(Cfg.prefixes, "  "), LIGHT)
 end
 
--- Command bar on its own (the rest of the UI stays): a key of your choice, `togglebar`, `barkey`
+-- Command bar on its own (the rest of the UI stays): a key of your choice (Settings > General)
 function UIAPI.setBarVisible(on, quiet)
     local bar = UIAPI.bar
     if not bar then return end
@@ -7788,31 +7772,14 @@ function UIAPI.resolveBarKey(text)
     return kc and kc.Name or nil
 end
 
-function H.barkey(a)
-    if not a[1] then
-        note("Command bar", Cfg.barKey ~= "" and ("Key: " .. Cfg.barKey) or "No key set - barkey <key> (e.g. barkey F2)", LIGHT)
-        return
-    end
-    local k = UIAPI.resolveBarKey(a[1])
+function UIAPI.setBarKey(name) -- Settings > General
+    local k = UIAPI.resolveBarKey(name)
     if not k then note("Command bar", "Unknown key - try F2, Semicolon, MouseButton3 or off", RED); return end
     if k ~= "" and k == Cfg.uiKey then note("Command bar", k .. " already shows/hides the whole UI", RED); return end
     Cfg.barKey = k
     cfgSave(true)
     if UIAPI.barKeyChanged then pcall(UIAPI.barKeyChanged) end
     note("Command bar", k ~= "" and (k .. " now shows/hides the command bar") or "Command bar key off", LIGHT)
-end
-
-function H.togglebar()
-    UIAPI.setBarVisible(Cfg.barHidden)
-end
-
-function H.uikey(a)
-    local kc = resolveKeyCode(a[1])
-    if not a[1] then note("UI Key", Cfg.uiKey); return end
-    if not kc then note("UI Key", "Unknown key", RED); return end
-    Cfg.uiKey = kc.Name
-    cfgSave(true)
-    note("UI Key", kc.Name, LIGHT)
 end
 
 function H.theme(a)
@@ -7873,11 +7840,6 @@ function H.cursor(a)
     end)
 end
 table.insert(cmds, "cursor")
-table.insert(cmds, "barkey")
-cmdDocs.barkey = "barkey <key|MouseButton3|off> - Key or mouse button that shows / hides the command bar (also Settings > General)"
-table.insert(cmds, "togglebar")
-cmdDocs.togglebar = "togglebar - Show or hide the command bar (the rest of the UI stays)"
-ALIASES.bar = "togglebar"
 
 -- uistyle [standard|kh]
 function H.uistyle(a)
@@ -7900,23 +7862,7 @@ function H.uistyle(a)
     end)
 end
 table.insert(cmds, "uistyle")
-table.insert(cmds, "mobile")
-cmdDocs.mobile = "mobile [auto|on|off] - Touch-screen mode: UI scaled to fit, windows kept on screen, a floating button to show / hide the UI (auto = on phones and tablets)"
 
--- selfhud [on|off]
-function H.selfhud(a)
-    local w = (a[1] or ""):lower()
-    local on = (w == "on" and true) or (w == "off" and false) or not Cfg.selfHud
-    task.spawn(function()
-        local ok, msg = UIAPI.SelfHud.set(on)
-        if UIAPI.selfHudChanged then pcall(UIAPI.selfHudChanged) end
-        note("Self HUD", msg, ok and LIGHT or RED)
-    end)
-end
-table.insert(cmds, "selfhud")
-cmdDocs.selfhud = "selfhud [on|off] - Kingdom Hearts style only: your avatar in an HP ring, HP / FPS bars and a COMMAND list"
-ALIASES.khhud = "selfhud"
-ALIASES.myhud = "selfhud"
 cmdDocs.uistyle = "uistyle [standard|kh|sao] - UI style: Kingdom Hearts (blue menus, pointing glove), Sword Art Online (light panels, icon menu) or standard"
 ALIASES.saostyle = "uistyle"
 ALIASES.khstyle = "uistyle"
@@ -8179,6 +8125,19 @@ end
 
 end
 
+-- Removed commands -> the window that has their switch (owner, build 333: no commands for single settings). Someone who
+-- still types one, or has it in a custom command, is told where it is.
+UIAPI.MOVED = {}
+for place, names in pairs({
+    ["Settings > General"] = "antiafk unantiafk barkey togglebar bar uikey mobile shiftlockbutton slbutton hidetags showtags notags tagsoff tagson",
+    ["Settings > Look"] = "selfhud khhud myhud",
+    ["the Performance window"] = "lowend lowspec potato",
+    ["the Reanim window (Main tab)"] = "reanimr6",
+    ["the Invincible fly & space window"] = "realsun unrealsun",
+    ["the Voice chat window"] = "micmode mickey micicons micui deafen ptt pushtotalk",
+    ["the Alts window"] = "altlite",
+}) do for n in names:gmatch("%S+") do UIAPI.MOVED[n] = place end end
+
 local function processCommandString(input)
     input = input:gsub("^%s+", "")
     local rest = matchPrefix(input, Cfg.prefixes)
@@ -8188,7 +8147,10 @@ local function processCommandString(input)
     local c = table.remove(args, 1):lower()
     c = ALIASES[c] or c
     local fn = H[c]
-    if not fn or not table.find(cmds, c) then return end
+    if not fn or not table.find(cmds, c) then
+        if UIAPI.MOVED[c] then note("Eclipse", c .. " is no longer a command: it is in " .. UIAPI.MOVED[c], LIGHT) end
+        return
+    end
     local ok, err = pcall(fn, args)
     if UIAPI.sync then UIAPI.sync() end
     if not ok then note("Error", c .. ": " .. tostring(err):sub(1, 70), RED) end
@@ -9723,7 +9685,7 @@ function Sc.scroller(sf)
 end
 end
 
--- Mobile / touch (`UIAPI.Mobile`; Settings > General "Mobile mode", `mobile [auto|on|off]`).
+-- Mobile / touch (`UIAPI.Mobile`; Settings > General "Mobile mode").
 -- On touch devices (or with the mode "on"): every window scales down to fit the screen (times
 -- its own resize-grip scale), windows are kept on screen, the HUDs and the SAO menu scale too,
 -- and a floating round button (draggable) shows / hides the UI (tap) or the command bar (hold),
@@ -9861,16 +9823,6 @@ end
         if M.changed then pcall(M.changed) end
         return true, string.format("Mobile mode: %s (%s)", mode, M.on() and ("on, UI at " .. math.floor(M.factor() * 100 + 0.5) .. "%") or "off")
     end
-    function H.mobile(a)
-        local w = (a[1] or ""):lower()
-        if w == "" then
-            note("Mobile", string.format("Mode %s: %s. mobile auto | on | off", Cfg.mobileMode, M.on() and "on" or "off"), LIGHT)
-            return
-        end
-        local ok, msg = M.set(w)
-        note("Mobile", msg, ok and LIGHT or RED)
-    end
-
     -- screen size changes (rotating a phone, resizing the window) re-scale everything
     local function watchCamera()
         local cam = workspace.CurrentCamera
@@ -13355,7 +13307,7 @@ local function buildPerformancePanel(screenGui)
         local idx = 1
         for i, m in ipairs(MODES) do if Cfg.lowEnd == m then idx = i end end
         local modePicker = uiDropdown(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), NAMES, idx, function(i)
-            H.lowend({ MODES[i] })
+            UIAPI.setLowEnd(MODES[i])
         end)
         table.insert(syncers,function()
             for i,mode in ipairs(MODES) do if Cfg.lowEnd==mode then modePicker.set(i) end end
@@ -19368,7 +19320,7 @@ end)()
     cmdDocs.fov = "fov [1-120 | reset] - Camera field of view, kept even if the game changes it (also: fieldofview)"
     cmdDocs.freecam = "freecam [speed] - Fly the camera: WASD, Q/E down/up, hold right mouse to look, Shift faster (also: fc)"
     cmdDocs.unfreecam = "unfreecam - Camera back to your character"
-    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse. Phones: over-the-shoulder camera and an on-screen Shift lock button (shiftlockbutton) (also: sl)"
+    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse. Phones: over-the-shoulder camera and an on-screen Shift lock button (Settings > General) (also: sl)"
     cmdDocs.unshiftlock = "unshiftlock - Turn the forced shift lock off"
     cmdDocs.fixcam = "fixcam - Camera back to normal: follows you, normal zoom and field of view, ends freecam (also: fixcamera)"
     cmdDocs.time = "time [hour | 2:30pm | day | night | dawn | dusk] [once] - Time of day on your screen, held against the game's cycle"
@@ -20889,10 +20841,8 @@ end)()
         b.BackgroundColor3 = on and PAL.ACCENT or PAL.CARD
         b.TextColor3 = on and Color3.new(1, 1, 1) or PAL.TEXT
     end
-    function H.shiftlockbutton(a)
-        local w = a and a[1] and a[1]:lower()
-        if w == "on" or w == "off" or w == "auto" then Cfg.shiftlockButton = w
-        else Cfg.shiftlockButton = F.slButtonWanted() and "off" or "on" end
+    function F.slButtonSet(w) -- Settings > General: "auto", "on" or "off"
+        Cfg.shiftlockButton = w
         cfgSave()
         F.slButtonRefresh()
         note("Shift lock button", "Button " .. Cfg.shiftlockButton .. (Cfg.shiftlockButton == "auto" and " (shown on phones and tablets)" or ""), LIGHT)
@@ -20928,7 +20878,7 @@ end)()
 
     -------------------------------------------------------------------- commands
     for _, name in ipairs({ "shaders", "unshaders", "vcbooster", "unvcbooster", "rewind", "unrewind", "animbundle",
-        "shiftlockbutton", "allowshiftlock", "freecamspeed", "fcgoto" }) do
+        "allowshiftlock", "freecamspeed", "fcgoto" }) do
         if not table.find(cmds, name) then table.insert(cmds, name) end
     end
     cmdDocs.shaders = "shaders [on|off] - Shaders window: warm lighting, atmosphere, bloom, colour, blur with sliders (only you see them; also: sh2)"
@@ -20938,13 +20888,12 @@ end)()
     cmdDocs.rewind = "rewind [on|off] - Rewind window: record, then hold R (or the on-screen button) to go back in time (also: reverse, rw)"
     cmdDocs.unrewind = "unrewind - Stop recording for rewind"
     cmdDocs.animbundle = "animbundle [name|reset] - Animation bundles window, or wear one (Robot, Ninja, Zombie, ...; also: ab)"
-    cmdDocs.shiftlockbutton = "shiftlockbutton [auto|on|off] - The on-screen shift lock button (auto: phones and tablets; also: slbutton)"
     cmdDocs.allowshiftlock = "allowshiftlock - Let the game's own shift lock work again when the game turned it off (also: enableshiftlock)"
     cmdDocs.freecamspeed = "freecamspeed <n> - Freecam speed (also: fcspeed, fcs)"
     cmdDocs.fcgoto = "fcgoto <player> - Freecam looks at a player (starts freecam; also: fctp)"
     ALIASES.sh2 = "shaders"; ALIASES.ush = "unshaders"; ALIASES.vcboost = "vcbooster"; ALIASES.boostvc = "vcbooster"
     ALIASES.unvcboost = "unvcbooster"; ALIASES.reverse = "rewind"; ALIASES.rw = "rewind"; ALIASES.urw = "unrewind"
-    ALIASES.ab = "animbundle"; ALIASES.animbundles = "animbundle"; ALIASES.slbutton = "shiftlockbutton"
+    ALIASES.ab = "animbundle"; ALIASES.animbundles = "animbundle"
     ALIASES.enableshiftlock = "allowshiftlock"; ALIASES.fcspeed = "freecamspeed"; ALIASES.fcs = "freecamspeed"; ALIASES.fctp = "fcgoto"
 
     if Cfg.shaders.on then task.defer(function() pcall(F.shaderSet, true) end) end
@@ -22179,7 +22128,7 @@ end)()
     end)
 end)()
 
--- Reanim R6 retarget (`UIAPI.Retarget`, `reanimr6 [on|off]`, `Cfg.reanimR6`; owner: "Make reanim r6
+-- Reanim R6 retarget (`UIAPI.Retarget`, switch in the Reanim window, `Cfg.reanimR6`; owner: "Make reanim r6
 -- compatible if possible"). The engine poses a body by Motor6D: C0 = restC0 * pose, keyed by Part1's
 -- name, so an R15 file on an R6 body only moves the Head. This turns R15 keyframes into R6 ones:
 -- each R6 joint's rotation Q is read from YOUR body (rest C0), and pose6 = Q^-1 * pose15 * Q gives the
@@ -22494,15 +22443,6 @@ end)()
     end))
     table.insert(cleanups, function() pcall(R.uninstall) end)
 
-    function H.reanimr6(a)
-        local w = a and a[1] and tostring(a[1]):lower()
-        if w == "on" or w == "off" then Cfg.reanimR6 = (w == "on") else Cfg.reanimR6 = not R.enabled() end
-        cfgSave()
-        note("Reanim R6", R.enabled() and "On: R15 animations are converted when your avatar is R6 (play it again to apply)"
-            or "Off: animations play as they are", LIGHT)
-    end
-    table.insert(cmds, "reanimr6")
-    cmdDocs.reanimr6 = "reanimr6 [on|off] - play R15 reanim / Evade animations on an R6 avatar (converted per joint)"
 end)()
 
 -- Space + Invincible fly (`UIAPI.Space`, `UIAPI.IFly`; commands `ifly` / `unifly`, `space`, `tospace`;
@@ -27094,19 +27034,6 @@ end)()
         if not on then RS.skyOff() end
     end
 
-    function H.realsun(args)
-        local a = string.lower(tostring(args and args[1] or ""))
-        local on
-        if a == "on" then on = true elseif a == "off" then on = false
-        elseif tonumber(a) then RS.setKey("size", math.clamp(tonumber(a), 1, 20)); note("Sun", string.format("Sun size %.0f degrees", RS.cfg().size), LIGHT); return
-        else on = not RS.cfg().on end
-        RS.setOn(on)
-        note("Sun", on and ("Realistic sun on. " .. RS.status()) or "Roblox's own sun is back", LIGHT)
-    end
-    function H.unrealsun() RS.setOn(false); note("Sun", "Roblox's own sun is back", LIGHT) end
-    cmdDocs.realsun = "realsun [on|off|size] - the realistic sun replaces Roblox's sun and follows the game's time of day (size = degrees across the sky, 1-20)"
-    cmdDocs.unrealsun = "unrealsun - Roblox's own sun back"
-    ALIASES.sun = "realsun"
 end)()
 
 -- VFX library (`UIAPI.Vfx` = X; owner: "I made a bunch of vfx purchases ... tell me how I can incorporate these",
@@ -36491,10 +36418,8 @@ end
 table.insert(cmds, "dock")
 cmdDocs.dock = "dock [on|off|bottom|top|left|right|free|autohide|reset] - The icon dock: click opens, hold and drag to reorder"
 
--- lowend [auto|on|off] - the low-end PC mode (UIAPI.lowEnd)
-function H.lowend(a)
-    local w = (a and a[1] or ""):lower()
-    if w ~= "on" and w ~= "off" and w ~= "auto" then w = UIAPI.lowEnd() and "off" or "on" end
+-- the low-end PC mode (UIAPI.lowEnd; Performance window): "auto", "on" or "off"
+function UIAPI.setLowEnd(w)
     Cfg.lowEnd = w
     cfgSave()
     if UIAPI.syncFns.performance then UIAPI.syncFns.performance() end
@@ -36502,9 +36427,6 @@ function H.lowend(a)
     note("Performance", "Low-end PC mode: " .. w .. (w == "auto" and (" (now " .. (UIAPI.lowEnd() and "on" or "off") .. (fps and (", last measured " .. math.floor(fps + 0.5) .. " FPS") or "") .. ")") or "")
         .. " - sky sun, nametag effects, auras, player list rings and polling " .. (UIAPI.lowEnd() and "slowed down" or "at full speed"), LIGHT)
 end
-table.insert(cmds, "lowend")
-cmdDocs.lowend = "lowend [auto|on|off] - Low-end PC mode: Eclipse does less every frame (no sky sun, slower nametag effects / auras, still player list rings, slower polling); auto = on when the game runs under 45 FPS"
-ALIASES.lowspec = "lowend"; ALIASES.potato = "lowend"
 
 function H.statusbar()
     Cfg.statusOn = Cfg.statusOn == false
@@ -45457,34 +45379,6 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.mute(not on)
         note("Mic", MC.muted() and "Muted" or "Live", LIGHT)
     end)
-    command("micmode", "micmode <toggle|talk|mute> - What the mic key does: switch self mute, push to talk or push to mute", function(a)
-        local m = tostring(a[1] or ""):lower()
-        if m ~= "toggle" and m ~= "talk" and m ~= "mute" then return note("Mic", "Now: " .. Cfg.micMode .. ". Use toggle, talk or mute") end
-        MC.setMode(m)
-        note("Mic", ({ toggle = "The mic key switches self mute", talk = "Push to talk", mute = "Push to mute" })[m]
-            .. (Cfg.micKey == "" and " - pick a key with mickey or in the Voice chat window" or " (" .. Cfg.micKey .. ")"), LIGHT)
-    end)
-    command("mickey", "mickey <key|off> - The mic key (push to talk, push to mute or self mute)", function(a)
-        local want, found = tostring(a[1] or ""):lower(), nil
-        if want == "off" or want == "none" then found = "" end
-        for _, k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:lower() == want and k.Name ~= "Unknown" then found = k.Name end end
-        if not found then return note("Mic", "Usage: mickey <key|off>. Now: " .. (Cfg.micKey == "" and "none" or Cfg.micKey)) end
-        MC.held = false
-        Cfg.micKey = found; cfgSave(); paint()
-        note("Mic", found == "" and "Mic key cleared" or "Mic key: " .. found, LIGHT)
-    end)
-    command("deafen", "deafen [on|off] - You hear nobody and nobody hears you; off gives your mic back as it was", function(a)
-        MC.setDeafened(parseToggle(a[1], MC.deafMic == nil))
-        note("Mic", MC.deafMic and "Deafened" or "You hear everyone again", LIGHT)
-    end)
-    command("micui", "micui [on|off] - Eclipse's mic button and mic icons above heads, also without anti VC ban", function(a)
-        Cfg.micUi = parseToggle(a[1], Cfg.micUi ~= true); cfgSave(); paint()
-        note("Mic", "Eclipse's voice display " .. (Cfg.micUi and "always on" or "only with anti VC ban or push to talk"), LIGHT)
-    end)
-    command("micicons", "micicons [on|off] - Mic icons above heads (part of Eclipse's voice display)", function(a)
-        Cfg.micIcons = parseToggle(a[1], Cfg.micIcons ~= false); cfgSave()
-        note("Mic", "Mic icons " .. (Cfg.micIcons and "on" or "off"), LIGHT)
-    end)
     -- Every voice member in Roblox's API dump (client 0.751, scripted ones), looked up on this PC. Reading a function's name
     -- does not call it; only the questions in ASK are called. Ids, device names and other players' names stay out.
     MC.API = {
@@ -45593,7 +45487,6 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         pcall(function() out[#out + 1] = "--- last anti VC ban run ---\n" .. readfile(VCB.LOG):sub(-2500) end)
         return out
     end
-    ALIASES.pushtotalk, ALIASES.ptt, ALIASES.selfmute = "micmode", "micmode", "mic"
 
     -- An active bypass outlives the script: Roblox's mic button stays dead, so the floating button stays and keeps
     -- working (toggle or hold) until you leave the server or run Eclipse again.
@@ -45669,7 +45562,7 @@ end)()
                 c = matchPrefix(c, Cfg.prefixes) or c
                 c = ALIASES[c] or c
                 if not H[c] or not table.find(cmds, c) then
-                    note("Eclipse", "Unknown command: " .. c, RED)
+                    note("Eclipse", UIAPI.MOVED and UIAPI.MOVED[c] and (c .. " is no longer a command: it is in " .. UIAPI.MOVED[c]) or "Unknown command: " .. c, RED)
                 else
                     local was = level
                     level = lv + 1
@@ -46104,7 +45997,7 @@ end)()
             feedback("Settings open")
         elseif a=="eco" or a=="normal" then
             local mode=a=="eco" and "on" or "off"
-            if Cfg.lowEnd~=mode then H.lowend({mode}) end
+            if Cfg.lowEnd~=mode then UIAPI.setLowEnd(mode) end
             feedback("Performance mode "..mode)
         elseif a=="hide" or a=="talk" or a=="show" then
             if a=="talk" then s.captions=true end
@@ -47411,9 +47304,9 @@ end)()
         local on=flag=="on"
         local verb=on and "show " or "hide "
         fixed("Dock",verb.."dock","dock",flag)
-        fixed("Interface","mobile mode "..flag,"mobile",flag)
+        add("Interface","mobile mode "..flag,function()UIAPI.Mobile.set(flag)end)
         fixed("Appearance","shaders "..flag,"shaders",flag)
-        fixed("Interface",verb.."tags",on and "showtags" or "hidetags")
+        add("Interface",verb.."tags",function()UIAPI.setTagsHidden(not on)end)
         for _,pair in ipairs({{"status bar","statusOn","statusbar"},{"profile panel","profileOn","profile"}}) do
             local text,key,handler=table.unpack(pair)
             add("Dock",verb..text,function()if (Cfg[key]~=false)~=on then invoke(H[handler],{}) end end)
@@ -47422,8 +47315,8 @@ end)()
             if (Cfg.dockAuto==true)~=on then invoke(H.dock,{"autohide"}) end
         end)
     end
-    fixed("Interface","automatic mobile mode","mobile","auto")
-    fixed("Interface","automatic performance mode","lowend","auto")
+    add("Interface","automatic mobile mode",function()UIAPI.Mobile.set("auto")end)
+    add("Interface","automatic performance mode",function()UIAPI.setLowEnd("auto")end)
     for _,style in ipairs(UIAPI.KHStyle and UIAPI.KHStyle.STYLES or {"Standard","Kingdom Hearts","Sword Art Online"}) do
         local name=style:lower():gsub("8%-bit","eight bit")
         fixed("Styles",name.." style","uistyle",style,"use "..name.." style")
@@ -48082,20 +47975,20 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "airwalk", "unairwalk", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
+        Character = { "hipheight", "antisit", "shiftlock", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
         Reanim = { "reanim", "anim", "limbs", "sync", "mimic" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "giveaura", "takeaura", "auras" },
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
-        Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
+        Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "lastserver", "joinscript", "antivcban", "mic", "micmode", "mickey", "micicons", "listen", "antiafk", "unantiafk", "antivcban" },
+        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "lastserver", "joinscript", "antivcban", "mic", "listen" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "bring", "remote", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist" },
-        Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
-            "barkey", "togglebar", "menusounds", "volume", "mobile" },
+        Settings = { "prefix", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "menu",
+            "menusounds", "volume" },
     }
     local byName = {}
     for cat, names in pairs(EXPLICIT) do for _, n in ipairs(names) do byName[n] = cat end end
@@ -48136,8 +48029,8 @@ do
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
-    UIAPI.OFF_OF = { showtags = "hidetags", clip = "noclip", unform = "form", unsuperfly = "superfly",
-        unantiafk = "antiafk", unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
+    UIAPI.OFF_OF = { clip = "noclip", unform = "form", unsuperfly = "superfly",
+        unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
     function UIAPI.offOf(name, has)
         local base = UIAPI.OFF_OF[name]
         if base and has[base] then return base end
@@ -48684,7 +48577,7 @@ local function createUI()
     fieldLabel(gen, "Show/hide just the command bar: click, then press a key or mouse button", 124)
     local barKeyBtn = actionButton(gen, "", UDim2.new(0, 15, 0, 144), UDim2.new(1, -30, 0, 28))
     local refreshBar = UIAPI.keyCapture(barKeyBtn, function() return Cfg.barKey end, function(name)
-        H.barkey({ name ~= "" and name or "off" })
+        UIAPI.setBarKey(name ~= "" and name or "off")
     end, function(name)
         if name == "" then return "Command bar: no key   (click to set)" end
         return "Command bar: " .. name .. "   (click to change, Backspace clears)"
@@ -48710,9 +48603,12 @@ local function createUI()
     end
     afkText()
     UIAPI.antiAfkChanged = afkText
-    afkBtn.MouseButton1Click:Connect(function() H.antiafk({}) end)
+    afkBtn.MouseButton1Click:Connect(function() 
+        UIAPI.antiAfk.set(not UIAPI.antiAfk.on)
+        note("Anti-AFK", UIAPI.antiAfk.on and "On - you will not be disconnected for being idle" or "Off", LIGHT)
+     end)
 
-    -- nametags on your screen only (hidetags / showtags do the same)
+    -- nametags on your screen only (`toggletags` does the same)
     local tagVisBtn = actionButton(gen, "", UDim2.new(0, 15, 0, 220), UDim2.new(1, -30, 0, 28))
     tagVisBtn.TextSize = 12
     local function tagVisText()
@@ -48786,7 +48682,7 @@ local function createUI()
         local MODES = { "auto", "on", "off" }
         local LABELS = { "Shift lock button: auto (phones / tablets)", "Shift lock button: always", "Shift lock button: never" }
         UIAPI.bind(uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 436), LABELS, table.find(MODES, Cfg.shiftlockButton) or 1, function(i)
-            H.shiftlockbutton({ MODES[i] })
+            UIAPI.Fx.slButtonSet(MODES[i])
         end), function() return table.find(MODES, Cfg.shiftlockButton) or 1 end)
     end
     -- the three volume sliders sit at the top of General (build 257): everything above moves down to make room
@@ -51121,17 +51017,6 @@ function UIAPI.altsSetup()
         end)
     end
 
-    function Alts.setLite(arg)
-        local on = Cfg.altLite ~= true
-        if arg == "on" then on = true elseif arg == "off" then on = false end
-        Cfg.altLite = on
-        cfgSave()
-        if not on then Alts.restoreFps() end
-        note("Alts", "Low-power alt mode " .. (on and "on (alts cap at " .. (Cfg.altLiteFps or 30) .. " FPS)" or "off"), LIGHT)
-        if Alts.active then Alts.send() end
-        if UIAPI.sync then UIAPI.sync() end
-    end
-
     Cfg.altWhitelist = type(Cfg.altWhitelist) == "table" and Cfg.altWhitelist or {}
     function Alts.whitelist(nameArg, on)
         local p = nameArg and resolveTargets(nameArg)[1]
@@ -51267,7 +51152,6 @@ function UIAPI.altsSetup()
     end, doc = "ping - your network ping" }
     SPECS.whitelist = { main = function(a) Alts.whitelist(a and a[1], true) end, doc = "whitelist <player> - let a player drive your alts by chat" }
     SPECS.blacklist = { main = function(a) Alts.whitelist(a and a[1], false) end, doc = "blacklist <player> - stop a player driving your alts (alt control only)" }
-    SPECS.altlite = { main = function(a) Alts.setLite(a and a[1]) end, doc = "altlite [on|off] - low-power alt mode (caps alt FPS; for weak PCs like a 2014 Surface Book)" }
 
     ------------------------------------------------------------------
     -- Alt commands live under their own `alt <command>` word so they never clash
@@ -51313,13 +51197,11 @@ function UIAPI.altsSetup()
         Alts.run(base, rest, extra)
     end
 
-    for _, name in ipairs({ "alt", "altlite", "formation" }) do
+    for _, name in ipairs({ "alt", "formation" }) do
         if not table.find(cmds, name) then table.insert(cmds, name) end
     end
     cmdDocs.alt = "alt <command> [args] - control your alts (goto, circle, orbit1-10, spiral1-5, shield1-5, dance1-3, emote1-8, say, spam, w, fling, spin, carpet, firework, nuke, swarm, noclip, antivoid, speed, equip1-10, rest, quit, vcban, reanim, unreanim, sync, unsync, anim <name>, stopanim, animspeed, legs, wobble, spider, limbfly, headtrack, torso, stretch, pointing, tricksoff, stop, ...). Board: altcmds"
-    cmdDocs.altlite = "altlite [on|off] - low-power alt mode (caps each alt's FPS; for weak PCs like a 2014 Surface Book)"
     cmdDocs.formation = "formation [shape] - alias of form (your alts take a shape around you)"
-    H.altlite = function(a) Alts.setLite(a and a[1]) end
     H.formation = function(a) H.form(a) end
     ALIASES.a = "alt"; ALIASES.bot = "alt"; ALIASES.bots = "alt"
 
@@ -51728,7 +51610,7 @@ function UIAPI.lowSampleStep(now)
     if Cfg.lowEnd == "auto" and not UIAPI.lowAuto and fps < UIAPI.LOW_FPS then
         UIAPI.lowAuto = true
         pcall(UIAPI.lowChanged)
-        note("Performance", string.format("Low-end mode is on: the game runs at %d FPS here. Eclipse now does less every frame (lowend off to turn it off).", math.floor(fps + 0.5)), LIGHT)
+        note("Performance", string.format("Low-end mode is on: the game runs at %d FPS here. Eclipse now does less every frame (Performance window to turn it off).", math.floor(fps + 0.5)), LIGHT)
     end
 end
 table.insert(conns, RunService.RenderStepped:Connect(function(dt)

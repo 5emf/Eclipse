@@ -1430,16 +1430,16 @@ check(star.Parent == nil, "night (the game's sun under the horizon): the sun is 
 SUN = V3(0, 0.6, -0.8)
 rstep:Fire(1 / 60)
 check(star.Parent == skySun, "and back up in the morning")
-H.realsun({ "off" })
+env.UIAPI.RealSun.setOn(false)
 rstep:Fire(1 / 60)
 check(gameSky.SunAngularSize == 21 and cam:FindFirstChild("EclipseRealSunSky") == nil, "realsun off: Roblox's own sun is back")
 local parked = {}
 for _, c in ipairs(Lighting:GetChildren()) do if c.ClassName == "Sky" then parked[#parked + 1] = c; c.Parent = nil end end
-H.realsun({ "on" })
+env.UIAPI.RealSun.setOn(true)
 rstep:Fire(1 / 60)
 local own = Lighting:FindFirstChild("EclipseRealSunSky")
 check(own and own.SunAngularSize == 0, "a game with no Sky (Roblox's default, sun included): a default Sky without the sun")
-H.realsun({ "off" })
+env.UIAPI.RealSun.setOn(false)
 check(Lighting:FindFirstChild("EclipseRealSunSky") == nil, "and it goes when the sun is turned off")
 for _, c in ipairs(parked) do c.Parent = Lighting end
 
