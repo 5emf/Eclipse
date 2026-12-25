@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-334" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-335" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -2841,7 +2841,13 @@ function Tags.build(player, char)
             Name = "Teleport", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 5,
             AutoButtonColor = false,
         }, card)
-        hit.MouseButton1Click:Connect(function() task.spawn(Tags.teleportTo, player) end)
+        hit.MouseButton1Click:Connect(function()
+            -- the tag can lie over a mic icon: a click on the icon is meant for the icon
+            local mic = UIAPI.Mic
+            local under = mic and mic.iconUnder and mic.iconUnder(nil)
+            if under then mic.clickIcon(under); return end
+            task.spawn(Tags.teleportTo, player)
+        end)
     end
 
     parentGui(g)
@@ -44666,6 +44672,17 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if peak > was then return was * 0.28 + peak * 0.72 end
         return was * 0.8 + peak * 0.2
     end
+    -- pure: which icon a click at x, y hits: the closest within `reach` px, the nearer player when two are level
+    function MC.pick(spots, x, y, reach)
+        local best, bestD, bestDepth
+        for _, s in ipairs(spots) do
+            local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
+            if d <= reach and (not best or d < bestD - 1 or (d <= bestD + 1 and s.depth < bestDepth)) then
+                best, bestD, bestDepth = s.uid, d, s.depth
+            end
+        end
+        return best
+    end
     function MC.clock(sec)
         sec = math.max(0, math.floor(tonumber(sec) or 0))
         return string.format("%02d:%02d", math.floor(sec / 60), sec % 60)
@@ -44992,6 +45009,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     function MC.setDeaf(on)
         MC.deaf = on and true or false
         MC.deafened = MC.deafened or {}
+        MC.spared = {}
         if on then return MC.keepDeaf() end
         for uid in pairs(MC.deafened) do
             local p = Players:GetPlayerByUserId(uid)
@@ -45023,7 +45041,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     end)
     function MC.keepDeaf()
         for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= plr and not Mute.players[p.UserId] then MC.deafened[p.UserId] = true; Mute.set(p, true) end
+            if p ~= plr and not Mute.players[p.UserId] and not (MC.spared and MC.spared[p.UserId]) then MC.deafened[p.UserId] = true; Mute.set(p, true) end
         end
         paint()
     end
@@ -45031,11 +45049,12 @@ cmdDocs.roll = "roll - Roll for one of your auras"
     ------------------------------------------------------------ mic icons above heads
     function MC.iconsOn() return Cfg.micIcons ~= false and (VCB.state == "active" or Cfg.micUi == true) and not UIAPI.isAltClient() end
     -- Games on Roblox's older voice have no mic device to measure: voice's participant list says who is talking there.
-    MC.signals = {}
+    MC.signals, MC.inVoice = {}, {}
     pcall(function()
         table.insert(conns, internal.ParticipantsStateChanged:Connect(function(_, _, states)
             for _, st in pairs(type(states) == "table" and states or {}) do
                 local uid = type(st) == "table" and tonumber(st.userId)
+                if uid then MC.inVoice[uid] = true end
                 if uid then MC.signals[uid] = (st.isSignalActive == true and st.isMuted ~= true) or nil end
             end
         end))
@@ -45085,6 +45104,56 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         for k, v in pairs(props) do obj[k] = v end
     end
+    -- Clicking an icon does what Roblox's own does without anti VC ban: someone else's = mute / unmute them for you,
+    -- your own = your mic. One click can arrive twice (the button and the check by position), so the second is dropped.
+    local stepIcons
+    function MC.clickIcon(uid)
+        local now = os.clock()
+        if MC.clicked == uid and now - (MC.clickedAt or 0) < 0.2 then return end
+        MC.clicked, MC.clickedAt = uid, now
+        if uid == plr.UserId then
+            if VCB.state ~= "running" then MC.mute(not MC.muted()) end
+        else
+            local p = Players:GetPlayerByUserId(uid)
+            if not p then return end
+            local on = not Mute.players[uid]
+            if MC.deaf then MC.spared[uid] = not on or nil end -- "mute everyone" does not take this one back
+            Mute.set(p, on)
+        end
+        if MC.iconsOn() then pcall(stepIcons, now) end
+    end
+    local LIFT, FAR = 3.2, 80 -- studs over the root, and how far icons are drawn
+    -- the icon at a place on the screen (nil = under the mouse / the last touch), without needing its button to get the click
+    function MC.iconUnder(at)
+        at = at or MC.pointer
+        local cam = workspace.CurrentCamera
+        if not at or not cam or not MC.iconsOn() then return nil end
+        local spots = {}
+        for uid, it in pairs(MC.items) do
+            local root = it.gui.Enabled and it.gui.Adornee
+            if root and root.Parent then
+                local pos = root.Position + Vector3.new(0, LIFT, 0)
+                local v, seen = cam:WorldToScreenPoint(pos) -- the same origin as InputObject.Position
+                if seen and (pos - cam.CFrame.Position).Magnitude <= FAR then spots[#spots + 1] = { uid = uid, x = v.X, y = v.Y, depth = v.Z } end
+            end
+        end
+        return MC.pick(spots, at.X, at.Y, UserInputService.TouchEnabled and 22 or 16)
+    end
+    local function isClick(input)
+        return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+    end
+    table.insert(conns, UserInputService.InputBegan:Connect(function(input, taken)
+        if not isClick(input) then return end
+        MC.pointer = input.Position
+        MC.downOn = not taken and MC.iconUnder(input.Position) or nil -- taken = a button or window got it
+    end))
+    table.insert(conns, UserInputService.InputEnded:Connect(function(input)
+        if not isClick(input) then return end
+        MC.pointer = input.Position
+        local uid = MC.downOn
+        MC.downOn = nil
+        if uid and MC.iconUnder(input.Position) == uid then MC.clickIcon(uid) end -- pressed and let go on the same icon
+    end))
     local function icon(p, root)
         local it = MC.items[p.UserId]
         if it and it.gui.Parent then
@@ -45092,7 +45161,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             return it
         end
         local gui = make("BillboardGui", { Name = "EclipseVoice_" .. p.UserId, Size = UDim2.fromOffset(30, 30), AlwaysOnTop = true,
-            StudsOffsetWorldSpace = Vector3.new(0, 3.2, 0), MaxDistance = 80, LightInfluence = 0, ResetOnSpawn = false,
+            StudsOffsetWorldSpace = Vector3.new(0, LIFT, 0), MaxDistance = FAR, LightInfluence = 0, ResetOnSpawn = false,
             Active = true, Enabled = false, Adornee = root })
         local ring = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.8, 0.8),
             BackgroundColor3 = Color3.fromRGB(120, 255, 176), BackgroundTransparency = 0.7, BorderSizePixel = 0 }, gui)
@@ -45103,7 +45172,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         corner(chip, 99)
         local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.78, 0.78),
             BackgroundTransparency = 1, Image = MC.art.on, ScaleType = Enum.ScaleType.Fit }, chip)
-        chip.MouseButton1Click:Connect(function() Mute.set(p, not Mute.players[p.UserId]) end) -- click = mute them for you
+        chip.MouseButton1Click:Connect(function() MC.clickIcon(p.UserId) end)
         pcall(function() -- the pointer over an icon: it stands out, so you see what a click will hit
             chip.MouseEnter:Connect(function() glide(chip, { Size = UDim2.fromScale(0.84, 0.84), BackgroundTransparency = 0 }) end)
             chip.MouseLeave:Connect(function() glide(chip, { Size = UDim2.fromScale(0.72, 0.72), BackgroundTransparency = 0.15 }) end)
@@ -45113,37 +45182,48 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.items[p.UserId] = it
         return it
     end
-    local function stepIcons(now)
+    function stepIcons(now)
         MC.loadArt()
         local here = {}
+        -- With the bypass on Roblox's icons are gone, so everyone in voice keeps one to click, you included. Without it
+        -- ("Always show it") Roblox still draws those, and Eclipse's only show while there is something to show.
+        local always = VCB.state == "active"
         for _, p in ipairs(Players:GetPlayers()) do
-            local root = p ~= plr and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            local me = p == plr
+            local root = (always or not me) and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
             if root and not Hide.map[p.UserId] then
                 here[p.UserId] = true
-                local an, muted = meter(p), Mute.players[p.UserId] == true
+                local muted = Mute.players[p.UserId] == true
+                if me then muted = MC.muted() end
+                local d = MC.device(p)
                 local it = icon(p, root)
                 local peak = 0
-                if an then pcall(function() peak = an.PeakLevel end) end
+                if me then
+                    if not muted then peak = ownLevel() end
+                else
+                    local an = meter(p)
+                    if an then pcall(function() peak = an.PeakLevel end) end
+                end
                 it.level = MC.smooth(it.level, peak)
                 local loud = math.clamp(it.level * 4, 0, 1)
                 if loud > 0.035 then it.talked = now
                 elseif MC.signals[p.UserId] then it.talked = now; loud = math.max(loud, 0.4) end -- voice's own "is talking" flag
-                local on = muted or now - it.talked < 0.45
+                local talking = not muted and now - it.talked < 0.45
+                local on = muted or talking or (always and (me or d ~= nil or MC.inVoice[p.UserId] == true))
                 if it.gui.Enabled ~= on then it.gui.Enabled = on end
                 if on then
-                    it.pic.Image = muted and MC.art.off or MC.art.on
-                    -- louder = greener and wider; muted = a still red ring on a dark red chip
-                    local c = muted and Color3.fromRGB(255, 95, 112) or Color3.fromRGB(math.floor(235 - loud * 115), 255, math.floor(245 - loud * 69))
-                    local size = muted and 0.84 or 0.78 + loud * 0.22
-                    if it.muted ~= muted then
-                        it.muted = muted
-                        it.chip.BackgroundColor3 = muted and Color3.fromRGB(46, 14, 22) or Color3.fromRGB(18, 18, 22)
-                    end
-                    if not (muted and it.still) then
+                    -- muted = red; talking = greener and wider with loudness; closed = they muted themselves; idle = open, silent
+                    local look = muted and "muted" or talking and "talking" or (d and d.Active == false) and "closed" or "idle"
+                    it.pic.Image = (look == "muted" or look == "closed") and MC.art.off or MC.art.on
+                    if it.look ~= look then it.chip.BackgroundColor3 = muted and Color3.fromRGB(46, 14, 22) or Color3.fromRGB(18, 18, 22) end
+                    if look == "talking" or it.look ~= look then -- the still ones are only drawn when they change
+                        local c = muted and Color3.fromRGB(255, 95, 112) or talking and Color3.fromRGB(math.floor(235 - loud * 115), 255, math.floor(245 - loud * 69))
+                            or Color3.fromRGB(190, 190, 200)
+                        local size = muted and 0.84 or 0.78 + (talking and loud or 0) * 0.22
                         glide(it.pic, { ImageColor3 = c })
-                        glide(it.ring, { BackgroundColor3 = c, Size = UDim2.fromScale(size, size), BackgroundTransparency = muted and 0.55 or 0.75 - loud * 0.45 })
+                        glide(it.ring, { BackgroundColor3 = c, Size = UDim2.fromScale(size, size), BackgroundTransparency = muted and 0.55 or talking and 0.75 - loud * 0.45 or 1 })
                     end
-                    it.still = muted
+                    it.look = look
                 end
             end
         end
@@ -45373,7 +45453,7 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         sectionTitle(body, add, "Everyone else")
         switch("Mute everyone (only for you)", function() return MC.deaf end, MC.setDeaf)
         switch("Mic icons above heads", function() return Cfg.micIcons ~= false end, function(on) Cfg.micIcons = on; cfgSave() end)
-        hint("They show who talks and how loud. Click one to mute that player for you.", 28)
+        hint("They show who talks and how loud. Click one to mute that player for you, your own to mute yourself (with anti VC ban on).", 28)
         sectionTitle(body, add, "Voice commands")
         local lb = uiButton(body, "", UDim2.fromOffset(IW, 32), UDim2.fromOffset(12, add(38)), function() H.listen({ UIAPI.voiceListening() and "off" or "on" }) end)
         syncers[#syncers + 1] = function() lb.Text = UIAPI.voiceListening() and "Stop listening" or "Start listening" end

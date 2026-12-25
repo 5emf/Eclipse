@@ -216,8 +216,11 @@ do
         made[#made + 1] = o
         return o
     end
+    local function vec(x, y, z)
+        return setmetatable({ X = x, Y = y, Z = z, Magnitude = 10 }, { __add = function(a) return a end, __sub = function(a) return a end })
+    end
     local function person(id, dev)
-        local root = {}
+        local root = { Parent = "char", Position = vec(id * 100, 100, 5) }
         return { UserId = id, Name = "p" .. id, FindFirstChildWhichIsA = function(_, c) return c == "AudioDeviceInput" and dev or nil end,
             Character = { FindFirstChildWhichIsA = function() end, FindFirstChild = function() return root end }, root = root }
     end
@@ -231,6 +234,7 @@ do
     local env = setmetatable({ UIAPI = { isAltClient = function() return false end, lowEnd = function() return false end }, VCB = VCB, conns = {}, cleanups = {},
         Cfg = Cfg, typeof = type, cfgSave = function() end, H = H, cmds = {}, cmdDocs = {}, ALIASES = {}, genv = {}, Pup = {},
         UserInputService = UIS, RunService = { Heartbeat = HB }, plr = plr, Enum = EnumS, os = os2, math = math2, table = table2,
+        workspace = { CurrentCamera = { CFrame = { Position = vec(0, 0, 0) }, WorldToScreenPoint = function(_, p) return p, true end } },
         SETTINGS = { Auras = { assetBase = "r/" } }, urlImageAsset = function(u) return "own:" .. u end, readfile = function() return "log" end,
         Players = { GetPlayers = function() return people end, PlayerAdded = joined, GetPlayerByUserId = function(_, id) for _, q in ipairs(people) do if q.UserId == id then return q end end end },
         Mute = { players = muted, set = function(p, on) muted[p.UserId] = on or nil end }, Hide = { map = {} },
@@ -243,17 +247,37 @@ do
     local MC = env.UIAPI.Mic
     local function tick() clock = clock + 0.3; HB:fire() end
     tick()
-    check(not MC.iconError and MC.items[2] and MC.items[2].gui.Parent == "CoreGui" and MC.items[2].gui.Adornee == bob.root and not MC.items[1], "an icon is ready over each other player, not over you (" .. tostring(MC.iconError) .. ")")
+    check(not MC.iconError and MC.items[2] and MC.items[2].gui.Parent == "CoreGui" and MC.items[2].gui.Adornee == bob.root, "an icon is ready over each player (" .. tostring(MC.iconError) .. ")")
     local it, m = MC.items[2], MC.meters[2]
     check(m.analyzer.Parent == d2 and m.wire.SourceInstance == d2 and m.wire.TargetInstance == m.analyzer and d2.Muted == false, "the meter is wired to their mic, which stays open")
-    check(it.gui.Enabled == false, "quiet: hidden")
+    check(it.gui.Enabled and it.look == "idle" and MC.items[1] and MC.items[1].gui.Enabled and not MC.items[3].gui.Enabled, "bypass on: a quiet player in voice and you keep an icon, someone without voice has none")
     m.analyzer.PeakLevel = 0.2; tick()
     check(it.gui.Enabled == true and it.pic.Image == "own:r/assets/voice/mic_v1.png", "talking: shown with Eclipse's own picture")
-    m.analyzer.PeakLevel = 0; for _ = 1, 40 do tick() end; check(it.gui.Enabled == false, "quiet again: hidden")
+    m.analyzer.PeakLevel = 0; for _ = 1, 40 do tick() end; check(it.gui.Enabled and it.look == "idle", "quiet again: still there to click")
+    d2.Active = false; tick(); check(it.look == "closed" and it.pic.Image:find("mic_off", 1, true), "someone who muted themselves shows the crossed-out mic"); d2.Active = true; tick()
     it.chip.MouseButton1Click:fire(); tick(); check(muted[2] and it.gui.Enabled and it.pic.Image == "own:r/assets/voice/mic_off_v1.png", "a click mutes them and shows the crossed-out mic")
     ev:fire(nil, nil, { { userId = 3, isSignalActive = true, isMuted = false } }); tick(); check(MC.items[3].gui.Enabled, "older voice without a mic device: the talking flag is used")
-    ev:fire(nil, nil, { { userId = 3, isSignalActive = false } }); for _ = 1, 40 do tick() end; check(not MC.items[3].gui.Enabled, "and goes away")
+    ev:fire(nil, nil, { { userId = 3, isSignalActive = false } }); for _ = 1, 40 do tick() end; check(MC.items[3].look == "idle", "and rests")
     MC.setDeaf(true); local late = person(9, nil); people[#people + 1] = late; joined:fire(late); check(muted[9], "someone joining while everyone is muted is muted at once"); MC.setDeaf(false); check(not muted[9], "and heard again after")
+    -- clicks by position, when the icon's own button does not get them (or a nametag lies over it)
+    do
+        tick()
+        local function click(x, y, taken, upX)
+            clock = clock + 1
+            UIS.InputBegan:fire({ UserInputType = "UserInputType.MouseButton1", KeyCode = { Name = "" }, Position = { X = x, Y = y } }, taken)
+            UIS.InputEnded:fire({ UserInputType = "UserInputType.MouseButton1", KeyCode = { Name = "" }, Position = { X = upX or x, Y = y } })
+        end
+        local was = muted[2]
+        click(205, 100); check(muted[2] ~= was, "a click at the icon's place counts")
+        it.chip.MouseButton1Click:fire(); check(muted[2] ~= was, "the same click from the button is not counted twice")
+        click(205, 100); check(muted[2] == was, "and back")
+        click(205, 100, true); click(300, 100); click(205, 100, false, 300); check(muted[2] == was, "not under a window, beside it, or let go elsewhere")
+        MC.pointer = { X = 200, Y = 100 }; check(MC.iconUnder(nil) == 2, "a nametag can ask for the icon under the pointer")
+        local mine = MC.base; click(100, 100); check(MC.base ~= mine and muted[1] == nil, "your own icon switches your mic")
+        check(MC.pick({ { uid = 1, x = 0, y = 0, depth = 9 }, { uid = 2, x = 0, y = 0, depth = 3 } }, 1, 1, 16) == 2, "two on one spot: the nearer player")
+        if muted[2] then click(205, 100) end
+        MC.setDeaf(true); check(muted[2], "everyone muted"); click(205, 100); tick(); tick(); check(not muted[2], "one unmuted by a click stays unmuted"); MC.setDeaf(false)
+    end
     people = { plr, old }; tick(); check(it.gui.dead and m.analyzer.dead and not MC.items[2], "someone leaving takes their icon along")
     check(table.concat(MC.report(), "\n"):find("Player 2: device none", 1, true), "the voice report builds")
     VCB.state = "idle"; Cfg.micUi = true; tick(); check(next(MC.items), "icons without the bypass when always shown"); Cfg.micUi = false; tick(); check(not next(MC.items) and not next(MC.meters), "off with the bypass")
