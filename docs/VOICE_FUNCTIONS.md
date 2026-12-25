@@ -73,4 +73,4 @@ Also in Roblox's API (names from the @rbxts/types typings, not tried): `VoiceCha
 | Self mute | sets the device's Muted and Active on this PC and the publish switch | publish switch | Roblox's own button, publish switch, server remote |
 | Deafen | everyone + yourself | - | the same, and your mic comes back as it was |
 | Status | banner "SELF MUTED / TALKING 00:12" | - | draggable button with state, clock and your level |
-| Someone joins while deafened | muted at once | - | muted within half a second |
+| Someone joins while deafened | muted at once | - | muted at once (334) |

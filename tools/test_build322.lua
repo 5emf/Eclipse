@@ -205,7 +205,7 @@ end
 
 -- icons above heads: the real step on stand-in players, mic devices and meters ----------------------------------
 do
-    local UIS, HB, ev = inputs(), signal(), signal()
+    local UIS, HB, ev, joined = inputs(), signal(), signal(), signal()
     local made = {}
     local function inst(class, props, parent)
         for k in pairs(props or {}) do assert(k ~= "ZIndexOffset", "BillboardGui has no ZIndexOffset") end
@@ -232,7 +232,7 @@ do
         Cfg = Cfg, typeof = type, cfgSave = function() end, H = H, cmds = {}, cmdDocs = {}, ALIASES = {}, genv = {}, Pup = {},
         UserInputService = UIS, RunService = { Heartbeat = HB }, plr = plr, Enum = EnumS, os = os2, math = math2, table = table2,
         SETTINGS = { Auras = { assetBase = "r/" } }, urlImageAsset = function(u) return "own:" .. u end, readfile = function() return "log" end,
-        Players = { GetPlayers = function() return people end, GetPlayerByUserId = function() end },
+        Players = { GetPlayers = function() return people end, PlayerAdded = joined, GetPlayerByUserId = function(_, id) for _, q in ipairs(people) do if q.UserId == id then return q end end end },
         Mute = { players = muted, set = function(p, on) muted[p.UserId] = on or nil end }, Hide = { map = {} },
         game = { PlaceId = 1, GetService = function() return internal end }, make = inst, label = function(p, o) return inst("TextLabel", o, p) end,
         corner = function() end, stroke = function() return {} end, parentGui = function(g) g.Parent = "CoreGui" end, PAL = {},
@@ -253,6 +253,7 @@ do
     it.chip.MouseButton1Click:fire(); tick(); check(muted[2] and it.gui.Enabled and it.pic.Image == "own:r/assets/voice/mic_off_v1.png", "a click mutes them and shows the crossed-out mic")
     ev:fire(nil, nil, { { userId = 3, isSignalActive = true, isMuted = false } }); tick(); check(MC.items[3].gui.Enabled, "older voice without a mic device: the talking flag is used")
     ev:fire(nil, nil, { { userId = 3, isSignalActive = false } }); for _ = 1, 40 do tick() end; check(not MC.items[3].gui.Enabled, "and goes away")
+    MC.setDeaf(true); local late = person(9, nil); people[#people + 1] = late; joined:fire(late); check(muted[9], "someone joining while everyone is muted is muted at once"); MC.setDeaf(false); check(not muted[9], "and heard again after")
     people = { plr, old }; tick(); check(it.gui.dead and m.analyzer.dead and not MC.items[2], "someone leaving takes their icon along")
     check(table.concat(MC.report(), "\n"):find("Player 2: device none", 1, true), "the voice report builds")
     VCB.state = "idle"; Cfg.micUi = true; tick(); check(next(MC.items), "icons without the bypass when always shown"); Cfg.micUi = false; tick(); check(not next(MC.items) and not next(MC.meters), "off with the bypass")

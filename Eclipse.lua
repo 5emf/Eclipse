@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-333" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-334" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -45018,6 +45018,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         end
         paint()
     end
+    pcall(function() -- someone joins while everyone is muted: silent from their first word
+        table.insert(conns, Players.PlayerAdded:Connect(function() if MC.deaf then MC.keepDeaf() end end))
+    end)
     function MC.keepDeaf()
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= plr and not Mute.players[p.UserId] then MC.deafened[p.UserId] = true; Mute.set(p, true) end
@@ -45075,6 +45078,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         MC.items[uid] = nil
         if it then pcall(function() it.gui:Destroy() end) end
     end
+    -- a short glide between two steps, so the icons do not jump ten times a second
+    local function glide(obj, props)
+        if TweenService and not UIAPI.lowEnd() then
+            if pcall(function() TweenService:Create(obj, TweenInfo.new(0.14, Enum.EasingStyle.Quad), props):Play() end) then return end
+        end
+        for k, v in pairs(props) do obj[k] = v end
+    end
     local function icon(p, root)
         local it = MC.items[p.UserId]
         if it and it.gui.Parent then
@@ -45094,17 +45104,14 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.78, 0.78),
             BackgroundTransparency = 1, Image = MC.art.on, ScaleType = Enum.ScaleType.Fit }, chip)
         chip.MouseButton1Click:Connect(function() Mute.set(p, not Mute.players[p.UserId]) end) -- click = mute them for you
+        pcall(function() -- the pointer over an icon: it stands out, so you see what a click will hit
+            chip.MouseEnter:Connect(function() glide(chip, { Size = UDim2.fromScale(0.84, 0.84), BackgroundTransparency = 0 }) end)
+            chip.MouseLeave:Connect(function() glide(chip, { Size = UDim2.fromScale(0.72, 0.72), BackgroundTransparency = 0.15 }) end)
+        end)
         parentGui(gui)
         it = { gui = gui, ring = ring, chip = chip, pic = pic, level = 0, talked = 0 }
         MC.items[p.UserId] = it
         return it
-    end
-    -- a short glide between two steps, so the icons do not jump ten times a second
-    local function glide(obj, props)
-        if TweenService and not UIAPI.lowEnd() then
-            if pcall(function() TweenService:Create(obj, TweenInfo.new(0.14, Enum.EasingStyle.Quad), props):Play() end) then return end
-        end
-        for k, v in pairs(props) do obj[k] = v end
     end
     local function stepIcons(now)
         MC.loadArt()
@@ -45188,6 +45195,9 @@ cmdDocs.roll = "roll - Roll for one of your auras"
             end
         end)
         parentGui(gui)
+        -- grows in when it appears (a UIScale: its Position is the place you dragged it to)
+        local grow = make("UIScale", { Scale = 0.7 }, f)
+        glide(grow, { Scale = 1 })
         MC.pill = { gui = gui, frame = f, img = img, text = text, rim = rim, line = level }
     end
     local function paintPill()
@@ -45198,8 +45208,13 @@ cmdDocs.roll = "roll - Roll for one of your auras"
         if not MC.pill or not MC.pill.gui.Parent then buildPill() end
         local L, muted = MC.pill, MC.muted()
         L.img.Image = muted and MC.art.off or MC.art.on
-        L.rim.Color = muted and OFF or LIVE
-        L.img.ImageColor3 = L.rim.Color
+        local color = muted and OFF or LIVE
+        if L.shut ~= muted then -- live <-> muted: the rim flashes thick and settles
+            if L.shut ~= nil then L.rim.Thickness = 3; glide(L.rim, { Thickness = 1 }) end
+            L.shut = muted
+            L.rim.Color = color
+            glide(L.img, { ImageColor3 = color })
+        end
         local t = MC.buttonText()
         if L.text.Text ~= t then L.text.Text = t end
     end
