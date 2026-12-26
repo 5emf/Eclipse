@@ -1,0 +1,14 @@
+{
+  "id":"the_strongest","version":1,
+  "period":8,"chargeAt":2,"releaseAt":6,"transition":1.65,
+  "orbs":[
+    {"side":-1,"color":[255,6,64],"hot":[255,42,149],"position":[3.28,0.62,1.18]},
+    {"side":1,"color":[0,121,255],"hot":[45,237,255],"position":[-3.28,0.62,1.18]}
+  ],
+  "diameter":2.62,"ribbons":4,"lowRibbons":2,"rate":36,"lowRate":16,
+  "bolt":[185,96,255],"flash":[252,209,255],"violet":[166,54,255],"arcs":8,"lowArcs":4,"hz":12,
+  "arms":[
+    {"side":"Right","shoulder":[-0.99,0.54,0],"elbow":[-1.23,-0.28,-0.53],"wrist":[-0.16,0.32,-1.04],"castElbow":[-1.29,0.39,-1.08],"castWrist":[-1.54,0.44,-2.26]},
+    {"side":"Left","shoulder":[0.99,0.54,0],"elbow":[1.23,-0.28,-0.53],"wrist":[0.16,0.32,-1.04],"castElbow":[1.13,-0.23,-0.6],"castWrist":[0.28,0.68,-1.14]}
+  ]
+}

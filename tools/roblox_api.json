@@ -1,0 +1,1126 @@
+{
+"AlignOrientation": {
+"base": "Constraint",
+"props": [
+"AlignType",
+"CFrame",
+"LookAtPosition",
+"MaxAngularVelocity",
+"MaxTorque",
+"Mode",
+"PrimaryAxis",
+"PrimaryAxisOnly",
+"ReactionTorqueEnabled",
+"Responsiveness",
+"RigidityEnabled",
+"SecondaryAxis"
+]
+},
+"AlignPosition": {
+"base": "Constraint",
+"props": [
+"ApplyAtCenterOfMass",
+"ForceLimitMode",
+"ForceRelativeTo",
+"MaxAxesForce",
+"MaxForce",
+"MaxVelocity",
+"Mode",
+"Position",
+"ReactionForceEnabled",
+"Responsiveness",
+"RigidityEnabled"
+]
+},
+"Attachment": {
+"base": "Instance",
+"props": [
+"Axis",
+"CFrame",
+"GetAxis",
+"GetConstraints",
+"GetSecondaryAxis",
+"Orientation",
+"Position",
+"Rotation",
+"SecondaryAxis",
+"SetAxis",
+"SetSecondaryAxis",
+"Visible",
+"WorldAxis",
+"WorldCFrame",
+"WorldOrientation",
+"WorldPosition",
+"WorldSecondaryAxis"
+]
+},
+"AudioAnalyzer": {
+"base": "Instance",
+"props": [
+"GetConnectedWires",
+"GetInputPins",
+"GetOutputPins",
+"GetSpectrum",
+"SpectrumEnabled",
+"WindowSize"
+]
+},
+"AudioDeviceOutput": {
+"base": "Instance",
+"props": [
+"GetConnectedWires",
+"GetInputPins",
+"GetOutputPins",
+"Player"
+]
+},
+"AudioSpeechToText": {
+"base": "Instance",
+"props": [
+"Enabled",
+"GetConnectedWires",
+"GetInputPins",
+"GetOutputPins",
+"Text"
+]
+},
+"AudioTextToSpeech": {
+"base": "Instance",
+"props": [
+"AutoLocalize",
+"GetConnectedWires",
+"GetInputPins",
+"GetOutputPins",
+"GetWaveformAsync",
+"LoadAsync",
+"Looping",
+"Pause",
+"Pitch",
+"Play",
+"PlaybackSpeed",
+"Speed",
+"Text",
+"TimePosition",
+"Unload",
+"VoiceId",
+"Volume"
+]
+},
+"BasePart": {
+"base": "PVInstance",
+"props": [
+"Anchored",
+"AngularAccelerationToTorque",
+"ApplyAngularImpulse",
+"ApplyImpulse",
+"ApplyImpulseAtPosition",
+"AssemblyAngularVelocity",
+"AssemblyLinearVelocity",
+"AudioCanCollide",
+"BackParamA",
+"BackParamB",
+"BackSurface",
+"BackSurfaceInput",
+"BindToCollisionSummaries",
+"BottomParamA",
+"BottomParamB",
+"BottomSurface",
+"BottomSurfaceInput",
+"BreakJoints",
+"BrickColor",
+"CFrame",
+"CanCollide",
+"CanCollideWith",
+"CanQuery",
+"CanSetNetworkOwnership",
+"CanTouch",
+"CastShadow",
+"CollisionGroup",
+"CollisionGroupId",
+"Color",
+"CustomPhysicalProperties",
+"Elasticity",
+"EnableFluidForces",
+"Friction",
+"FrontParamA",
+"FrontParamB",
+"FrontSurface",
+"FrontSurfaceInput",
+"GetClosestPointOnSurface",
+"GetConnectedParts",
+"GetJoints",
+"GetMass",
+"GetNetworkOwner",
+"GetNetworkOwnershipAuto",
+"GetNoCollisionConstraints",
+"GetRenderCFrame",
+"GetRootPart",
+"GetTouchingParts",
+"GetVelocityAtPosition",
+"IntersectAsync",
+"IsGrounded",
+"LeftParamA",
+"LeftParamB",
+"LeftSurface",
+"LeftSurfaceInput",
+"LocalTransparencyModifier",
+"Locked",
+"MakeJoints",
+"Massless",
+"Material",
+"MaterialVariant",
+"Orientation",
+"PivotOffset",
+"Position",
+"Reflectance",
+"Resize",
+"RightParamA",
+"RightParamB",
+"RightSurface",
+"RightSurfaceInput",
+"RootPriority",
+"RotVelocity",
+"Rotation",
+"SetNetworkOwner",
+"SetNetworkOwnershipAuto",
+"Size",
+"SubtractAsync",
+"TopParamA",
+"TopParamB",
+"TopSurface",
+"TopSurfaceInput",
+"TorqueToAngularAcceleration",
+"Transparency",
+"UnionAsync",
+"Velocity"
+]
+},
+"Beam": {
+"base": "Instance",
+"props": [
+"Attachment0",
+"Attachment1",
+"Brightness",
+"Color",
+"CurveSize0",
+"CurveSize1",
+"Enabled",
+"FaceCamera",
+"LightEmission",
+"LightInfluence",
+"LocalTransparencyModifier",
+"Segments",
+"SetTextureOffset",
+"Texture",
+"TextureContent",
+"TextureLength",
+"TextureMode",
+"TextureSpeed",
+"Transparency",
+"Width0",
+"Width1",
+"ZOffset"
+]
+},
+"BillboardGui": {
+"base": "LayerCollector",
+"props": [
+"Active",
+"Adornee",
+"AlwaysOnTop",
+"Brightness",
+"ClipsDescendants",
+"DistanceLowerLimit",
+"DistanceStep",
+"DistanceUpperLimit",
+"ExtentsOffset",
+"ExtentsOffsetWorldSpace",
+"LightInfluence",
+"MaxDistance",
+"PlayerToHideFrom",
+"Size",
+"SizeOffset",
+"StudsOffset",
+"StudsOffsetWorldSpace"
+]
+},
+"BloomEffect": {
+"base": "PostEffect",
+"props": [
+"Intensity",
+"Size",
+"Threshold"
+]
+},
+"BodyAngularVelocity": {
+"base": "BodyMover",
+"props": [
+"AngularVelocity",
+"MaxTorque",
+"P"
+]
+},
+"BodyMover": {
+"base": "Instance",
+"props": []
+},
+"BoxHandleAdornment": {
+"base": "HandleAdornment",
+"props": [
+"DoubleSided",
+"Shading",
+"Size"
+]
+},
+"Camera": {
+"base": "PVInstance",
+"props": [
+"CFrame",
+"CameraSubject",
+"CameraType",
+"CoordinateFrame",
+"DiagonalFieldOfView",
+"FieldOfView",
+"FieldOfViewMode",
+"Focus",
+"GetLargestCutoffDistance",
+"GetPanSpeed",
+"GetPartsObscuringTarget",
+"GetRenderCFrame",
+"GetRoll",
+"GetTiltSpeed",
+"HeadLocked",
+"HeadScale",
+"Interpolate",
+"MaxAxisFieldOfView",
+"OrthographicMode",
+"OrthographicSize",
+"PanUnits",
+"ProjectionType",
+"ScreenPointToRay",
+"SetCameraPanMode",
+"SetRoll",
+"TiltUnits",
+"VRTiltAndRollEnabled",
+"ViewStretch",
+"ViewportPointToRay",
+"WorldToScreenPoint",
+"WorldToViewportPoint",
+"ZoomToExtents"
+]
+},
+"ColorCorrectionEffect": {
+"base": "PostEffect",
+"props": [
+"Brightness",
+"ColorLutContent",
+"ColorLutIntensity",
+"Contrast",
+"Saturation",
+"TintColor"
+]
+},
+"Constraint": {
+"base": "Instance",
+"props": [
+"Attachment0",
+"Attachment1",
+"Color",
+"Enabled",
+"GetDebugAppliedForce",
+"GetDebugAppliedTorque",
+"Visible"
+]
+},
+"DataModelMesh": {
+"base": "Instance",
+"props": [
+"Offset",
+"Scale",
+"VertexColor"
+]
+},
+"Decal": {
+"base": "FaceInstance",
+"props": [
+"AutoLocalize",
+"Color3",
+"ColorMap",
+"ColorMapContent",
+"EmissiveMaskContent",
+"EmissiveStrength",
+"EmissiveTint",
+"LocalTransparencyModifier",
+"MetalnessMap",
+"MetalnessMapContent",
+"NormalMap",
+"NormalMapContent",
+"ResampleMode",
+"Rotation",
+"RoughnessMap",
+"RoughnessMapContent",
+"Shiny",
+"Specular",
+"Texture",
+"TextureContent",
+"Transparency",
+"UVOffset",
+"UVScale",
+"ZIndex"
+]
+},
+"FaceInstance": {
+"base": "Instance",
+"props": [
+"Face"
+]
+},
+"FileMesh": {
+"base": "DataModelMesh",
+"props": [
+"MeshContent",
+"MeshId",
+"TextureContent",
+"TextureId"
+]
+},
+"Folder": {
+"base": "Instance",
+"props": [
+"ExplorerIconContent",
+"IconTint"
+]
+},
+"FormFactorPart": {
+"base": "BasePart",
+"props": [
+"FormFactor"
+]
+},
+"Frame": {
+"base": "GuiObject",
+"props": [
+"Style"
+]
+},
+"GuiBase": {
+"base": "Instance",
+"props": []
+},
+"GuiBase2d": {
+"base": "GuiBase",
+"props": [
+"AutoLocalize",
+"Localize",
+"RootLocalizationTable",
+"SelectionBehaviorDown",
+"SelectionBehaviorLeft",
+"SelectionBehaviorRight",
+"SelectionBehaviorUp",
+"SelectionGroup"
+]
+},
+"GuiBase3d": {
+"base": "GuiBase",
+"props": [
+"Color3",
+"Transparency",
+"Visible"
+]
+},
+"GuiButton": {
+"base": "GuiObject",
+"props": [
+"AutoButtonColor",
+"HoverHapticEffect",
+"Modal",
+"PressHapticEffect",
+"Selected",
+"Style"
+]
+},
+"GuiLabel": {
+"base": "GuiObject",
+"props": []
+},
+"GuiObject": {
+"base": "GuiBase2d",
+"props": [
+"Active",
+"AnchorPoint",
+"AutomaticSize",
+"BackgroundColor",
+"BackgroundColor3",
+"BackgroundTransparency",
+"BorderColor",
+"BorderColor3",
+"BorderMode",
+"BorderSizePixel",
+"ClipsDescendants",
+"Draggable",
+"InputSink",
+"Interactable",
+"LayoutOrder",
+"NextSelectionDown",
+"NextSelectionLeft",
+"NextSelectionRight",
+"NextSelectionUp",
+"Position",
+"Rotation",
+"Selectable",
+"SelectionImageObject",
+"SelectionOrder",
+"Size",
+"SizeConstraint",
+"Transparency",
+"Visible",
+"ZIndex"
+]
+},
+"HandleAdornment": {
+"base": "PVAdornment",
+"props": [
+"AdornCullingMode",
+"AlwaysOnTop",
+"CFrame",
+"SizeRelativeOffset",
+"ZIndex"
+]
+},
+"Highlight": {
+"base": "Instance",
+"props": [
+"Adornee",
+"DepthMode",
+"Enabled",
+"FillColor",
+"FillTransparency",
+"OutlineColor",
+"OutlineTransparency"
+]
+},
+"ImageButton": {
+"base": "GuiButton",
+"props": [
+"HoverImage",
+"HoverImageContent",
+"Image",
+"ImageColor3",
+"ImageContent",
+"ImageRectOffset",
+"ImageRectSize",
+"ImageTransparency",
+"PressedImage",
+"PressedImageContent",
+"ResampleMode",
+"ScaleType",
+"SliceCenter",
+"SliceScale",
+"TileSize"
+]
+},
+"ImageLabel": {
+"base": "GuiLabel",
+"props": [
+"Image",
+"ImageColor3",
+"ImageContent",
+"ImageRectOffset",
+"ImageRectSize",
+"ImageTransparency",
+"ResampleMode",
+"ScaleType",
+"SliceCenter",
+"SliceScale",
+"TileSize"
+]
+},
+"Instance": {
+"base": "RBXObject",
+"props": [
+"AddTag",
+"Archivable",
+"Capabilities",
+"ClearAllChildren",
+"Destroy",
+"FindFirstAncestor",
+"FindFirstChild",
+"FindFirstDescendant",
+"GetActor",
+"GetAttribute",
+"GetAttributeChangedSignal",
+"GetAttributes",
+"GetChildren",
+"GetDebugId",
+"GetDescendants",
+"GetFullName",
+"GetStyled",
+"GetStyledPropertyChangedSignal",
+"GetTags",
+"HasTag",
+"IsAncestorOf",
+"IsDescendantOf",
+"IsPropertyModified",
+"Name",
+"Parent",
+"RemoveTag",
+"ResetPropertyToDefault",
+"RobloxLocked",
+"Sandboxed",
+"SetAttribute",
+"WaitForChild"
+]
+},
+"LayerCollector": {
+"base": "GuiBase2d",
+"props": [
+"Enabled",
+"GetGuiObjectsAtPosition",
+"InputSinkEnabled",
+"ResetOnSpawn",
+"ZIndexBehavior"
+]
+},
+"Light": {
+"base": "Instance",
+"props": [
+"Brightness",
+"Color",
+"Enabled",
+"Shadows"
+]
+},
+"Model": {
+"base": "PVInstance",
+"props": [
+"AddPersistentPlayer",
+"BreakJoints",
+"ExplorerIconContent",
+"GetBoundingBox",
+"GetExtentsSize",
+"GetModelCFrame",
+"GetModelSize",
+"GetPersistentPlayers",
+"GetPrimaryPartCFrame",
+"GetScale",
+"LevelOfDetail",
+"MakeJoints",
+"ModelStreamingMode",
+"MoveTo",
+"PrimaryPart",
+"RemovePersistentPlayer",
+"ResetOrientationToIdentity",
+"ScaleTo",
+"SetIdentityOrientation",
+"SetPrimaryPartCFrame",
+"TranslateBy",
+"WorldPivot"
+]
+},
+"PVAdornment": {
+"base": "GuiBase3d",
+"props": [
+"Adornee"
+]
+},
+"PVInstance": {
+"base": "Instance",
+"props": [
+"GetPivot",
+"PivotTo"
+]
+},
+"Part": {
+"base": "FormFactorPart",
+"props": [
+"Shape"
+]
+},
+"ParticleEmitter": {
+"base": "Instance",
+"props": [
+"Acceleration",
+"AlphaErosion",
+"BaseWarpStrength",
+"Brightness",
+"Clear",
+"Color",
+"DetailContent",
+"DetailEnabled",
+"DetailRotSpeed",
+"DetailRotation",
+"DetailScrollSpeedX",
+"DetailScrollSpeedY",
+"DetailSize",
+"DetailSquash",
+"DetailWarpStrength",
+"Drag",
+"EmissionDirection",
+"Emit",
+"Enabled",
+"FlipbookBlendFrames",
+"FlipbookFramerate",
+"FlipbookIncompatible",
+"FlipbookLayout",
+"FlipbookMode",
+"FlipbookSizeX",
+"FlipbookSizeY",
+"FlipbookStartRandom",
+"Lifetime",
+"LightEmission",
+"LightInfluence",
+"LocalTransparencyModifier",
+"LockedToPart",
+"Orientation",
+"Rate",
+"RotSpeed",
+"Rotation",
+"Shape",
+"ShapeInOut",
+"ShapePartial",
+"ShapeStyle",
+"Size",
+"Speed",
+"SpreadAngle",
+"Squash",
+"Texture",
+"TextureContent",
+"TimeScale",
+"Transparency",
+"VelocityInheritance",
+"VelocitySpread",
+"WarpContent",
+"WarpEnabled",
+"WarpRotSpeed",
+"WarpRotation",
+"WarpScrollSpeedX",
+"WarpScrollSpeedY",
+"WarpSize",
+"WarpSquash",
+"WindAffectsDrag",
+"ZOffset"
+]
+},
+"PointLight": {
+"base": "Light",
+"props": [
+"Range"
+]
+},
+"PostEffect": {
+"base": "Instance",
+"props": [
+"Enabled"
+]
+},
+"RBXObject": {
+"base": null,
+"props": []
+},
+"ScreenGui": {
+"base": "LayerCollector",
+"props": [
+"ClipToDeviceSafeArea",
+"DisplayOrder",
+"IgnoreGuiInset",
+"SafeAreaCompatibility",
+"ScreenInsets"
+]
+},
+"ScrollingFrame": {
+"base": "GuiObject",
+"props": [
+"AutomaticCanvasSize",
+"BottomImage",
+"BottomImageContent",
+"CanvasPosition",
+"CanvasSize",
+"ElasticBehavior",
+"GetScrollVelocity",
+"HorizontalScrollBarInset",
+"MidImage",
+"MidImageContent",
+"ResetScrollVelocity",
+"ScrollBarImageColor3",
+"ScrollBarImageTransparency",
+"ScrollBarThickness",
+"ScrollingDirection",
+"ScrollingEnabled",
+"TopImage",
+"TopImageContent",
+"VerticalScrollBarInset",
+"VerticalScrollBarPosition"
+]
+},
+"Sound": {
+"base": "Instance",
+"props": [
+"AcousticSimulationEnabled",
+"AudioContent",
+"EmitterSize",
+"LoopRegion",
+"Looped",
+"MaxDistance",
+"MinDistance",
+"Pause",
+"Pitch",
+"Play",
+"PlayOnRemove",
+"PlaybackRegion",
+"PlaybackRegionsEnabled",
+"PlaybackSpeed",
+"Playing",
+"Resume",
+"RollOffMaxDistance",
+"RollOffMinDistance",
+"RollOffMode",
+"SoundGroup",
+"SoundId",
+"Stop",
+"TimePosition",
+"Volume"
+]
+},
+"SpecialMesh": {
+"base": "FileMesh",
+"props": [
+"MeshType"
+]
+},
+"SpotLight": {
+"base": "Light",
+"props": [
+"Angle",
+"Face",
+"Range"
+]
+},
+"SurfaceGui": {
+"base": "SurfaceGuiBase",
+"props": [
+"AlwaysOnTop",
+"Brightness",
+"CanvasSize",
+"ClipsDescendants",
+"LightInfluence",
+"MaxDistance",
+"PixelsPerStud",
+"SizingMode",
+"ToolPunchThroughDistance",
+"ZOffset"
+]
+},
+"SurfaceGuiBase": {
+"base": "LayerCollector",
+"props": [
+"Active",
+"Adornee",
+"Face"
+]
+},
+"TextBox": {
+"base": "GuiObject",
+"props": [
+"CaptureFocus",
+"ClearTextOnFocus",
+"CursorPosition",
+"Font",
+"FontFace",
+"FontSize",
+"IsFocused",
+"LineHeight",
+"MaxVisibleGraphemes",
+"MultiLine",
+"OpenTypeFeatures",
+"PlaceholderColor3",
+"PlaceholderText",
+"ReleaseFocus",
+"RichText",
+"SelectionStart",
+"ShowNativeInput",
+"Text",
+"TextColor",
+"TextColor3",
+"TextDirection",
+"TextEditable",
+"TextScaled",
+"TextSize",
+"TextStrokeColor3",
+"TextStrokeTransparency",
+"TextTransparency",
+"TextTruncate",
+"TextWrap",
+"TextWrapped",
+"TextXAlignment",
+"TextYAlignment"
+]
+},
+"TextButton": {
+"base": "GuiButton",
+"props": [
+"Font",
+"FontFace",
+"FontSize",
+"LineHeight",
+"MaxVisibleGraphemes",
+"OpenTypeFeatures",
+"RichText",
+"Text",
+"TextColor",
+"TextColor3",
+"TextDirection",
+"TextScaled",
+"TextSize",
+"TextStrokeColor3",
+"TextStrokeTransparency",
+"TextTransparency",
+"TextTruncate",
+"TextWrap",
+"TextWrapped",
+"TextXAlignment",
+"TextYAlignment"
+]
+},
+"TextLabel": {
+"base": "GuiLabel",
+"props": [
+"Font",
+"FontFace",
+"FontSize",
+"LineHeight",
+"MaxVisibleGraphemes",
+"OpenTypeFeatures",
+"RichText",
+"Text",
+"TextColor",
+"TextColor3",
+"TextDirection",
+"TextScaled",
+"TextSize",
+"TextStrokeColor3",
+"TextStrokeTransparency",
+"TextTransparency",
+"TextTruncate",
+"TextWrap",
+"TextWrapped",
+"TextXAlignment",
+"TextYAlignment"
+]
+},
+"Texture": {
+"base": "Decal",
+"props": [
+"OffsetStudsU",
+"OffsetStudsV",
+"StudsPerTileU",
+"StudsPerTileV"
+]
+},
+"Trail": {
+"base": "Instance",
+"props": [
+"Attachment0",
+"Attachment1",
+"Brightness",
+"Clear",
+"Color",
+"Enabled",
+"FaceCamera",
+"Lifetime",
+"LightEmission",
+"LightInfluence",
+"LocalTransparencyModifier",
+"MaxLength",
+"MinLength",
+"Texture",
+"TextureContent",
+"TextureLength",
+"TextureMode",
+"Transparency",
+"WidthScale"
+]
+},
+"UIAspectRatioConstraint": {
+"base": "UIConstraint",
+"props": [
+"AspectRatio",
+"AspectType",
+"DominantAxis"
+]
+},
+"UIBase": {
+"base": "Instance",
+"props": []
+},
+"UIComponent": {
+"base": "UIBase",
+"props": []
+},
+"UIConstraint": {
+"base": "UIComponent",
+"props": []
+},
+"UICorner": {
+"base": "UIComponent",
+"props": [
+"BottomLeftRadius",
+"BottomRightRadius",
+"CornerRadius",
+"TopLeftRadius",
+"TopRightRadius"
+]
+},
+"UIGradient": {
+"base": "UIComponent",
+"props": [
+"Color",
+"Enabled",
+"Offset",
+"Rotation",
+"Scale",
+"TileMode",
+"Transparency",
+"Type"
+]
+},
+"UIGridLayout": {
+"base": "UIGridStyleLayout",
+"props": [
+"CellPadding",
+"CellSize",
+"FillDirectionMaxCells",
+"StartCorner"
+]
+},
+"UIGridStyleLayout": {
+"base": "UILayout",
+"props": [
+"ApplyLayout",
+"FillDirection",
+"HorizontalAlignment",
+"SetCustomSortFunction",
+"SortOrder",
+"VerticalAlignment"
+]
+},
+"UILayout": {
+"base": "UIComponent",
+"props": []
+},
+"UIListLayout": {
+"base": "UIGridStyleLayout",
+"props": [
+"HorizontalFlex",
+"ItemLineAlignment",
+"Padding",
+"VerticalFlex",
+"Wraps"
+]
+},
+"UIPadding": {
+"base": "UIComponent",
+"props": [
+"PaddingBottom",
+"PaddingLeft",
+"PaddingRight",
+"PaddingTop"
+]
+},
+"UIScale": {
+"base": "UIComponent",
+"props": [
+"Scale"
+]
+},
+"UISizeConstraint": {
+"base": "UIConstraint",
+"props": [
+"MaxSize",
+"MinSize"
+]
+},
+"UIStroke": {
+"base": "UIComponent",
+"props": [
+"ApplyStrokeMode",
+"BorderOffset",
+"BorderStrokePosition",
+"Color",
+"Enabled",
+"LineJoinMode",
+"StrokeSizingMode",
+"Thickness",
+"Transparency",
+"ZIndex"
+]
+},
+"UITextSizeConstraint": {
+"base": "UIConstraint",
+"props": [
+"MaxTextSize",
+"MinTextSize"
+]
+},
+"ViewportFrame": {
+"base": "GuiObject",
+"props": [
+"Ambient",
+"CurrentCamera",
+"ImageColor3",
+"ImageTransparency",
+"LightColor",
+"LightDirection"
+]
+},
+"WedgePart": {
+"base": "FormFactorPart",
+"props": []
+},
+"Wire": {
+"base": "Instance",
+"props": [
+"SourceInstance",
+"SourceName",
+"TargetInstance",
+"TargetName"
+]
+},
+"WorldModel": {
+"base": "WorldRoot",
+"props": [
+"UseWorkspaceCollisionGroups"
+]
+},
+"WorldRoot": {
+"base": "Model",
+"props": [
+"ArePartsTouchingOthers",
+"Blockcast",
+"BulkMoveTo",
+"CollisionGroupSetCollidable",
+"CollisionGroupsAreCollidable",
+"FindPartOnRay",
+"FindPartOnRayWithIgnoreList",
+"FindPartOnRayWithWhitelist",
+"FindPartsInRegion3",
+"FindPartsInRegion3WithIgnoreList",
+"FindPartsInRegion3WithWhiteList",
+"GetMaxCollisionGroups",
+"GetPartBoundsInBox",
+"GetPartBoundsInRadius",
+"GetPartsInPart",
+"GetRegisteredCollisionGroups",
+"IKMoveTo",
+"IsCollisionGroupRegistered",
+"IsRegion3Empty",
+"IsRegion3EmptyWithIgnoreList",
+"Raycast",
+"RegisterCollisionGroup",
+"RenameCollisionGroup",
+"Shapecast",
+"Spherecast",
+"StepPhysics",
+"UnregisterCollisionGroup"
+]
+}
+}

@@ -1,0 +1,16 @@
+[
+  null,
+  {"posts": "nope"},
+  {"posts": [
+    {"id": "launch", "title": "Eclipse build 201", "body": "News is here.\nTell us what you think.", "date": "2026-12-14", "tag": "Update", "color": "ff7a2f", "pinned": false,
+     "image": "https://raw.githubusercontent.com/5emf/Eclipse/main/tags/img/f3b7413f3be6360c.png", "link": {"label": "Discord", "url": "https://discord.gg/eDC7V9bnAX"}},
+    {"title": "Pinned rules", "body": "Be nice.", "pinned": true, "date": "2026-01-02"},
+    {"id": "launch", "title": "Same id twice", "date": "2026-12-01"},
+    {"title": "", "body": ""},
+    {"title": "Bad date and link", "date": "2026-13-40", "link": {"url": "javascript:alert(1)"}, "color": "red", "tag": "A very long tag name here"},
+    {"id": "we!rd id**", "title": "Ünïcødé title that is far too long to fit in sixty bytes of text, really", "body": "x\u0001y\tz", "date": "2025-06-07"},
+    "junk",
+    {"title": "Link without label", "link": {"url": "https://example.com/a"}, "date": 20261201},
+    {"title": "Older", "date": "2024-02-29"}
+  ]}
+]

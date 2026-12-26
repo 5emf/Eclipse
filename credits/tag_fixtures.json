@@ -1,0 +1,14 @@
+[
+  {"name": "Plain", "text": "Hi"},
+  {"name": "Long name that goes on and on past thirty", "text": "Ünïcødé 漢字 text that is longer than forty letters for sure", "sub": 5,
+   "color": [300, -4, 12.7, 9], "rainbow": "yes", "glitch": true, "size": 99, "offset": -1, "font": "",
+   "backdrop": {"on": true, "color": "red", "transparency": 2, "image": "https://x.io/a.png", "imageTransparency": -1, "round": false,
+     "anim": {"sheet": "https://x.io/s.png", "src": "https://x.io/a.png", "cols": 4, "rows": 2, "frames": 8, "w": 100, "h": 100, "delays": [10, 50000, "x"]}},
+   "pfp": {"mode": "custom", "image": "https://x.io/p.png", "anim": {"sheet": "http://no.png", "src": "https://x.io/p.png", "cols": 1, "rows": 2, "frames": 2, "w": 1, "h": 1}},
+   "members": ["1", "1", 22, "abc", "123456789012345678901", true, null]},
+  {"name": "Default", "isDefault": true},
+  {"name": "Second default", "isDefault": true},
+  {"text": "no name"},
+  "junk",
+  {"name": "Avatar", "pfp": {"mode": "avatar", "round": false}, "size": 12.5, "offset": 6}
+]

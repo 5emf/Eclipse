@@ -1,0 +1,4028 @@
+{
+  "accurate_archangel": {
+    "base": 8832,
+    "name": "Accurate Archangel",
+    "odds": 0,
+    "owner": true
+  },
+  "angel": {
+    "base": 539,
+    "name": "Angel",
+    "odds": 21,
+    "owner": false
+  },
+  "apostolos": {
+    "base": 8275,
+    "name": "Apostolos",
+    "odds": 0,
+    "owner": true
+  },
+  "armageddon": {
+    "base": 3650,
+    "name": "Armageddon",
+    "odds": 110000,
+    "owner": false
+  },
+  "aurora_borealis": {
+    "base": 289,
+    "name": "Aurora Borealis",
+    "odds": 5,
+    "owner": false
+  },
+  "avatar": {
+    "base": 3814,
+    "name": "Avatar",
+    "odds": 150000,
+    "owner": false
+  },
+  "awakening": {
+    "base": 3126,
+    "name": "Awakening",
+    "odds": 39000,
+    "owner": false
+  },
+  "bass": {
+    "base": 647,
+    "name": "Bass",
+    "odds": 35,
+    "owner": false
+  },
+  "battleship": {
+    "base": 990,
+    "name": "Battleship",
+    "odds": 140,
+    "owner": false
+  },
+  "beam": {
+    "base": 1281,
+    "name": "Beam",
+    "odds": 380,
+    "owner": false
+  },
+  "beast": {
+    "base": 3882,
+    "name": "Beast",
+    "odds": 170000,
+    "owner": false
+  },
+  "bee_swarm": {
+    "base": 169,
+    "name": "Bee Swarm",
+    "odds": 2,
+    "owner": false
+  },
+  "blue_heat": {
+    "base": 4093,
+    "name": "Blue Heat",
+    "odds": 250000,
+    "owner": false
+  },
+  "blue_lock": {
+    "base": 1399,
+    "name": "Blue Lock",
+    "odds": 550,
+    "owner": false
+  },
+  "celestial_body": {
+    "base": 3696,
+    "name": "Celestial Body",
+    "odds": 120000,
+    "owner": false
+  },
+  "chain_god": {
+    "base": 2833,
+    "name": "Chain God",
+    "odds": 21000,
+    "owner": false
+  },
+  "chromantic_remedy": {
+    "base": 12771,
+    "name": "Chromantic Remedy",
+    "odds": 20000000000,
+    "owner": false
+  },
+  "cinder": {
+    "base": 1060,
+    "name": "Cinder",
+    "odds": 180,
+    "owner": false
+  },
+  "cloak_of_lightning": {
+    "base": 2895,
+    "name": "Cloak Of Lightning",
+    "odds": 24000,
+    "owner": false
+  },
+  "clockwork": {
+    "base": 567,
+    "name": "Clockwork",
+    "odds": 24,
+    "owner": false
+  },
+  "cloud_hand": {
+    "base": 2329,
+    "name": "Cloud Hand",
+    "odds": 6700,
+    "owner": false
+  },
+  "coin_rain": {
+    "base": 925,
+    "name": "Coin Rain",
+    "odds": 110,
+    "owner": false
+  },
+  "cool_vapor": {
+    "base": 1320,
+    "name": "Cool Vapor",
+    "odds": 430,
+    "owner": false
+  },
+  "corruption_revised": {
+    "base": 677,
+    "name": "Corruption Revised",
+    "odds": 40,
+    "owner": false
+  },
+  "corvus": {
+    "base": 4604,
+    "name": "Corvus",
+    "odds": 610000,
+    "owner": false
+  },
+  "crimson_moon": {
+    "base": 1090,
+    "name": "Crimson Moon",
+    "odds": 200,
+    "owner": false
+  },
+  "cryogen": {
+    "base": 4823,
+    "name": "Cryogen",
+    "odds": 880000,
+    "owner": false
+  },
+  "crystal_determination": {
+    "base": 2232,
+    "name": "Crystal Determination",
+    "odds": 5300,
+    "owner": false
+  },
+  "daemon_of_cards": {
+    "base": 3371,
+    "name": "Daemon Of Cards",
+    "odds": 64000,
+    "owner": false
+  },
+  "dark": {
+    "base": 3777,
+    "name": "Dark",
+    "odds": 140000,
+    "owner": false
+  },
+  "dark_oracle": {
+    "base": 3304,
+    "name": "Dark Oracle",
+    "odds": 56000,
+    "owner": false
+  },
+  "dark_slashes": {
+    "base": 3431,
+    "name": "Dark Slashes",
+    "odds": 72000,
+    "owner": false
+  },
+  "deadly_orbital_strike": {
+    "base": 218,
+    "name": "Deadly Orbital Strike",
+    "odds": 3,
+    "owner": false
+  },
+  "demonic_drive": {
+    "base": 764,
+    "name": "Demonic Drive",
+    "odds": 58,
+    "owner": false
+  },
+  "devil_s_beam": {
+    "base": 2950,
+    "name": "Devil S Beam",
+    "odds": 27000,
+    "owner": false
+  },
+  "digital": {
+    "base": 5672,
+    "name": "Digital",
+    "odds": 3400000,
+    "owner": false
+  },
+  "dutchman": {
+    "base": 3000,
+    "name": "Dutchman",
+    "odds": 30000,
+    "owner": false
+  },
+  "electrical_charge": {
+    "base": 362,
+    "name": "Electrical Charge",
+    "odds": 8,
+    "owner": false
+  },
+  "fart": {
+    "base": 432,
+    "name": "Fart",
+    "odds": 12,
+    "owner": false
+  },
+  "fart_2": {
+    "base": 3970,
+    "name": "Fart 2",
+    "odds": 200000,
+    "owner": false
+  },
+  "fart_3": {
+    "base": 704,
+    "name": "Fart 3",
+    "odds": 45,
+    "owner": false
+  },
+  "fiery_ritual_of_hallownest": {
+    "base": 2174,
+    "name": "Fiery Ritual Of Hallownest",
+    "odds": 4600,
+    "owner": false
+  },
+  "fire": {
+    "base": 100,
+    "name": "Fire",
+    "odds": 0,
+    "owner": false
+  },
+  "fire_eyes": {
+    "base": 948,
+    "name": "Fire Eyes",
+    "odds": 120,
+    "owner": false
+  },
+  "fireworks": {
+    "base": 2076,
+    "name": "Fireworks",
+    "odds": 3600,
+    "owner": false
+  },
+  "five_stars": {
+    "base": 599,
+    "name": "Five Stars",
+    "odds": 28,
+    "owner": false
+  },
+  "flame_barrage": {
+    "base": 1130,
+    "name": "Flame Barrage",
+    "odds": 230,
+    "owner": false
+  },
+  "frontal_flame": {
+    "base": 4314,
+    "name": "Frontal Flame",
+    "odds": 370000,
+    "owner": false
+  },
+  "glow": {
+    "base": 100,
+    "name": "Glow",
+    "odds": 0,
+    "owner": false
+  },
+  "gothic_tomes": {
+    "base": 6000,
+    "name": "Gothic Tomes",
+    "odds": 0,
+    "owner": true
+  },
+  "gravity_god": {
+    "base": 1600,
+    "name": "Gravity God",
+    "odds": 1000,
+    "owner": false
+  },
+  "green_power": {
+    "base": 2382,
+    "name": "Green Power",
+    "odds": 7600,
+    "owner": false
+  },
+  "halo": {
+    "base": 100,
+    "name": "Halo",
+    "odds": 0,
+    "owner": false
+  },
+  "hanma": {
+    "base": 3562,
+    "name": "Hanma",
+    "odds": 93000,
+    "owner": false
+  },
+  "heaven": {
+    "base": 2762,
+    "name": "Heaven",
+    "odds": 18000,
+    "owner": false
+  },
+  "heaven_rings": {
+    "base": 621,
+    "name": "Heaven Rings",
+    "odds": 31,
+    "owner": false
+  },
+  "heavenly": {
+    "base": 2708,
+    "name": "Heavenly",
+    "odds": 16000,
+    "owner": false
+  },
+  "hellish_orb": {
+    "base": 1692,
+    "name": "Hellish Orb",
+    "odds": 1300,
+    "owner": false
+  },
+  "hellzone_champion": {
+    "base": 4176,
+    "name": "Hellzone Champion",
+    "odds": 290000,
+    "owner": false
+  },
+  "high_gravity": {
+    "base": 3497,
+    "name": "High Gravity",
+    "odds": 82000,
+    "owner": false
+  },
+  "honoring_flame": {
+    "base": 795,
+    "name": "Honoring Flame",
+    "odds": 66,
+    "owner": false
+  },
+  "incognito": {
+    "base": 6000,
+    "name": "Incognito",
+    "odds": 0,
+    "owner": true
+  },
+  "infinite_reality": {
+    "base": 6000,
+    "name": "Infinite Reality",
+    "odds": 0,
+    "owner": true
+  },
+  "infinite_vortex": {
+    "base": 257,
+    "name": "Infinite Vortex",
+    "odds": 4,
+    "owner": false
+  },
+  "insanity": {
+    "base": 1664,
+    "name": "Insanity",
+    "odds": 1200,
+    "owner": false
+  },
+  "lightning": {
+    "base": 100,
+    "name": "Lightning",
+    "odds": 0,
+    "owner": false
+  },
+  "luipislipophobia_revamp": {
+    "base": 1166,
+    "name": "Luipislipophobia Revamp",
+    "odds": 260,
+    "owner": false
+  },
+  "lunar_eclipse": {
+    "base": 6000,
+    "name": "Lunar Eclipse",
+    "odds": 0,
+    "owner": true
+  },
+  "magic_circle": {
+    "base": 1247,
+    "name": "Magic Circle",
+    "odds": 340,
+    "owner": false
+  },
+  "malware": {
+    "base": 169,
+    "name": "Malware",
+    "odds": 2,
+    "owner": false
+  },
+  "manifestation_of_chaos": {
+    "base": 1209,
+    "name": "Manifestation Of Chaos",
+    "odds": 300,
+    "owner": false
+  },
+  "midnight_blues": {
+    "base": 2440,
+    "name": "Midnight Blues",
+    "odds": 8700,
+    "owner": false
+  },
+  "mui": {
+    "base": 4023,
+    "name": "Mui",
+    "odds": 220000,
+    "owner": false
+  },
+  "mutants_rage": {
+    "base": 4387,
+    "name": "Mutants Rage",
+    "odds": 420000,
+    "owner": false
+  },
+  "nano": {
+    "base": 1744,
+    "name": "Nano",
+    "odds": 1500,
+    "owner": false
+  },
+  "north_star": {
+    "base": 1790,
+    "name": "North Star",
+    "odds": 1700,
+    "owner": false
+  },
+  "north_star_2": {
+    "base": 1831,
+    "name": "North Star 2",
+    "odds": 1900,
+    "owner": false
+  },
+  "obsidian_heart": {
+    "base": 400,
+    "name": "Obsidian Heart",
+    "odds": 10,
+    "owner": false
+  },
+  "omega": {
+    "base": 1443,
+    "name": "Omega",
+    "odds": 630,
+    "owner": false
+  },
+  "omega_2": {
+    "base": 827,
+    "name": "Omega 2",
+    "odds": 75,
+    "owner": false
+  },
+  "one_winged_angel": {
+    "base": 218,
+    "name": "One Winged Angel",
+    "odds": 3,
+    "owner": false
+  },
+  "orbs": {
+    "base": 100,
+    "name": "Orbs",
+    "odds": 0,
+    "owner": false
+  },
+  "plague_fumes": {
+    "base": 289,
+    "name": "Plague Fumes",
+    "odds": 5,
+    "owner": false
+  },
+  "poison": {
+    "base": 340,
+    "name": "Poison",
+    "odds": 7,
+    "owner": false
+  },
+  "psychic": {
+    "base": 4533,
+    "name": "Psychic",
+    "odds": 540000,
+    "owner": false
+  },
+  "psychic_orbs": {
+    "base": 4750,
+    "name": "Psychic Orbs",
+    "odds": 780000,
+    "owner": false
+  },
+  "pulse": {
+    "base": 100,
+    "name": "Pulse",
+    "odds": 0,
+    "owner": false
+  },
+  "pure_darkness_revamp": {
+    "base": 1886,
+    "name": "Pure Darkness Revamp",
+    "odds": 2200,
+    "owner": false
+  },
+  "pure_vessel": {
+    "base": 4452,
+    "name": "Pure Vessel",
+    "odds": 470000,
+    "owner": false
+  },
+  "r_abyssal_tide": {
+    "base": 2708,
+    "name": "Abyssal Tide",
+    "odds": 0,
+    "owner": true
+  },
+  "r_amethyst_orbit": {
+    "base": 1162,
+    "name": "Amethyst Orbit",
+    "odds": 0,
+    "owner": true
+  },
+  "r_aurora_deity": {
+    "base": 6400,
+    "name": "Aurora Deity",
+    "odds": 0,
+    "owner": true
+  },
+  "r_breeze": {
+    "base": 567,
+    "name": "Breeze",
+    "odds": 0,
+    "owner": true
+  },
+  "r_celestial_wings": {
+    "base": 4093,
+    "name": "Celestial Wings",
+    "odds": 0,
+    "owner": true
+  },
+  "r_chrono_warden": {
+    "base": 4900,
+    "name": "Chrono Warden",
+    "odds": 0,
+    "owner": true
+  },
+  "r_clockwork": {
+    "base": 2283,
+    "name": "Clockwork",
+    "odds": 0,
+    "owner": true
+  },
+  "r_copper_ring": {
+    "base": 889,
+    "name": "Copper Ring",
+    "odds": 0,
+    "owner": true
+  },
+  "r_crimson_oath": {
+    "base": 1744,
+    "name": "Crimson Oath",
+    "odds": 0,
+    "owner": true
+  },
+  "r_dragonfire": {
+    "base": 2500,
+    "name": "Dragonfire",
+    "odds": 0,
+    "owner": true
+  },
+  "r_drizzle": {
+    "base": 257,
+    "name": "Drizzle",
+    "odds": 0,
+    "owner": true
+  },
+  "r_eclipse_absolute": {
+    "base": 8100,
+    "name": "Eclipse Absolute",
+    "odds": 0,
+    "owner": true
+  },
+  "r_ember_spark": {
+    "base": 362,
+    "name": "Ember Spark",
+    "odds": 0,
+    "owner": true
+  },
+  "r_firefly_jar": {
+    "base": 628,
+    "name": "Firefly Jar",
+    "odds": 0,
+    "owner": true
+  },
+  "r_frost_crown": {
+    "base": 1376,
+    "name": "Frost Crown",
+    "odds": 0,
+    "owner": true
+  },
+  "r_galaxy_sovereign": {
+    "base": 5473,
+    "name": "Galaxy Sovereign",
+    "odds": 0,
+    "owner": true
+  },
+  "r_infernal_throne": {
+    "base": 5927,
+    "name": "Infernal Throne",
+    "odds": 0,
+    "owner": true
+  },
+  "r_lunar_eclipse": {
+    "base": 3600,
+    "name": "Lunar Eclipse",
+    "odds": 0,
+    "owner": true
+  },
+  "r_moss_whisper": {
+    "base": 486,
+    "name": "Moss Whisper",
+    "odds": 0,
+    "owner": true
+  },
+  "r_nebula_veil": {
+    "base": 2118,
+    "name": "Nebula Veil",
+    "odds": 0,
+    "owner": true
+  },
+  "r_pebble_glow": {
+    "base": 169,
+    "name": "Pebble Glow",
+    "odds": 0,
+    "owner": true
+  },
+  "r_petal_drift": {
+    "base": 719,
+    "name": "Petal Drift",
+    "odds": 0,
+    "owner": true
+  },
+  "r_phantom_reaper": {
+    "base": 3814,
+    "name": "Phantom Reaper",
+    "odds": 0,
+    "owner": true
+  },
+  "r_prism_heart": {
+    "base": 2914,
+    "name": "Prism Heart",
+    "odds": 0,
+    "owner": true
+  },
+  "r_seraph_light": {
+    "base": 1934,
+    "name": "Seraph Light",
+    "odds": 0,
+    "owner": true
+  },
+  "r_singularity": {
+    "base": 7264,
+    "name": "Singularity",
+    "odds": 0,
+    "owner": true
+  },
+  "r_snowfall": {
+    "base": 787,
+    "name": "Snowfall",
+    "odds": 0,
+    "owner": true
+  },
+  "r_starforge": {
+    "base": 3138,
+    "name": "Starforge",
+    "odds": 0,
+    "owner": true
+  },
+  "r_static_charge": {
+    "base": 1090,
+    "name": "Static Charge",
+    "odds": 0,
+    "owner": true
+  },
+  "r_sunflare": {
+    "base": 1297,
+    "name": "Sunflare",
+    "odds": 0,
+    "owner": true
+  },
+  "r_supernova": {
+    "base": 4727,
+    "name": "Supernova",
+    "odds": 0,
+    "owner": true
+  },
+  "r_thunder_monarch": {
+    "base": 3452,
+    "name": "Thunder Monarch",
+    "odds": 0,
+    "owner": true
+  },
+  "r_tidal_loop": {
+    "base": 965,
+    "name": "Tidal Loop",
+    "odds": 0,
+    "owner": true
+  },
+  "r_toxic_bloom": {
+    "base": 1502,
+    "name": "Toxic Bloom",
+    "odds": 0,
+    "owner": true
+  },
+  "r_void_emperor": {
+    "base": 4488,
+    "name": "Void Emperor",
+    "odds": 0,
+    "owner": true
+  },
+  "r_voltage": {
+    "base": 1600,
+    "name": "Voltage",
+    "odds": 0,
+    "owner": true
+  },
+  "radiance": {
+    "base": 738,
+    "name": "Radiance",
+    "odds": 52,
+    "owner": false
+  },
+  "raiment": {
+    "base": 1934,
+    "name": "Raiment",
+    "odds": 2500,
+    "owner": false
+  },
+  "rainfall": {
+    "base": 1528,
+    "name": "Rainfall",
+    "odds": 810,
+    "owner": false
+  },
+  "reaper": {
+    "base": 6000,
+    "name": "Reaper",
+    "odds": 0,
+    "owner": true
+  },
+  "red_king": {
+    "base": 447,
+    "name": "Red King",
+    "odds": 13,
+    "owner": false
+  },
+  "red_ring_of_death": {
+    "base": 858,
+    "name": "Red Ring Of Death",
+    "odds": 85,
+    "owner": false
+  },
+  "revamp_blackhole": {
+    "base": 4677,
+    "name": "Revamp Blackhole",
+    "odds": 690000,
+    "owner": false
+  },
+  "ring": {
+    "base": 100,
+    "name": "Ring",
+    "odds": 0,
+    "owner": false
+  },
+  "roar_of_the_jungle_dragon": {
+    "base": 1483,
+    "name": "Roar Of The Jungle Dragon",
+    "odds": 710,
+    "owner": false
+  },
+  "sakura": {
+    "base": 1027,
+    "name": "Sakura",
+    "odds": 160,
+    "owner": false
+  },
+  "sandevistan_of_santo": {
+    "base": 519,
+    "name": "Sandevistan Of Santo",
+    "odds": 19,
+    "owner": false
+  },
+  "shadow_s_wrath": {
+    "base": 382,
+    "name": "Shadow S Wrath",
+    "odds": 9,
+    "owner": false
+  },
+  "smoke": {
+    "base": 100,
+    "name": "Smoke",
+    "odds": 0,
+    "owner": false
+  },
+  "solar_eclipse": {
+    "base": 6000,
+    "name": "Solar Eclipse",
+    "odds": 0,
+    "owner": true
+  },
+  "solar_flare": {
+    "base": 889,
+    "name": "Solar Flare",
+    "odds": 96,
+    "owner": false
+  },
+  "sonar_star": {
+    "base": 2648,
+    "name": "Sonar Star",
+    "odds": 14000,
+    "owner": false
+  },
+  "sparkles": {
+    "base": 100,
+    "name": "Sparkles",
+    "odds": 0,
+    "owner": false
+  },
+  "speed_state": {
+    "base": 218,
+    "name": "Speed State",
+    "odds": 3,
+    "owner": false
+  },
+  "ssjb": {
+    "base": 3060,
+    "name": "Ssjb",
+    "odds": 34000,
+    "owner": false
+  },
+  "ssjg_by_zironthederg": {
+    "base": 4232,
+    "name": "Ssjg By Zironthederg",
+    "odds": 320000,
+    "owner": false
+  },
+  "star_burst": {
+    "base": 2283,
+    "name": "Star Burst",
+    "odds": 6000,
+    "owner": false
+  },
+  "stardust_fragment": {
+    "base": 2491,
+    "name": "Stardust Fragment",
+    "odds": 9800,
+    "owner": false
+  },
+  "street_demon": {
+    "base": 2542,
+    "name": "Street Demon",
+    "odds": 11000,
+    "owner": false
+  },
+  "summer_lovin": {
+    "base": 257,
+    "name": "Summer Lovin",
+    "odds": 4,
+    "owner": false
+  },
+  "sun_necromancer": {
+    "base": 6000,
+    "name": "Sun Necromancer",
+    "odds": 0,
+    "owner": true
+  },
+  "super_sonic": {
+    "base": 2615,
+    "name": "Super Sonic",
+    "odds": 13000,
+    "owner": false
+  },
+  "sweetwave": {
+    "base": 316,
+    "name": "Sweetwave",
+    "odds": 6,
+    "owner": false
+  },
+  "trail": {
+    "base": 100,
+    "name": "Trail",
+    "odds": 0,
+    "owner": false
+  },
+  "ultimate_evil": {
+    "base": 4900,
+    "name": "Ultimate Evil",
+    "odds": 1000000,
+    "owner": false
+  },
+  "ultra_ego": {
+    "base": 2128,
+    "name": "Ultra Ego",
+    "odds": 4100,
+    "owner": false
+  },
+  "universal_keys": {
+    "base": 6000,
+    "name": "Universal Keys",
+    "odds": 0,
+    "owner": true
+  },
+  "unnamed_1": {
+    "base": 1978,
+    "name": "Unnamed 1",
+    "odds": 2800,
+    "owner": false
+  },
+  "unnamed_2": {
+    "base": 1362,
+    "name": "Unnamed 2",
+    "odds": 490,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_1": {
+    "base": 100,
+    "name": "Anime aura 1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_10": {
+    "base": 100,
+    "name": "Anime aura 10",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_11": {
+    "base": 100,
+    "name": "Anime aura 11",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_12": {
+    "base": 100,
+    "name": "Anime aura 12",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_2": {
+    "base": 100,
+    "name": "Anime aura 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_3": {
+    "base": 100,
+    "name": "Anime aura 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_4": {
+    "base": 100,
+    "name": "Anime aura 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_5": {
+    "base": 100,
+    "name": "Anime aura 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_6": {
+    "base": 100,
+    "name": "Anime aura 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_7": {
+    "base": 100,
+    "name": "Anime aura 7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_8": {
+    "base": 100,
+    "name": "Anime aura 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime1_anime_aura_9": {
+    "base": 100,
+    "name": "Anime aura 9",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_1": {
+    "base": 100,
+    "name": "Anime aura II 1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_11": {
+    "base": 100,
+    "name": "Anime aura II 11",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_12": {
+    "base": 100,
+    "name": "Anime aura II 12",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_2": {
+    "base": 100,
+    "name": "Anime aura II 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_3": {
+    "base": 100,
+    "name": "Anime aura II 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_4": {
+    "base": 100,
+    "name": "Anime aura II 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_5": {
+    "base": 100,
+    "name": "Anime aura II 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_6": {
+    "base": 100,
+    "name": "Anime aura II 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_7": {
+    "base": 100,
+    "name": "Anime aura II 7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_8": {
+    "base": 100,
+    "name": "Anime aura II 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_anime_aura_ii_9": {
+    "base": 100,
+    "name": "Anime aura II 9",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_anime2_aura": {
+    "base": 100,
+    "name": "Aura",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_galaxy_blackwhole": {
+    "base": 100,
+    "name": "BlackWhole",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_agagsadg_hit2": {
+    "base": 100,
+    "name": "agagsadg Hit2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_alottalines": {
+    "base": 100,
+    "name": "ALottaLines",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_angelic": {
+    "base": 100,
+    "name": "angelic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_arrow": {
+    "base": 100,
+    "name": "Arrow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura": {
+    "base": 100,
+    "name": "Aura",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura1": {
+    "base": 100,
+    "name": "Aura1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura2": {
+    "base": 100,
+    "name": "Aura2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura3": {
+    "base": 100,
+    "name": "Aura3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura4": {
+    "base": 100,
+    "name": "Aura4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura5": {
+    "base": 100,
+    "name": "Aura5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_10": {
+    "base": 100,
+    "name": "Aura 10",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_11": {
+    "base": 100,
+    "name": "Aura 11",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_12": {
+    "base": 100,
+    "name": "Aura 12",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_2": {
+    "base": 100,
+    "name": "Aura 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_3": {
+    "base": 100,
+    "name": "Aura 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_4": {
+    "base": 100,
+    "name": "Aura 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_5": {
+    "base": 100,
+    "name": "Aura 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_6": {
+    "base": 100,
+    "name": "Aura 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_7": {
+    "base": 100,
+    "name": "Aura 7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_8": {
+    "base": 100,
+    "name": "Aura 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_aura_9": {
+    "base": 100,
+    "name": "Aura 9",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_badsplash": {
+    "base": 100,
+    "name": "BadSplash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ball": {
+    "base": 100,
+    "name": "Ball",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ball_hit2": {
+    "base": 100,
+    "name": "ball Hit2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ball_hit2_2": {
+    "base": 100,
+    "name": "ball Hit2 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ball_hit2_3": {
+    "base": 100,
+    "name": "ball Hit2 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_banana": {
+    "base": 100,
+    "name": "Banana",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bars": {
+    "base": 100,
+    "name": "Bars",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_basichit": {
+    "base": 100,
+    "name": "BasicHit",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_beam1": {
+    "base": 100,
+    "name": "Beam1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_beam1_2": {
+    "base": 100,
+    "name": "Beam1 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_beam1_3": {
+    "base": 100,
+    "name": "Beam1 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_beam1_4": {
+    "base": 100,
+    "name": "Beam1 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bigfire": {
+    "base": 100,
+    "name": "BigFire",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bigfire_2": {
+    "base": 100,
+    "name": "BigFire 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_binary": {
+    "base": 100,
+    "name": "Binary",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_block": {
+    "base": 100,
+    "name": "Block",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_block_2": {
+    "base": 100,
+    "name": "Block 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_block_break_genshin_pack": {
+    "base": 100,
+    "name": "Block Break Genshin pack",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blockbreak": {
+    "base": 100,
+    "name": "BlockBreak",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blocked": {
+    "base": 100,
+    "name": "Blocked",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blockeff": {
+    "base": 100,
+    "name": "BlockEff",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blood": {
+    "base": 100,
+    "name": "blood",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blood_2": {
+    "base": 100,
+    "name": "Blood",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_blood_2_2": {
+    "base": 100,
+    "name": "Blood 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubble_broken": {
+    "base": 100,
+    "name": "Bubble_Broken",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubbles": {
+    "base": 100,
+    "name": "Bubbles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubbles_2": {
+    "base": 100,
+    "name": "Bubbles 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubbles_3": {
+    "base": 100,
+    "name": "Bubbles 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubbles_4": {
+    "base": 100,
+    "name": "Bubbles 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_bubblesv2": {
+    "base": 100,
+    "name": "BubblesV2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_burn": {
+    "base": 100,
+    "name": "Burn",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_burstlines": {
+    "base": 100,
+    "name": "BurstLines",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_buso": {
+    "base": 100,
+    "name": "Buso",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_candleflame": {
+    "base": 100,
+    "name": "CandleFlame",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circle2": {
+    "base": 100,
+    "name": "circle2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circle2_2": {
+    "base": 100,
+    "name": "circle2 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circles": {
+    "base": 100,
+    "name": "Circles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circles_2": {
+    "base": 100,
+    "name": "Circles 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circularslashflipbook": {
+    "base": 100,
+    "name": "CircularSlashFlipbook",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_circularsmoke": {
+    "base": 100,
+    "name": "CircularSmoke",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cloud": {
+    "base": 100,
+    "name": "Cloud",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cloud_2": {
+    "base": 100,
+    "name": "Cloud 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cloudfx": {
+    "base": 100,
+    "name": "CloudFx",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cluster_1": {
+    "base": 100,
+    "name": "Cluster_1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cluster_2": {
+    "base": 100,
+    "name": "Cluster_2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cluster_3": {
+    "base": 100,
+    "name": "Cluster_3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_concentratedlightning": {
+    "base": 100,
+    "name": "ConcentratedLightning",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_confetti": {
+    "base": 100,
+    "name": "Confetti",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_confusion": {
+    "base": 100,
+    "name": "Confusion",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_coolranchdoritos": {
+    "base": 100,
+    "name": "CoolRanchDoritos",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_creature": {
+    "base": 100,
+    "name": "Creature",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cursedsparkles": {
+    "base": 100,
+    "name": "CursedSparkles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_cursedsparkles_2": {
+    "base": 100,
+    "name": "CursedSparkles 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_d": {
+    "base": 100,
+    "name": "D",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dark": {
+    "base": 100,
+    "name": "Dark",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dark_2": {
+    "base": 100,
+    "name": "Dark 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_darkshadowparticle": {
+    "base": 100,
+    "name": "DarkShadowParticle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_demonic": {
+    "base": 100,
+    "name": "demonic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_detail": {
+    "base": 100,
+    "name": "Detail",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_detail_2": {
+    "base": 100,
+    "name": "Detail 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_diable_jambe": {
+    "base": 100,
+    "name": "Diable Jambe",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dna": {
+    "base": 100,
+    "name": "DNA",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dollarsign": {
+    "base": 100,
+    "name": "DollarSign",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dots_that_are_alone": {
+    "base": 100,
+    "name": "Dots that are alone",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dots_that_are_alone_2": {
+    "base": 100,
+    "name": "Dots that are alone 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dots_that_are_alone_3": {
+    "base": 100,
+    "name": "Dots that are alone 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_drop": {
+    "base": 100,
+    "name": "Drop",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_drop_2": {
+    "base": 100,
+    "name": "Drop 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_drop_3": {
+    "base": 100,
+    "name": "Drop 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dummy": {
+    "base": 100,
+    "name": "Dummy",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dummy_redfire": {
+    "base": 100,
+    "name": "Dummy RedFire",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_dummy_redfire_2": {
+    "base": 100,
+    "name": "Dummy RedFire 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_earth": {
+    "base": 100,
+    "name": "earth",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity": {
+    "base": 100,
+    "name": "Electricity",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_2": {
+    "base": 100,
+    "name": "Electricity 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_3": {
+    "base": 100,
+    "name": "Electricity 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_4": {
+    "base": 100,
+    "name": "Electricity 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_5": {
+    "base": 100,
+    "name": "Electricity 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_6": {
+    "base": 100,
+    "name": "Electricity 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_7": {
+    "base": 100,
+    "name": "Electricity 7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_8": {
+    "base": 100,
+    "name": "Electricity 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_9": {
+    "base": 100,
+    "name": "Electricity 9",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electricity_fuzzy": {
+    "base": 100,
+    "name": "Electricity_Fuzzy",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electrocuted": {
+    "base": 100,
+    "name": "Electrocuted",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electrocuted_2": {
+    "base": 100,
+    "name": "Electrocuted 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_electronic": {
+    "base": 100,
+    "name": "Electronic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_element": {
+    "base": 100,
+    "name": "Element",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_emittingcircle": {
+    "base": 100,
+    "name": "EmittingCircle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_error": {
+    "base": 100,
+    "name": "Error",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_eruption": {
+    "base": 100,
+    "name": "Eruption",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_eruptionstrike": {
+    "base": 100,
+    "name": "EruptionStrike",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_explosion": {
+    "base": 100,
+    "name": "Explosion (*)",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_explosion_2": {
+    "base": 100,
+    "name": "Explosion",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_explosion_2_2": {
+    "base": 100,
+    "name": "Explosion 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_explosion_3": {
+    "base": 100,
+    "name": "Explosion 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fadingaura": {
+    "base": 100,
+    "name": "FadingAura",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fadingflare": {
+    "base": 100,
+    "name": "FadingFlare",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fadingslash": {
+    "base": 100,
+    "name": "FadingSlash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fadingslash_2": {
+    "base": 100,
+    "name": "FadingSlash 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_feather": {
+    "base": 100,
+    "name": "Feather",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire": {
+    "base": 100,
+    "name": "Fire",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_10": {
+    "base": 100,
+    "name": "Fire 10",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_11": {
+    "base": 100,
+    "name": "Fire 11",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_12": {
+    "base": 100,
+    "name": "Fire 12",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_13": {
+    "base": 100,
+    "name": "Fire 13",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_14": {
+    "base": 100,
+    "name": "Fire 14",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_15": {
+    "base": 100,
+    "name": "Fire 15",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_16": {
+    "base": 100,
+    "name": "Fire 16",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_17": {
+    "base": 100,
+    "name": "Fire 17",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_2": {
+    "base": 100,
+    "name": "Fire 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_3": {
+    "base": 100,
+    "name": "Fire 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_4": {
+    "base": 100,
+    "name": "Fire 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_5": {
+    "base": 100,
+    "name": "Fire 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_6": {
+    "base": 100,
+    "name": "Fire 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_7": {
+    "base": 100,
+    "name": "Fire 7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_8": {
+    "base": 100,
+    "name": "Fire 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_9": {
+    "base": 100,
+    "name": "Fire 9",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_ball": {
+    "base": 100,
+    "name": "Fire Ball",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_blazing": {
+    "base": 100,
+    "name": "Fire_Blazing",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_deity": {
+    "base": 100,
+    "name": "fire deity",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_green": {
+    "base": 100,
+    "name": "Fire_Green",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_pulsating": {
+    "base": 100,
+    "name": "Fire_Pulsating",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_smoke": {
+    "base": 100,
+    "name": "Fire&Smoke",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fire_smoke_2": {
+    "base": 100,
+    "name": "Fire&Smoke 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_fireballjutsu": {
+    "base": 100,
+    "name": "FireballJutsu",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_firewithsmoke": {
+    "base": 100,
+    "name": "FirewithSmoke",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flame": {
+    "base": 100,
+    "name": "Flame",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flame_2": {
+    "base": 100,
+    "name": "Flame 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flame_3": {
+    "base": 100,
+    "name": "Flame 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flame_4": {
+    "base": 100,
+    "name": "Flame 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flamearrow": {
+    "base": 100,
+    "name": "FlameArrow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flamebitsflipbook": {
+    "base": 100,
+    "name": "FlamebitsFlipbook",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flameslice": {
+    "base": 100,
+    "name": "FlameSlice",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flameswirl": {
+    "base": 100,
+    "name": "FlameSwirl",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flareflipbook": {
+    "base": 100,
+    "name": "FlareFlipbook",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flashstep": {
+    "base": 100,
+    "name": "FlashStep",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_flowers": {
+    "base": 100,
+    "name": "Flowers",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_formaura": {
+    "base": 100,
+    "name": "FormAura",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_frozen": {
+    "base": 100,
+    "name": "Frozen",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_galaxy": {
+    "base": 100,
+    "name": "Galaxy",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_galaxystar": {
+    "base": 100,
+    "name": "GalaxyStar",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ghosts": {
+    "base": 100,
+    "name": "Ghosts",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_giganticcrush": {
+    "base": 100,
+    "name": "GiganticCrush",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_gigchain": {
+    "base": 100,
+    "name": "GigChain",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_glow": {
+    "base": 100,
+    "name": "Glow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ground1": {
+    "base": 100,
+    "name": "Ground1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ground2": {
+    "base": 100,
+    "name": "Ground2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_guard_break": {
+    "base": 100,
+    "name": "guard break",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hat": {
+    "base": 100,
+    "name": "Hat",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_headice": {
+    "base": 100,
+    "name": "HeadIce",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_heal": {
+    "base": 100,
+    "name": "hEAL",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_heal_2": {
+    "base": 100,
+    "name": "Heal",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_heal_part": {
+    "base": 100,
+    "name": "Heal Part (*)",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_healaoe": {
+    "base": 100,
+    "name": "HealAoe",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hearts": {
+    "base": 100,
+    "name": "Hearts",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hearts_2": {
+    "base": 100,
+    "name": "Hearts 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hearts_3": {
+    "base": 100,
+    "name": "Hearts 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hearts_4": {
+    "base": 100,
+    "name": "Hearts 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_heavy_punch_genshin_pack": {
+    "base": 100,
+    "name": "HEAVY Punch Genshin pack",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hexagon": {
+    "base": 100,
+    "name": "Hexagon",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiken": {
+    "base": 100,
+    "name": "Hiken",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hilt": {
+    "base": 100,
+    "name": "Hilt",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hit": {
+    "base": 100,
+    "name": "Hit",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hit_effect_kit": {
+    "base": 100,
+    "name": "Hit Effect [Kit]",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hit_hit2": {
+    "base": 100,
+    "name": "hit Hit2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hit_residue_20": {
+    "base": 100,
+    "name": "Hit residue (20)",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiteff": {
+    "base": 100,
+    "name": "HitEff",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiteff2": {
+    "base": 100,
+    "name": "HitEff2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiteff3": {
+    "base": 100,
+    "name": "HitEff3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiteff4": {
+    "base": 100,
+    "name": "HitEff4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hiteffect": {
+    "base": 100,
+    "name": "HitEffect",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hollow_purple": {
+    "base": 100,
+    "name": "Hollow Purple",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_hollow_purple_windup": {
+    "base": 100,
+    "name": "Hollow Purple Windup",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_iceclub": {
+    "base": 100,
+    "name": "IceClub",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_icey_boi_low_graphic_friendly": {
+    "base": 100,
+    "name": "icey boi (low graphic friendly)",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_illumiauti": {
+    "base": 100,
+    "name": "Illumiauti",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_inner_brighter": {
+    "base": 100,
+    "name": "Inner Brighter",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_inner_brighter_2": {
+    "base": 100,
+    "name": "Inner Brighter 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_jajanken_paper": {
+    "base": 100,
+    "name": "Jajanken Paper",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_jajanken_rock": {
+    "base": 100,
+    "name": "Jajanken Rock",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_jajanken_scissors": {
+    "base": 100,
+    "name": "Jajanken Scissors",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_jankenpo": {
+    "base": 100,
+    "name": "JanKenPO",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_jankenpo_2": {
+    "base": 100,
+    "name": "JanKenPO 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_kaioken": {
+    "base": 100,
+    "name": "Kaioken",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_kaioken_2": {
+    "base": 100,
+    "name": "Kaioken 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_kaioken_x20": {
+    "base": 100,
+    "name": "Kaioken x20",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_kaioken_x4": {
+    "base": 100,
+    "name": "Kaioken x4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ken": {
+    "base": 100,
+    "name": "KEN",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lapse_blue": {
+    "base": 100,
+    "name": "Lapse Blue",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_leaf": {
+    "base": 100,
+    "name": "Leaf",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_leaf_2": {
+    "base": 100,
+    "name": "Leaf 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_leveling_up": {
+    "base": 100,
+    "name": "Leveling Up (*)",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_light": {
+    "base": 100,
+    "name": "light",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_light_2": {
+    "base": 100,
+    "name": "Light",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_light_beam": {
+    "base": 100,
+    "name": "Light Beam",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_light_slash": {
+    "base": 100,
+    "name": "Light Slash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning": {
+    "base": 100,
+    "name": "lightning",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning_1": {
+    "base": 100,
+    "name": "Lightning_1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning_2": {
+    "base": 100,
+    "name": "Lightning",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning_2_2": {
+    "base": 100,
+    "name": "Lightning_2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning_angel": {
+    "base": 100,
+    "name": "lightning angel",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightning_god": {
+    "base": 100,
+    "name": "lightning god",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightningball": {
+    "base": 100,
+    "name": "LightningBall",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightningbolt": {
+    "base": 100,
+    "name": "LightningBolt",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lightningthing": {
+    "base": 100,
+    "name": "LightningThing",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lines": {
+    "base": 100,
+    "name": "lines",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_longslash": {
+    "base": 100,
+    "name": "LongSlash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_lvlup": {
+    "base": 100,
+    "name": "Lvlup",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic": {
+    "base": 100,
+    "name": "Magic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_2": {
+    "base": 100,
+    "name": "Magic 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_3": {
+    "base": 100,
+    "name": "Magic 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting": {
+    "base": 100,
+    "name": "Magic Ting",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting2": {
+    "base": 100,
+    "name": "Magic Ting2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting3": {
+    "base": 100,
+    "name": "Magic Ting3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting4": {
+    "base": 100,
+    "name": "Magic Ting4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting5": {
+    "base": 100,
+    "name": "Magic Ting5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting6": {
+    "base": 100,
+    "name": "Magic Ting6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magic_ting7": {
+    "base": 100,
+    "name": "Magic Ting7",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_magicting_8": {
+    "base": 100,
+    "name": "MagicTing 8",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_332": {
+    "base": 100,
+    "name": "Mega 332",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_334": {
+    "base": 100,
+    "name": "Mega 334",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_335": {
+    "base": 100,
+    "name": "Mega 335",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_340": {
+    "base": 100,
+    "name": "Mega 340",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_345": {
+    "base": 100,
+    "name": "Mega 345",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_346": {
+    "base": 100,
+    "name": "Mega 346",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_347": {
+    "base": 100,
+    "name": "Mega 347",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_349": {
+    "base": 100,
+    "name": "Mega 349",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_350": {
+    "base": 100,
+    "name": "Mega 350",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_362": {
+    "base": 100,
+    "name": "Mega 362",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_363": {
+    "base": 100,
+    "name": "Mega 363",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_413": {
+    "base": 100,
+    "name": "Mega 413",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_419": {
+    "base": 100,
+    "name": "Mega 419",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_421": {
+    "base": 100,
+    "name": "Mega 421",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_427": {
+    "base": 100,
+    "name": "Mega 427",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_428": {
+    "base": 100,
+    "name": "Mega 428",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_429": {
+    "base": 100,
+    "name": "Mega 429",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_444": {
+    "base": 100,
+    "name": "Mega 444",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mega_462": {
+    "base": 100,
+    "name": "Mega 462",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_meshpart": {
+    "base": 100,
+    "name": "MeshPart",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_meshpart_redfire": {
+    "base": 100,
+    "name": "MeshPart RedFire",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_meteor": {
+    "base": 100,
+    "name": "Meteor",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_meteor_2": {
+    "base": 100,
+    "name": "Meteor 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_meteor_spawn": {
+    "base": 100,
+    "name": "Meteor Spawn",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_microparticles": {
+    "base": 100,
+    "name": "MicroParticles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mistslice": {
+    "base": 100,
+    "name": "MistSlice",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mountaindew": {
+    "base": 100,
+    "name": "MountainDew",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_musicalnotes": {
+    "base": 100,
+    "name": "MusicalNotes",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_mystic": {
+    "base": 100,
+    "name": "Mystic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nachocheesedoritos": {
+    "base": 100,
+    "name": "NachoCheeseDoritos",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nature": {
+    "base": 100,
+    "name": "nature",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula": {
+    "base": 100,
+    "name": "Nebula",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula_2": {
+    "base": 100,
+    "name": "Nebula 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula_3": {
+    "base": 100,
+    "name": "Nebula 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula_4": {
+    "base": 100,
+    "name": "Nebula 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula_5": {
+    "base": 100,
+    "name": "Nebula 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nebula_6": {
+    "base": 100,
+    "name": "Nebula 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nightsky": {
+    "base": 100,
+    "name": "NightSky",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_noclue": {
+    "base": 100,
+    "name": "NoClue",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_nova": {
+    "base": 100,
+    "name": "nova",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_omni": {
+    "base": 100,
+    "name": "Omni",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_onfinishring": {
+    "base": 100,
+    "name": "OnFinishRing",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_orange": {
+    "base": 100,
+    "name": "Orange",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_orbs": {
+    "base": 100,
+    "name": "Orbs",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_outer": {
+    "base": 100,
+    "name": "Outer",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_outer_2": {
+    "base": 100,
+    "name": "Outer 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_outlinedcircle": {
+    "base": 100,
+    "name": "OutlinedCircle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_paintsmear": {
+    "base": 100,
+    "name": "PaintSmear",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_parry": {
+    "base": 100,
+    "name": "parry",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_parry_burst": {
+    "base": 100,
+    "name": "Parry burst",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particals": {
+    "base": 100,
+    "name": "Particals",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle5": {
+    "base": 100,
+    "name": "Particle5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_outer": {
+    "base": 100,
+    "name": "Particle Outer",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_outer_2": {
+    "base": 100,
+    "name": "Particle Outer 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_outer_3": {
+    "base": 100,
+    "name": "Particle Outer 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_outer_4": {
+    "base": 100,
+    "name": "Particle Outer 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_outer_5": {
+    "base": 100,
+    "name": "Particle Outer 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_pack_by_reiakaris": {
+    "base": 100,
+    "name": "PARTICLE PACK by ReiAkaris",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particle_vfx": {
+    "base": 100,
+    "name": "Particle VFX",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_particles": {
+    "base": 100,
+    "name": "Particles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_perfect_block": {
+    "base": 100,
+    "name": "Perfect Block",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_pheonix_punch": {
+    "base": 100,
+    "name": "Pheonix Punch",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_pheonix_slash": {
+    "base": 100,
+    "name": "Pheonix Slash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_phoenix": {
+    "base": 100,
+    "name": "phoenix",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_plasma": {
+    "base": 100,
+    "name": "Plasma",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_poison": {
+    "base": 100,
+    "name": "pOISON",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_poison_2": {
+    "base": 100,
+    "name": "Poison",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_puff": {
+    "base": 100,
+    "name": "Puff",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_puff_2": {
+    "base": 100,
+    "name": "Puff 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_pull": {
+    "base": 100,
+    "name": "Pull",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_punch_genshin_pack": {
+    "base": 100,
+    "name": "Punch Genshin Pack",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_pure_majin": {
+    "base": 100,
+    "name": "Pure Majin",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_purple": {
+    "base": 100,
+    "name": "Purple",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_questionmarks": {
+    "base": 100,
+    "name": "QuestionMarks",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_r6_hitsparks": {
+    "base": 100,
+    "name": "R6 HitSparks",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_r6_hitsparks_2": {
+    "base": 100,
+    "name": "R6 HitSparks 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_r6_pul": {
+    "base": 100,
+    "name": "R6 pul",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainbow": {
+    "base": 100,
+    "name": "Rainbow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainbowcircles": {
+    "base": 100,
+    "name": "RainbowCircles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainbowfluff": {
+    "base": 100,
+    "name": "RainbowFluff",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainbowplasma": {
+    "base": 100,
+    "name": "RainbowPlasma",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainbowvortex": {
+    "base": 100,
+    "name": "RainbowVortex",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rainfall": {
+    "base": 100,
+    "name": "RainFall",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_red": {
+    "base": 100,
+    "name": "Red",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_resonanceactivate": {
+    "base": 100,
+    "name": "ResonanceActivate",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_reversal_red": {
+    "base": 100,
+    "name": "Reversal Red",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rightarmice": {
+    "base": 100,
+    "name": "RightArmIce",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_rightlegice": {
+    "base": 100,
+    "name": "RightLegIce",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ring": {
+    "base": 100,
+    "name": "Ring",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ring_2": {
+    "base": 100,
+    "name": "Ring 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roblox": {
+    "base": 100,
+    "name": "Roblox",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roblox_2": {
+    "base": 100,
+    "name": "Roblox 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roblox_3": {
+    "base": 100,
+    "name": "Roblox 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roblox_4": {
+    "base": 100,
+    "name": "Roblox 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roblox_5": {
+    "base": 100,
+    "name": "Roblox 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_robuxcloud": {
+    "base": 100,
+    "name": "RobuxCloud",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roughline": {
+    "base": 100,
+    "name": "RoughLine",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roughswishthing": {
+    "base": 100,
+    "name": "RoughSwishThing",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_roughswishthing_2": {
+    "base": 100,
+    "name": "RoughSwishThing 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sand": {
+    "base": 100,
+    "name": "sand",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_scope": {
+    "base": 100,
+    "name": "Scope",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_shadow": {
+    "base": 100,
+    "name": "shadow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_shineflipbook": {
+    "base": 100,
+    "name": "ShineFlipbook",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_silva_orbs2": {
+    "base": 100,
+    "name": "Silva orbs2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_silva_orbs2_2": {
+    "base": 100,
+    "name": "Silva orbs2 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_skulls": {
+    "base": 100,
+    "name": "Skulls",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_skulls_2": {
+    "base": 100,
+    "name": "Skulls 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slash_genshin_pack": {
+    "base": 100,
+    "name": "Slash Genshin Pack",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slash_particles": {
+    "base": 100,
+    "name": "Slash Particles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slashes": {
+    "base": 100,
+    "name": "Slashes",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slashes_2": {
+    "base": 100,
+    "name": "Slashes 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slice": {
+    "base": 100,
+    "name": "Slice",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slice_2": {
+    "base": 100,
+    "name": "Slice 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_slice_3": {
+    "base": 100,
+    "name": "Slice 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smiley": {
+    "base": 100,
+    "name": "Smiley",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke": {
+    "base": 100,
+    "name": "Smoke",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke_2": {
+    "base": 100,
+    "name": "Smoke 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke_3": {
+    "base": 100,
+    "name": "Smoke 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke_4": {
+    "base": 100,
+    "name": "Smoke 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke_5": {
+    "base": 100,
+    "name": "Smoke 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smoke_6": {
+    "base": 100,
+    "name": "Smoke 6",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smokeflipbook": {
+    "base": 100,
+    "name": "SmokeFlipbook",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smokeflipbookt": {
+    "base": 100,
+    "name": "SmokeFlipbookT",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_smokeparticle": {
+    "base": 100,
+    "name": "SmokeParticle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_snow": {
+    "base": 100,
+    "name": "Snow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_snow_2": {
+    "base": 100,
+    "name": "Snow 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_snowflakefissure": {
+    "base": 100,
+    "name": "SnowflakeFissure",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_spark": {
+    "base": 100,
+    "name": "Spark",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_spark_2": {
+    "base": 100,
+    "name": "Spark 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparking": {
+    "base": 100,
+    "name": "Sparking",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparkle": {
+    "base": 100,
+    "name": "Sparkle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparkles": {
+    "base": 100,
+    "name": "Sparkles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparklescloud": {
+    "base": 100,
+    "name": "SparklesCloud",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparks": {
+    "base": 100,
+    "name": "Sparks",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparks_2": {
+    "base": 100,
+    "name": "Sparks 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sparks_3": {
+    "base": 100,
+    "name": "sparks",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_spike": {
+    "base": 100,
+    "name": "Spike",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_spirals": {
+    "base": 100,
+    "name": "Spirals",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_spirals_2": {
+    "base": 100,
+    "name": "Spirals 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash": {
+    "base": 100,
+    "name": "Splash",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_1": {
+    "base": 100,
+    "name": "Splash_1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_2": {
+    "base": 100,
+    "name": "Splash 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_2_2": {
+    "base": 100,
+    "name": "Splash_2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_3": {
+    "base": 100,
+    "name": "Splash_3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_3_2": {
+    "base": 100,
+    "name": "Splash 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_4": {
+    "base": 100,
+    "name": "Splash_4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_4_2": {
+    "base": 100,
+    "name": "Splash 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splash_5": {
+    "base": 100,
+    "name": "Splash 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splatter": {
+    "base": 100,
+    "name": "Splatter",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splatter_2": {
+    "base": 100,
+    "name": "Splatter 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_splatter_3": {
+    "base": 100,
+    "name": "Splatter 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_squarecircle": {
+    "base": 100,
+    "name": "SquareCircle",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_squaredsparkles": {
+    "base": 100,
+    "name": "SquaredSparkles",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ssj": {
+    "base": 100,
+    "name": "SSJ",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ssj2": {
+    "base": 100,
+    "name": "SSJ2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ssj3": {
+    "base": 100,
+    "name": "SSJ3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ssjcharge": {
+    "base": 100,
+    "name": "SSJCharge",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_ssjgcharge": {
+    "base": 100,
+    "name": "SSJGCharge",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_star": {
+    "base": 100,
+    "name": "star",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_star_2": {
+    "base": 100,
+    "name": "Star",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_star_2_2": {
+    "base": 100,
+    "name": "Star 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stars": {
+    "base": 100,
+    "name": "Stars",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stars_2": {
+    "base": 100,
+    "name": "Stars 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stars_3": {
+    "base": 100,
+    "name": "Stars 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stars_4": {
+    "base": 100,
+    "name": "Stars 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stars_5": {
+    "base": 100,
+    "name": "Stars 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_steam": {
+    "base": 100,
+    "name": "Steam",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stormcloud": {
+    "base": 100,
+    "name": "StormCloud",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stormcloud_2": {
+    "base": 100,
+    "name": "StormCloud 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_strikeeruption": {
+    "base": 100,
+    "name": "StrikeEruption",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_strikeindicator": {
+    "base": 100,
+    "name": "StrikeIndicator",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_strobes": {
+    "base": 100,
+    "name": "Strobes",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_strobes_2": {
+    "base": 100,
+    "name": "Strobes 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stuff_burst2": {
+    "base": 100,
+    "name": "Stuff Burst2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stuff_lines3": {
+    "base": 100,
+    "name": "Stuff Lines3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_stun": {
+    "base": 100,
+    "name": "stun",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_super_namekian": {
+    "base": 100,
+    "name": "Super Namekian",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_swish": {
+    "base": 100,
+    "name": "Swish",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_sword_hits": {
+    "base": 100,
+    "name": "Sword Hits",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_swordbarrageeff": {
+    "base": 100,
+    "name": "SwordBarrageEff",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_swordhiteff1": {
+    "base": 100,
+    "name": "SwordHitEff1",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_swordhiteff2": {
+    "base": 100,
+    "name": "SwordHitEff2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_tailedfireball": {
+    "base": 100,
+    "name": "TailedFireball",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_teal": {
+    "base": 100,
+    "name": "Teal",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_tech_sphere": {
+    "base": 100,
+    "name": "Tech Sphere",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_tech_sphere_2": {
+    "base": 100,
+    "name": "Tech Sphere 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_tickets": {
+    "base": 100,
+    "name": "Tickets",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_tix": {
+    "base": 100,
+    "name": "TIX",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_torsoice": {
+    "base": 100,
+    "name": "TorsoIce",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_vampiric": {
+    "base": 100,
+    "name": "vampiric",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_vfx_jump_trail_pack": {
+    "base": 100,
+    "name": "VFX/Jump Trail Pack",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_vortex": {
+    "base": 100,
+    "name": "Vortex",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_vortex_2": {
+    "base": 100,
+    "name": "Vortex 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_water": {
+    "base": 100,
+    "name": "water",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_water_2": {
+    "base": 100,
+    "name": "Water",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_waterexplosion": {
+    "base": 100,
+    "name": "WaterExplosion",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_watermelon": {
+    "base": 100,
+    "name": "Watermelon",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_wave": {
+    "base": 100,
+    "name": "Wave",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_wind": {
+    "base": 100,
+    "name": "Wind",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_wind_2": {
+    "base": 100,
+    "name": "Wind 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_windslashprojectilebigsnow": {
+    "base": 100,
+    "name": "WindSlashProjectileBigSnow",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_windstep": {
+    "base": 100,
+    "name": "WindStep",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_yes_particleemitter3": {
+    "base": 100,
+    "name": "Yes ParticleEmitter3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mega_yin_yang": {
+    "base": 100,
+    "name": "yin yang",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_basic": {
+    "base": 100,
+    "name": "Basic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_blossom": {
+    "base": 100,
+    "name": "Blossom",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_chained": {
+    "base": 100,
+    "name": "Chained",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_clanstrongest": {
+    "base": 100,
+    "name": "ClanStrongest",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_cosmic": {
+    "base": 100,
+    "name": "Cosmic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_cubic": {
+    "base": 100,
+    "name": "Cubic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_dualswords": {
+    "base": 100,
+    "name": "DualSwords",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_fire": {
+    "base": 100,
+    "name": "Fire",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_frost": {
+    "base": 100,
+    "name": "Frost",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_glitch": {
+    "base": 100,
+    "name": "Glitch",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_godoflight": {
+    "base": 100,
+    "name": "Godoflight",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_love": {
+    "base": 100,
+    "name": "Love",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_magic": {
+    "base": 100,
+    "name": "Magic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_magnetic": {
+    "base": 100,
+    "name": "Magnetic",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_neptune": {
+    "base": 100,
+    "name": "Neptune",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_poison": {
+    "base": 100,
+    "name": "Poison",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_powerless": {
+    "base": 100,
+    "name": "Powerless",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_quake": {
+    "base": 100,
+    "name": "Quake",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_rare": {
+    "base": 100,
+    "name": "Rare",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_rich": {
+    "base": 100,
+    "name": "Rich",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_sanddemon": {
+    "base": 100,
+    "name": "SandDemon",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_solar": {
+    "base": 100,
+    "name": "Solar",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_soundninja": {
+    "base": 100,
+    "name": "SoundNinja",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_swordmaster": {
+    "base": 100,
+    "name": "SwordMaster",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_thundergod": {
+    "base": 100,
+    "name": "ThunderGod",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_mike_waterninja": {
+    "base": 100,
+    "name": "WaterNinja",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_nardo_3rd_move": {
+    "base": 100,
+    "name": "Nardo 3rd move",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_nardo_3rd_move_2": {
+    "base": 100,
+    "name": "Nardo 3rd move 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_naruto_path_rasen_explode": {
+    "base": 100,
+    "name": "Naruto (Path) Rasen Explode",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_portal4": {
+    "base": 100,
+    "name": "Portal4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_raseen_shuriken": {
+    "base": 100,
+    "name": "Raseen Shuriken",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_rasen_multi_bomb": {
+    "base": 100,
+    "name": "Rasen Multi Bomb",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_rasen_multi_bomb_2": {
+    "base": 100,
+    "name": "Rasen Multi Bomb 2",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_rasen_multi_bomb_3": {
+    "base": 100,
+    "name": "Rasen Multi Bomb 3",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_rasen_multi_bomb_4": {
+    "base": 100,
+    "name": "Rasen Multi Bomb 4",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_rasen_multi_bomb_5": {
+    "base": 100,
+    "name": "Rasen Multi Bomb 5",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_naruto_shards": {
+    "base": 100,
+    "name": "Shards",
+    "odds": 0,
+    "owner": false
+  },
+  "vfx_startup_blackflame": {
+    "base": 100,
+    "name": "BlackFlame",
+    "odds": 0,
+    "owner": false
+  },
+  "wano": {
+    "base": 3248,
+    "name": "Wano",
+    "odds": 50000,
+    "owner": false
+  },
+  "whirl_blade": {
+    "base": 1567,
+    "name": "Whirl Blade",
+    "odds": 910,
+    "owner": false
+  },
+  "wisp": {
+    "base": 474,
+    "name": "Wisp",
+    "odds": 15,
+    "owner": false
+  },
+  "wormhole": {
+    "base": 497,
+    "name": "Wormhole",
+    "odds": 17,
+    "owner": false
+  },
+  "z_energy": {
+    "base": 3185,
+    "name": "Z Energy",
+    "odds": 44000,
+    "owner": false
+  },
+  "zodiac": {
+    "base": 2030,
+    "name": "Zodiac",
+    "odds": 3200,
+    "owner": false
+  }
+}
