@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.25-339" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.26-341" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -4927,8 +4927,8 @@ end
 -- otherwise downloaded once; the version in the name means a new engine is
 -- never served from a stale cache. Size and header are checked before it runs.
 do
-local ENGINE_VERSION = "fc845d5403"
-local ENGINE_BYTES = 742446
+local ENGINE_VERSION = "1b0b0cbcce"
+local ENGINE_BYTES = 742145
 local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME

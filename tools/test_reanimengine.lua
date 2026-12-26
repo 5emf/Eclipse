@@ -1,4 +1,4 @@
--- Reanim engine patches of build 320: the "Rod" ragdoll with its retry, animations prepared once and written to
+-- Reanim engine patches of build 320: the "Ball" ragdoll with its retry, animations prepared once and written to
 -- Motor6D.Transform before physics, the copier's part list. Runs the real code cut from the pinned engine file.
 -- usage: lua5.4 tools/test_reanimengine.lua Eclipse.lua
 local path = arg[1] or "Eclipse.lua"
@@ -98,7 +98,22 @@ check(before.on == 2 and before.off == 0, "joints counted")
 check(not stalkie.ragLoose(before, stalkie.ragCount(char(J.Head, J.Arm))), "still jointed = not ragdolled")
 check(stalkie.ragLoose(before, stalkie.ragCount(char(J.Head, joint("Arm", false)))), "a joint switched off = ragdolled")
 check(stalkie.ragLoose(before, stalkie.ragCount(char(J.Head, J.Arm, joint("Rod", true, "RodConstraint")))), "a constraint added = ragdolled")
-check(not eng:find("return remote,{'Ball'},false", 1, true) and eng:find("{stalkie.ragKind or'Rod'}", 1, true), "event_rag is asked for Rod")
+check(eng:find("return remote,{'Ball'},false", 1, true) and eng:find("path=='event_rag'and{'Ball'}", 1, true) and not eng:find("'Rod'", 1, true), "event_rag is asked for Ball, never Rod")
+do -- the real firing code: asked once, once more only when the body is still jointed
+    local a = eng:find("local _before=remote.Name", 1, true); local b = eng:find("else attachPuppet(real_char", a, true)
+    local function run(name, loosens)
+        local fired, body = {}, { char(J.Head, J.Arm) }
+        local st = setmetatable({ flags = { reanimated = true }, real_chars = { p = body } }, { __index = stalkie })
+        st.ragCount = function() return stalkie.ragCount(loosens and #fired > 0 and char(J.Head, joint("Arm", false)) or char(J.Head, J.Arm)) end
+        local env = setmetatable({ stalkie = st, remote = { Name = name }, args = { "Ball" }, real_char = body, player = "p", is_local_event = false,
+            unpack = table.unpack, fire_remote = function(_, _, k) fired[#fired + 1] = k end, task = { spawn = function(f) f() end, wait = function() end } }, { __index = _G })
+        assert(load(eng:sub(a, b - 1), "rag", "t", env))()
+        return table.concat(fired, " ")
+    end
+    check(run("event_rag", true) == "Ball", "ragdolled at once: asked once")
+    check(run("event_rag", false) == "Ball Ball", "still jointed: asked once more")
+    check(run("RagdollToggle", false) == "Ball", "other ragdoll remotes: once, as before")
+end
 
 -- nothing writes an animation to C0 any more on Motor6D bodies
 for _, w in ipairs({ "if _ecPose then API.pose_write(_ecPose,anim.state.elapsed_time", "if _ecPose then _G._reanimAPI.pose_write(_ecPose,elapsed" }) do

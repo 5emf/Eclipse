@@ -8,7 +8,7 @@ is copied.
 
 1. Clones the character, makes the clone invisible, empties its MeshIds, destroys its Animator, disables its scripts.
 2. Turns `ResetOnSpawn` off on every ScreenGui while `Player.Character` changes to the clone, then back on.
-3. Fires the game's ragdoll remote three times: `event_rag` with "Hinge" (ours fires "Rod" since build 320, "Ball" before, and asks again only when the body is still jointed), or `Unragdoll`, or
+3. Fires the game's ragdoll remote three times: `event_rag` with "Hinge" (ours fires "Ball"; "Rod" only in builds 320-339, and asks again only when the body is still jointed), or `Unragdoll`, or
    the game's own `Packets` module.
 4. Every Heartbeat copies a prepared list of up to 21 original / clone part pairs, with zero velocity.
 5. Animation: keyframes are resolved once per animation (motor, pose and next pose stored together) and kept; a frame
