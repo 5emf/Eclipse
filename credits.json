@@ -1,7 +1,7 @@
 {
  "version": 1,
  "title": "Credits",
- "width": 530,
+ "width": 650,
  "layout": "list",
  "columns": 2,
  "accent": "#FFCD5A",
@@ -45,19 +45,6 @@
    "handle": "@Lua1ce",
    "note": "helped with the script",
    "color": "#00A2FF",
-   "image": "",
-   "profile": true,
-   "links": []
-  },
-  {
-   "kind": "person",
-   "hidden": false,
-   "userId": "8108749019",
-   "name": "SHARP LARP",
-   "role": "HE IS A FAKE SHARP",
-   "handle": "@ByePkSharp",
-   "note": "",
-   "color": "#FF2D6E",
    "image": "",
    "profile": true,
    "links": []
