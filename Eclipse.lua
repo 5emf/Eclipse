@@ -38,7 +38,7 @@ do
     end
 end
 do
-local SCRIPT_BUILD = "2026.12.26-340" -- changes with every update; a newer build replaces a running older one
+local SCRIPT_BUILD = "2026.12.25-339" -- changes with every update; a newer build replaces a running older one
 if genv.EclipseActive == true then
     if genv.EclipseBuild == SCRIPT_BUILD or type(genv.EclipseShutdown) ~= "function" then
         -- same version already running: executing again refreshes tags (and auras / moderation)
@@ -452,11 +452,6 @@ local Cfg = {
     tagDefs = {},      -- named tags shared by several players (see Tags below)
     tagClickTp = true, -- clicking someone else's tag teleports you to them
     preloadedSig = "", -- the preloaded list this device's downloads were last checked against
-    micMode = "toggle", micKey = "", micPill = {}, micIcons = true, micUi = false, micHearMuted = false, -- voice chat window (UIAPI.Mic)
-    micFx = {}, hubWatch = {}, hubOnRespawn = "", notes = "", trTo = "en",
-    music = { songs = {}, volume = 0.5, shuffle = false, rep = "off" }, minimap = { range = 150 }, ballRag = false, -- voice effects (UIAPI.VoiceFX); words to watch for and the respawn command (Hub)
-    runOnLoad = {}, customCmds = {}, -- commands run when Eclipse starts; name -> "command; command" (UIAPI.Auto)
-    slowerSteps2 = 10, fasterSteps2 = 10, -- the second pair of reanim speed keys (0.1x steps)
     airwalkUp = "E", airwalkDown = "Q", airwalkSpeed = 24, -- airwalk: keys and studs/s up / down
     tagsHidden = false, -- hide every nametag on your own screen (others still see theirs)
     skipIntro = false, -- start without the brand intro
@@ -476,7 +471,6 @@ local Cfg = {
     mobileMode = "auto",  -- Settings > General: "auto" (touch devices), "on" or "off" (UIAPI.Mobile)
     mobileButton = {},    -- where the floating mobile button was dragged to { xs, x, ys, y }
     barKey = "LeftAlt", -- Settings > General: key / mouse button that shows or hides the command bar ("" = none)
-    dockVer = 0, -- 1 = the voice chat button was moved to 3rd in a saved dock order (once)
     barKeyVer = 0,
     lowEnd = "auto", -- low-end PC mode: "auto" (on when the game runs under 45 FPS), "on" or "off"
     cmdFavs = "",       -- favourite commands in the command list ("fly,esp"; UIAPI.CmdList)
@@ -499,7 +493,7 @@ local Cfg = {
     altVcAuto = true,  -- alts run the VC-ban bypass by themselves when voice looks unavailable
     altWhitelist = {}, -- players (name -> true) allowed to drive your alts by chat
     altLimbRagdoll = true, -- separate alt limbs by firing the game's ragdoll remote, not full reanim
-    altRagdollName = "Ball", -- "Ball" = the game's ball ragdoll (event_rag / Ragdoll); any other text = a remote of that name
+    altRagdollName = "rod", -- the name of that ragdoll RemoteEvent (owner's game uses "rod")
     vfx = {},           -- VFX packs: worn effect ids, sky preset, low effects (UIAPI.Vfx)
     shaders = {},       -- shaders window: on + the slider values (UIAPI.Fx)
     vcGain = 3,         -- VC booster volume (0.1 - 3)
@@ -510,6 +504,8 @@ local Cfg = {
     shiftlockButton = "auto", -- on-screen shift lock button: "auto" (phones / tablets), "on" or "off"
     shiftlockButtonPos = {},  -- where that button was dragged to { xs, x, ys, y }
     slowerSteps = 1, fasterSteps = 1,
+    runOnLoad = {}, customCmds = {}, -- commands run when Eclipse starts; name -> "command; command" (UIAPI.Auto)
+    slowerSteps2 = 10, fasterSteps2 = 10, -- the second pair of reanim speed keys (0.1x steps)
     reanimR6 = true, -- R15 animations converted for an R6 avatar (`UIAPI.Retarget`)
 }
 
@@ -651,12 +647,6 @@ do
 end
 
 cfgLoad()
-if (tonumber(Cfg.dockVer) or 0) < 1 then
-    -- without it in the saved order the dock puts the voice chat button at its default place (3rd)
-    if type(Cfg.dockOrder) == "string" then Cfg.dockOrder = (("," .. Cfg.dockOrder .. ","):gsub(",vcb,", ","):gsub("^,+", ""):gsub(",+$", "")) end
-    Cfg.dockVer = 1
-    cfgSave()
-end
 -- the command bar key's default became Left Alt (owner: "Set default keybind for the toggle command bar to
 -- left alt"; build 201): a saved "no key" from before becomes Left Alt once; a key someone picked stays
 if (tonumber(Cfg.barKeyVer) or 0) < 1 then
@@ -1576,8 +1566,7 @@ do
     end
     pcall(function()
         local vci = game:GetService("VoiceChatInternal")
-        -- (not StateChanged: the anti VC ban counts the handlers on it, see VCB.handlerPlan; the check below covers it)
-        for _, ev in ipairs({ "ParticipantsStateChanged" }) do
+        for _, ev in ipairs({ "ParticipantsStateChanged", "StateChanged" }) do
             pcall(function()
                 table.insert(conns, vci[ev]:Connect(function() if next(VH.held) or next(Mute.players) or next(Hide.map) then task.defer(VH.apply) end end))
             end)
@@ -2850,13 +2839,7 @@ function Tags.build(player, char)
             Name = "Teleport", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 5,
             AutoButtonColor = false,
         }, card)
-        hit.MouseButton1Click:Connect(function()
-            -- the tag can lie over a mic icon: a click on the icon is meant for the icon
-            local mic = UIAPI.Mic
-            local under = mic and mic.iconUnder and mic.iconUnder(nil)
-            if under then mic.clickIcon(under); return end
-            task.spawn(Tags.teleportTo, player)
-        end)
+        hit.MouseButton1Click:Connect(function() task.spawn(Tags.teleportTo, player) end)
     end
 
     parentGui(g)
@@ -3081,7 +3064,7 @@ function Tags.declutter()
 end
 function Tags.stepView()
     -- `hide <player>` hides their tag too (the billboard is not under their head any more);
-    -- Cfg.tagsHidden (`toggletags` / Settings) hides them all, on your screen only
+    -- Cfg.tagsHidden (hidetags / Settings) hides them all, on your screen only
     local all = not Cfg.tagsHidden
     for uid, g in pairs(Tags.gui) do
         local show = all and Hide.map[uid] == nil
@@ -4356,7 +4339,7 @@ do
             local _, hum = body()
             if hum then hum.Health = 0 end
         end,
-        mutemic = function() if UIAPI.Mic then UIAPI.Mic.mute(true) end end,
+        mutemic = function() pcall(function() game:GetService("VoiceChatInternal"):PublishPause(true) end) end,
         message = function() end, -- the note below is the message
         rejoin = function() UIAPI.finder.rejoin() end,
         stopscript = function() if Moderation.H then Moderation.H.kill() end end,
@@ -4613,7 +4596,7 @@ do
             end
             if #sent == 0 then return "Nobody here to send that to (owners and banned players are left out)", sent end
             return REMOTE[cmd] .. ": sent to " .. #sent .. " of " .. #uids .. ". Runs within about "
-                .. SETTINGS.TagSync.pollSeconds .. " s if they run Eclipse 322 or newer", sent
+                .. SETTINGS.TagSync.pollSeconds .. " s if they run Eclipse 339 or newer", sent
         end)
     end
     function Moderation.bring(uids) return sendRemote(uids, "bring") end
@@ -4950,19 +4933,6 @@ local ENGINE_DIR = "Eclipse/engine"
 local ENGINE_NAME = "engine-" .. ENGINE_VERSION .. ".lua"
 local ENGINE_URL = SETTINGS.Auras.assetBase .. "engine/" .. ENGINE_NAME
 
--- The engine asks games for the "Rod" ragdoll; you want the ball joints everywhere. Changed in memory after the file is
--- checked, so the cached copy stays as downloaded.
-local function ballRagdoll(src)
-    local a, b, c, d
-    src, a = src:gsub("ragKind or'Rod'", "ragKind or'Ball'")
-    src, b = src:gsub("args%[1%]=='Rod'", "args[1]=='Ball'")
-    src, c = src:gsub("{'Rod','Ball'}", "{'Ball','Ball'}")
-    src, d = src:gsub("if kind=='Ball'then stalkie%.ragKind=kind[^\n]*", "")
-    if a ~= 2 or b ~= 1 or c ~= 1 or d ~= 1 then warn("[Eclipse] ball ragdoll: the engine changed, check it (" .. a .. b .. c .. d .. ")") end
-    return src
-end
-Pup.ballRagdoll = ballRagdoll
-
 local function engineValid(src)
     return type(src) == "string" and #src == ENGINE_BYTES
         and src:sub(1, #("-- Eclipse engine " .. ENGINE_VERSION)) == "-- Eclipse engine " .. ENGINE_VERSION
@@ -5025,7 +4995,7 @@ function Pup.load(host)
             if not src then Pup.transient = true; error(err, 0) end
         end
         local compileStart = os.clock()
-        local fn, cerr = (loadstring or load)(ballRagdoll(src), "=EclipseEngine")
+        local fn, cerr = (loadstring or load)(src, "=EclipseEngine")
         if not fn then error("engine did not compile: " .. tostring(cerr), 0) end
         Pup.chunk = fn()
         Pup.fetchedSrc = nil
@@ -6644,6 +6614,7 @@ local VCB = { state = "idle", muted = true, controller = nil, conns = {}, listen
 
 do
     local MUTED_ICON = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png"
+    local HIT_OFFSET_X, HIT_OFFSET_Y, HIT_SIZE = 14, 13, 35
     local clonerefFn = (type(cloneref) == "function") and cloneref or function(i) return i end
 
     local function softService(name)
@@ -6655,14 +6626,8 @@ do
         for _, fn in ipairs(VCB.listeners) do pcall(fn) end
     end
 
-    VCB.step = "" -- what the bypass is doing right now (shown in the Voice chat window)
-    local function setState(s, step)
-        VCB.state, VCB.step = s, step or ""
-        changed()
-    end
-    local function say(step)
-        VCB.step = step
-        VCB.log(step)
+    local function setState(s)
+        VCB.state = s
         changed()
     end
 
@@ -6687,9 +6652,7 @@ do
             else writefile(VCB.LOG, readfile(VCB.LOG) .. line) end
         end)
     end
-    -- which StateChanged handlers the bypass switches off (pure): every one from the 7th on, the rule of
-    -- the bypass that worked (builds up to 321). Builds 322-325 switched off all of them, which also stops the six that
-    -- keep Roblox's voice running. Eclipse must not connect to StateChanged itself: that would shift the count
+    -- which StateChanged handlers the bypass switches off (pure): every one from the 7th on
     function VCB.handlerPlan(count)
         local out = {}
         for i = VCB.FIRST_DISABLED, count do out[#out + 1] = i end
@@ -6708,29 +6671,13 @@ do
         return "(source unknown)"
     end
 
-    -- pure: is your mic open? r = what can be read: icon (the top bar's image or nil), muted / active (the mic device),
-    -- paused (voice's publish switch); anything unreadable is nil. Any one clear sign is enough -> what told us, or nil.
-    function VCB.openSign(r)
-        local icon = type(r.icon) == "string" and r.icon:lower() or ""
-        -- ("Unmuted0.png" holds the word "muted": build 324 took an open mic for a closed one)
-        local shut = icon == "" or icon:gsub("unmuted", ""):find("muted", 1, true) or icon:find("connecting", 1, true) or icon:find("error", 1, true)
-        if not shut then return "the top bar icon" end
-        if r.muted == false and r.paused == false then return "the mic device and the voice switch" end
-        if r.paused == false and r.muted == nil then return "the voice switch" end
-        if r.muted == false and r.active == true and r.paused == nil then return "the mic device" end
-        return nil
-    end
-    -- pressing Activate again while it waits = "I am unmuted, go on"
-    function VCB.go() VCB.goOn = true end
-
     function VCB.run()
-        if VCB.state == "running" and VCB.waiting then VCB.go(); return end
         if VCB.state ~= "idle" then
             note("Anti VC Ban", VCB.state == "active" and "Already bypassed" or "Already running")
             return
         end
         setState("running")
-        VCB.log("Anti VC ban run, build " .. tostring(genv.EclipseBuild), true)
+        VCB.log("Anti VC ban run, build " .. tostring(SCRIPT_BUILD), true)
         task.spawn(function()
             local ok, err = pcall(function()
                 local voiceService = softService("VoiceChatService")
@@ -6739,10 +6686,10 @@ do
                 if not (voiceService and voiceInternal and coreGui) then
                     error("voice chat services are not accessible here")
                 end
+                local talkingIcon = "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png"
                 local micToggle, iconHolder, redDot
 
                 local function findMicNodes()
-                    micToggle, iconHolder, redDot = nil, nil, nil -- Roblox rebuilds the top bar: never read an old copy
                     for _, node in ipairs(coreGui:GetDescendants()) do
                         if node.Name == "toggle_mic_mute" then
                             micToggle = node
@@ -6764,43 +6711,39 @@ do
                 VCB.log(("mic nodes: toggle_mic_mute %s, IntegrationIcon %s, RedVoiceDot %s"):format(
                     micToggle and "found" or "MISSING", iconHolder and "found" or "MISSING", redDot and "found" or "missing"))
 
-                VCB.goOn, VCB.waiting = nil, true
-                if UIAPI and UIAPI.Mic and UIAPI.Mic.unstick then UIAPI.Mic.unstick() end -- a self mute of ours must not hide your unmute
-                say("Unmute your mic in Roblox's top bar. Already unmuted? Press Continue.")
                 note("Anti VC Ban", "Unmute your mic to continue")
-                -- everything that can tell, read again each time
-                local function read()
-                    local out = {}
-                    pcall(function() out.icon = iconHolder:FindFirstChild("1").Image end)
-                    pcall(function()
-                        local v = voiceInternal:IsPublishPaused()
-                        if type(v) == "boolean" then out.paused = v end
-                    end)
-                    local d = UIAPI and UIAPI.Mic and UIAPI.Mic.device(plr)
-                    if d then pcall(function() out.muted, out.active = d.Muted, d.Active end) end
-                    return out
+                local function iconImage()
+                    local img = iconHolder and iconHolder:FindFirstChild("1")
+                    return img and img.Image or nil
                 end
-                local waited, seen = 0, nil
+                -- Without the top bar's mic icon (Roblox renamed or moved it), voice's own
+                -- publish state says whether the mic is open.
+                local function publishOpen()
+                    local okP, paused = pcall(function() return voiceInternal:IsPublishPaused() end)
+                    return okP and paused == false
+                end
+                local waited = 0
                 while true do
-                    local now = read()
-                    local text = ("icon %s, switch paused %s, device muted %s active %s"):format(tostring(now.icon), tostring(now.paused), tostring(now.muted), tostring(now.active))
-                    if text ~= seen then seen = text; VCB.log("  " .. text) end
-                    local sign = VCB.goOn and "you (Continue)" or VCB.openSign(now)
-                    if sign then VCB.log("mic open, told by " .. sign); break end
-                    if waited >= 90 then error("never saw your mic open (press Continue once it is unmuted)") end
+                    local image = iconImage()
+                    if image and image ~= MUTED_ICON and image ~= "" then
+                        talkingIcon = image
+                        VCB.log("unmute seen on the top bar icon")
+                        break
+                    end
+                    if not image and publishOpen() then
+                        VCB.log("unmute seen through IsPublishPaused (no top bar icon to read)")
+                        break
+                    end
+                    if waited >= 60 then
+                        error(iconHolder and "timed out waiting for your mic to unmute"
+                            or "timed out: Roblox's top bar mic was not found and voice never reported your mic open")
+                    end
                     task.wait(0.5)
                     waited = waited + 0.5
-                    if waited % 2 == 0 then findMicNodes() end
                 end
-                VCB.waiting = nil
-                pcall(function() UIAPI.Mic.device(plr).Muted = false end) -- builds 322-324 could leave the device muted
-                -- the order and the waits of the bypass that worked: leave, 2 s, handlers off, 2 s, join, 1 s
                 task.wait(1)
-                say("Leaving voice chat")
-                task.spawn(function()
-                    local okV, why = pcall(function() voiceService:leaveVoice() end)
-                    VCB.log("leaveVoice: " .. (okV and "done" or tostring(why)))
-                end)
+
+                task.spawn(function() pcall(function() voiceService:leaveVoice() end) end)
                 task.wait(2)
                 if type(getconnections) == "function" then
                     local okC, list = pcall(getconnections, voiceInternal.StateChanged)
@@ -6813,7 +6756,6 @@ do
                         local done = false
                         if off[index] and connection then
                             done = pcall(function() connection:Disable() end)
-                            if done then VCB.off = VCB.off or {}; table.insert(VCB.off, connection); genv.EclipseVCBOff = VCB.off end
                             if done then disabled = disabled + 1 end
                         end
                         VCB.log(("  #%d %s %s"):format(index, off[index] and (done and "DISABLED" or "disable FAILED") or "kept", VCB.sourceOf(connection)))
@@ -6827,29 +6769,59 @@ do
                     note("Anti VC Ban", "Your executor has no getconnections, so the bypass cannot hold", RED)
                 end
                 task.wait(2)
-                say("Joining voice chat again")
-                task.spawn(function()
-                    local okV, why = pcall(function() voiceService:joinVoice() end)
-                    VCB.log("joinVoice: " .. (okV and "done" or tostring(why)))
-                end)
+                task.spawn(function() pcall(function() voiceService:joinVoice() end) end)
                 task.wait(1)
-                local function voiceState() local okS, v = pcall(function() return voiceInternal.VoiceChatState.Name end); return okS and v or nil end
-                local t = 0
-                while voiceState() and voiceState() ~= "Joined" and t < 10 do task.wait(0.25); t = t + 0.25 end
-                VCB.log("voice state: " .. tostring(voiceState()) .. " after " .. (1 + t) .. " s")
                 findMicNodes()
 
-                -- Roblox's own mic button and the icons over heads stop following voice now: UIAPI.Mic (the Voice chat
-                -- window, the mic button and its own icons over heads) takes over.
-                VCB.micToggle, VCB.redDot = micToggle, redDot
-                genv.EclipseVCB = game.JobId -- a re-executed Eclipse in this server knows it is already done
-            end)
-            VCB.waiting = nil
-            if ok then
-                setState("active") -- first: a mute is only held while the state says active
+                -- the top bar's own mic no longer reflects the real state; hide it
+                if micToggle then
+                    for _, d in ipairs(micToggle:GetDescendants()) do
+                        if d:IsA("ImageLabel") or d:IsA("ImageButton") then d.ImageTransparency = 1
+                        elseif d:IsA("TextLabel") or d:IsA("TextButton") then d.TextTransparency = 1 end
+                    end
+                end
+
+                local controller = Instance.new("ScreenGui")
+                controller.Name = "CustomVoiceController"
+                controller.ResetOnSpawn = false
+                controller.IgnoreGuiInset = true
+                controller.DisplayOrder = 999999
+                controller.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+                parentGui(controller)
+                VCB.controller = controller
+
+                local hitArea = make("TextButton", {
+                    Name = "MicHitArea", Size = UDim2.fromOffset(HIT_SIZE, HIT_SIZE),
+                    Position = UDim2.new(0, 150 + HIT_OFFSET_X, 0, 4 + HIT_OFFSET_Y),
+                    BackgroundTransparency = 1, Text = "", Active = true, ZIndex = 10000,
+                }, controller)
+                local micIcon = make("ImageLabel", {
+                    Name = "MicIcon", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+                    Image = MUTED_ICON, ScaleType = Enum.ScaleType.Fit, ZIndex = 10001,
+                }, hitArea)
+
+                function VCB.applyPaused(value)
+                    micIcon.Image = value and MUTED_ICON or talkingIcon
+                    if redDot and redDot.Parent then redDot.Visible = not value end
+                    task.spawn(function() pcall(function() voiceInternal:PublishPause(value) end) end)
+                end
+                hitArea.MouseButton1Click:Connect(function() VCB.setMuted(not VCB.muted) end)
+
+                local anchor = (iconHolder and iconHolder.AbsolutePosition.X > 50 and iconHolder.AbsolutePosition)
+                    or (micToggle and micToggle.AbsolutePosition.X > 50 and micToggle.AbsolutePosition)
+                if anchor and anchor.Y >= 0 then
+                    hitArea.Position = UDim2.new(0, anchor.X + HIT_OFFSET_X, 0, anchor.Y + HIT_OFFSET_Y)
+                end
+                table.insert(VCB.conns, voiceInternal.StateChanged:Connect(function()
+                    local okPaused, paused = pcall(function() return voiceInternal:IsPublishPaused() end)
+                    if okPaused and redDot and redDot.Parent then redDot.Visible = not paused end
+                end))
                 VCB.setMuted(true)
+            end)
+            if ok then
+                setState("active")
                 VCB.log("active")
-                note("Anti VC Ban", "Active - you start muted. Use the mic button to talk", LIGHT)
+                note("Anti VC Ban", "Bypassed - use the mic button to mute and unmute", LIGHT)
             else
                 setState("idle")
                 VCB.log("FAILED: " .. tostring(err))
@@ -6858,36 +6830,15 @@ do
         end)
     end
 
-    -- Takes back everything the run changed: Roblox's voice handlers on again, its mic button back, voice left and joined
-    -- the normal way. What Roblox then decides about your voice is Roblox's.
-    function VCB.undo()
-        if VCB.undoing or VCB.state == "running" then return end
-        VCB.undoing, VCB.undone = true, true
-        task.spawn(function()
-            local list, back = VCB.off or genv.EclipseVCBOff or {}, 0
-            for _, c in ipairs(list) do if pcall(function() c:Enable() end) then back = back + 1 end end
-            VCB.off, genv.EclipseVCBOff, genv.EclipseVCB = nil, nil, nil
-            VCB.log("undo: " .. back .. " handlers on again", true)
-            if UIAPI.Mic and UIAPI.Mic.letGo then pcall(UIAPI.Mic.letGo) end
-            setState("idle")
-            pcall(function() VCB.micToggle.Visible = true end)
-            local voice = softService("VoiceChatService")
-            local ok = pcall(function() voice:leaveVoice() end)
-            task.wait(2)
-            ok = pcall(function() voice:joinVoice() end) and ok
-            task.wait(1.5)
-            VCB.undoing = nil
-            changed()
-            note("Mic", ok and back > 0 and "Your normal Roblox mic is back. Use the mic button in the top bar"
-                or "Rejoin the game to get your normal mic back: this run could not be undone completely", ok and back > 0 and LIGHT or RED)
-        end)
-    end
-
-    if genv.EclipseVCB ~= nil and genv.EclipseVCB == game.JobId then VCB.state = "active" end
-
+    -- An active bypass keeps its mic button after the script stops: the
+    -- disabled StateChanged handlers cannot be restored, so it is the only
+    -- way left to mute.
     table.insert(cleanups, function()
-        for _, c in ipairs(VCB.conns) do pcall(function() c:Disconnect() end) end
-        table.clear(VCB.conns)
+        if VCB.state ~= "active" then
+            for _, c in ipairs(VCB.conns) do pcall(function() c:Disconnect() end) end
+            table.clear(VCB.conns)
+            if VCB.controller then pcall(function() VCB.controller:Destroy() end) end
+        end
         VCB.listeners = {}
     end)
 end
@@ -6904,16 +6855,15 @@ local cmds = {
     "hide", "unhide", "mute", "unmute",
     "tp",
     "aura", "unaura", "giveaura", "takeaura", "auras", "auraids",
-    "tagui", "taglist", "tagsync", "tagrefresh", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
+    "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags", "perf", "performance", "games", "gameboy", "gba", "doom", "finder", "shmost", "shlowest", "antiafk", "unantiafk", "owner", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist", "antivcban",
     "reanim", "alts", "form", "unform", "bring", "remote",
-    "prefix", "settings", "theme", "kill", "stop", "help",
+    "prefix", "uikey", "settings", "theme", "kill", "stop", "help",
 }
 
 -- Movement aliases come from the engine's own registrations (PUP_MOVE).
 local ALIASES = {
     sban = "serverban", unserverban = "serverunban", unsban = "serverunban", audit = "auditlog", auradebug = "peeraura",
-    vc = "antivcban", voicechat = "antivcban", antivc = "antivcban",
-    anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
+    anim = "reanim", reanimui = "reanim", boost = "performance", fpsboost = "performance", minigames = "games", arcade = "games", gb = "gameboy", emulator = "gameboy", notags = "hidetags", tagsoff = "hidetags", tagson = "showtags", tags = "toggletags", gameboyadvance = "gba", advance = "gba", servers = "finder", serverbrowser = "finder", eclipsefinder = "finder", bl = "blacklist", banlist = "blacklist",
     wh = "esp", wallhack = "esp", unwh = "unesp", noesp = "unesp", ibp = "infbaseplate",
     altui = "alts", formation = "form", altform = "form", altstop = "unform", unformation = "unform",
 }
@@ -6943,6 +6893,8 @@ local cmdDocs = {
     bans = "bans - List players banned from the script (owners only)",
     blacklist = "blacklist - Owners: blacklist menu (everyone banned from the script, unban, add) (also: bl, banlist)",
     doom = "doom - Doom (1993): plays your WAD from the Eclipse/doom folder",
+    antiafk = "antiafk [on|off] - Keep Roblox from disconnecting you for being idle (also in Settings)",
+    unantiafk = "unantiafk - Turn anti-AFK off",
     finder = "finder - Eclipse Finder: browse this game's servers and join one (also: servers, serverbrowser)",
     serverhop = "serverhop - Join another server, picked at random (Eclipse Finder; also: shop, sh)",
     shmost = "shmost - Join the fullest server (Eclipse Finder)",
@@ -6953,10 +6905,12 @@ local cmdDocs = {
     performance = "performance - Performance panel: FPS unlock, anti-lag, low graphics, no fog / shadows / effects (also: boost)",
     perf = "perf - How long start-up and first-time actions took (for tuning the script)",
     tagrefresh = "tagrefresh - Load tags, auras and bans from the repository again and redraw every tag (running the script again does the same)",
+    hidetags = "hidetags - Hide every nametag, only on your screen; showtags brings them back (also: notags, tagsoff)",
+    showtags = "showtags - Show nametags again after hidetags (also: tagson)",
     toggletags = "toggletags - Hide or show every nametag on your screen (also: tags)",
     tagsync = "tagsync [pull|push] - Shared tags in the repository (token goes in Settings, never in chat)",
     taglist = "taglist [add|remove <tag> <users...>] [new|delete <name>] - All tags and their members; add many players at once",
-    antivcban = "antivcban [run|close|debug] - Voice chat window: anti VC ban, self mute, push to talk, mic icons above heads (also: vc, voicechat)",
+    antivcban = "antivcban [close] - Voice chat bypass panel (execute, then mute/unmute)",
     aura = "aura [name] [players] [color] - Give an aura everyone using the script sees (tag managers only)",
     unaura = "unaura [name|all] [players] - Take auras away (tag managers only)",
     giveaura = "giveaura <name> <players> [wear] - Put one aura in players' aura libraries; wear = they wear it too (tag managers only)",
@@ -6968,6 +6922,7 @@ local cmdDocs = {
     unform = "unform - Your alts leave the formation and land beside you (also: altstop)",
     reanim = "reanim [on|off | import <ID or keyframe link>] - Reanimation panel for your own imported animations; on/off toggles reanimation. Also: anim, reanimui",
     prefix = "prefix [add|remove|set] [chars] - Chat command prefixes",
+    uikey = "uikey [key] - Key that shows/hides the script UI",
     settings = "settings - Toggles the settings window",
     theme = "theme [preset | role color | reset | image <id|url|off> [0-100]] - Script UI colours and background image (also in Settings)",
     kill = "kill - Terminates the script and removes everything",
@@ -7335,6 +7290,15 @@ function H.shmost() UIAPI.finder.start("most"); note("Eclipse Finder", "Looking 
 function H.shlowest() UIAPI.finder.start("lowest"); note("Eclipse Finder", "Looking for the emptiest server...", LIGHT) end
 
 -- antiafk [on|off] (no argument: switch)
+function H.antiafk(a)
+    local l = a and a[1] and a[1]:lower()
+    local on
+    if l == "on" or l == "1" or l == "true" then on = true elseif l == "off" or l == "0" or l == "false" then on = false else on = not UIAPI.antiAfk.on end
+    UIAPI.antiAfk.set(on)
+    note("Anti-AFK", on and "On - you will not be disconnected for being idle" or "Off", on and LIGHT or GREY)
+end
+function H.unantiafk() H.antiafk({ "off" }) end
+
 function H.blacklist()
     if not ownerOnly() then return end
     UIAPI.togglePanel("blacklist")
@@ -7480,9 +7444,6 @@ end
 
 function H.antivcban(a)
     local sub = a[1] and a[1]:lower()
-    if sub == "run" or sub == "on" then return VCB.run() end
-    if sub == "off" or sub == "undo" then return VCB.undo() end
-    if sub == "debug" then return UIAPI.showOutput("Voice report", UIAPI.Mic.report()) end
     local p = UIAPI.panels.vcb
     if not p then return end
     p.Visible = sub ~= "close"
@@ -7528,6 +7489,8 @@ function UIAPI.setTagsHidden(on, quiet)
     if UIAPI.tagsVisChanged then pcall(UIAPI.tagsVisChanged) end
     if not quiet then note("Nametags", Cfg.tagsHidden and "Hidden on your screen" or "Shown", LIGHT) end
 end
+function H.hidetags() UIAPI.setTagsHidden(true) end
+function H.showtags() UIAPI.setTagsHidden(false) end
 function H.toggletags() UIAPI.setTagsHidden(not Cfg.tagsHidden) end
 
 -- tagsync          status
@@ -7660,7 +7623,7 @@ function H.prefix(a)
     note("Prefix", table.concat(Cfg.prefixes, "  "), LIGHT)
 end
 
--- Command bar on its own (the rest of the UI stays): a key of your choice (Settings > General)
+-- Command bar on its own (the rest of the UI stays): a key of your choice, `togglebar`, `barkey`
 function UIAPI.setBarVisible(on, quiet)
     local bar = UIAPI.bar
     if not bar then return end
@@ -7780,14 +7743,31 @@ function UIAPI.resolveBarKey(text)
     return kc and kc.Name or nil
 end
 
-function UIAPI.setBarKey(name) -- Settings > General
-    local k = UIAPI.resolveBarKey(name)
+function H.barkey(a)
+    if not a[1] then
+        note("Command bar", Cfg.barKey ~= "" and ("Key: " .. Cfg.barKey) or "No key set - barkey <key> (e.g. barkey F2)", LIGHT)
+        return
+    end
+    local k = UIAPI.resolveBarKey(a[1])
     if not k then note("Command bar", "Unknown key - try F2, Semicolon, MouseButton3 or off", RED); return end
     if k ~= "" and k == Cfg.uiKey then note("Command bar", k .. " already shows/hides the whole UI", RED); return end
     Cfg.barKey = k
     cfgSave(true)
     if UIAPI.barKeyChanged then pcall(UIAPI.barKeyChanged) end
     note("Command bar", k ~= "" and (k .. " now shows/hides the command bar") or "Command bar key off", LIGHT)
+end
+
+function H.togglebar()
+    UIAPI.setBarVisible(Cfg.barHidden)
+end
+
+function H.uikey(a)
+    local kc = resolveKeyCode(a[1])
+    if not a[1] then note("UI Key", Cfg.uiKey); return end
+    if not kc then note("UI Key", "Unknown key", RED); return end
+    Cfg.uiKey = kc.Name
+    cfgSave(true)
+    note("UI Key", kc.Name, LIGHT)
 end
 
 function H.theme(a)
@@ -7848,6 +7828,11 @@ function H.cursor(a)
     end)
 end
 table.insert(cmds, "cursor")
+table.insert(cmds, "barkey")
+cmdDocs.barkey = "barkey <key|MouseButton3|off> - Key or mouse button that shows / hides the command bar (also Settings > General)"
+table.insert(cmds, "togglebar")
+cmdDocs.togglebar = "togglebar - Show or hide the command bar (the rest of the UI stays)"
+ALIASES.bar = "togglebar"
 
 -- uistyle [standard|kh]
 function H.uistyle(a)
@@ -7870,7 +7855,23 @@ function H.uistyle(a)
     end)
 end
 table.insert(cmds, "uistyle")
+table.insert(cmds, "mobile")
+cmdDocs.mobile = "mobile [auto|on|off] - Touch-screen mode: UI scaled to fit, windows kept on screen, a floating button to show / hide the UI (auto = on phones and tablets)"
 
+-- selfhud [on|off]
+function H.selfhud(a)
+    local w = (a[1] or ""):lower()
+    local on = (w == "on" and true) or (w == "off" and false) or not Cfg.selfHud
+    task.spawn(function()
+        local ok, msg = UIAPI.SelfHud.set(on)
+        if UIAPI.selfHudChanged then pcall(UIAPI.selfHudChanged) end
+        note("Self HUD", msg, ok and LIGHT or RED)
+    end)
+end
+table.insert(cmds, "selfhud")
+cmdDocs.selfhud = "selfhud [on|off] - Kingdom Hearts style only: your avatar in an HP ring, HP / FPS bars and a COMMAND list"
+ALIASES.khhud = "selfhud"
+ALIASES.myhud = "selfhud"
 cmdDocs.uistyle = "uistyle [standard|kh|sao] - UI style: Kingdom Hearts (blue menus, pointing glove), Sword Art Online (light panels, icon menu) or standard"
 ALIASES.saostyle = "uistyle"
 ALIASES.khstyle = "uistyle"
@@ -8133,19 +8134,6 @@ end
 
 end
 
--- Removed commands -> the window that has their switch (owner, build 333: no commands for single settings). Someone who
--- still types one, or has it in a custom command, is told where it is.
-UIAPI.MOVED = {}
-for place, names in pairs({
-    ["Settings > General"] = "antiafk unantiafk barkey togglebar bar uikey mobile shiftlockbutton slbutton hidetags showtags notags tagsoff tagson",
-    ["Settings > Look"] = "selfhud khhud myhud",
-    ["the Performance window"] = "lowend lowspec potato",
-    ["the Reanim window (Main tab)"] = "reanimr6",
-    ["the Invincible fly & space window"] = "realsun unrealsun",
-    ["the Voice chat window"] = "micmode mickey micicons micui deafen ptt pushtotalk",
-    ["the Alts window"] = "altlite",
-}) do for n in names:gmatch("%S+") do UIAPI.MOVED[n] = place end end
-
 local function processCommandString(input)
     input = input:gsub("^%s+", "")
     local rest = matchPrefix(input, Cfg.prefixes)
@@ -8155,10 +8143,7 @@ local function processCommandString(input)
     local c = table.remove(args, 1):lower()
     c = ALIASES[c] or c
     local fn = H[c]
-    if not fn or not table.find(cmds, c) then
-        if UIAPI.MOVED[c] then note("Eclipse", c .. " is no longer a command: it is in " .. UIAPI.MOVED[c], LIGHT) end
-        return
-    end
+    if not fn or not table.find(cmds, c) then return end
     local ok, err = pcall(fn, args)
     if UIAPI.sync then UIAPI.sync() end
     if not ok then note("Error", c .. ": " .. tostring(err):sub(1, 70), RED) end
@@ -9541,8 +9526,7 @@ function UIAPI.fitWindow(f, topY)
     local designH = f.Size.Y.Offset
     local maxH = WINDOW_MAX_H
     local cam = workspace.CurrentCamera
-    local k = 1 -- a window wider than a small screen is scaled down by k, so it may be taller by that much
-    if UIAPI.Mobile and UIAPI.Mobile.on() then k = math.min(1, (UIAPI.Mobile.area() - 12) / math.max(1, f.Size.X.Offset)) end
+    local k = UIAPI.Mobile and UIAPI.Mobile.factor() or 1 -- windows are scaled by k on small screens
     if cam and cam.ViewportSize.Y > 0 then maxH = math.min(maxH, math.max(260, (cam.ViewportSize.Y - 100) / k)) end
     if designH <= maxH then return end
     f.Size = UDim2.new(f.Size.X.Scale, f.Size.X.Offset, 0, maxH)
@@ -9694,7 +9678,7 @@ function Sc.scroller(sf)
 end
 end
 
--- Mobile / touch (`UIAPI.Mobile`; Settings > General "Mobile mode").
+-- Mobile / touch (`UIAPI.Mobile`; Settings > General "Mobile mode", `mobile [auto|on|off]`).
 -- On touch devices (or with the mode "on"): every window scales down to fit the screen (times
 -- its own resize-grip scale), windows are kept on screen, the HUDs and the SAO menu scale too,
 -- and a floating round button (draggable) shows / hides the UI (tap) or the command bar (hold),
@@ -9705,12 +9689,7 @@ end
     M.BASE_W, M.BASE_H = 800, 560 -- the screen size the windows were laid out for
     M.MIN = 0.5
 
-    function M.touchDevice()
-        if not UserInputService.TouchEnabled then return false end
-        if not UserInputService.KeyboardEnabled then return true end
-        local ok, os_ = pcall(function() return UserInputService:GetPlatform() end) -- an iPad with a keyboard is still a touch screen
-        return ok and (os_ == Enum.Platform.IOS or os_ == Enum.Platform.Android)
-    end
+    function M.touchDevice() return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled end
     function M.on()
         local mode = Cfg.mobileMode
         if mode == "on" then return true elseif mode == "off" then return false end
@@ -9726,33 +9705,6 @@ end
         local vp = cam and cam.ViewportSize
         if not vp or vp.X <= 0 or vp.Y <= 0 then return 1 end
         return M.factorFor(vp.X, vp.Y)
-    end
-    -- pure: the scale for one window of w x h on a screen of vw x vh: only as small as that window needs, and a little
-    -- bigger on a tablet, where there is room for larger touch targets
-    function M.windowFactorFor(w, h, vw, vh)
-        if w <= 0 or h <= 0 or vw <= 0 or vh <= 0 then return 1 end
-        local cap = math.min(vw, vh) >= 700 and 1.12 or 1
-        return math.max(0.4, math.min(cap, (vw - 12) / w, (vh - 12) / h))
-    end
-    -- the part of the screen windows can use (without Roblox's top bar)
-    function M.area()
-        local cam = workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(M.BASE_W, M.BASE_H)
-        local ok, a, b = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
-        if not ok then return vp.X, vp.Y end
-        return vp.X - a.X - b.X, vp.Y - a.Y - b.Y
-    end
-    function M.windowFactor(f)
-        if not M.on() then return 1 end
-        local vw, vh = M.area()
-        return M.windowFactorFor(f.Size.X.Offset, f.Size.Y.Offset, vw, vh)
-    end
-    -- a phone gets windows that fit its short side, so turning it never makes them tiny
-    function M.phone() local vw, vh = M.area(); return M.on() and math.min(vw, vh) < 600 end
-    function M.compactWidth(w)
-        if not M.phone() then return w end
-        local vw, vh = M.area()
-        return math.floor(math.min(w, math.max(300, math.min(vw, vh) - 12)))
     end
     -- pure: how far to move a box (x, y, w, h) so it sits inside a W x H screen (margin m);
     -- a box bigger than the screen is centred across, and its top kept on screen
@@ -9793,10 +9745,7 @@ end
         local scales = type(Cfg.windowScales) == "table" and Cfg.windowScales or {}
         for ui, e in pairs(M.windows) do
             if e.key=="voice" and UIAPI.fitVoice then UIAPI.fitVoice()
-            elseif ui.Parent then
-                pcall(function() ui.Scale = (tonumber(scales[e.key]) or 1) * M.windowFactor(e.frame) end)
-                if M.on() and e.frame.Visible then task.defer(function() pcall(M.clamp, e.frame) end) end
-            end
+            elseif ui.Parent then pcall(function() ui.Scale = (tonumber(scales[e.key]) or 1) * k end) end
         end
         for ui in pairs(M.roots) do
             if ui.Parent then pcall(function() ui.Scale = k end) end
@@ -9822,15 +9771,14 @@ end
         local pos = (tonumber(saved.xs) and UDim2.new(tonumber(saved.xs), tonumber(saved.x) or 0, tonumber(saved.ys) or 0.5, tonumber(saved.y) or 0))
             or UDim2.new(1, -72, 0.35, 0)
         local b = make("TextButton", { Name = "Toggle", Size = UDim2.fromOffset(54, 54), Position = pos, BackgroundColor3 = Color3.fromRGB(28, 28, 32),
-            BackgroundTransparency = 0.15, Text = "E", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 18,
+            BackgroundTransparency = 0.15, Text = "PA", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBlack, TextSize = 18,
             AutoButtonColor = false }, gui)
         corner(b, 27)
         stroke(b, Color3.fromRGB(230, 230, 230), 2, 0.3)
         M.button = b
-        local downAt, startPos, startInput, moved, finger
+        local downAt, startPos, startInput, moved
         b.InputBegan:Connect(function(input)
-            if not isPointer(input) or startInput then return end
-            finger = input.UserInputType == Enum.UserInputType.Touch and input or nil
+            if not isPointer(input) then return end
             downAt, startPos, startInput, moved = os.clock(), b.Position, input.Position, false
             local token = downAt
             task.delay(0.55, function()
@@ -9842,14 +9790,13 @@ end
         end)
         table.insert(conns, UserInputService.InputChanged:Connect(function(input)
             if not startInput then return end
-            if finger and input ~= finger then return end -- another finger (walking, camera) does not drag the button
             if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
             local d = input.Position - startInput
             if not moved and math.abs(d.X) + math.abs(d.Y) > 10 then moved = true end
             if moved then b.Position = startPos + UDim2.fromOffset(d.X, d.Y) end
         end))
         table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-            if not (startInput and isPointer(input)) or (finger and input ~= finger) then return end
+            if not (startInput and isPointer(input)) then return end
             if moved then
                 pcall(M.clamp, b)
                 Cfg.mobileButton = { xs = b.Position.X.Scale, x = b.Position.X.Offset, ys = b.Position.Y.Scale, y = b.Position.Y.Offset }
@@ -9869,6 +9816,16 @@ end
         if M.changed then pcall(M.changed) end
         return true, string.format("Mobile mode: %s (%s)", mode, M.on() and ("on, UI at " .. math.floor(M.factor() * 100 + 0.5) .. "%") or "off")
     end
+    function H.mobile(a)
+        local w = (a[1] or ""):lower()
+        if w == "" then
+            note("Mobile", string.format("Mode %s: %s. mobile auto | on | off", Cfg.mobileMode, M.on() and "on" or "off"), LIGHT)
+            return
+        end
+        local ok, msg = M.set(w)
+        note("Mobile", msg, ok and LIGHT or RED)
+    end
+
     -- screen size changes (rotating a phone, resizing the window) re-scale everything
     local function watchCamera()
         local cam = workspace.CurrentCamera
@@ -9894,30 +9851,24 @@ do
     function UIAPI.makeResizable(f, key)
         if type(Cfg.windowScales) ~= "table" then Cfg.windowScales = {} end
         local Mob = UIAPI.Mobile
-        local function k() return key=="voice" and 1 or Mob and Mob.windowFactor(f) or 1 end
+        local function k() return key=="voice" and 1 or Mob and Mob.factor() or 1 end
         local uiScale = make("UIScale", { Scale = math.clamp(tonumber(Cfg.windowScales[key]) or 1, MIN_SCALE, MAX_SCALE) * k() }, f)
         if Mob then Mob.register(f, uiScale, key) end
-        if key ~= "voice" then
-            f:GetPropertyChangedSignal("Size"):Connect(function() -- made shorter to fit (UIAPI.fitWindow): the scale follows
-                if Mob and Mob.on() then uiScale.Scale = (tonumber(Cfg.windowScales[key]) or 1) * k() end
-            end)
-        end
         local gs = (Mob and Mob.on()) and 30 or 18 -- a bigger grip for fingers
         local grip = make("TextButton", {
             Name = "ResizeGrip", Size = UDim2.fromOffset(gs, gs), Position = UDim2.new(1, -gs, 1, -gs),
             BackgroundTransparency = 1, Text = "\226\151\162", TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold,
             TextSize = 14, AutoButtonColor = false, ZIndex = 60,
         }, f)
-        local dragging, startMouse, startScale, startW, finger = false, nil, 1, 1, nil
+        local dragging, startMouse, startScale, startW = false, nil, 1, 1
         grip.InputBegan:Connect(function(input)
-            if isPointer(input) and not dragging then
-                finger = input.UserInputType == Enum.UserInputType.Touch and input or nil -- only this finger resizes
+            if isPointer(input) then
                 dragging, startMouse, startScale = true, input.Position, uiScale.Scale
                 startW = math.max(1, f.AbsoluteSize.X)
             end
         end)
         table.insert(conns, UserInputService.InputChanged:Connect(function(input)
-            if not dragging or (finger and input ~= finger) then return end
+            if not dragging then return end
             if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
             -- follow the corner: the new on-screen width decides the scale (diagonal drag uses the larger change)
             local d = input.Position - startMouse
@@ -9926,7 +9877,7 @@ do
             uiScale.Scale = math.clamp(startScale / kk * (startW + grow) / startW, MIN_SCALE, MAX_SCALE) * kk
         end))
         table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-            if dragging and isPointer(input) and not (finger and input ~= finger) then
+            if dragging and isPointer(input) then
                 dragging = false
                 Cfg.windowScales[key] = math.floor(uiScale.Scale / k() * 100 + 0.5) / 100
                 cfgSave()
@@ -11475,6 +11426,46 @@ local function buildTagListPanel(screenGui)
 end
 
 ------------------------------------------------------------------------
+-- Anti VC ban panel (opened with `antivcban`)
+------------------------------------------------------------------------
+
+local function buildVcbPanel(screenGui)
+    local W, HGT = 300, 236
+    local f = uiWindow(screenGui, "vcb", "Anti VC ban", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0, 80))
+    local IW = W - 32
+    local status = label(f, { Position = UDim2.fromOffset(16, 46), Size = UDim2.new(1, -32, 0, 18), Text = "", TextColor3 = PAL.DIM })
+    label(f, {
+        Position = UDim2.fromOffset(16, 68), Size = UDim2.new(1, -32, 0, 44), TextWrapped = true,
+        TextYAlignment = Enum.TextYAlignment.Top, TextSize = 12, TextColor3 = PAL.DIM,
+        Text = "Unmute your mic and talk into it for about 5 seconds, then press Execute.",
+    })
+    local exec = uiButton(f, "Execute bypass", UDim2.fromOffset(IW, 34), UDim2.fromOffset(16, 120), function() VCB.run() end)
+    local muteSw
+    muteSw = uiSwitch(f, "Mute mic", UDim2.fromOffset(16, 166), IW, true, function(on)
+        if VCB.state ~= "active" then
+            note("Anti VC Ban", "Execute the bypass first")
+            task.defer(function() muteSw.set(VCB.muted) end)
+            return
+        end
+        VCB.setMuted(on)
+    end)
+    label(f, {
+        Position = UDim2.fromOffset(16, 198), Size = UDim2.new(1, -32, 0, 28), TextWrapped = true, TextSize = 11,
+        TextColor3 = PAL.DIM, Text = "After it is active, the mic button in the top bar also mutes and unmutes.",
+    })
+
+    local function sync()
+        local s = VCB.state
+        status.Text = s == "active" and "Status: bypassed" or (s == "running" and "Status: bypassing..." or "Status: not active")
+        exec.Text = s == "active" and "Bypassed" or (s == "running" and "Bypassing..." or "Execute bypass")
+        muteSw.set(VCB.muted)
+    end
+    table.insert(VCB.listeners, sync)
+    UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
+    sync()
+end
+
+------------------------------------------------------------------------
 -- Reanimation panel (opened with `reanim`). Built with the script's own UI
 -- pieces, so it follows the theme in Settings like every other window. It
 -- drives the reanimation engine's state (_G._pup_reanimState): the engine's
@@ -11898,7 +11889,7 @@ local function buildReanimPanel(screenGui)
                     call("setRewind", true)
                     local c
                     c = input.Changed:Connect(function()
-                        if input.UserInputState == Enum.UserInputState.End or input.UserInputState == Enum.UserInputState.Cancel then
+                        if input.UserInputState == Enum.UserInputState.End then
                             c:Disconnect()
                             if held then held = false; call("setRewind", false) end
                         end
@@ -12169,7 +12160,7 @@ local function buildReanimPanel(screenGui)
                 pcall(L.assignState, slot, item)
             elseif rs and type(rs.stateAnims) == "table" then
                 local prev = rs.stateAnims[slot]
-                if prev and prev.name == item.name then rs.stateAnims[slot] = nil else rs.stateAnims[slot] = { name = item.name, url = item.url } end -- the same one again: off
+                rs.stateAnims[slot] = (prev and prev.name == item.name) and nil or { name = item.name, url = item.url }
                 call("saveStateAnims")
                 call("startStateLoop")
             end
@@ -13359,7 +13350,7 @@ local function buildPerformancePanel(screenGui)
         local idx = 1
         for i, m in ipairs(MODES) do if Cfg.lowEnd == m then idx = i end end
         local modePicker = uiDropdown(body, "", UDim2.fromOffset(IW, 30), UDim2.fromOffset(12, add(36)), NAMES, idx, function(i)
-            UIAPI.setLowEnd(MODES[i])
+            H.lowend({ MODES[i] })
         end)
         table.insert(syncers,function()
             for i,mode in ipairs(MODES) do if Cfg.lowEnd==mode then modePicker.set(i) end end
@@ -17764,7 +17755,7 @@ local function buildPanels(screenGui)
     B.floor = function() buildFloorPanel(screenGui) end
     B.tags = function() buildTagPanel(screenGui) end
     B.taglist = function() buildTagListPanel(screenGui) end
-    B.vcb = function() UIAPI.buildVcPanel(screenGui) end
+    B.vcb = function() buildVcbPanel(screenGui) end
     B.reanim = function() buildReanimPanel(screenGui) end
     if canEditTags() then
         B.owner = function() buildOwnerPanel(screenGui) end
@@ -17780,11 +17771,6 @@ local function buildPanels(screenGui)
     B.alts = function() UIAPI.buildAltsPanel(screenGui) end
     B.limbs = function() UIAPI.buildLimbsPanel(screenGui) end
     B.hub = function() UIAPI.buildHubPanel(screenGui) end
-    B.music = function() UIAPI.buildMusicPanel(screenGui) end
-    B.notes = function() UIAPI.buildNotesPanel(screenGui) end
-    B.translate = function() UIAPI.buildTranslatePanel(screenGui) end
-    B.photo = function() UIAPI.buildPhotoPanel(screenGui) end
-    B.serverlog = function() UIAPI.buildServerLogPanel(screenGui) end
     B.library = function() UIAPI.buildLibraryPanel(screenGui) end
     B.credits = function() UIAPI.buildCreditsPanel(screenGui) end
     B.voice = function() UIAPI.buildVoicePanel(screenGui) end
@@ -19377,7 +19363,7 @@ end)()
     cmdDocs.fov = "fov [1-120 | reset] - Camera field of view, kept even if the game changes it (also: fieldofview)"
     cmdDocs.freecam = "freecam [speed] - Fly the camera: WASD, Q/E down/up, hold right mouse to look, Shift faster (also: fc)"
     cmdDocs.unfreecam = "unfreecam - Camera back to your character"
-    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse. Phones: over-the-shoulder camera and an on-screen Shift lock button (Settings > General) (also: sl)"
+    cmdDocs.shiftlock = "shiftlock - Shift lock the game cannot turn off; hold Left Alt to use the mouse. Phones: over-the-shoulder camera and an on-screen Shift lock button (shiftlockbutton) (also: sl)"
     cmdDocs.unshiftlock = "unshiftlock - Turn the forced shift lock off"
     cmdDocs.fixcam = "fixcam - Camera back to normal: follows you, normal zoom and field of view, ends freecam (also: fixcamera)"
     cmdDocs.time = "time [hour | 2:30pm | day | night | dawn | dusk] [once] - Time of day on your screen, held against the game's cycle"
@@ -20898,8 +20884,10 @@ end)()
         b.BackgroundColor3 = on and PAL.ACCENT or PAL.CARD
         b.TextColor3 = on and Color3.new(1, 1, 1) or PAL.TEXT
     end
-    function F.slButtonSet(w) -- Settings > General: "auto", "on" or "off"
-        Cfg.shiftlockButton = w
+    function H.shiftlockbutton(a)
+        local w = a and a[1] and a[1]:lower()
+        if w == "on" or w == "off" or w == "auto" then Cfg.shiftlockButton = w
+        else Cfg.shiftlockButton = F.slButtonWanted() and "off" or "on" end
         cfgSave()
         F.slButtonRefresh()
         note("Shift lock button", "Button " .. Cfg.shiftlockButton .. (Cfg.shiftlockButton == "auto" and " (shown on phones and tablets)" or ""), LIGHT)
@@ -20935,7 +20923,7 @@ end)()
 
     -------------------------------------------------------------------- commands
     for _, name in ipairs({ "shaders", "unshaders", "vcbooster", "unvcbooster", "rewind", "unrewind", "animbundle",
-        "allowshiftlock", "freecamspeed", "fcgoto" }) do
+        "shiftlockbutton", "allowshiftlock", "freecamspeed", "fcgoto" }) do
         if not table.find(cmds, name) then table.insert(cmds, name) end
     end
     cmdDocs.shaders = "shaders [on|off] - Shaders window: warm lighting, atmosphere, bloom, colour, blur with sliders (only you see them; also: sh2)"
@@ -20945,12 +20933,13 @@ end)()
     cmdDocs.rewind = "rewind [on|off] - Rewind window: record, then hold R (or the on-screen button) to go back in time (also: reverse, rw)"
     cmdDocs.unrewind = "unrewind - Stop recording for rewind"
     cmdDocs.animbundle = "animbundle [name|reset] - Animation bundles window, or wear one (Robot, Ninja, Zombie, ...; also: ab)"
+    cmdDocs.shiftlockbutton = "shiftlockbutton [auto|on|off] - The on-screen shift lock button (auto: phones and tablets; also: slbutton)"
     cmdDocs.allowshiftlock = "allowshiftlock - Let the game's own shift lock work again when the game turned it off (also: enableshiftlock)"
     cmdDocs.freecamspeed = "freecamspeed <n> - Freecam speed (also: fcspeed, fcs)"
     cmdDocs.fcgoto = "fcgoto <player> - Freecam looks at a player (starts freecam; also: fctp)"
     ALIASES.sh2 = "shaders"; ALIASES.ush = "unshaders"; ALIASES.vcboost = "vcbooster"; ALIASES.boostvc = "vcbooster"
     ALIASES.unvcboost = "unvcbooster"; ALIASES.reverse = "rewind"; ALIASES.rw = "rewind"; ALIASES.urw = "unrewind"
-    ALIASES.ab = "animbundle"; ALIASES.animbundles = "animbundle"
+    ALIASES.ab = "animbundle"; ALIASES.animbundles = "animbundle"; ALIASES.slbutton = "shiftlockbutton"
     ALIASES.enableshiftlock = "allowshiftlock"; ALIASES.fcspeed = "freecamspeed"; ALIASES.fcs = "freecamspeed"; ALIASES.fctp = "fcgoto"
 
     if Cfg.shaders.on then task.defer(function() pcall(F.shaderSet, true) end) end
@@ -22185,7 +22174,7 @@ end)()
     end)
 end)()
 
--- Reanim R6 retarget (`UIAPI.Retarget`, switch in the Reanim window, `Cfg.reanimR6`; owner: "Make reanim r6
+-- Reanim R6 retarget (`UIAPI.Retarget`, `reanimr6 [on|off]`, `Cfg.reanimR6`; owner: "Make reanim r6
 -- compatible if possible"). The engine poses a body by Motor6D: C0 = restC0 * pose, keyed by Part1's
 -- name, so an R15 file on an R6 body only moves the Head. This turns R15 keyframes into R6 ones:
 -- each R6 joint's rotation Q is read from YOUR body (rest C0), and pose6 = Q^-1 * pose15 * Q gives the
@@ -22500,6 +22489,15 @@ end)()
     end))
     table.insert(cleanups, function() pcall(R.uninstall) end)
 
+    function H.reanimr6(a)
+        local w = a and a[1] and tostring(a[1]):lower()
+        if w == "on" or w == "off" then Cfg.reanimR6 = (w == "on") else Cfg.reanimR6 = not R.enabled() end
+        cfgSave()
+        note("Reanim R6", R.enabled() and "On: R15 animations are converted when your avatar is R6 (play it again to apply)"
+            or "Off: animations play as they are", LIGHT)
+    end
+    table.insert(cmds, "reanimr6")
+    cmdDocs.reanimr6 = "reanimr6 [on|off] - play R15 reanim / Evade animations on an R6 avatar (converted per joint)"
 end)()
 
 -- Space + Invincible fly (`UIAPI.Space`, `UIAPI.IFly`; commands `ifly` / `unifly`, `space`, `tospace`;
@@ -24662,7 +24660,7 @@ end)()
         local A2 = UIAPI.Alts
         local remote = A2 and A2.findRagdoll and A2.findRagdoll()
         if not remote then
-            I.rodWhy = "this game has no ragdoll remote named '" .. tostring(Cfg.altRagdollName or "Ball") .. "' (poses only you see)"
+            I.rodWhy = "this game has no ragdoll remote named '" .. tostring(Cfg.altRagdollName or "rod") .. "' (poses only you see)"
             return
         end
         local root = ch:FindFirstChild("HumanoidRootPart")
@@ -24678,7 +24676,7 @@ end)()
         if #joints == 0 then I.rodWhy = "no joints to pose"; return end
         I.rod = { char = ch, root = root, joints = joints, motors = motors, untilT = os.clock() + I.ROD.WAIT, live = false, gen = I.flightGen }
         task.spawn(function()
-            pcall(A2.fireRagdoll)
+            pcall(function() if remote:IsA("RemoteFunction") then remote:InvokeServer() else remote:FireServer() end end)
         end)
         I.rodWhy = "asked the game to ragdoll you ('" .. remote.Name .. "')..."
     end
@@ -24841,7 +24839,6 @@ end)()
                 if j.p1.Parent then pcall(function() j.p1.AssemblyLinearVelocity = Vector3.zero end) end
             end
         end
-        if r.live and not r.clone and UIAPI.Alts and UIAPI.Alts.unragdoll then UIAPI.Alts.unragdoll(r.char) end
         I.rodWhy = why and ("joints back (" .. why .. ")") or nil
     end
     do
@@ -26197,8 +26194,7 @@ end)()
         for _, d in ipairs(root:GetDescendants()) do
             local prop = W.TURNERS[d.ClassName]
             if prop and d ~= W.align then
-                local off = Vector3.zero
-                if prop == "Enabled" then off = false end -- ('and false or' always gave the vector)
+                local off = prop == "Enabled" and false or Vector3.zero
                 if W.muted[d] == nil then
                     local ok, v = pcall(function() return d[prop] end)
                     if ok then W.muted[d] = { prop, v } end
@@ -27093,6 +27089,19 @@ end)()
         if not on then RS.skyOff() end
     end
 
+    function H.realsun(args)
+        local a = string.lower(tostring(args and args[1] or ""))
+        local on
+        if a == "on" then on = true elseif a == "off" then on = false
+        elseif tonumber(a) then RS.setKey("size", math.clamp(tonumber(a), 1, 20)); note("Sun", string.format("Sun size %.0f degrees", RS.cfg().size), LIGHT); return
+        else on = not RS.cfg().on end
+        RS.setOn(on)
+        note("Sun", on and ("Realistic sun on. " .. RS.status()) or "Roblox's own sun is back", LIGHT)
+    end
+    function H.unrealsun() RS.setOn(false); note("Sun", "Roblox's own sun is back", LIGHT) end
+    cmdDocs.realsun = "realsun [on|off|size] - the realistic sun replaces Roblox's sun and follows the game's time of day (size = degrees across the sky, 1-20)"
+    cmdDocs.unrealsun = "unrealsun - Roblox's own sun back"
+    ALIASES.sun = "realsun"
 end)()
 
 -- VFX library (`UIAPI.Vfx` = X; owner: "I made a bunch of vfx purchases ... tell me how I can incorporate these",
@@ -35678,856 +35687,6 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         for al, c in pairs(Cfg.hubAliases) do if H[c] and not H[al] and not ALIASES[al] then ALIASES[al] = c end end
     end)
 
-    ------------------------------------------------------------ Hyperion's command pack, Photo Mode and Server Log
-    ;(function()
-        local GuiService, Camera = game:GetService("GuiService"), function() return workspace.CurrentCamera end
-        local function near(v) return string.format("%d studs", v.Magnitude) end
-        reg("tpforward", { "tpf" }, "Teleport", "[studs]", "Teleport forward (10 studs)", function(a) local r = me(); goCF(r.CFrame + r.CFrame.LookVector * num(a[1], 10)) end)
-        reg("unstuck", {}, "Movement", "", "Pop up and stand again", function()
-            goCF(me().CFrame + Vector3.new(0, 4, 0))
-            need(hum(), "No humanoid"):ChangeState(Enum.HumanoidStateType.GettingUp)
-        end)
-        reg("where", {}, "Players", "<player>", "How far and which way a player is", function(a)
-            local p = other(a[1])
-            local d = proot(p).Position - me().Position
-            local dirs = { "north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west" }
-            local i = math.floor(((math.deg(math.atan2(d.X, -d.Z)) + 382.5) % 360) / 45) + 1
-            say(p.DisplayName .. ": " .. near(d) .. " " .. dirs[i] .. (math.abs(d.Y) > 10 and (d.Y > 0 and ", above you" or ", below you") or ""))
-        end)
-        toggle("autowalk", {}, "Movement", "", "Walk forward by itself", function()
-            return every(function() local h, r = hum(), root(); if h and r then h:Move(r.CFrame.LookVector * Vector3.new(1, 0, 1), false) end end)
-        end)
-        toggle("antitrip", {}, "Character", "", "Never trip or fall over", function()
-            local function set(on)
-                local h = hum()
-                if h then for _, st in ipairs({ "FallingDown", "Ragdoll" }) do h:SetStateEnabled(Enum.HumanoidStateType[st], on) end end
-            end
-            set(false)
-            local c = plr.CharacterAdded:Connect(function(ch) if ch:WaitForChild("Humanoid", 10) then set(false) end end)
-            return function() c:Disconnect(); set(true) end
-        end)
-        toggle("antiknockback", { "antikb" }, "Movement", "", "Shrug off being pushed while you stand still", function()
-            return every(function()
-                local h, r = hum(), root()
-                if not (h and r) or h.MoveDirection.Magnitude > 0 then return end
-                local v = r.AssemblyLinearVelocity
-                if (v * Vector3.new(1, 0, 1)).Magnitude > 40 then r.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0) end
-            end)
-        end)
-
-        reg("cameraoffset", { "camoffset" }, "Camera", "[x y z]", "Shift the camera (no numbers: reset)", function(a)
-            need(hum(), "No humanoid").CameraOffset = Vector3.new(num(a[1], 0), num(a[2], 0), num(a[3], 0))
-        end)
-        local function camera(step)
-            local was = Camera().CameraType
-            local stop = every(function(dt)
-                local r = root()
-                if not r then return end
-                Camera().CameraType = Enum.CameraType.Scriptable
-                Camera().CFrame = step(r.Position, dt)
-            end, RunService.RenderStepped)
-            return function() stop(); Camera().CameraType = was == Enum.CameraType.Scriptable and Enum.CameraType.Custom or was end
-        end
-        toggle("topdown", {}, "Camera", "[height]", "Camera straight above you", function(a)
-            off("orbitcam")
-            local h = num(a[1], 60)
-            return camera(function(at) return CFrame.lookAt(at + Vector3.new(0, h, 0.01), at) end)
-        end)
-        toggle("orbitcam", {}, "Camera", "[speed]", "Camera circles you", function(a)
-            off("topdown")
-            local speed, t = num(a[1], 0.6), 0
-            return camera(function(at, dt) t = t + dt * speed; return CFrame.lookAt(at + Vector3.new(math.cos(t) * 14, 5, math.sin(t) * 14), at) end)
-        end)
-        local function effect(class, props)
-            local e = make(class, props, Lighting)
-            return function() e:Destroy() end
-        end
-        toggle("blur", {}, "Look", "[size]", "Blur the screen", function(a) return effect("BlurEffect", { Name = "EclipseBlur", Size = num(a[1], 12) }) end)
-        toggle("saturation", {}, "Look", "[-1 to 2]", "Colour strength", function(a)
-            return effect("ColorCorrectionEffect", { Name = "EclipseSaturation", Saturation = math.clamp(num(a[1], 0.3), -1, 2) })
-        end)
-        toggle("nightvision", { "nv" }, "Look", "", "See in the dark", function()
-            local undo = hold(Lighting, { Ambient = Color3.fromRGB(180, 255, 180), OutdoorAmbient = Color3.fromRGB(180, 255, 180), Brightness = 2 })
-            local gone = effect("ColorCorrectionEffect", { Name = "EclipseNightVision", TintColor = Color3.fromRGB(170, 255, 170), Brightness = 0.1 })
-            return function() gone(); undo() end
-        end)
-        toggle("nosky", {}, "World", "", "Hide the skybox on your screen", function()
-            local sky = need(Lighting:FindFirstChildOfClass("Sky"), "This game has no skybox")
-            sky.Parent = nil
-            return function() sky.Parent = Lighting end
-        end)
-        reg("sunangle", { "clocktime" }, "World", "[0-24]", "Time of day on your screen", function(a) Lighting.ClockTime = math.clamp(num(a[1], 14), 0, 24) end)
-        if not H.equipall and not ALIASES.equipall then ALIASES.equipall = "equip" end
-        reg("usetool", {}, "Tools", "", "Use the tool you hold", function() need(char() and char():FindFirstChildOfClass("Tool"), "Hold a tool first"):Activate() end)
-        reg("toollist", {}, "Tools", "", "Name your tools", function()
-            local names = {}
-            for _, from in ipairs({ plr:FindFirstChildOfClass("Backpack") or false, char() or false }) do
-                if from then for _, t in ipairs(from:GetChildren()) do if t:IsA("Tool") then names[#names + 1] = t.Name end end end
-            end
-            say(#names > 0 and table.concat(names, ", ") or "No tools")
-        end)
-
-        reg("playercount", {}, "Server", "", "Players here and the maximum", function() say(#Players:GetPlayers() .. " / " .. Players.MaxPlayers .. " players") end)
-        reg("teamlist", {}, "Server", "", "Players per team", function()
-            local by, out = {}, {}
-            for _, p in ipairs(Players:GetPlayers()) do local t = p.Team and p.Team.Name or "No team"; by[t] = (by[t] or 0) + 1 end
-            for t, n in pairs(by) do out[#out + 1] = t .. ": " .. n end
-            say(table.concat(out, ", "))
-        end)
-        reg("gameinfo", {}, "Server", "", "This game's name and creator", function()
-            local ok, i = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
-            need(ok and i, "Roblox did not answer")
-            say(string.format("%s by %s, place %d", i.Name, i.Creator and i.Creator.Name or "?", game.PlaceId))
-        end)
-        reg("timeplayed", {}, "Server", "", "How long you have been in this server", function()
-            local m = math.floor(time() / 60)
-            say(m < 60 and (m .. " min") or string.format("%d h %d min", m // 60, m % 60))
-        end)
-        reg("premiumcheck", {}, "Players", "[player]", "Whether a player has Premium", function(a)
-            local p = a[1] and other(a[1]) or plr
-            say(p.DisplayName .. (p.MembershipType == Enum.MembershipType.Premium and " has Premium" or " has no Premium"))
-        end)
-        reg("friendsin", {}, "Players", "", "Your friends in this server", function()
-            local out = {}
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= plr then
-                    local ok, yes = pcall(function() return plr:IsFriendsWith(p.UserId) end)
-                    if ok and yes then out[#out + 1] = p.DisplayName end
-                end
-            end
-            say(#out > 0 and table.concat(out, ", ") or "No friends here")
-        end)
-        reg("memory", { "mem" }, "Server", "", "Memory in use", function() say(string.format("%d MB", game:GetService("Stats"):GetTotalMemoryUsageMb())) end)
-        reg("executor", {}, "Server", "", "Name your executor", function()
-            local name, version = need(identifyexecutor, "Your executor does not say")()
-            say(tostring(name) .. (version and (" " .. tostring(version)) or ""))
-        end)
-        reg("copylink", {}, "Server", "", "Copy a link that joins this server", function()
-            copy(string.format("roblox://experiences/start?placeId=%d&gameInstanceId=%s", game.PlaceId, game.JobId))
-        end)
-        reg("joinjob", {}, "Server", "<job id>", "Join a server of this game by its job id", function(a)
-            local id = need(a[1], "Give a job id")
-            UIAPI.confirm("Join another server?", "You leave this one.", function()
-                local ok, err = pcall(function() game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, id, plr) end)
-                if not ok then say(tostring(err), true) end
-            end, nil, "Join")
-        end)
-
-        -- chat alerts
-        local function onChat(fn)
-            return TextChatService.MessageReceived:Connect(function(m)
-                local from = m.TextSource and Players:GetPlayerByUserId(m.TextSource.UserId)
-                if from and from ~= plr then fn(m.Text, from) end
-            end)
-        end
-        toggle("mentions", {}, "Chat", "", "Tell you when someone says your name", function()
-            local c = onChat(function(text, from)
-                local low = text:lower()
-                if low:find(plr.Name:lower(), 1, true) or low:find(plr.DisplayName:lower(), 1, true) then note("Mention", from.DisplayName .. ": " .. text:sub(1, 80), LIGHT) end
-            end)
-            return function() c:Disconnect() end
-        end)
-        local wordConn
-        local function watchWords()
-            if wordConn or #Cfg.hubWatch == 0 then return end
-            wordConn = onChat(function(text, from)
-                for _, w in ipairs(Cfg.hubWatch) do
-                    if text:lower():find(w, 1, true) then note("Said: " .. w, from.DisplayName .. ": " .. text:sub(1, 80), LIGHT); return end
-                end
-            end)
-            table.insert(conns, wordConn)
-        end
-        pcall(watchWords)
-        reg("watchword", {}, "Chat", "[word]", "Tell you when someone says a word (no word: your list)", function(a)
-            local w = join(a):lower()
-            if w == "" then say(#Cfg.hubWatch > 0 and table.concat(Cfg.hubWatch, ", ") or "No words yet"); return end
-            if not table.find(Cfg.hubWatch, w) then table.insert(Cfg.hubWatch, w); cfgSave() end
-            watchWords()
-            say("Watching for: " .. w)
-        end)
-        reg("unwatchword", {}, "Chat", "<word>", "Stop watching a word", function(a)
-            local i = need(table.find(Cfg.hubWatch, join(a):lower()), "That word is not on your list")
-            table.remove(Cfg.hubWatch, i); cfgSave(); say("Removed")
-        end)
-
-        -- helpers
-        reg("calc", {}, "Interface", "<sum>", "Work out a sum", function(a)
-            local sum = need(join(a), "Give a sum, for example: calc 12*(3+4)")
-            need(not sum:find("[^%d%s%.%+%-%*/%%%^%(%)]"), "Only numbers and + - * / % ^ ( )")
-            local fn = need(loadstring("return " .. sum), "That is not a sum")
-            say(sum .. " = " .. tostring(fn()))
-        end)
-        reg("coinflip", { "coin" }, "Interface", "", "Heads or tails", function() say(math.random(2) == 1 and "Heads" or "Tails") end)
-        reg("dice", {}, "Interface", "[sides]", "Roll a die", function(a) local s = math.max(2, math.floor(num(a[1], 6))); say("d" .. s .. ": " .. math.random(s)) end)
-        reg("pick", {}, "Interface", "<a, b, c>", "Pick one for you", function(a)
-            local opts = {}
-            for o in join(a):gmatch("[^,]+") do o = o:match("^%s*(.-)%s*$"); if o ~= "" then opts[#opts + 1] = o end end
-            need(opts[1], "pick a, b, c")
-            say(opts[math.random(#opts)])
-        end)
-        reg("countdown", {}, "Interface", "[seconds]", "Count down on screen", function(a)
-            for i = math.clamp(math.floor(num(a[1], 5)), 1, 60), 1, -1 do say(tostring(i)); task.wait(1) end
-            say("Go!")
-        end)
-        reg("remind", {}, "Interface", "<minutes> <text>", "A reminder later", function(a)
-            local m = need(tonumber(a[1]), "remind <minutes> <text>")
-            local text = join(a, 2)
-            say("I will remind you in " .. m .. " min")
-            task.delay(m * 60, function() if genv.EclipseActive then note("Reminder", text ~= "" and text or "Time is up", LIGHT) end end)
-        end)
-        reg("repeat", {}, "Interface", "<times> <command>", "Run a command several times (50 at most)", function(a)
-            local n, line = need(tonumber(a[1]), "repeat <times> <command>"), need(join(a, 2), "Which command?")
-            need(not line:lower():find("^repeat"), "repeat cannot repeat itself")
-            for _ = 1, math.min(n, 50) do if not genv.EclipseActive then return end Hub.run(line); task.wait(0.25) end
-        end)
-        reg("delay", {}, "Interface", "<seconds> <command>", "Run a command later", function(a)
-            local s, line = need(tonumber(a[1]), "delay <seconds> <command>"), need(join(a, 2), "Which command?")
-            task.delay(s, function() if genv.EclipseActive then Hub.run(line) end end)
-        end)
-        reg("onrespawn", {}, "Binds", "<command>", "Run a command each time you respawn", function(a)
-            Cfg.hubOnRespawn = need(join(a), "Which command?"); cfgSave(); say("On respawn: " .. Cfg.hubOnRespawn)
-        end)
-        reg("unonrespawn", {}, "Binds", "", "Stop the respawn command", function() Cfg.hubOnRespawn = ""; cfgSave(); say("Off") end)
-        table.insert(conns, plr.CharacterAdded:Connect(function(c)
-            if Cfg.hubOnRespawn == "" or Reanim.isClone(c) then return end
-            task.wait(1.5)
-            if plr.Character == c and Cfg.hubOnRespawn ~= "" then Hub.run(Cfg.hubOnRespawn) end
-        end))
-        if not H.alias and not ALIASES.alias then ALIASES.alias, ALIASES.unalias = "addalias", "removealias" end
-        toggle("mutegame", {}, "World", "", "Mute all game sound", function()
-            return hold(UserSettings():GetService("UserGameSettings"), { MasterVolume = 0 })
-        end)
-        toggle("lockmouse", {}, "Interface", "", "Lock the mouse to the centre", function()
-            local stop = every(function() UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter end, RunService.RenderStepped)
-            return function() stop(); UserInputService.MouseBehavior = Enum.MouseBehavior.Default end
-        end)
-
-        -- Photo Mode: every interface off for a clean screenshot, with a field of view, focus blur and a colour grade
-        local PM = { on = false, fov = 70, blur = false, hideMe = false, grade = "Natural" }
-        UIAPI.PhotoMode = PM
-        local GRADES = {
-            Natural = { 0, 0, 0, Color3.new(1, 1, 1) }, Warm = { 0.02, 0.08, 0.12, Color3.fromRGB(255, 236, 214) },
-            Cool = { 0, 0.06, 0.05, Color3.fromRGB(218, 232, 255) }, Vivid = { 0.02, 0.15, 0.35, Color3.new(1, 1, 1) },
-            Mono = { 0, 0.18, -1, Color3.new(1, 1, 1) }, Film = { -0.02, 0.12, -0.25, Color3.fromRGB(255, 244, 226) },
-        }
-        local undo, color, focus, back, panel = {}, nil, nil, nil, nil
-        local function fade(on)
-            for _, d in ipairs(char() and char():GetDescendants() or {}) do
-                if d:IsA("BasePart") or d:IsA("Decal") then d.LocalTransparencyModifier = on and 1 or 0 end
-            end
-        end
-        function PM.look()
-            if not PM.on then return end
-            local g = GRADES[PM.grade]
-            Camera().FieldOfView = PM.fov
-            color.Brightness, color.Contrast, color.Saturation, color.TintColor = g[1], g[2], g[3], g[4]
-            focus.Enabled = PM.blur
-        end
-        function PM.clean(on) -- the small panel too; the corner button brings it back
-            if not PM.on then return end
-            panel.Visible = not on
-            back.Visible = on
-        end
-        function PM.stop()
-            if not PM.on then return end
-            PM.on = false
-            for i = #undo, 1, -1 do pcall(undo[i]) end
-            undo, PM.hideMe = {}, false
-            pcall(fade, false)
-            if panel then panel.Visible = false end
-        end
-        function PM.start()
-            panel = UIAPI.panels.photo
-            if PM.on or not panel then return end
-            PM.on = true
-            local fov = Camera().FieldOfView
-            PM.fov = fov
-            undo[1] = function() Camera().FieldOfView = fov end
-            local layer = panel:FindFirstAncestorOfClass("ScreenGui")
-            local pg = plr:FindFirstChildOfClass("PlayerGui")
-            local function hideIn(where, test)
-                for _, g in ipairs(where and where:GetDescendants() or {}) do
-                    if g:IsA("LayerCollector") and g ~= layer and g.Enabled and test(g) then
-                        g.Enabled = false
-                        undo[#undo + 1] = function() g.Enabled = true end
-                    end
-                end
-            end
-            pcall(hideIn, layer.Parent, function(g) return g.Name:find("^Eclipse") ~= nil or g == genv.EclipseUI end)
-            pcall(hideIn, pg, function() return true end)
-            for _, t in ipairs(Enum.CoreGuiType:GetEnumItems()) do
-                if t ~= Enum.CoreGuiType.All then
-                    local ok, was = pcall(function() return StarterGui:GetCoreGuiEnabled(t) end)
-                    if ok and was then
-                        pcall(function() StarterGui:SetCoreGuiEnabled(t, false) end)
-                        undo[#undo + 1] = function() StarterGui:SetCoreGuiEnabled(t, true) end
-                    end
-                end
-            end
-            color = make("ColorCorrectionEffect", { Name = "EclipsePhotoColor" }, Lighting)
-            focus = make("DepthOfFieldEffect", { Name = "EclipsePhotoFocus", Enabled = false, FarIntensity = 0.55, NearIntensity = 0.35, InFocusRadius = 8, FocusDistance = 20 }, Lighting)
-            back = make("TextButton", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.fromOffset(44, 44), BackgroundColor3 = PAL.PANEL,
-                BackgroundTransparency = 0.6, Text = "◉", TextColor3 = PAL.TEXT, TextTransparency = 0.5, TextSize = 18, Font = Enum.Font.GothamBold, Visible = false }, layer)
-            corner(back, 22)
-            back.MouseButton1Click:Connect(function() PM.clean(false) end)
-            local keys = UserInputService.InputBegan:Connect(function(i, busy)
-                if i.KeyCode == Enum.KeyCode.Escape then task.defer(PM.stop) elseif not busy and i.KeyCode == Enum.KeyCode.P then PM.clean(panel.Visible) end
-            end)
-            local opened = GuiService.MenuOpened:Connect(function() task.defer(PM.stop) end)
-            local step = RunService.RenderStepped:Connect(function()
-                if PM.hideMe then pcall(fade, true) end
-                if not PM.blur then return end
-                local cf = Camera().CFrame
-                local hit = workspace:Raycast(cf.Position, cf.LookVector * 500)
-                focus.FocusDistance = focus.FocusDistance + ((hit and hit.Distance or 60) - focus.FocusDistance) * 0.15
-            end)
-            for _, x in ipairs({ color, focus, back }) do undo[#undo + 1] = function() x:Destroy() end end
-            for _, x in ipairs({ keys, opened, step }) do undo[#undo + 1] = function() x:Disconnect() end end
-            PM.look()
-            panel.Visible = true
-            if PM.fovSlider then PM.fovSlider.set(fov) end
-        end
-        table.insert(cleanups, PM.stop)
-        function UIAPI.buildPhotoPanel(screenGui)
-            local W = UIAPI.Mobile.compactWidth(340)
-            local f = uiWindow(screenGui, "photo", "Photo Mode", UDim2.fromOffset(W, 372), UDim2.new(0, 16, 0, 60))
-            local body, add = scrollBody(f, 42)
-            local IW = W - 40
-            PM.fovSlider = uiSlider(body, "Field of view", UDim2.fromOffset(12, add(50)), IW, { min = 10, max = 120, step = 1, value = PM.fov,
-                format = function(v) return string.format("%d", v) end, onChange = function(v) PM.fov = v; PM.look() end })
-            uiSwitch(body, "Blur what is out of focus", UDim2.fromOffset(12, add(38)), IW, PM.blur, function(on) PM.blur = on; PM.look() end)
-            local meSwitch = uiSwitch(body, "Hide my character", UDim2.fromOffset(12, add(38)), IW, false, function(on) PM.hideMe = on; if not on then pcall(fade, false) end end)
-            local names, btns = { "Natural", "Warm", "Cool", "Vivid", "Mono", "Film" }, {}
-            local function mark() for n, b in pairs(btns) do b.TextColor3 = n == PM.grade and PAL.GOOD or PAL.TEXT end end
-            local y = add(92)
-            for i, n in ipairs(names) do
-                btns[n] = uiButton(body, n, UDim2.fromOffset((IW - 12) / 3, 40), UDim2.fromOffset(12 + ((i - 1) % 3) * ((IW - 12) / 3 + 6), y + math.floor((i - 1) / 3) * 46), function()
-                    PM.grade = n; mark(); PM.look()
-                end)
-            end
-            mark()
-            uiButton(body, "Hide this too", UDim2.fromOffset(IW / 2 - 4, 44), UDim2.fromOffset(12, add(50)), function() PM.clean(true) end)
-            uiButton(body, "Leave", UDim2.fromOffset(IW / 2 - 4, 44), UDim2.fromOffset(16 + IW / 2, y + 92), PM.stop)
-            f:GetPropertyChangedSignal("Visible"):Connect(function()
-                if f.Visible then meSwitch.set(PM.hideMe) elseif PM.on and back and not back.Visible then task.defer(function() if PM.on and not f.Visible and not back.Visible then PM.stop() end end) end
-            end)
-        end
-        reg("photomode", { "photo" }, "Camera", "", "Hide every interface and set the look for a screenshot", function() PM.start() end)
-        reg("unphotomode", { "unphoto" }, "Camera", "", "Leave Photo Mode", function() PM.stop() end)
-
-        -- Server Log: who joined and left since Eclipse started
-        local SL = { list = {}, MAX = 200, filter = "All" }
-        UIAPI.ServerLog = SL
-        local function logged(kind, p)
-            local e = { kind = kind, name = p.Name, display = p.DisplayName, at = os.date("%H:%M") }
-            table.insert(SL.list, 1, e)
-            SL.list[SL.MAX + 1] = nil
-            if SL.paint then task.defer(SL.paint) end
-            if kind == "Joined" then task.spawn(function()
-                local ok, yes = pcall(function() return plr:IsFriendsWith(p.UserId) end)
-                if ok and yes then e.friend = true; note("Friend joined", p.DisplayName .. " is here", LIGHT); if SL.paint then SL.paint() end end
-            end) end
-        end
-        table.insert(conns, Players.PlayerAdded:Connect(function(p) logged("Joined", p) end))
-        table.insert(conns, Players.PlayerRemoving:Connect(function(p) if p ~= plr then logged("Left", p) end end))
-        function UIAPI.buildServerLogPanel(screenGui)
-            local W = UIAPI.Mobile.compactWidth(360)
-            local f = uiWindow(screenGui, "serverlog", "Server Log", UDim2.fromOffset(W, 440), UDim2.new(0.5, -W / 2, 0, 80))
-            f:SetAttribute("EclipseScrollBody", true)
-            local filters = {}
-            local list = make("ScrollingFrame", { Position = UDim2.fromOffset(12, 94), Size = UDim2.new(1, -20, 1, -104), BackgroundTransparency = 1, BorderSizePixel = 0,
-                ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, f)
-            make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, list)
-            function SL.paint()
-                if not f.Visible then return end
-                for _, c in ipairs(list:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-                local n = 0
-                for _, e in ipairs(SL.list) do
-                    if n < 80 and (SL.filter == "All" or SL.filter == e.kind or (SL.filter == "Friends" and e.friend)) then
-                        n = n + 1
-                        local r = make("Frame", { Size = UDim2.new(1, -8, 0, 44), LayoutOrder = n, BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, list)
-                        corner(r, 10)
-                        label(r, { Position = UDim2.fromOffset(12, 5), Size = UDim2.new(1, -110, 0, 18), Font = Enum.Font.GothamBold, TextTruncate = Enum.TextTruncate.AtEnd,
-                            Text = e.display .. (e.friend and " (friend)" or "") })
-                        label(r, { Position = UDim2.fromOffset(12, 23), Size = UDim2.new(1, -110, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, Text = "@" .. e.name })
-                        label(r, { Position = UDim2.new(1, -98, 0, 0), Size = UDim2.new(0, 88, 1, 0), TextXAlignment = Enum.TextXAlignment.Right,
-                            TextColor3 = e.kind == "Joined" and PAL.GOOD or PAL.DIM, Text = e.kind .. " " .. e.at })
-                    end
-                end
-                if n == 0 then label(list, { Size = UDim2.new(1, 0, 0, 40), TextColor3 = PAL.DIM, Text = "Nothing yet. People show up here as they come and go." , TextWrapped = true }) end
-                for k, b in pairs(filters) do b.TextColor3 = k == SL.filter and PAL.TEXT or PAL.DIM end
-            end
-            for i, k in ipairs({ "All", "Joined", "Left", "Friends" }) do
-                filters[k] = uiButton(f, k, UDim2.new(0.25, -9, 0, 40), UDim2.new((i - 1) * 0.25, 12 - (i - 1) * 4, 0, 46), function() SL.filter = k; SL.paint() end)
-            end
-            f:GetPropertyChangedSignal("Visible"):Connect(SL.paint)
-        end
-        reg("serverlog", { "joinlog" }, "Server", "", "Who joined and left this server", function() UIAPI.togglePanel("serverlog") end)
-    end)()
-
-    ------------------------------------------------------------ Music, Minimap, Notes and Translator (from Hyperion, on Eclipse's own UI)
-    ;(function()
-        local SoundService = game:GetService("SoundService")
-        local getAsset = (type(getcustomasset) == "function" and getcustomasset) or (type(getsynasset) == "function" and getsynasset)
-        local function fetch(url)
-            local req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request) or (type(syn) == "table" and syn.request)
-            if req then
-                local ok, r = pcall(req, { Url = url, Method = "GET" })
-                if ok and type(r) == "table" and tonumber(r.StatusCode) == 200 and type(r.Body) == "string" then return r.Body end
-            end
-            local ok, body = pcall(function() return game:HttpGet(url) end)
-            if ok and type(body) == "string" and body ~= "" then return body end
-            return nil, "No answer from " .. (url:match("^https?://([^/]+)") or "that link")
-        end
-        local function json(body)
-            local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
-            return ok and type(d) == "table" and d or nil
-        end
-        local function enc(t) return (tostring(t):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", c:byte()) end)) end
-        local function listFrame(f, y, bottom)
-            local s = make("ScrollingFrame", { Position = UDim2.fromOffset(12, y), Size = UDim2.new(1, -20, 1, -y - bottom), BackgroundTransparency = 1, BorderSizePixel = 0,
-                ScrollBarThickness = 4, ScrollBarImageColor3 = PAL.DIM, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y }, f)
-            make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, s)
-            return s
-        end
-        local function clearList(s) for _, c in ipairs(s:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end end
-
-        ---------------- Music: Audius search, direct links and your own files; only you hear it
-        local DIR = "Eclipse/Music"
-        local MU = { gen = 0, status = "Nothing playing", list = "queue", found = {} }
-        UIAPI.Music = MU
-        local sound
-        local function songs() return Cfg.music.songs end
-        local function paint() if MU.paint then pcall(MU.paint) end end
-        local function say2(t) MU.status = t; paint() end
-        local function folder()
-            if not (isfolder and makefolder) then return end
-            if not isfolder("Eclipse") then makefolder("Eclipse") end
-            if not isfolder(DIR) then makefolder(DIR) end
-        end
-        local host
-        local function audius()
-            if host then return host end
-            local body, why = fetch("https://api.audius.co")
-            local d = body and json(body)
-            local list = {}
-            for _, h in ipairs(d and type(d.data) == "table" and d.data or {}) do if type(h) == "string" and h:match("^https://[%w%.%-]+$") then list[#list + 1] = h end end
-            if #list == 0 then return nil, why or "Audius gave no server" end
-            host = list[math.random(#list)]
-            return host
-        end
-        function MU.search(q)
-            local why
-            for _ = 1, 2 do
-                local h
-                h, why = audius()
-                if not h then break end
-                local body = fetch(h .. "/v1/tracks/search?limit=25&query=" .. enc(q) .. "&app_name=Eclipse")
-                local d = body and json(body)
-                if d and type(d.data) == "table" then
-                    local out = {}
-                    for _, t in ipairs(d.data) do
-                        if type(t) == "table" and type(t.id) == "string" and t.id:match("^%w+$") and t.is_streamable ~= false and t.is_delete ~= true then
-                            out[#out + 1] = { src = "au:" .. t.id, title = tostring(t.title or "Untitled"):sub(1, 80), artist = type(t.user) == "table" and tostring(t.user.name or ""):sub(1, 60) or "" }
-                        end
-                    end
-                    return out
-                end
-                host = nil
-            end
-            return nil, why or "Audius could not be reached"
-        end
-        -- a file Roblox can play: online songs are downloaded once into Eclipse/Music
-        local function resolve(src)
-            if not (getAsset and writefile and isfile) then return nil, "Your executor cannot play files (needs getcustomasset and writefile)" end
-            folder()
-            local path
-            local name = src:match("^file:(.+)$")
-            if name then
-                path = DIR .. "/" .. name
-                if not isfile(path) then return nil, name .. " is no longer in " .. DIR end
-            else
-                local url = src:match("^url:(.+)$")
-                local id = src:match("^au:(%w+)$")
-                if url then
-                    local h = 0
-                    for i = 1, #url do h = (h * 33 + url:byte(i)) % 2147483647 end
-                    path = DIR .. "/_link_" .. h .. "." .. (url:gsub("[?#].*$", ""):lower():match("%.(ogg)$") or "mp3")
-                elseif id then path = DIR .. "/_au_" .. id .. ".mp3"
-                else return nil, "Unknown song" end
-                if not isfile(path) then
-                    if id then
-                        local h, why = audius()
-                        if not h then return nil, why end
-                        url = h .. "/v1/tracks/" .. id .. "/stream?app_name=Eclipse"
-                    end
-                    local body, why = fetch(url)
-                    if not body then return nil, why end
-                    if #body < 4096 or UIAPI.notMedia(body) then return nil, "That is not an audio file" end
-                    writefile(path, body)
-                end
-            end
-            local ok, asset = pcall(getAsset, path)
-            if ok and type(asset) == "string" and asset ~= "" then return asset end
-            return nil, "Your executor could not load the file"
-        end
-        function MU.play(t)
-            if not t then return end
-            MU.gen = MU.gen + 1
-            local my = MU.gen
-            if not (sound and sound.Parent) then
-                sound = make("Sound", { Name = "EclipseMusic", Volume = Cfg.music.volume }, SoundService)
-                sound.Ended:Connect(function() MU.next(true) end)
-            end
-            sound:Stop()
-            MU.track, MU.paused = t, false
-            say2("Loading...")
-            task.spawn(function()
-                local ok, asset, why = pcall(resolve, t.src)
-                if my ~= MU.gen then return end
-                if not ok then asset, why = nil, tostring(asset) end
-                if asset then
-                    sound.SoundId = asset
-                    sound.TimePosition = 0
-                    local t0 = os.clock()
-                    while my == MU.gen and not sound.IsLoaded and os.clock() - t0 < 10 do task.wait(0.1) end
-                    if my ~= MU.gen then return end
-                    if sound.IsLoaded and sound.TimeLength > 0 then
-                        MU.fails = 0
-                        sound.Volume = Cfg.music.volume
-                        sound:Play()
-                        say2("Playing")
-                        return
-                    end
-                    why = "Roblox could not load this audio"
-                end
-                say2(tostring(why):sub(1, 90))
-                MU.fails = (MU.fails or 0) + 1
-                if MU.fails < 3 and #songs() > 1 then task.wait(1.5); if my == MU.gen then MU.next() end end
-            end)
-        end
-        local function at() for i, t in ipairs(songs()) do if MU.track and t.src == MU.track.src then return i end end return 0 end
-        function MU.next(ended)
-            if ended and Cfg.music.rep == "one" and MU.track then return MU.play(MU.track) end
-            local n, i = #songs(), at()
-            if n == 0 then return say2("Stopped") end
-            if ended and i == n and Cfg.music.rep == "off" and not Cfg.music.shuffle then return say2("End of the list") end
-            if Cfg.music.shuffle and n > 1 then
-                local j = math.random(n - 1)
-                return MU.play(songs()[j >= i and i > 0 and j + 1 or j])
-            end
-            MU.play(songs()[i % n + 1])
-        end
-        function MU.prev()
-            local n, i = #songs(), at()
-            if n > 0 then MU.play(songs()[(i - 2) % n + 1]) end
-        end
-        function MU.pause()
-            if not (sound and MU.track) then return MU.next() end
-            if sound.IsPlaying then sound:Pause(); MU.paused = true; say2("Paused")
-            elseif MU.paused then sound:Resume(); MU.paused = false; say2("Playing")
-            else MU.play(MU.track) end
-        end
-        function MU.stop() MU.gen = MU.gen + 1; MU.paused = false; if sound then sound:Stop() end; MU.track = nil; say2("Stopped") end
-        function MU.add(t)
-            for _, have in ipairs(songs()) do if have.src == t.src then return end end
-            if #songs() >= 200 then say("Your list is full (200 songs)", true); return end
-            table.insert(songs(), { src = t.src, title = t.title, artist = t.artist })
-            cfgSave(); paint()
-        end
-        function MU.files()
-            local n = 0
-            pcall(folder)
-            local ok, all = pcall(function() return listfiles(DIR) end)
-            for _, p in ipairs(ok and all or {}) do
-                local name = tostring(p):match("([^/\\]+)$")
-                if name and name:sub(1, 1) ~= "_" and ({ mp3 = 1, ogg = 1, wav = 1, flac = 1 })[(name:lower():match("%.(%w+)$") or "")] then
-                    n = n + 1
-                    MU.add({ src = "file:" .. name, title = name:gsub("%.%w+$", ""), artist = "Your file" })
-                end
-            end
-            return n
-        end
-        table.insert(cleanups, function() MU.gen = MU.gen + 1; if sound then sound:Destroy() end end)
-        function UIAPI.buildMusicPanel(screenGui)
-            local W = UIAPI.Mobile.compactWidth(380)
-            local HGT = 480
-            if UIAPI.Mobile.phone() then local _, vh = UIAPI.Mobile.area(); HGT = math.clamp(math.floor(vh) - 12, 420, 480) end
-            local f = uiWindow(screenGui, "music", "Music", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0, 70))
-            f:SetAttribute(UIAPI.Mobile.phone() and "EclipseFitted" or "EclipseScrollBody", true) -- a phone on its side scales it: the song list needs the height
-            local IW = W - 24
-            local title = label(f, { Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, 20), Font = Enum.Font.GothamBold, TextSize = 14, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" })
-            local info = label(f, { Position = UDim2.fromOffset(12, 62), Size = UDim2.new(1, -24, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" })
-            local bar = make("TextButton", { Position = UDim2.fromOffset(12, 80), Size = UDim2.fromOffset(IW, 20), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
-            local track = make("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 5), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, bar)
-            corner(track, 3)
-            local fill = make("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = PAL.GOOD, BorderSizePixel = 0 }, track)
-            corner(fill, 3)
-            bar.InputBegan:Connect(function(i)
-                if (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) and sound and sound.TimeLength > 0 then
-                    sound.TimePosition = math.clamp((i.Position.X - bar.AbsolutePosition.X) / math.max(1, bar.AbsoluteSize.X), 0, 0.99) * sound.TimeLength
-                end
-            end)
-            local bw = (IW - 24) / 5
-            local btn = {}
-            for i, b in ipairs({ { "prev", "Prev", MU.prev }, { "play", "Play", MU.pause }, { "next", "Next", function() MU.next() end },
-                { "shuffle", "Shuffle", function() Cfg.music.shuffle = not Cfg.music.shuffle; cfgSave(); paint() end },
-                { "rep", "Repeat", function() local r = Cfg.music.rep; Cfg.music.rep = r == "off" and "all" or r == "all" and "one" or "off"; cfgSave(); paint() end } }) do
-                btn[b[1]] = uiButton(f, b[2], UDim2.fromOffset(bw, 40), UDim2.fromOffset(12 + (i - 1) * (bw + 6), 104), b[3])
-            end
-            uiSlider(f, "Volume", UDim2.fromOffset(12, 150), IW, { min = 0, max = 1, step = 0.05, value = Cfg.music.volume, format = function(v) return string.format("%d%%", v * 100 + 0.5) end,
-                onChange = function(v) Cfg.music.volume = v; if sound then sound.Volume = v end; cfgSave() end })
-            local box = uiBox(f, UDim2.fromOffset(12, 200), UDim2.fromOffset(IW - 78, 40), "Search a song, or paste an .mp3 link")
-            local list
-            local function go()
-                local q = box.Text:match("^%s*(.-)%s*$")
-                if #q < 2 then return end
-                if q:find("^https?://") then
-                    if not q:find("^https://") or #q > 400 then say("Use a direct https link", true); return end
-                    MU.add({ src = "url:" .. q, title = (q:gsub("[?#].*$", ""):match("([^/]+)$") or "Link"):sub(1, 80), artist = "Link" })
-                    MU.list, box.Text = "queue", ""
-                    paint()
-                    return
-                end
-                MU.list, MU.found, MU.note = "found", {}, "Searching..."
-                paint()
-                task.spawn(function()
-                    local out, why = MU.search(q)
-                    MU.found, MU.note = out or {}, out and (#out == 0 and "Nothing found" or nil) or why
-                    paint()
-                end)
-            end
-            uiButton(f, "Search", UDim2.fromOffset(70, 40), UDim2.fromOffset(IW - 58, 200), go)
-            box.FocusLost:Connect(function(enter) if enter then go() end end)
-            local tabs = {}
-            for i, t in ipairs({ { "queue", "My songs" }, { "found", "Results" } }) do
-                tabs[t[1]] = uiButton(f, t[2], UDim2.fromOffset((IW - 12) / 3, 34), UDim2.fromOffset(12 + (i - 1) * ((IW - 12) / 3 + 6), 246), function() MU.list = t[1]; paint() end)
-            end
-            uiButton(f, "Add my files", UDim2.fromOffset((IW - 12) / 3, 34), UDim2.fromOffset(12 + 2 * ((IW - 12) / 3 + 6), 246), function()
-                local n = MU.files()
-                MU.list = "queue"; paint()
-                if n == 0 then say("Put .mp3 or .ogg files in " .. DIR .. " first") end
-            end)
-            list = listFrame(f, 286, 12)
-            local drawn
-            function MU.paint()
-                if not f.Visible then return end
-                local t = MU.track
-                title.Text = t and t.title or "Nothing playing"
-                info.Text = (t and t.artist ~= "" and t.artist .. "  -  " or "") .. MU.status
-                btn.play.Text = sound and sound.IsPlaying and "Pause" or "Play"
-                btn.shuffle.TextColor3 = Cfg.music.shuffle and PAL.GOOD or PAL.TEXT
-                btn.rep.Text = Cfg.music.rep == "one" and "Repeat 1" or "Repeat"
-                btn.rep.TextColor3 = Cfg.music.rep ~= "off" and PAL.GOOD or PAL.TEXT
-                for k, b in pairs(tabs) do b.TextColor3 = k == MU.list and PAL.TEXT or PAL.DIM end
-                local show = MU.list == "queue" and songs() or MU.found
-                local key = MU.list .. #show .. (show[1] and show[1].src or "") .. (show[#show] and show[#show].src or "") .. (t and t.src or "") .. tostring(MU.note)
-                if key == drawn then return end
-                drawn = key
-                clearList(list)
-                for i, s in ipairs(show) do
-                    local r = make("Frame", { Size = UDim2.new(1, -8, 0, 48), LayoutOrder = i, BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, list)
-                    corner(r, 10)
-                    local hit = make("TextButton", { Size = UDim2.new(1, -72, 1, 0), BackgroundTransparency = 1, Text = "" }, r)
-                    label(r, { Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -90, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd, Text = tostring(s.title), TextColor3 = t and t.src == s.src and PAL.GOOD or PAL.TEXT })
-                    label(r, { Position = UDim2.fromOffset(12, 25), Size = UDim2.new(1, -90, 0, 16), TextSize = 11, TextColor3 = PAL.DIM, TextTruncate = Enum.TextTruncate.AtEnd, Text = tostring(s.artist or "") })
-                    hit.MouseButton1Click:Connect(function() MU.fails = 0; MU.play(s) end)
-                    uiButton(r, MU.list == "queue" and "Remove" or "Add", UDim2.fromOffset(62, 36), UDim2.new(1, -68, 0, 6), function()
-                        if MU.list == "queue" then local j = table.find(songs(), s); if j then table.remove(songs(), j); cfgSave(); paint() end else MU.add(s); say("Added " .. tostring(s.title)) end
-                    end).BackgroundColor3 = PAL.ELEVATED
-                end
-                if #show == 0 then
-                    label(list, { Size = UDim2.new(1, -8, 0, 40), TextWrapped = true, TextColor3 = PAL.DIM, Text = MU.list == "found" and (MU.note or "Search for a song above.") or "No songs yet. Search above, or add your own files." })
-                end
-            end
-            f:GetPropertyChangedSignal("Visible"):Connect(paint)
-            local last = 0
-            table.insert(conns, RunService.Heartbeat:Connect(function()
-                if not f.Visible or os.clock() - last < 0.25 then return end
-                last = os.clock()
-                fill.Size = UDim2.fromScale(sound and sound.TimeLength > 0 and math.clamp(sound.TimePosition / sound.TimeLength, 0, 1) or 0, 1)
-            end))
-        end
-        reg("music", { "musicplayer" }, "Interface", "[song]", "Music player: Audius search, links and your own files (only you hear it)", function(a)
-            if join(a) == "" then return UIAPI.togglePanel("music") end
-            local out, why = MU.search(join(a))
-            need(out and out[1], why or "Nothing found")
-            MU.add(out[1]); MU.play(out[1]); say("Playing " .. out[1].title)
-        end)
-        reg("stopmusic", {}, "Interface", "", "Stop the music player", function() MU.stop() end)
-
-        ---------------- Minimap
-        local PARTS, DOTS = 320, 60
-        toggle("minimap", {}, "Interface", "", "Small map of what is around you: + and - zoom, drag to move", function()
-            local M = Cfg.minimap
-            local size = UIAPI.Mobile.on() and 140 or 170
-            local gui = make("ScreenGui", { Name = "EclipseMinimap", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 40 })
-            parentGui(gui)
-            local card = make("Frame", { Position = UDim2.new(tonumber(M.xs) or 1, tonumber(M.x) or -size - 12, tonumber(M.ys) or 0, tonumber(M.y) or 70), Size = UDim2.fromOffset(size, size),
-                BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.1, BorderSizePixel = 0, ClipsDescendants = true, Active = true }, gui)
-            corner(card, 12); stroke(card, PAL.STROKE, 1, 0.1)
-            makeDraggable(card, card)
-            task.defer(function() pcall(UIAPI.Mobile.clamp, card) end)
-            local rects, dots, parts, queried, drawnAt = {}, {}, {}, -1, 0
-            local function pooled(pool, i, props) local x = pool[i]; if not x then x = make("Frame", props, card); pool[i] = x end return x end
-            local mine = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(9, 9), Rotation = 45, BackgroundColor3 = PAL.GOOD, BorderSizePixel = 0, ZIndex = 6 }, card)
-            stroke(mine, Color3.new(1, 1, 1), 1, 0)
-            local function zoom(k) M.range = math.clamp(M.range * k, 40, 600); queried = -1; cfgSave() end
-            for i, z in ipairs({ { "+", 0.75 }, { "-", 1 / 0.75 } }) do
-                local b = make("TextButton", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 4 + (i - 1) * 36, 1, -4), Size = UDim2.fromOffset(32, 32), BackgroundColor3 = PAL.PANEL,
-                    BackgroundTransparency = 0.35, Text = z[1], TextColor3 = PAL.TEXT, TextSize = 18, Font = Enum.Font.GothamBold, ZIndex = 8 }, card)
-                corner(b, 8)
-                b.MouseButton1Click:Connect(function() zoom(z[2]) end)
-            end
-            local function look(center)
-                local op = OverlapParams.new()
-                local skip = {}
-                for _, p in ipairs(Players:GetPlayers()) do if p.Character then skip[#skip + 1] = p.Character end end
-                op.FilterDescendantsInstances, op.FilterType, op.MaxParts = skip, Enum.RaycastFilterType.Exclude, 900
-                local found = {}
-                for _, p in ipairs(workspace:GetPartBoundsInRadius(center, M.range * 1.5, op)) do
-                    if p.Transparency < 0.85 and p.Size.Magnitude > 5 and not p:IsA("Terrain") then found[#found + 1] = p end
-                end
-                table.sort(found, function(a, b) return a.Size.Magnitude > b.Size.Magnitude end)
-                parts = found
-            end
-            local stop = every(function()
-                local now = os.clock()
-                local r = root()
-                if now - drawnAt < 1 / 12 or not r then return end
-                drawnAt = now
-                local c, v = r.Position, workspace.CurrentCamera.CFrame.LookVector
-                if now - queried > 1 then queried = now; look(c) end
-                local len = math.sqrt(v.X * v.X + v.Z * v.Z)
-                local fx, fz = 0, -1
-                if len > 1e-3 then fx, fz = v.X / len, v.Z / len end -- what you look at is up
-                local scale, half = size / 2 / M.range, size / 2
-                local function map(x, z) x, z = x - c.X, z - c.Z; return (x * -fz + z * fx) * scale, -(x * fx + z * fz) * scale end
-                local n = 0
-                for _, p in ipairs(parts) do
-                    if n >= PARTS then break end
-                    if p.Parent then
-                        local cf, s = p.CFrame, p.Size
-                        local best, second -- the two sides that lie most in the ground plane
-                        for _, a in ipairs({ { cf.RightVector, s.X }, { cf.UpVector, s.Y }, { cf.LookVector, s.Z } }) do
-                            a.h = math.sqrt(a[1].X ^ 2 + a[1].Z ^ 2)
-                            if not best or a.h > best.h then best, second = a, best elseif not second or a.h > second.h then second = a end
-                        end
-                        local x, y = map(p.Position.X, p.Position.Z)
-                        local w, d = best[2] * best.h * scale, second[2] * second.h * scale
-                        if math.abs(x) < half + w and math.abs(y) < half + w then
-                            n = n + 1
-                            local q = pooled(rects, n, { AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = 2, BackgroundTransparency = 0.15 })
-                            q.Visible, q.Size, q.Position = true, UDim2.fromOffset(math.max(1, w), math.max(1, d)), UDim2.fromOffset(half + x, half + y)
-                            q.Rotation = math.deg(math.atan2(-(best[1].X * fx + best[1].Z * fz), best[1].X * -fz + best[1].Z * fx))
-                            q.BackgroundColor3 = p.Color
-                        end
-                    end
-                end
-                for i = n + 1, #rects do rects[i].Visible = false end
-                local k = 0
-                for _, p in ipairs(Players:GetPlayers()) do
-                    local h = p ~= plr and k < DOTS and not Hide.map[p.UserId] and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-                    if h then
-                        k = k + 1
-                        local x, y = map(h.Position.X, h.Position.Z)
-                        local far = math.sqrt(x * x + y * y)
-                        if far > half - 5 then x, y = x / far * (half - 5), y / far * (half - 5) end
-                        local q = dots[k]
-                        if not q then q = pooled(dots, k, { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(7, 7), BorderSizePixel = 0, ZIndex = 5 }); corner(q, 4); stroke(q, Color3.new(0, 0, 0), 1, 0.2) end
-                        q.Visible, q.Position, q.BackgroundColor3 = true, UDim2.fromOffset(half + x, half + y), p.Team and p.TeamColor.Color or Color3.fromRGB(235, 235, 245)
-                    end
-                end
-                for i = k + 1, #dots do dots[i].Visible = false end
-            end)
-            return function()
-                stop()
-                local at2 = card.Position
-                M.xs, M.x, M.ys, M.y = at2.X.Scale, at2.X.Offset, at2.Y.Scale, at2.Y.Offset
-                cfgSave()
-                gui:Destroy()
-            end
-        end)
-
-        ---------------- Notes
-        function UIAPI.buildNotesPanel(screenGui)
-            local W = UIAPI.Mobile.compactWidth(360)
-            local f = uiWindow(screenGui, "notes", "Notes", UDim2.fromOffset(W, 400), UDim2.new(0.5, -W / 2, 0, 80))
-            f:SetAttribute("EclipseScrollBody", true)
-            local box = uiBox(f, UDim2.fromOffset(12, 44), UDim2.new(1, -24, 1, -84), "Write anything. It saves by itself.", Cfg.notes)
-            box.MultiLine, box.TextWrapped, box.TextYAlignment, box.TextSize = true, true, Enum.TextYAlignment.Top, 14
-            local count = label(f, { Position = UDim2.new(0, 14, 1, -34), Size = UDim2.new(1, -28, 0, 20), TextSize = 11, TextColor3 = PAL.DIM, Text = "" })
-            local function show() count.Text = #box.Text .. " / 8000" end
-            box:GetPropertyChangedSignal("Text"):Connect(function()
-                if #box.Text > 8000 then box.Text = box.Text:sub(1, 8000); return end
-                show()
-                if Cfg.notes ~= box.Text then Cfg.notes = box.Text; cfgSave() end
-            end)
-            show()
-        end
-        reg("notes", { "notepad" }, "Interface", "", "A notepad that saves by itself", function() UIAPI.togglePanel("notes") end)
-
-        ---------------- Translator
-        local LANGS = { { "English", "en" }, { "Dutch", "nl" }, { "Spanish", "es" }, { "French", "fr" }, { "German", "de" }, { "Portuguese", "pt" }, { "Russian", "ru" }, { "Turkish", "tr" },
-            { "Arabic", "ar" }, { "Polish", "pl" }, { "Italian", "it" }, { "Japanese", "ja" }, { "Korean", "ko" }, { "Chinese", "zh-CN" }, { "Hindi", "hi" }, { "Indonesian", "id" } }
-        local TR = {}
-        UIAPI.Translate = TR
-        function TR.run(text, to)
-            local q, why = enc(text), nil
-            local body, e = fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" .. to .. "&dt=t&q=" .. q)
-            local d = body and json(body)
-            if d and type(d[1]) == "table" then
-                local out = {}
-                for _, p in ipairs(d[1]) do if type(p) == "table" and type(p[1]) == "string" then out[#out + 1] = p[1] end end
-                if #out > 0 then return table.concat(out), type(d[3]) == "string" and d[3] or nil end
-            end
-            why = e
-            body, e = fetch("https://api.mymemory.translated.net/get?q=" .. q .. "&langpair=autodetect|" .. to)
-            d = body and json(body)
-            local r = d and type(d.responseData) == "table" and d.responseData.translatedText
-            if type(r) == "string" and r ~= "" and tonumber(d.responseStatus) == 200 then return r end
-            return nil, why or e or "The translator did not answer"
-        end
-        function UIAPI.buildTranslatePanel(screenGui)
-            local W = UIAPI.Mobile.compactWidth(380)
-            local f = uiWindow(screenGui, "translate", "Translator", UDim2.fromOffset(W, 440), UDim2.new(0.5, -W / 2, 0, 80))
-            local body, add = scrollBody(f, 42)
-            local IW = W - 40
-            local from = uiBox(body, UDim2.fromOffset(12, add(88)), UDim2.fromOffset(IW, 80), "Text to translate (any language)")
-            from.MultiLine, from.TextWrapped, from.TextYAlignment = true, true, Enum.TextYAlignment.Top
-            local btns, cw = {}, (IW - 18) / 4
-            local y = add(4 * 40 + 4)
-            local function mark() for c, b in pairs(btns) do b.TextColor3 = c == Cfg.trTo and PAL.GOOD or PAL.TEXT end end
-            for i, l in ipairs(LANGS) do
-                btns[l[2]] = uiButton(body, l[1], UDim2.fromOffset(cw, 36), UDim2.fromOffset(12 + ((i - 1) % 4) * (cw + 6), y + math.floor((i - 1) / 4) * 40), function() Cfg.trTo = l[2]; cfgSave(); mark() end)
-            end
-            mark()
-            local out
-            local goY = add(48)
-            local go = uiButton(body, "Translate", UDim2.fromOffset((IW - 6) / 2, 42), UDim2.fromOffset(12, goY), function()
-                local text = from.Text:sub(1, 1000)
-                if text:match("^%s*$") or TR.busy then return end
-                TR.busy = true
-                out.Text = "Translating..."
-                task.spawn(function()
-                    local ok, r, why = pcall(TR.run, text, Cfg.trTo)
-                    TR.busy = false
-                    TR.last = ok and r or nil
-                    out.Text = ok and r or ("Failed: " .. tostring(ok and why or r):sub(1, 90))
-                end)
-            end)
-            uiButton(body, "Copy", UDim2.fromOffset((IW - 6) / 2, 42), UDim2.fromOffset(18 + (IW - 6) / 2, goY), function() if TR.last then copy(TR.last) end end)
-            out = label(body, { Position = UDim2.fromOffset(12, add(120)), Size = UDim2.fromOffset(IW, 112), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextSize = 14,
-                Text = "What you translate is sent to Google Translate (or MyMemory if that fails)." })
-        end
-        reg("translate", { "translator" }, "Chat", "[text]", "Translate text (no text: opens the window)", function(a)
-            if join(a) == "" then return UIAPI.togglePanel("translate") end
-            local r, why = TR.run(join(a), Cfg.trTo)
-            need(r, why)
-            say(r)
-        end)
-    end)()
-
     ------------------------------------------------------------ the window
     local GROUPS = { "All", "Movement", "Character", "Look", "Animation", "Teleport", "Players", "Camera", "World", "Tools", "Interface", "Chat", "Server", "Binds" }
     -- The Hub (owner, build 223: "Overhaul menu/hub, delete command list, give menu button command list icon and make
@@ -36536,14 +35695,11 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
     -- aliases, usage, description, off command) by category with a search, 40 a page, a star for Favourites and
     -- Open / Run / Use; Use (or clicking a card) picks the command for the Player / Values boxes and Run at the bottom.
     function UIAPI.buildHubPanel(screenGui)
-        local small = UIAPI.Mobile.phone() -- a phone: one narrow window, two-line rows, fewer columns
-        local W, HGT = UIAPI.Mobile.compactWidth(720), 500
-        if small then local _, vh = UIAPI.Mobile.area(); HGT = math.clamp(math.floor(vh) - 12, 340, 420) end
+        local W, HGT = 720, 500
         local f = uiWindow(screenGui, "hub", "Eclipse menu", UDim2.fromOffset(W, HGT), UDim2.new(0.5, -W / 2, 0.5, -HGT / 2))
-        if small then f:SetAttribute("EclipseFitted", true) end -- laid out for the phone already: no scroll around its lists
         local neu = UIAPI.Neu.on()
         local CL = UIAPI.CmdList
-        local SIDE, X0 = small and 98 or 120, small and 118 or 142
+        local SIDE, X0 = 120, 142
         local CW = W - X0 - 14
         local BODY_H = HGT - 82 - 100
         local function field(pos, size, hint)
@@ -36566,7 +35722,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         end
         local tab, picked, pickedUsage = "Home", nil, ""
         local cmdCat, page, entries, builtFor = "All", 1, nil, -1
-        local search = field(UDim2.fromOffset(X0, 46), UDim2.fromOffset(CW - (small and 76 or 110), 28), "Search")
+        local search = field(UDim2.fromOffset(X0, 46), UDim2.fromOffset(CW - 110, 28), "Search")
         local side = scroller(f, UDim2.fromOffset(14, 46), UDim2.fromOffset(SIDE, HGT - 46 - 100))
         local list, listWell = scroller(f, UDim2.fromOffset(X0, 82), UDim2.fromOffset(CW, BODY_H))
         -- the command pages: category chips, the cards, the pager
@@ -36609,22 +35765,15 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
         end
         local pager = make("Frame", { Position = UDim2.new(0, 0, 1, -26), Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1 }, cmdWrap)
         local prev, nxt
-        local target = field(UDim2.fromOffset(14, HGT - 88), UDim2.fromOffset(small and 96 or 150, 30), "Player")
-        local argBox = field(UDim2.fromOffset(small and 118 or 172, HGT - 88), UDim2.fromOffset(small and W - 206 or W - 300, 30), "Values / command")
+        local target = field(UDim2.fromOffset(14, HGT - 88), UDim2.fromOffset(150, 30), "Player")
+        local argBox = field(UDim2.fromOffset(172, HGT - 88), UDim2.fromOffset(W - 300, 30), "Values / command")
         local info = label(f, { Position = UDim2.fromOffset(14, HGT - 50), Size = UDim2.fromOffset(W - 28, 40), TextSize = 11,
             TextWrapped = true, TextColor3 = PAL.DIM, Text = "Pick a command, fill in what it needs, press Run." })
 
         local function row(order, text, sub, onClick, height)
-            local b = make("TextButton", { Size = UDim2.new(1, -8, 0, height or (small and 48 or 28)), LayoutOrder = order, BackgroundColor3 = PAL.CARD,
+            local b = make("TextButton", { Size = UDim2.new(1, -8, 0, height or 28), LayoutOrder = order, BackgroundColor3 = PAL.CARD,
                 BorderSizePixel = 0, AutoButtonColor = true, Text = "", BackgroundTransparency = 0.1 }, list)
             corner(b, 9)
-            if small and text ~= "" then
-                label(b, { Position = UDim2.fromOffset(10, 5), Size = UDim2.new(1, -16, 0, 18), TextSize = 13, Font = Enum.Font.GothamBold, Text = text, TextTruncate = Enum.TextTruncate.AtEnd })
-                label(b, { Position = UDim2.fromOffset(10, 24), Size = UDim2.new(1, -16, 0, 18), TextSize = 11, TextColor3 = PAL.DIM,
-                    TextTruncate = Enum.TextTruncate.AtEnd, Text = sub or "" })
-                b.MouseButton1Click:Connect(onClick)
-                return b
-            end
             label(b, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 150, 1, 0), TextSize = 12, Font = Enum.Font.GothamBold, Text = text })
             label(b, { Position = UDim2.fromOffset(166, 0), Size = UDim2.new(1, -172, 1, 0), TextSize = 11, TextColor3 = PAL.DIM,
                 TextTruncate = Enum.TextTruncate.AtEnd, Text = sub or "" })
@@ -36760,8 +35909,8 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
                         label(list, { Size = UDim2.new(1, -8, 0, 20), LayoutOrder = n, Font = Enum.Font.GothamBlack, TextSize = 12,
                             TextColor3 = PAL.ACCENT, Text = cat[1]:upper() })
                         n = n + (1)
-                        local holder = make("Frame", { Size = UDim2.new(1, -8, 0, math.ceil(#found / (small and 2 or 3)) * (small and 48 or 40)), LayoutOrder = n, BackgroundTransparency = 1 }, list)
-                        make("UIGridLayout", { CellSize = UDim2.new(1 / (small and 2 or 3), -6, 0, small and 42 or 34), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+                        local holder = make("Frame", { Size = UDim2.new(1, -8, 0, math.ceil(#found / 3) * 40), LayoutOrder = n, BackgroundTransparency = 1 }, list)
+                        make("UIGridLayout", { CellSize = UDim2.new(1 / 3, -6, 0, 34), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
                         for i, it in ipairs(found) do
                             local b = uiButton(holder, it[1], UDim2.new(), UDim2.new(), function() Menu.open(it[2]); f.Visible = false end)
                             b.LayoutOrder = i
@@ -36868,7 +36017,7 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             fill()
         end
         for i, t in ipairs(tabs) do
-            tabBtns[t] = uiButton(side, t, UDim2.new(1, -8, 0, small and 42 or 34), UDim2.new(), function()
+            tabBtns[t] = uiButton(side, t, UDim2.new(1, -8, 0, 34), UDim2.new(), function()
                 if t == "Commands" then cmdCat = "All" end
                 search.Text = ""
                 Hub.setTab(t)
@@ -36876,11 +36025,11 @@ cmdDocs.neu = "neu [on|off] - soft neumorphic windows and controls"
             tabBtns[t].LayoutOrder = i
             pcall(function() tabBtns[t]:SetAttribute("EclipseTab", i) end)
         end
-        uiButton(f, "Run", UDim2.fromOffset(small and 66 or 100, 30), UDim2.fromOffset(W - (small and 80 or 114), HGT - 88), function()
+        uiButton(f, "Run", UDim2.fromOffset(100, 30), UDim2.fromOffset(W - 114, HGT - 88), function()
             if picked then Hub.run(lineFor(picked, pickedUsage))
             elseif argBox.Text ~= "" then Hub.run(argBox.Text) end
         end)
-        uiButton(f, small and "Stop" or "Stop all", UDim2.fromOffset(small and 66 or 100, 28), UDim2.fromOffset(W - (small and 80 or 114), 46), function() Hub.run("breakloops") end, true)
+        uiButton(f, "Stop all", UDim2.fromOffset(100, 28), UDim2.fromOffset(W - 114, 46), function() Hub.run("breakloops") end, true)
         local waitId = 0
         search:GetPropertyChangedSignal("Text"):Connect(function()
             if tab ~= "Commands" and tab ~= "Favourites" then fill(); return end
@@ -36944,9 +36093,7 @@ ALIASES.elite = "hub"
     end
     D.LIST = { -- id, glyph, label, command (the window key is the id unless `panel` says otherwise)
         { "hub", "⌘", "Menu", "menu" },
-        { "players", "👥", "Player list", "players" },
-        { "vcb", "🎤", "Voice chat", "antivcban" }, -- right-click: voice commands on / off
-        { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
+        { "players", "👥", "Player list", "players" }, { "library", "🔮", "Auras", "library" }, { "news", "📰", "News", "news" }, { "credits", "❤", "Credits", "credits" },
         { "reanim", "🕺", "Reanimation", "reanim" },
         { "limbs", "🔗", "Limbs & welding", "limbs" }, { "ifly", "🚀", "Fly & space", "ifly" }, { "move", "🏃", "Movement", "moveui" },
         { "esp", "👁", "ESP", "esp" }, { "emotes", "💃", "Emotes", "emotes" }, { "vfx", "✨", "Shaders & sky", "vfx" },
@@ -36954,10 +36101,10 @@ ALIASES.elite = "hub"
     }
     -- the icons: one sheet of white line icons (tools/make_dock_icons.py), tinted with each button's
     -- text colour; the symbols in D.LIST show until the sheet is downloaded (or if it cannot be)
-    D.ICON_ART = "assets/dock/icons_v4.png"
+    D.ICON_ART = "assets/dock/icons_v3.png"
     D.ICON_CELL, D.ICON_COLS = 128, 4
-    -- (build 223: the Menu / Hub button wears the command-list console icon, the 16th cell; build 323: the first cell is the voice chat microphone)
-    D.ICON_ORDER = { "vcb", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
+    -- (build 223: the Menu / Hub button wears the command-list console icon, the 16th cell; the eclipse is unused)
+    D.ICON_ORDER = { "eclipse", "players", "library", "news", "credits", "reanim", "limbs", "ifly",
         "move", "esp", "emotes", "vfx", "tools", "finder", "settings", "hub" }
     -- pure: the sheet rectangle's top-left corner for a dock id, or nil when the sheet has none
     function D.iconRect(id)
@@ -36994,11 +36141,9 @@ ALIASES.elite = "hub"
         for id in tostring(Cfg.dockOrder or ""):gmatch("[^,]+") do
             if byId[id] and not seen[id] then seen[id] = true; out[#out + 1] = byId[id] end
         end
-        -- one the saved order does not know (new since then) goes to its default place, not to the end
-        for i, d in ipairs(D.LIST) do if not seen[d[1]] then table.insert(out, math.min(i, #out + 1), d) end end
+        for _, d in ipairs(D.LIST) do if not seen[d[1]] then out[#out + 1] = d end end
         return out
     end
-    D.order = order
     local function viewport() local c = workspace.CurrentCamera; return c and c.ViewportSize or Vector2.new(1280, 720) end
     local function isOpen(id) local p = rawget(UIAPI.panels, id); return p ~= nil and p.Visible end -- rawget: reading would build the window
 
@@ -37117,7 +36262,6 @@ ALIASES.elite = "hub"
                 end)
             end)
             b.MouseButton1Click:Connect(function() if not D.moved then press(def) end end)
-            if id == "vcb" then b.MouseButton2Click:Connect(function() if H.listen then H.listen({}) end end) end
         end
 
         local gripFrom
@@ -37181,17 +36325,17 @@ ALIASES.elite = "hub"
         local clock, ping, fps, who = chip(0, 72), chip(78, 68), chip(152, 68), chip(226, 74)
         local from, moved
         S.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch and not from then from, moved = { i.Position, S.Position, i.UserInputType == Enum.UserInputType.Touch and i or nil }, false end
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from, moved = { i.Position, S.Position }, false end
         end)
         table.insert(conns, UserInputService.InputChanged:Connect(function(i)
-            if from and not (from[3] and i ~= from[3]) and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            if from and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
                 local d = i.Position - from[1]
                 if d.Magnitude > 4 then moved = true end
                 S.Position = from[2] + UDim2.fromOffset(d.X, d.Y)
             end
         end))
         table.insert(conns, UserInputService.InputEnded:Connect(function(i)
-            if from and not (from[3] and i ~= from[3]) and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then from = nil end
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from = nil end
         end))
         -- click the badge: hide every open window, click again to bring them back
         local tucked
@@ -37340,8 +36484,10 @@ end
 table.insert(cmds, "dock")
 cmdDocs.dock = "dock [on|off|bottom|top|left|right|free|autohide|reset] - The icon dock: click opens, hold and drag to reorder"
 
--- the low-end PC mode (UIAPI.lowEnd; Performance window): "auto", "on" or "off"
-function UIAPI.setLowEnd(w)
+-- lowend [auto|on|off] - the low-end PC mode (UIAPI.lowEnd)
+function H.lowend(a)
+    local w = (a and a[1] or ""):lower()
+    if w ~= "on" and w ~= "off" and w ~= "auto" then w = UIAPI.lowEnd() and "off" or "on" end
     Cfg.lowEnd = w
     cfgSave()
     if UIAPI.syncFns.performance then UIAPI.syncFns.performance() end
@@ -37349,6 +36495,9 @@ function UIAPI.setLowEnd(w)
     note("Performance", "Low-end PC mode: " .. w .. (w == "auto" and (" (now " .. (UIAPI.lowEnd() and "on" or "off") .. (fps and (", last measured " .. math.floor(fps + 0.5) .. " FPS") or "") .. ")") or "")
         .. " - sky sun, nametag effects, auras, player list rings and polling " .. (UIAPI.lowEnd() and "slowed down" or "at full speed"), LIGHT)
 end
+table.insert(cmds, "lowend")
+cmdDocs.lowend = "lowend [auto|on|off] - Low-end PC mode: Eclipse does less every frame (no sky sun, slower nametag effects / auras, still player list rings, slower polling); auto = on when the game runs under 45 FPS"
+ALIASES.lowspec = "lowend"; ALIASES.potato = "lowend"
 
 function H.statusbar()
     Cfg.statusOn = Cfg.statusOn == false
@@ -43283,7 +42432,7 @@ function H.news(a)
         note("News", "Checking news.json...", LIGHT)
         task.spawn(function() local okD, errD = pcall(function()
             N.pull(true)
-            local lines = { "Eclipse " .. tostring(genv.EclipseBuild) .. " news check" }
+            local lines = { "Eclipse " .. SCRIPT_BUILD .. " news check" }
             for _, l in ipairs(N.trace) do lines[#lines + 1] = l end
             lines[#lines + 1] = "status: " .. tostring(N.status)
             lines[#lines + 1] = "window: " .. (N.window and ("built, " .. (N.list and #N.list:GetChildren() or 0) .. " objects in the list") or "not built yet")
@@ -45548,1351 +44697,6 @@ cmdDocs.roll = "roll - Roll for one of your auras"
 
 
 
--- BEGIN ECLIPSE MIC
--- Voice chat window (`antivcban` / `vc`), self mute, push to talk / push to mute, and mic icons above heads
--- (UIAPI.Mic = MC; owner, build 322: "Fix vc ui and make sure it's similar to m7 without the multiple vc options ...
--- how it also replaces the mic ui appearing above people's heads to solve the disappearing problem when you enable
--- anti vcb"). Written from scratch. While the anti VC ban is on, Roblox's own mic button and its icons over heads no
--- longer follow voice, so Eclipse draws its own.
-;(function()
-    local MC = { held = false, base = nil, listening = false, deaf = false, items = {}, meters = {}, last = 0 }
-    UIAPI.Mic = MC
-    local MUTED, TALKING = "rbxasset://textures/ui/VoiceChat/MicLight/Muted.png", "rbxasset://textures/ui/VoiceChat/MicLight/Talking0.png"
-    -- Eclipse's own icons (tools/make_dock_icons.py): Roblox's file names for these change and a missing one draws nothing
-    MC.art = { on = TALKING, off = MUTED }
-    function MC.loadArt()
-        if MC.artAsked then return end
-        MC.artAsked = true
-        task.spawn(function()
-            for key, file in pairs({ on = "assets/voice/mic_v1.png", off = "assets/voice/mic_off_v1.png" }) do
-                local ok, img = pcall(urlImageAsset, SETTINGS.Auras.assetBase .. file, "voice")
-                if ok and img then MC.art[key] = img else MC.artFailed = true end
-            end
-            if MC.repaint then MC.repaint() end
-        end)
-    end
-    local internal
-    pcall(function() internal = game:GetService("VoiceChatInternal") end)
-    --// MIC-BEGIN
-    -- pure: is your mic closed? base = your own mute choice, held = the key / button is down
-    function MC.wantMuted(mode, held, base)
-        if mode == "talk" then return base ~= false and not held end
-        if mode == "mute" then return base == true or held == true end
-        return base == true
-    end
-    -- pure: the loudness shown (0-1): rises fast, falls slowly
-    function MC.smooth(was, peak)
-        peak = tonumber(peak) or 0
-        if peak ~= peak then peak = 0 end
-        was = was or 0
-        if peak > was then return was * 0.28 + peak * 0.72 end
-        return was * 0.8 + peak * 0.2
-    end
-    -- pure: which icon a click at x, y hits: the closest within `reach` px, the nearer player when two are level
-    function MC.pick(spots, x, y, reach)
-        local best, bestD, bestDepth
-        for _, s in ipairs(spots) do
-            local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
-            if d <= reach and (not best or d < bestD - 1 or (d <= bestD + 1 and s.depth < bestDepth)) then
-                best, bestD, bestDepth = s.uid, d, s.depth
-            end
-        end
-        return best
-    end
-    function MC.clock(sec)
-        sec = math.max(0, math.floor(tonumber(sec) or 0))
-        return string.format("%02d:%02d", math.floor(sec / 60), sec % 60)
-    end
-    --// MIC-END
-    function MC.device(p)
-        local d
-        pcall(function() d = p:FindFirstChildWhichIsA("AudioDeviceInput", true) end)
-        if not d and p.Character then pcall(function() d = p.Character:FindFirstChildWhichIsA("AudioDeviceInput", true) end) end
-        return d
-    end
-    local function paused()
-        local ok, v = pcall(function() return internal:IsPublishPaused() end)
-        if ok and type(v) == "boolean" then return v end
-    end
-    -- Eclipse only holds the mic when one of its own controls is in use; otherwise Roblox's mic button stays in charge
-    -- (nor while the bypass is working: it needs the mic open, and push to talk used to close it again at once)
-    function MC.managed() return not MC.handedOver and (VCB.state == "active" or (Cfg.micMode ~= "toggle" and VCB.state ~= "running")) end
-    function MC.muted()
-        if MC.managed() then return MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
-        local d = MC.device(plr)
-        if d and (d.Muted or not d.Active) then return true end
-        return paused() == true
-    end
-    local shown = {}
-    local function paint() for _, fn in ipairs(shown) do pcall(fn) end end
-    MC.repaint = paint
-    -- What the mic does, for `vc debug`: every change of the voice switch and of the device's Active, and what Eclipse did.
-    MC.events = {}
-    function MC.log(text)
-        MC.events[#MC.events + 1] = string.format("%.1f  %s", os.clock() - (MC.t0 or 0), text)
-        if #MC.events > 40 then table.remove(MC.events, 1) end
-    end
-    -- The mic device's Active = "is recording". Setting it can make Roblox's own voice code close the mic again (the
-    -- owner's second report: switch closed and Active false while Eclipse held both open), so it is one way of several.
-    function MC.setActive(d, on)
-        if not d then return false end
-        local function done(how) if d.Active == on then MC.activeHow = how; return true end end
-        if d.Active == on then return true end
-        local ok, why = pcall(function() d.Active = on end)
-        if done("directly") then return true end
-        if type(sethiddenproperty) == "function" then
-            pcall(sethiddenproperty, d, "Active", on)
-            if done("sethiddenproperty") then return true end
-        end
-        local setId = (type(setthreadidentity) == "function" and setthreadidentity) or (type(setidentity) == "function" and setidentity)
-        local getId = (type(getthreadidentity) == "function" and getthreadidentity) or (type(getidentity) == "function" and getidentity)
-        if setId and getId then
-            local okI, was = pcall(getId)
-            if okI and was then
-                for _, id in ipairs({ 8, 7 }) do
-                    pcall(setId, id)
-                    pcall(function() d.Active = on end)
-                    if d.Active == on then break end
-                end
-                pcall(setId, was)
-                if done("thread identity") then return true end
-            end
-        end
-        MC.activeHow = "REFUSED" .. (ok and "" or ": " .. tostring(why):sub(1, 80))
-        return false
-    end
-    -- voice commands may listen while you are muted (off by default: only the publish switch keeps others from hearing you)
-    function MC.hears() return MC.listening and Cfg.micHearMuted == true end
-    -- Muted = the publish switch closed and the server told "off", as Roblox's own mic button does it. Builds 322-324 also muted the mic device,
-    -- and Roblox's own mic button does not undo that: you stayed silent, anti VC ban never saw your mic open and voice
-    -- commands heard nothing. The device is only muted when the switch does not close, and given back as soon as it does.
-    -- With Roblox's own mic button in charge, a mute from Eclipse is done once (base goes back to nil) and not held.
-    function MC.unstick()
-        if not MC.devMuted then return end
-        local d = MC.devMuted
-        MC.devMuted = nil
-        pcall(function() d.Muted = false end)
-    end
-    local function muteDevice()
-        local d = MC.device(plr)
-        if d and not d.Muted and pcall(function() d.Muted = true end) then MC.devMuted = d end
-    end
-    -- Unmuting: after the bypass it is not known which way Roblox accepts, so they are tried one at a time and judged by
-    -- what counts: the switch stays open and the mic gives sound (a live mic is never exactly silent). The way that
-    -- worked is used from then on.
-    local function publish(v) return pcall(function() internal:PublishPause(v) end) end
-    local function ownLevel()
-        local d = MC.device(plr)
-        local m = MC.own
-        if m and (m.device ~= d or not m.an.Parent) then pcall(function() m.an:Destroy() end); MC.own, m = nil, nil end
-        if not m and d then
-            local ok, made = pcall(function()
-                local an = make("AudioAnalyzer", { Name = "EclipseOwnMeter" }, d)
-                make("Wire", { SourceInstance = d, TargetInstance = an }, an)
-                return { an = an, device = d }
-            end)
-            if ok then MC.own = made; m = made end
-        end
-        local v = 0
-        if m then pcall(function() v = tonumber(m.an.PeakLevel) or 0 end) end
-        if v > 0 then MC.heardAt = os.clock(); MC.best = math.max(MC.best or 0, v) end
-        return v
-    end
-    local function robloxButton()
-        local t = VCB.micToggle
-        if not (t and t.Parent) then
-            t = nil
-            pcall(function()
-                for _, node in ipairs(game:GetService("CoreGui"):GetDescendants()) do if node.Name == "toggle_mic_mute" then t = node end end
-            end)
-            VCB.micToggle = t
-        end
-        if not t then return nil end
-        local hit
-        for _, node in ipairs(t:GetDescendants()) do
-            if node.Name:find("IconHitArea", 1, true) then return t, node end
-            if not hit and node:IsA("GuiButton") then hit = node end
-        end
-        return t, hit -- (the picture is under IntegrationIcon > 1)
-    end
-    -- The server decides whether a mic counts (Roblox's own VoiceDefault server script): the client tells it through the
-    -- RemoteEvent SetUserActive and the server sets the mic device's Active, which then comes back to everyone. When
-    -- voice ends Roblox's client sends false; after the bypass joined again nobody sent true, because the handler that
-    -- does it is the one the bypass switches off. Setting Active only on this PC gets undone at once.
-    function MC.remote()
-        local ev = MC.activeRemote
-        if ev and ev.Parent then return ev end
-        ev = nil
-        pcall(function() ev = game:GetService("RobloxReplicatedStorage"):FindFirstChild("SetUserActive") end)
-        MC.activeRemote = ev
-        return ev
-    end
-    local function tellServer(on)
-        local ev = MC.remote()
-        local ok, why = false, "no SetUserActive remote here"
-        if ev then ok, why = pcall(function() ev:FireServer(on) end) end
-        MC.told = ok and ("told " .. (on and "on" or "off")) or ("FAILED: " .. tostring(why):sub(1, 80))
-        return ok
-    end
-    -- Roblox's button must agree, or its voice manager closes what it believes is muted. Its picture says what it thinks;
-    -- it is only pressed when that differs, and only without anti VC ban (build 336).
-    local function syncRoblox(open)
-        if VCB.state ~= "idle" then return end
-        local t, hit = robloxButton()
-        local img
-        pcall(function() img = t:FindFirstChild("IntegrationIcon", true):FindFirstChild("1").Image:lower() end)
-        if not hit or not img then return end
-        local thinks -- true = open
-        if img:find("unmuted", 1, true) or img:find("talking", 1, true) then thinks = true elseif img:find("muted", 1, true) then thinks = false end
-        if thinks == nil or thinks == open then return end
-        local ok = type(firesignal) == "function" and pcall(firesignal, hit.Activated)
-        if not ok then ok = pcall(function() for _, c in ipairs(getconnections(hit.Activated)) do c:Fire() end end) end
-        MC.log("Roblox's button showed " .. (thinks and "open" or "muted") .. ": pressed " .. (ok and "" or "FAILED"))
-        return true
-    end
-    MC.WAYS = {
-        { "the voice switch and the server", function() syncRoblox(true); publish(false); tellServer(true) end },
-        { "the server, this PC, then the switch", function() tellServer(true); MC.setActive(MC.device(plr), true); publish(false) end },
-        { "everything off, a second, on again", function(still)
-            tellServer(false); publish(true)
-            task.wait(1)
-            if still() then publish(false); tellServer(true) end
-        end },
-    }
-    function MC.open()
-        local token = {}
-        MC.opening = token
-        local first = MC.way or 1
-        local function still() return MC.opening == token and MC.managed() and not MC.wantMuted(Cfg.micMode, MC.held, MC.base) end
-        MC.log("unmute: " .. MC.WAYS[first][1])
-        task.spawn(function() -- (runs at once up to its first wait: push to talk is not held up)
-            local usable = MC.WAYS[first][2](still)
-            local quiet -- a way that stays open but gives no sound
-            for n = 0, #MC.WAYS - 1 do
-                local i = (first - 1 + n) % #MC.WAYS + 1
-                if n > 0 then
-                    MC.log("next: " .. MC.WAYS[i][1])
-                    usable = MC.WAYS[i][2](still)
-                end
-                if usable ~= false then
-                    local shut, peak, recording = 0, 0, false
-                    for _ = 1, 12 do
-                        task.wait(0.1)
-                        if not still() then if MC.opening == token then MC.opening = nil end return end
-                        shut = paused() == true and shut + 1 or 0
-                        peak = math.max(peak, ownLevel())
-                        local d = MC.device(plr)
-                        recording = d ~= nil and d.Active == true
-                    end
-                    MC.log(string.format("  -> switch %s, recording %s, level %.5f, server %s", shut > 0 and "CLOSED" or "open", tostring(recording), peak, tostring(MC.told)))
-                    if shut == 0 and (recording or peak > 0) then
-                        MC.way, MC.unsure, MC.opening, MC.recorded = i, nil, nil, recording
-                        MC.log("keeping it"); paint(); return
-                    end
-                    if shut == 0 then quiet = quiet or i end
-                    if MC.way == i and shut == 0 then MC.opening = nil; return end -- it worked before: you are just silent
-                else
-                    MC.log("  -> not possible here")
-                end
-            end
-            if quiet then -- open, but no way gave sound: stay with the first that stays open
-                MC.way, MC.unsure, MC.recorded = quiet, true, false
-                MC.log("open but not recording; staying with " .. MC.WAYS[quiet][1])
-                MC.WAYS[quiet][2](still)
-                note("Mic", "The voice switch is open but Roblox does not record your mic. `vc debug` shows the details", RED)
-            elseif still() then MC.giveBack("no way keeps the mic open") end
-            if MC.opening == token then MC.opening = nil end
-            paint()
-        end)
-    end
-    -- Eclipse stops holding the mic and Roblox's own button comes back
-    function MC.giveBack(why)
-        MC.log("given back to Roblox: " .. why)
-        MC.handedOver, MC.base, MC.opening = true, nil, nil
-        local t = robloxButton()
-        pcall(function() t.Visible = true end)
-        note("Mic", "Roblox keeps closing your mic. Its own mic button is back in the top bar: use that one", RED)
-        paint()
-    end
-    function MC.apply()
-        if VCB.state == "running" then paint(); return end
-        local once = not MC.managed()
-        if once and MC.base == nil then paint(); return end
-        local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
-        local d = MC.device(plr)
-        MC.dev, MC.applied = d, want
-        VCB.muted, MC.mine = want, want
-        if want then
-            MC.opening = nil
-            if want ~= MC.wasMuted then MC.log("mute") end
-            if not publish(true) then muteDevice() end
-            if want ~= MC.wasMuted and not MC.hears() then tellServer(false) end -- as Roblox's own mute does
-            if (want ~= MC.wasMuted or MC.force) and not MC.hears() then syncRoblox(false) end
-        else
-            MC.devMuted, MC.wrongSince = nil, nil
-            if d and d.Muted then pcall(function() d.Muted = false end) end
-            if once then syncRoblox(true); publish(false); tellServer(true) elseif not MC.opening then MC.open() end
-        end
-        if once then MC.base = nil end
-        if want ~= MC.wasMuted then MC.wasMuted, MC.since = want, os.clock() end
-        if UIAPI.voiceRefresh then pcall(UIAPI.voiceRefresh) end
-        paint()
-    end
-    VCB.applyPaused = function(value) MC.base = value and true or false; MC.apply() end
-    function MC.mute(on)
-        if not on then
-            MC.reopens = 0
-            if MC.deafMic then -- speaking again: you hear the others again as well
-                local was = MC.deafMic
-                MC.deafMic = nil
-                if not was.deaf then MC.setDeaf(false) end
-            end
-        end
-        MC.base, MC.held = on and true or false, false
-        MC.force = true -- asked for by hand: Roblox's button is brought in line even if Eclipse believed this already
-        MC.apply()
-        MC.force = nil
-    end
-    function MC.letGo() -- Eclipse holds nothing any more: Roblox's own mic button is in charge
-        MC.unstick()
-        Cfg.micMode, MC.base, MC.held, MC.opening, MC.handedOver, MC.applied = "toggle", nil, false, nil, nil, nil
-        MC.way, MC.reopens, MC.shutSince, MC.wrongSince = nil, nil, nil, nil
-        local d = MC.device(plr)
-        if d and d.Muted then pcall(function() d.Muted = false end) end
-        cfgSave()
-        paint()
-    end
-    function MC.setListening(on)
-        MC.listening = on and true or false
-        if MC.managed() and MC.mine then tellServer(MC.hears()) end -- "Hear me while I am muted" keeps it recording
-    end
-    function MC.setMode(mode)
-        if mode ~= "talk" and mode ~= "mute" then mode = "toggle" end
-        Cfg.micMode = mode
-        MC.held = false
-        if mode == "talk" then MC.base = true elseif mode == "mute" then MC.base = false end
-        cfgSave()
-        MC.apply()
-    end
-    -- the key or the on-screen button went down / up
-    function MC.press()
-        if Cfg.micMode == "toggle" then MC.mute(not MC.muted()); return end
-        if Cfg.micMode == "mute" and MC.base == true then MC.mute(false); return end -- muted by hand: the first press opens
-        MC.held = true
-        MC.token = (MC.token or 0) + 1
-        MC.apply()
-    end
-    function MC.release()
-        if not MC.held then return end
-        local mine = MC.token
-        local function up() if MC.token == mine and MC.held then MC.held = false; MC.apply() end end
-        if Cfg.micMode == "talk" then task.delay(0.15, up) else up() end -- the last syllable is not cut off
-    end
-    local function isKey(input)
-        local k = Cfg.micKey
-        return k ~= "" and (input.KeyCode.Name == k or input.UserInputType.Name == k)
-    end
-    table.insert(conns, UserInputService.InputBegan:Connect(function(input)
-        if not isKey(input) or UIAPI.capturingKey or UserInputService:GetFocusedTextBox() then return end
-        if Pup.pupL and Pup.pupL.keybindListening then return end
-        MC.press()
-    end))
-    table.insert(conns, UserInputService.InputEnded:Connect(function(input) if isKey(input) then MC.release() end end))
-    table.insert(conns, UserInputService.WindowFocusReleased:Connect(function() MC.release() end))
-
-    MC.t0 = os.clock()
-
-    -- everyone else, at once
-    function MC.setDeaf(on)
-        MC.deaf = on and true or false
-        MC.deafened = MC.deafened or {}
-        MC.spared = {}
-        if on then return MC.keepDeaf() end
-        for uid in pairs(MC.deafened) do
-            local p = Players:GetPlayerByUserId(uid)
-            if p then Mute.set(p, false) else Mute.players[uid] = nil end
-        end
-        MC.deafened = {}
-        paint()
-    end
-    -- deafen: you hear nobody and nobody hears you; undeafen gives your mic back the way it was. Unmuting ends it too.
-    function MC.setDeafened(on)
-        on = on and true or false
-        if on == (MC.deafMic ~= nil) then return end
-        if on then
-            local was = { base = MC.base, muted = MC.muted(), deaf = MC.deaf }
-            MC.setDeaf(true)
-            MC.mute(true)
-            MC.deafMic = was
-        else
-            local was = MC.deafMic
-            MC.deafMic = nil
-            if not was.deaf then MC.setDeaf(false) end
-            if not was.muted then MC.mute(false)
-            elseif Cfg.micMode ~= "toggle" then MC.base = was.base; MC.apply() end
-        end
-        paint()
-    end
-    pcall(function() -- someone joins while everyone is muted: silent from their first word
-        table.insert(conns, Players.PlayerAdded:Connect(function() if MC.deaf then MC.keepDeaf() end end))
-    end)
-    function MC.keepDeaf()
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= plr and not Mute.players[p.UserId] and not (MC.spared and MC.spared[p.UserId]) then MC.deafened[p.UserId] = true; Mute.set(p, true) end
-        end
-        paint()
-    end
-
-    ------------------------------------------------------------ mic icons above heads
-    function MC.iconsOn()
-        if Cfg.micIcons == false or UIAPI.isAltClient() then return false end
-        if VCB.state == "active" or Cfg.micUi == true then return true end
-        local now = os.clock()
-        if now - (MC.voiceAt or -9) > 1 then MC.voiceAt = now; MC.inVc = MC.device(plr) ~= nil end -- you are in voice
-        return MC.inVc == true
-    end
-    -- Roblox's own voice bubble (white, a microphone or speaker): CoreGui.ExperienceChat.bubbleChat.BubbleChat_<id>.PlayerButtons with a
-    -- MicrophoneBubble in it, next to the list of chat bubbles, which stays. Hidden while Eclipse's icons are on, given back after.
-    MC.bubbles = setmetatable({}, { __mode = "k" })
-    local function bubbleRoot()
-        local r = MC.bubbleRoot
-        if r and r.Parent then return r end
-        r = nil
-        pcall(function() r = CoreGui:FindFirstChild("ExperienceChat"):FindFirstChild("bubbleChat") end)
-        MC.bubbleRoot = r
-        return r
-    end
-    function MC.hideBubbles()
-        local r = bubbleRoot()
-        if not r then return end
-        for _, bb in ipairs(r:GetChildren()) do
-            local b = bb:FindFirstChild("PlayerButtons")
-            if b and b.Visible and b:FindFirstChild("MicrophoneBubble", true) then MC.bubbles[b] = true; b.Visible = false end
-        end
-    end
-    function MC.showBubbles()
-        for b in pairs(MC.bubbles) do pcall(function() b.Visible = true end) end
-        table.clear(MC.bubbles)
-    end
-    table.insert(cleanups, MC.showBubbles)
-    -- Games on Roblox's older voice have no mic device to measure: voice's participant list says who is talking there.
-    MC.signals, MC.inVoice = {}, {}
-    pcall(function()
-        table.insert(conns, internal.ParticipantsStateChanged:Connect(function(_, _, states)
-            for _, st in pairs(type(states) == "table" and states or {}) do
-                local uid = type(st) == "table" and tonumber(st.userId)
-                if uid then MC.inVoice[uid] = true end
-                if uid then MC.signals[uid] = (st.isSignalActive == true and st.isMuted ~= true) or nil end
-            end
-        end))
-    end)
-    pcall(function() -- voice's own opinion on whether your mic gives sound (for `vc debug`)
-        table.insert(conns, internal.PlayerMicActivitySignalChange:Connect(function(info)
-            if type(info) == "table" and info.isActive == true then MC.voiceHeard = os.clock() end
-            if type(info) == "table" then MC.selfTalks = info.isActive == true end
-        end))
-    end)
-    local function dropMeter(uid)
-        local m = MC.meters[uid]
-        MC.meters[uid] = nil
-        if m then pcall(function() m.box:Destroy() end) end
-    end
-    local function meter(p)
-        local uid, d = p.UserId, MC.device(p)
-        local m = MC.meters[uid]
-        if m and (m.device ~= d or not m.box.Parent) then dropMeter(uid); m = nil end
-        if m or not d then return m and m.analyzer end
-        local ok, made = pcall(function()
-            -- the meter sits on the mic device itself, its wire on the meter
-            local an = make("AudioAnalyzer", { Name = "EclipseVoiceMeter" }, d)
-            local wire = make("Wire", { SourceInstance = d, TargetInstance = an }, an)
-            return { box = an, analyzer = an, device = d, wire = wire }
-        end)
-        if ok and not Mute.players[uid] and not d.Muted then
-            task.spawn(function() -- a short local off / on starts the sound flowing into a new meter
-                pcall(function() d.Muted = true end)
-                task.wait(0.08)
-                if not Mute.players[uid] then pcall(function() d.Muted = false end) end
-            end)
-        end
-        if not ok then MC.meterError = tostring(made); return nil end
-        MC.meters[uid] = made
-        return made.analyzer
-    end
-    local function dropIcon(uid)
-        local it = MC.items[uid]
-        MC.items[uid] = nil
-        if it then pcall(function() it.gui:Destroy() end) end
-    end
-    -- a short glide between two steps, so the icons do not jump ten times a second
-    local function glide(obj, props)
-        if TweenService and not UIAPI.lowEnd() then
-            if pcall(function() TweenService:Create(obj, TweenInfo.new(0.14, Enum.EasingStyle.Quad), props):Play() end) then return end
-        end
-        for k, v in pairs(props) do obj[k] = v end
-    end
-    -- Clicking an icon does what Roblox's own does without anti VC ban: someone else's = mute / unmute them for you,
-    -- your own = your mic. One click can arrive twice (the button and the check by position), so the second is dropped.
-    local stepIcons
-    function MC.clickIcon(uid)
-        local now = os.clock()
-        if MC.clicked == uid and now - (MC.clickedAt or 0) < 0.2 then return end
-        MC.clicked, MC.clickedAt = uid, now
-        if uid == plr.UserId then
-            if VCB.state ~= "running" then MC.mute(not MC.muted()) end
-        else
-            local p = Players:GetPlayerByUserId(uid)
-            if not p then return end
-            local on = not Mute.players[uid]
-            if MC.deaf then MC.spared[uid] = not on or nil end -- "mute everyone" does not take this one back
-            Mute.set(p, on)
-        end
-        if MC.iconsOn() then pcall(stepIcons, now) end
-    end
-    local LIFT, FAR = 3.2, 80 -- studs over the root, and how far icons are drawn
-    -- the icon at a place on the screen (nil = under the mouse / the last touch), without needing its button to get the click
-    function MC.iconUnder(at)
-        at = at or MC.pointer
-        local cam = workspace.CurrentCamera
-        if not at or not cam or not MC.iconsOn() then return nil end
-        local spots = {}
-        for uid, it in pairs(MC.items) do
-            local root = it.gui.Enabled and it.gui.Adornee
-            if root and root.Parent then
-                local pos = root.Position + Vector3.new(0, LIFT, 0)
-                local v, seen = cam:WorldToScreenPoint(pos) -- the same origin as InputObject.Position
-                if seen and (pos - cam.CFrame.Position).Magnitude <= FAR then spots[#spots + 1] = { uid = uid, x = v.X, y = v.Y, depth = v.Z } end
-            end
-        end
-        return MC.pick(spots, at.X, at.Y, UserInputService.TouchEnabled and 22 or 16)
-    end
-    local function isClick(input)
-        return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
-    end
-    table.insert(conns, UserInputService.InputBegan:Connect(function(input, taken)
-        if not isClick(input) then return end
-        MC.pointer = input.Position
-        MC.downOn = not taken and MC.iconUnder(input.Position) or nil -- taken = a button or window got it
-    end))
-    table.insert(conns, UserInputService.InputEnded:Connect(function(input)
-        if not isClick(input) then return end
-        MC.pointer = input.Position
-        local uid = MC.downOn
-        MC.downOn = nil
-        if uid and MC.iconUnder(input.Position) == uid then MC.clickIcon(uid) end -- pressed and let go on the same icon
-    end))
-    local function icon(p, root)
-        local it = MC.items[p.UserId]
-        if it and it.gui.Parent then
-            if it.gui.Adornee ~= root then it.gui.Adornee = root end
-            return it
-        end
-        local gui = make("BillboardGui", { Name = "EclipseVoice_" .. p.UserId, Size = UDim2.fromOffset(30, 30), AlwaysOnTop = true,
-            StudsOffsetWorldSpace = Vector3.new(0, LIFT, 0), MaxDistance = FAR, LightInfluence = 0, ResetOnSpawn = false,
-            Active = true, Enabled = false, Adornee = root })
-        local ring = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.8, 0.8),
-            BackgroundColor3 = Color3.fromRGB(120, 255, 176), BackgroundTransparency = 0.7, BorderSizePixel = 0 }, gui)
-        corner(ring, 99)
-        local chip = make("ImageButton", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.72, 0.72),
-            BackgroundColor3 = Color3.fromRGB(18, 18, 22), BackgroundTransparency = 0.15, BorderSizePixel = 0, AutoButtonColor = false,
-            Image = "", ScaleType = Enum.ScaleType.Fit }, gui)
-        corner(chip, 99)
-        local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.78, 0.78),
-            BackgroundTransparency = 1, Image = MC.art.on, ScaleType = Enum.ScaleType.Fit }, chip)
-        chip.MouseButton1Click:Connect(function() MC.clickIcon(p.UserId) end)
-        pcall(function() -- the pointer over an icon: it stands out, so you see what a click will hit
-            chip.MouseEnter:Connect(function() glide(chip, { Size = UDim2.fromScale(0.84, 0.84), BackgroundTransparency = 0 }) end)
-            chip.MouseLeave:Connect(function() glide(chip, { Size = UDim2.fromScale(0.72, 0.72), BackgroundTransparency = 0.15 }) end)
-        end)
-        parentGui(gui)
-        it = { gui = gui, ring = ring, chip = chip, pic = pic, level = 0, talked = 0 }
-        MC.items[p.UserId] = it
-        return it
-    end
-    function stepIcons(now)
-        MC.loadArt()
-        local here = {}
-        -- With the bypass on Roblox's icons are gone, so everyone in voice keeps one to click, you included. Without it
-        -- ("Always show it") Roblox still draws those, and Eclipse's only show while there is something to show.
-        -- (build 340) Roblox's bubbles are hidden now, so Eclipse's icon always stands in for them.
-        local always = true
-        for _, p in ipairs(Players:GetPlayers()) do
-            local me = p == plr
-            local root = (always or not me) and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-            if root and not Hide.map[p.UserId] then
-                here[p.UserId] = true
-                local muted = Mute.players[p.UserId] == true
-                if me then muted = MC.muted() end
-                local d = MC.device(p)
-                local it = icon(p, root)
-                local peak = 0
-                if me then
-                    if not muted then peak = ownLevel() end
-                else
-                    local an = meter(p)
-                    if an then pcall(function() peak = an.PeakLevel end) end
-                end
-                it.level = MC.smooth(it.level, peak)
-                local loud = math.clamp(it.level * 4, 0, 1)
-                if loud > 0.035 then it.talked = now
-                elseif MC.signals[p.UserId] then it.talked = now; loud = math.max(loud, 0.4) end -- voice's own "is talking" flag
-                local talking = not muted and now - it.talked < 0.45
-                local on = (muted and (not me or d ~= nil or VCB.state == "active")) or talking or (always and ((me and VCB.state == "active") or d ~= nil or MC.inVoice[p.UserId] == true))
-                if it.gui.Enabled ~= on then it.gui.Enabled = on end
-                if on then
-                    -- muted = red; talking = greener and wider with loudness; closed = they muted themselves; idle = open, silent
-                    local look = muted and "muted" or talking and "talking" or (d and d.Active == false) and "closed" or "idle"
-                    it.pic.Image = (look == "muted" or look == "closed") and MC.art.off or MC.art.on
-                    if it.look ~= look then it.chip.BackgroundColor3 = muted and Color3.fromRGB(46, 14, 22) or Color3.fromRGB(18, 18, 22) end
-                    if look == "talking" or it.look ~= look then -- the still ones are only drawn when they change
-                        local c = muted and Color3.fromRGB(255, 95, 112) or talking and Color3.fromRGB(math.floor(235 - loud * 115), 255, math.floor(245 - loud * 69))
-                            or Color3.fromRGB(190, 190, 200)
-                        local size = muted and 0.84 or 0.78 + (talking and loud or 0) * 0.22
-                        glide(it.pic, { ImageColor3 = c })
-                        glide(it.ring, { BackgroundColor3 = c, Size = UDim2.fromScale(size, size), BackgroundTransparency = muted and 0.55 or talking and 0.75 - loud * 0.45 or 1 })
-                    end
-                    it.look = look
-                end
-            end
-        end
-        for uid in pairs(MC.items) do if not here[uid] then dropIcon(uid) end end
-        for uid in pairs(MC.meters) do if not here[uid] then dropMeter(uid) end end
-    end
-    function MC.clearIcons()
-        for uid in pairs(MC.items) do dropIcon(uid) end
-        for uid in pairs(MC.meters) do dropMeter(uid) end
-        MC.signals = {}
-    end
-
-    ------------------------------------------------------------ the floating mic button
-    local LIVE, OFF = Color3.fromRGB(120, 230, 150), Color3.fromRGB(255, 95, 112)
-    function MC.buttonText()
-        local muted, mode = MC.muted(), Cfg.micMode
-        local key = Cfg.micKey ~= "" and Cfg.micKey or "here"
-        if MC.deafMic then return "Deafened  " .. MC.clock(os.clock() - (MC.since or os.clock())) end
-        if mode == "talk" and muted then return "Hold " .. key .. " to talk" end
-        if mode == "mute" and not muted then return "Live - hold " .. key .. " to mute" end
-        return (muted and "Muted  " or "Live  ") .. MC.clock(os.clock() - (MC.since or os.clock()))
-    end
-    local function wantPill() return VCB.state == "active" or Cfg.micMode ~= "toggle" or (Cfg.micUi == true and not UIAPI.isAltClient()) end
-    -- hold or tap like the mic key; a touch the system takes over (Cancel) lets go too, so push to talk never stays open
-    function MC.holdable(b)
-        b.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton2 then MC.setDeafened(not MC.deafMic); return end
-            if not isClick(input) then return end
-            MC.press()
-            local c
-            c = input.Changed:Connect(function()
-                local st = input.UserInputState
-                if st == Enum.UserInputState.End or st == Enum.UserInputState.Cancel then c:Disconnect(); MC.release() end
-            end)
-        end)
-    end
-    MC.ownLevel = ownLevel
-    local function buildPill()
-        MC.loadArt()
-        local gui = make("ScreenGui", { Name = "EclipseMicButton", ResetOnSpawn = false, DisplayOrder = 44, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
-        local pos = type(Cfg.micPill) == "table" and Cfg.micPill or {}
-        local touch = UIAPI.Mobile.on()
-        local h = touch and 48 or 38 -- finger-sized on a phone or tablet
-        local f = make("Frame", { Size = UDim2.fromOffset(196 + 2 * h - 38, h), Position = UDim2.new(tonumber(pos.xs) or 0.5, tonumber(pos.x) or -98, tonumber(pos.ys) or 0, tonumber(pos.y) or 58),
-            BackgroundColor3 = PAL.PANEL, BackgroundTransparency = 0.08, BorderSizePixel = 0, Active = true }, gui)
-        corner(f, h / 2)
-        local rim = stroke(f, PAL.STROKE, 1, 0.1)
-        local grab = make("TextButton", { Size = UDim2.fromOffset(28, h), BackgroundTransparency = 1, Text = "⋮⋮", TextColor3 = PAL.DIM, TextSize = 14,
-            Font = Enum.Font.GothamBold, AutoButtonColor = false }, f) -- drag here
-        makeDraggable(grab, f)
-        local b = make("TextButton", { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -28 - h, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, f)
-        local img = make("ImageLabel", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0), Size = UDim2.fromOffset(h - 16, h - 16), BackgroundTransparency = 1, Image = MC.art.off, ScaleType = Enum.ScaleType.Fit }, b)
-        local text = label(b, { Position = UDim2.fromOffset(h - 6, 0), Size = UDim2.new(1, -h + 6, 1, 0), Text = "", TextSize = touch and 13 or 12, Font = Enum.Font.GothamBold,
-            TextTruncate = Enum.TextTruncate.AtEnd })
-        local deaf = make("TextButton", { Position = UDim2.new(1, -h, 0, 0), Size = UDim2.fromOffset(h, h), BackgroundTransparency = 1, Text = "🎧", TextSize = touch and 18 or 14,
-            TextColor3 = PAL.DIM, Font = Enum.Font.GothamBold, AutoButtonColor = false }, f)
-        deaf.MouseButton1Click:Connect(function() MC.setDeafened(not MC.deafMic) end)
-        pcall(function()
-            for _, x in ipairs({ text, deaf, grab }) do x:SetAttribute("EclipseNoFit", true) end
-            f:SetAttribute("EclipseSound", "none")
-        end)
-        local level = make("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -4), Size = UDim2.fromOffset(0, 2), BackgroundColor3 = LIVE, BorderSizePixel = 0 }, f)
-        corner(level, 1)
-        MC.holdable(b)
-        task.defer(function() pcall(UIAPI.Mobile.clamp, f) end) -- a place saved on a bigger or turned screen
-        parentGui(gui)
-        -- grows in when it appears (a UIScale: its Position is the place you dragged it to)
-        local grow = make("UIScale", { Scale = 0.7 }, f)
-        glide(grow, { Scale = 1 })
-        MC.pill = { gui = gui, frame = f, img = img, text = text, rim = rim, line = level, deaf = deaf }
-    end
-    local function paintPill()
-        if not wantPill() then
-            if MC.pill then MC.pill.gui:Destroy(); MC.pill = nil end
-            return
-        end
-        if not MC.pill or not MC.pill.gui.Parent then buildPill() end
-        local L, muted = MC.pill, MC.muted()
-        L.img.Image = muted and MC.art.off or MC.art.on
-        local color = muted and OFF or LIVE
-        if L.shut ~= muted then -- live <-> muted: the rim flashes thick and settles
-            if L.shut ~= nil then L.rim.Thickness = 3; glide(L.rim, { Thickness = 1 }) end
-            L.shut = muted
-            L.rim.Color = color
-            glide(L.img, { ImageColor3 = color })
-        end
-        L.deaf.TextTransparency = MC.deafMic and 0 or 0.5
-        local t = MC.buttonText()
-        if L.text.Text ~= t then L.text.Text = t end
-    end
-    shown[#shown + 1] = paintPill
-    -- the line under the text shows that your mic gives sound
-    local function stepLevel()
-        local L = MC.pill
-        if not L then return end
-        local peak = 0
-        if not MC.muted() then
-            peak = ownLevel()
-            if peak == 0 and MC.selfTalks and not MC.device(plr) then peak = 0.12 end
-        end
-        MC.pillLevel = MC.smooth(MC.pillLevel, peak)
-        local w = math.floor(math.min(1, MC.pillLevel * 4) * 150)
-        if w ~= L.width then L.width = w; glide(L.line, { Size = UDim2.fromOffset(w, 2) }) end
-    end
-    UIAPI.Mobile.listeners = UIAPI.Mobile.listeners or {}
-    table.insert(UIAPI.Mobile.listeners, function() if MC.pill then task.defer(function() if MC.pill then pcall(UIAPI.Mobile.clamp, MC.pill.frame) end end) end end)
-    table.insert(VCB.listeners, function()
-        if VCB.state == "running" then MC.handedOver, MC.way, MC.reopens = nil, nil, 0 end -- a new run starts afresh
-        paint()
-    end)
-
-    -- keeps everything in step: a new mic device after joining voice again or a respawn, someone new while everyone is
-    -- muted, Roblox's stale mic button, the clock on the button, where the button was dragged to
-    table.insert(conns, RunService.Heartbeat:Connect(function()
-        local now = os.clock()
-        if MC.iconsOn() then
-            if now - (MC.iconAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then
-                MC.iconAt = now
-                local ok, err = pcall(stepIcons, now)
-                if not ok then MC.iconError = tostring(err) end -- shown by `vc debug`
-            end
-            pcall(MC.hideBubbles)
-        elseif next(MC.items) or next(MC.meters) or next(MC.bubbles) then MC.clearIcons(); MC.showBubbles() end
-        if MC.pill and now - (MC.levelAt or 0) >= (UIAPI.lowEnd() and 0.25 or 0.1) then MC.levelAt = now; pcall(stepLevel) end
-        -- ten times a second while the bypass is on: note what changes, and close at once what should be closed
-        if VCB.state == "active" and now - (MC.seenAt or 0) >= 0.1 then
-            MC.seenAt = now
-            local d, p = MC.device(plr), paused()
-            local text = "switch " .. (p == nil and "?" or p and "closed" or "open") .. ", recording " .. (d and tostring(d.Active) or "no device")
-            if text ~= MC.seen then MC.seen = text; MC.log("   [" .. text .. "]") end
-            if MC.managed() and p == false and MC.applied == true and MC.wantMuted(Cfg.micMode, MC.held, MC.base) then publish(true) end
-        end
-        if now - MC.last < 0.5 then return end
-        MC.last = now
-        if MC.managed() then
-            local d = MC.device(plr)
-            local want = MC.wantMuted(Cfg.micMode, MC.held, MC.base)
-            local p = paused()
-            if want ~= MC.applied or (d ~= MC.dev and want) or (want and p == false) or (d and not want and d.Muted) then MC.apply() end
-            if want then
-                MC.shutSince = nil
-                if p == false then -- the switch says open although it should be closed: a second later the device closes
-                    MC.wrongSince = MC.wrongSince or now
-                    if now - MC.wrongSince >= 1 then muteDevice() end
-                else
-                    MC.wrongSince = nil
-                    if p == true then MC.unstick() end
-                end
-            elseif not MC.opening then
-                ownLevel()
-                if d ~= MC.dev then -- a new mic device (voice joined again): open that one
-                    MC.dev = d
-                    MC.open()
-                elseif p == true or (d and not d.Active and MC.recorded) then -- closed behind our back: the next way, three times, then Roblox's button
-                    MC.shutSince = MC.shutSince or now
-                    if now - MC.shutSince >= 1 then
-                        MC.shutSince = nil
-                        MC.reopens = (MC.reopens or 0) + 1
-                        if MC.reopens > 3 then MC.giveBack("closed again " .. (MC.reopens - 1) .. " times")
-                        else
-                            MC.log("closed by something else")
-                            MC.way = (MC.way or 1) % #MC.WAYS + 1
-                            MC.open()
-                        end
-                    end
-                else
-                    MC.shutSince = nil
-                end
-            end
-        end
-        if not MC.managed() and (MC.pill or Cfg.micUi) then -- Roblox's own button was used: the clock starts again
-            local m = MC.muted()
-            if m ~= MC.sawMuted then MC.sawMuted, MC.since = m, now; paint() end
-        end
-        if MC.deaf then MC.keepDeaf() end
-        if VCB.state == "active" and VCB.micToggle and not MC.handedOver then
-            pcall(function() if VCB.micToggle.Visible then VCB.micToggle.Visible = false end end)
-        end
-        if wantPill() or MC.pill then paintPill() end
-        if MC.pill then
-            local at, c = MC.pill.frame.Position, Cfg.micPill
-            if c.x ~= at.X.Offset or c.y ~= at.Y.Offset then
-                local first = c.x == nil
-                Cfg.micPill = { xs = at.X.Scale, x = at.X.Offset, ys = at.Y.Scale, y = at.Y.Offset }
-                if not first then cfgSave() end
-            end
-        end
-    end))
-    if Cfg.micMode ~= "toggle" then MC.base = true end -- starting Eclipse never opens your mic by itself
-    if VCB.state == "active" then MC.base = MC.device(plr) == nil or paused() ~= false end
-    task.defer(MC.apply)
-
-    ------------------------------------------------------------ voice effects (UIAPI.VoiceFX)
-    -- Hyperion's Super Mic for games that offer their own voice effects (Mic Up: event_effect_add / _property / _delete in
-    -- ReplicatedStorage). A boost and a voice share one chain, each node once; every value stays inside what that game accepts.
-    ;(function()
-        local FX = { on = false, busy = false, again = false, status = "Off" }
-        UIAPI.VoiceFX = FX
-        local RS = game:GetService("ReplicatedStorage")
-        Cfg.micFx = type(Cfg.micFx) == "table" and Cfg.micFx or {}
-        Cfg.micFx.tune = type(Cfg.micFx.tune) == "table" and Cfg.micFx.tune or {}
-        local function filter(name, num)
-            local ok, v = pcall(function() return Enum.AudioFilterType[name].Value end)
-            return ok and v or num
-        end
-        local LSH, BP, LP12, HP12, NOTCH = filter("LowShelf", 1), filter("Bandpass", 9), filter("Lowpass12dB", 3), filter("Highpass12dB", 6), filter("Notch", 10)
-        --// VOICEFX-BEGIN
-        local MID, BAND = { min = 19999.992490431938, max = 19999.992490431938 }, { min = 400, max = 4000 }
-        local function gain(db) return { DryLevel = db, WetLevel = -80, DecayTime = 0.1, LowShelfGain = 0 } end
-        local function eqn(lo, mid, hi) return { LowGain = lo, MidGain = mid, HighGain = hi, MidRange = MID } end
-        local function eq(lo, mid, hi) return { LowGain = lo, MidGain = mid, HighGain = hi, MidRange = BAND } end
-        local function room(wet, dry, decay, cut) return { WetLevel = wet, DryLevel = dry, DecayTime = decay, HighCutFrequency = cut or 20000 } end
-        local function band(kind, hz, q) return { FilterType = kind, Frequency = hz, Q = q, Gain = 0 } end
-        FX.boosts = {
-            clean = { reverb = gain(14) },
-            loud = { equalier = eqn(10, 10, 10), reverb = gain(20), distortion = { Level = 0.5 } },
-            bass = { equalier = eqn(10, 6, 0), reverb = gain(20), distortion = { Level = 0.3 } },
-        }
-        FX.boostOrder = { "none", "clean", "loud", "bass" }
-        FX.voices = {
-            deep = { pitch = { Pitch = 0.75 }, equalier = eq(8, -2, -6) },
-            giant = { pitch = { Pitch = 0.6 }, equalier = eq(10, 0, -8), reverb = room(-6, 0, 2.5) },
-            demon = { pitch = { Pitch = 0.6 }, equalier = eq(8, -2, -6), reverb = room(-8, 0, 2), distortion = { Level = 0.3 } },
-            chipmunk = { pitch = { Pitch = 1.8 }, equalier = eq(-8, 0, 6) },
-            tiny = { pitch = { Pitch = 2 }, equalier = eq(-10, 0, 8) },
-            robot = { pitch = { Pitch = 0.9 }, flanger = { Depth = 0.9, Mix = 1, Rate = 12 }, distortion = { Level = 0.35 } },
-            alien = { pitch = { Pitch = 1.3 }, flanger = { Depth = 0.8, Mix = 0.9, Rate = 3 }, chorus = { Depth = 0.6, Mix = 0.7, Rate = 8 } },
-            ghost = { pitch = { Pitch = 0.85 }, flter = band(HP12, 400, 0.7), chorus = { Depth = 0.6, Mix = 0.6, Rate = 2 }, reverb = room(4, -8, 5) },
-            warble = { flanger = { Depth = 0.5, Mix = 0.7, Rate = 10 } },
-            choir = { chorus = { Depth = 0.9, Mix = 1, Rate = 2 }, reverb = room(2, -2, 6) },
-            radio = { flter = band(BP, 2600, 2.2), equalier = eq(-10, 6, -6), distortion = { Level = 0.2 } },
-            phone = { flter = band(BP, 1500, 3.5), equalier = eq(-8, 8, -8), distortion = { Level = 0.1 } },
-            megaphone = { flter = band(BP, 1800, 1.5), equalier = eq(-10, 10, -4), distortion = { Level = 0.5 } },
-            walkie = { flter = band(BP, 2000, 4), equalier = eq(-10, 10, 0), distortion = { Level = 0.6 } },
-            underwater = { flter = band(LP12, 600, 0.9), chorus = { Depth = 0.8, Mix = 0.7, Rate = 1.5 } },
-            pipe = { flter = band(NOTCH, 1200, 2), reverb = room(-4, 0, 2.5) },
-            cave = { reverb = room(0, -4, 8, 5000) },
-            hall = { reverb = room(4, -6, 14, 8000), chorus = { Depth = 0.2, Mix = 0.3, Rate = 2 } },
-            stadium = { reverb = room(2, -2, 5, 6000), equalier = eq(0, 6, 0) },
-            clear = { equalier = eq(-6, 6, 6) },
-            whisper = { flter = band(HP12, 250, 0.7), equalier = eq(-10, 4, 10) },
-            subbass = { flter = { FilterType = LSH, Frequency = 140, Q = 0.7, Gain = 20 }, equalier = eq(10, 0, -4), distortion = { Level = 0.4 } },
-        }
-        FX.voiceOrder = { "normal", "deep", "giant", "demon", "chipmunk", "tiny", "robot", "alien", "ghost", "warble", "choir", "radio", "phone",
-            "megaphone", "walkie", "underwater", "pipe", "cave", "hall", "stadium", "clear", "whisper", "subbass" }
-        -- pure: voice + boost + your own tuning -> { node = props }
-        function FX.compose(voice, boost, tune)
-            local c = {}
-            for node, p in pairs(FX.voices[voice] or {}) do c[node] = table.clone(p) end
-            for node, b in pairs(FX.boosts[boost] or {}) do
-                local have = c[node]
-                if not have then c[node] = table.clone(b)
-                elseif node == "equalier" then
-                    for _, k in ipairs({ "LowGain", "MidGain", "HighGain" }) do have[k] = math.clamp((have[k] or 0) + b[k], -80, 10) end
-                elseif node == "reverb" then have.DryLevel = math.min(20, (have.DryLevel or 0) + b.DryLevel)
-                elseif node == "distortion" then have.Level = math.max(have.Level or 0, b.Level) end
-            end
-            tune = tune or {}
-            if tune.eq then
-                local g = math.clamp(tune.eq, -80, 10)
-                c.equalier = c.equalier or { MidRange = MID }
-                c.equalier.LowGain, c.equalier.MidGain, c.equalier.HighGain = g, g, g
-            end
-            if tune.dry then
-                c.reverb = c.reverb or gain(0)
-                c.reverb.DryLevel = math.clamp(tune.dry, -80, 20)
-            end
-            if tune.dist then c.distortion = { Level = math.clamp(tune.dist, 0, 1) } end
-            return c
-        end
-        --// VOICEFX-END
-        local CHAIN = { "pitch", "flanger", "chorus", "equalier", "reverb", "flter", "distortion" } -- distortion last: it limits
-        local ORDER = { "Pitch", "Depth", "Mix", "Rate", "Level", "LowGain", "MidGain", "HighGain", "MidRange", "FilterType", "Frequency",
-            "Gain", "Q", "DryLevel", "WetLevel", "DecayTime", "HighCutFrequency", "LowShelfGain" }
-        local function remote(name)
-            local r = RS:FindFirstChild("event_effect_" .. name)
-            return r and r:IsA("RemoteEvent") and r or nil
-        end
-        function FX.available() return remote("add") ~= nil and remote("property") ~= nil and remote("delete") ~= nil end
-        local function say(text) FX.status = text; paint() end
-        local function clear()
-            local del = remote("delete")
-            if del then for _, node in ipairs(CHAIN) do pcall(function() del:FireServer(node) end) end end
-        end
-        local function build()
-            local add, prop = remote("add"), remote("property")
-            clear()
-            task.wait(0.4)
-            if not FX.on then say("Off"); return end
-            local c, done = FX.compose(Cfg.micFx.voice, Cfg.micFx.boost, Cfg.micFx.tune), 0
-            for _, node in ipairs(CHAIN) do
-                if FX.again then return end
-                if c[node] then
-                    done = done + 1
-                    say("Setting up effect " .. done)
-                    pcall(function() add:FireServer(node) end)
-                    task.wait(0.35)
-                    for _, k in ipairs(ORDER) do
-                        if FX.again then return end
-                        if c[node][k] ~= nil then
-                            pcall(function() prop:FireServer(node, k, c[node][k]) end)
-                            task.wait(0.1)
-                        end
-                    end
-                end
-            end
-            say(done == 0 and "On, nothing chosen" or "On")
-        end
-        -- a change while the chain is being built starts it over with the newest choice
-        function FX.apply()
-            if not FX.available() then FX.on = false; say("Not available in this game"); return false end
-            if FX.busy then FX.again = true; return true end
-            FX.busy = true
-            task.spawn(function()
-                repeat
-                    FX.again = false
-                    local ok, err = pcall(build)
-                    if not ok then say("Failed: " .. tostring(err):sub(1, 60)) end
-                until not FX.again
-                FX.busy = false
-            end)
-            return true
-        end
-        function FX.set(on)
-            on = on and true or false
-            if on == FX.on then return true end
-            FX.on = on
-            return FX.apply()
-        end
-        function FX.choose(kind, name) -- kind: "voice" or "boost"
-            Cfg.micFx[kind] = name
-            cfgSave()
-            if FX.on then FX.apply() else paint() end
-        end
-        table.insert(conns, plr.CharacterAdded:Connect(function() task.wait(2); if FX.on then FX.apply() end end))
-        table.insert(cleanups, function() if FX.on then FX.on, FX.again = false, true; clear() end end)
-    end)()
-
-    ------------------------------------------------------------ the window (Voice Center)
-    -- Four pages under one title bar. Rows are at least 44 px high on touch screens and lists lay themselves out, so the
-    -- same window works on a phone (upright or sideways), a tablet and a PC.
-    function UIAPI.buildVcPanel(screenGui)
-        local Mob, FX = UIAPI.Mobile, UIAPI.VoiceFX
-        local touch = Mob.on()
-        local W = Mob.compactWidth(400)
-        local f = uiWindow(screenGui, "vcb", "Voice Center", UDim2.fromOffset(W, 540), UDim2.new(0.5, -W / 2, 0, 70))
-        f:SetAttribute("EclipseScrollBody", true)
-        local ROW = touch and 44 or 36
-        local syncers, pages, tabs, current = {}, {}, {}, nil
-
-        local bar = make("Frame", { Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, ROW), BackgroundTransparency = 1 }, f)
-        local function showPage(name)
-            current = name
-            for n, p in pairs(pages) do p.Visible = n == name end
-            for n, b in pairs(tabs) do
-                b.TextColor3 = n == name and PAL.TEXT or PAL.DIM
-                b.BackgroundColor3 = n == name and PAL.ELEVATED or PAL.PANEL
-            end
-        end
-        local function page(i, name)
-            local s = make("ScrollingFrame", { Name = name, Position = UDim2.fromOffset(4, 50 + ROW), Size = UDim2.new(1, -8, 1, -(60 + ROW)),
-                BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = touch and 5 or 3, ScrollBarImageColor3 = PAL.DIM, Visible = false,
-                ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, f)
-            s:SetAttribute("EclipseKeepScroll", true)
-            make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, s)
-            make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 24) }, s)
-            pages[name] = s
-            tabs[name] = uiButton(bar, name, UDim2.new(0.25, -5, 1, -4), UDim2.new((i - 1) * 0.25, i > 1 and 2 or 0, 0, 0), function() showPage(name) end)
-            local n = 0
-            return s, function() n = n + 1; return n end
-        end
-        local IW = W - 26 -- the inside width of a page
-        local function head(p, order, text)
-            label(p, { LayoutOrder = order(), Size = UDim2.new(1, 0, 0, 22), Text = text, Font = Enum.Font.GothamBold, TextSize = 13,
-                TextYAlignment = Enum.TextYAlignment.Bottom })
-        end
-        local function hint(p, order, text)
-            return label(p, { LayoutOrder = order(), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = text, TextSize = 12,
-                TextWrapped = true, TextColor3 = PAL.DIM })
-        end
-        local function card(p, order, h)
-            local c = make("Frame", { LayoutOrder = order(), Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = PAL.CARD, BorderSizePixel = 0 }, p)
-            corner(c, 12)
-            return c
-        end
-        local function switch(p, order, text, get, set)
-            local c = card(p, order, ROW)
-            local sw
-            sw = uiSwitch(c, text, UDim2.fromOffset(12, (ROW - 26) / 2), IW - 24, get(), function(on) set(on); task.defer(function() sw.set(get()) end) end)
-            syncers[#syncers + 1] = function() sw.set(get()) end
-        end
-        local function wide(p, order, text, fn)
-            local b = uiButton(p, text, UDim2.new(1, 0, 0, ROW), UDim2.new(), fn)
-            b.LayoutOrder = order()
-            return b
-        end
-        -- buttons of which one is chosen; `cols` side by side
-        local function choices(p, order, names, cols, get, set, text)
-            local rows = math.ceil(#names / cols)
-            local g = make("Frame", { LayoutOrder = order(), Size = UDim2.new(1, 0, 0, rows * (ROW + 6) - 6), BackgroundTransparency = 1 }, p)
-            make("UIGridLayout", { CellSize = UDim2.new(1 / cols, -6, 0, ROW), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, g)
-            local btns = {}
-            for i, name in ipairs(names) do
-                local b = uiButton(g, text and text[i] or (name:sub(1, 1):upper() .. name:sub(2)), UDim2.new(), UDim2.new(), function() set(name) end)
-                b.LayoutOrder = i
-                btns[name] = { b = b, ring = stroke(b, PAL.GOOD, 2, 1) }
-            end
-            syncers[#syncers + 1] = function()
-                local now = get()
-                for name, e in pairs(btns) do e.ring.Transparency = name == now and 0 or 1; e.b.TextColor3 = name == now and PAL.TEXT or PAL.DIM end
-            end
-        end
-
-        ---------------- Mic
-        local p, o = page(1, "Mic")
-        local hero = card(p, o, 116)
-        local big = make("TextButton", { Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(88, 88), BackgroundColor3 = PAL.ELEVATED,
-            BorderSizePixel = 0, Text = "", AutoButtonColor = false }, hero)
-        corner(big, 44)
-        local ring = stroke(big, LIVE, 3, 0)
-        local pic = make("ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(44, 44),
-            BackgroundTransparency = 1, Image = MC.art.on, ScaleType = Enum.ScaleType.Fit }, big)
-        MC.holdable(big)
-        local state = label(hero, { Position = UDim2.fromOffset(116, 14), Size = UDim2.new(1, -128, 0, 24), Font = Enum.Font.GothamBold, TextSize = 18, Text = "" })
-        local sub = label(hero, { Position = UDim2.fromOffset(116, 40), Size = UDim2.new(1, -128, 0, 18), TextSize = 12, TextColor3 = PAL.DIM, Text = "",
-            TextTruncate = Enum.TextTruncate.AtEnd })
-        local track = make("Frame", { Position = UDim2.fromOffset(116, 74), Size = UDim2.new(1, -130, 0, 20), BackgroundTransparency = 1 }, hero)
-        local BARS, bars = 16, {}
-        for i = 1, BARS do
-            bars[i] = make("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale((i - 1) / BARS, 0.5), Size = UDim2.new(1 / BARS, -4, 0.4 + 0.6 * i / BARS, 0),
-                BackgroundColor3 = PAL.ELEVATED, BorderSizePixel = 0 }, track)
-            corner(bars[i], 2)
-        end
-        syncers[#syncers + 1] = function()
-            local muted, mode = MC.muted(), Cfg.micMode
-            state.Text = MC.deafMic and "Deafened" or muted and "Muted" or "Live"
-            state.TextColor3 = muted and OFF or LIVE
-            sub.Text = (mode == "talk" and "Hold the button to talk" or mode == "mute" and "Hold the button to go quiet" or muted and "Tap to unmute" or "Tap to mute")
-                .. "   " .. MC.clock(os.clock() - (MC.since or os.clock()))
-            ring.Color = muted and OFF or LIVE
-            pic.Image, pic.ImageColor3 = muted and MC.art.off or MC.art.on, muted and OFF or LIVE
-        end
-        switch(p, o, "Deafen (no voice in or out)", function() return MC.deafMic ~= nil end, MC.setDeafened)
-        head(p, o, "How the button works")
-        choices(p, o, { "toggle", "talk", "mute" }, 3, function() return Cfg.micMode end, MC.setMode, { "Tap", "Hold to talk", "Hold to mute" })
-        if not touch then
-            local kc = card(p, o, ROW)
-            label(kc, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.4, 0, 1, 0), Text = "Mic key" })
-            local kb = uiButton(kc, "", UDim2.new(0.55, -8, 1, -8), UDim2.new(0.45, 0, 0, 4), function() end)
-            local paintKey = UIAPI.keyCapture(kb, function() return Cfg.micKey end, function(name) MC.held = false; Cfg.micKey = name; cfgSave(); paint() end,
-                function(v) return v == "" and "none (click to set)" or v end, true)
-            if type(paintKey) == "function" then syncers[#syncers + 1] = function() if not UIAPI.capturingKey then paintKey() end end end
-        end
-        switch(p, o, "Floating mic button and voice display", function() return Cfg.micUi == true end, function(on) Cfg.micUi = on; cfgSave(); paint() end)
-        hint(p, o, touch and "Drag the floating button by its dots. The headphones on it deafen you."
-            or "Drag the floating button by its dots. Its headphones, or a right-click, deafen you.")
-
-        ---------------- People
-        local pp, po = page(2, "People")
-        switch(pp, po, "Mute everyone (only for you)", function() return MC.deaf end, MC.setDeaf)
-        switch(pp, po, "Mic icons above heads", function() return Cfg.micIcons ~= false end, function(on) Cfg.micIcons = on; cfgSave() end)
-        head(pp, po, "Volume per player (only for you)")
-        local empty = hint(pp, po, "Nobody else is here.")
-        local rows = {}
-        local function person(who)
-            local uid = who.UserId
-            local c = card(pp, po, touch and 96 or 80)
-            local dot = make("Frame", { Position = UDim2.fromOffset(12, 15), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = PAL.DIM, BorderSizePixel = 0 }, c)
-            corner(dot, 4)
-            label(c, { Position = UDim2.fromOffset(28, 4), Size = UDim2.new(1, -40, 0, 30), Text = who.DisplayName .. "  @" .. who.Name,
-                TextTruncate = Enum.TextTruncate.AtEnd }):SetAttribute("EclipseNoFit", true)
-            local h = touch and 44 or 32
-            local mute = uiButton(c, "Mute", UDim2.new(0.4, -16, 0, h), UDim2.new(0, 12, 0, 38), function()
-                local on = not Mute.players[uid]
-                if MC.deaf then MC.spared[uid] = not on or nil end
-                Mute.set(who, on)
-                paint()
-            end)
-            local pct = label(c, { Position = UDim2.new(0.4, h + 4, 0, 38), Size = UDim2.new(0.6, -(2 * h + 20), 0, h), TextXAlignment = Enum.TextXAlignment.Center, Text = "100%" })
-            local function step(d) UIAPI.VoiceVol.set(who, UIAPI.VoiceVol.get(uid) + d); paint() end
-            local less = uiButton(c, "-", UDim2.fromOffset(h, h), UDim2.new(0.4, 4, 0, 38), function() step(-20) end)
-            local more = uiButton(c, "+", UDim2.fromOffset(h, h), UDim2.new(1, -h - 12, 0, 38), function() step(20) end)
-            for _, b in ipairs({ mute, less, more }) do b.BackgroundColor3 = PAL.ELEVATED end -- stands out from its card
-            return { card = c, sync = function()
-                local muted, it = Mute.players[uid] == true, MC.items[uid]
-                local talking = not muted and (MC.signals[uid] == true or (it ~= nil and it.look == "talking"))
-                dot.BackgroundColor3 = muted and OFF or talking and LIVE or PAL.DIM
-                mute.Text = muted and "Unmute" or "Mute"
-                pct.Text = UIAPI.VoiceVol.get(uid) .. "%"
-            end }
-        end
-        syncers[#syncers + 1] = function()
-            if current ~= "People" then return end
-            local here = {}
-            for _, who in ipairs(Players:GetPlayers()) do
-                if who ~= plr then
-                    here[who.UserId] = true
-                    rows[who.UserId] = rows[who.UserId] or person(who)
-                    rows[who.UserId].sync()
-                end
-            end
-            for uid, r in pairs(rows) do if not here[uid] then r.card:Destroy(); rows[uid] = nil end end
-            empty.Visible = next(rows) == nil
-        end
-
-        ---------------- Effects
-        local e, eo = page(3, "Effects")
-        local tune = Cfg.micFx.tune
-        switch(e, eo, "Voice effects", function() return FX.on end, function(on)
-            if not FX.set(on) then note("Voice effects", "This game has no voice effects. They work in Mic Up.", RED) end
-        end)
-        local fxState = hint(e, eo, "")
-        syncers[#syncers + 1] = function()
-            fxState.Text = FX.available() and ("Status: " .. FX.status .. ". Everyone in voice hears this.") or "This game has no voice effects. They work in Mic Up."
-        end
-        head(e, eo, "Boost")
-        choices(e, eo, FX.boostOrder, 4, function() return Cfg.micFx.boost or "none" end, function(n) FX.choose("boost", n) end)
-        head(e, eo, "Voice")
-        choices(e, eo, FX.voiceOrder, 3, function() return Cfg.micFx.voice or "normal" end, function(n) FX.choose("voice", n) end)
-        head(e, eo, "Fine tuning")
-        local sliders = {}
-        local function slider(text, key, min, max, step, default, fmt)
-            local c = card(e, eo, 58)
-            sliders[#sliders + 1] = { default, uiSlider(c, text, UDim2.fromOffset(12, 7), IW - 24, { min = min, max = max, step = step, value = tune[key] or default,
-                format = fmt, onChange = function(v) tune[key] = v end }) }
-        end
-        local function db(v) return string.format("%d dB", v) end
-        slider("Mic gain", "dry", 0, 20, 1, 0, db)
-        slider("Equalizer gain", "eq", -10, 10, 1, 0, db)
-        slider("Distortion", "dist", 0, 1, 0.05, 0, function(v) return string.format("%d%%", v * 100 + 0.5) end)
-        wide(e, eo, "Apply tuning", function() cfgSave(); if FX.on then FX.apply() else FX.set(true) end end)
-        wide(e, eo, "Reset tuning", function()
-            table.clear(tune)
-            for _, s in ipairs(sliders) do s[2].set(s[1]) end
-            cfgSave()
-            if FX.on then FX.apply() end
-        end)
-
-        ---------------- More
-        local m, mo = page(4, "More")
-        head(m, mo, "Voice commands")
-        local lb = wide(m, mo, "", function() H.listen({ UIAPI.voiceListening() and "off" or "on" }) end)
-        syncers[#syncers + 1] = function() lb.Text = UIAPI.voiceListening() and "Stop listening" or "Start listening" end
-        hint(m, mo, "Say \"Eclipse\" and then any command, for example \"Eclipse fly\" or \"Eclipse speed fifty\".")
-        switch(m, mo, "Hear me while I am muted", function() return Cfg.micHearMuted == true end, function(on)
-            Cfg.micHearMuted = on; cfgSave(); MC.setListening(MC.listening)
-        end)
-        hint(m, mo, "Voice commands go on while you are muted. Ask a friend whether they really hear nothing before you rely on it.")
-        head(m, mo, "Anti VC ban")
-        local status = hint(m, mo, "")
-        local run = wide(m, mo, "Activate", function() VCB.run() end)
-        syncers[#syncers + 1] = function()
-            local st = VCB.state
-            status.Text = st == "active" and "Active. You use Eclipse's mic button now; Roblox's own one is hidden."
-                or st == "running" and VCB.step or "Unmute your mic, talk for about 5 seconds, then press Activate. It takes about 7 seconds."
-            status.TextColor3 = st == "active" and PAL.GOOD or PAL.DIM
-            run.Text = st == "active" and "Active" or VCB.waiting and "Continue" or st == "running" and "Working..." or "Activate"
-        end
-        local back = wide(m, mo, "Give me my normal mic back", function() VCB.undo() end)
-        syncers[#syncers + 1] = function() back.Visible = VCB.state == "active" or VCB.undoing == true; back.Text = VCB.undoing and "Working..." or "Give me my normal mic back" end
-        wide(m, mo, "Voice report (for problems)", function() UIAPI.showOutput("Voice report", MC.report()) end)
-
-        local function sync() for _, fn in ipairs(syncers) do pcall(fn) end end
-        shown[#shown + 1] = function() if f.Visible then sync() end end
-        UIAPI.syncFns.vcb = function() if f.Visible then sync() end end
-        -- the level bars and the clock, only while they are on screen
-        local levelAt, syncAt, level, lit = 0, 0, 0, -1
-        table.insert(conns, RunService.Heartbeat:Connect(function()
-            if not f.Visible then return end
-            local now = os.clock()
-            if now - syncAt >= 0.5 then syncAt = now; sync() end
-            if current ~= "Mic" or now - levelAt < (UIAPI.lowEnd() and 0.25 or 0.08) then return end
-            levelAt = now
-            level = MC.smooth(level, MC.muted() and 0 or MC.ownLevel())
-            local count = math.floor(math.min(1, level * 4) * BARS + 0.5)
-            if count == lit then return end
-            lit = count
-            for i, b in ipairs(bars) do b.BackgroundColor3 = i <= count and LIVE or PAL.ELEVATED end
-        end))
-        function UIAPI.voicePage(name) if pages[name] then showPage(name); f.Visible = true; sync() end end
-        showPage("Mic")
-        sync()
-    end
-    local function openVoice(name)
-        if UIAPI.panels.vcb and UIAPI.voicePage then UIAPI.voicePage(name) end -- (reading panels.vcb builds the window)
-    end
-
-    local function command(name, doc, fn) H[name] = fn; table.insert(cmds, name); cmdDocs[name] = doc end
-    if not Cfg.ballRag then -- saves from before build 340 still say "rod": moved over once
-        Cfg.ballRag = true
-        if tostring(Cfg.altRagdollName):lower() == "rod" then Cfg.altRagdollName = "Ball" end
-        cfgSave()
-    end
-    command("voicefx", "voicefx [voice|off] - Voice changer for games with voice effects (Mic Up); no name opens its page", function(a)
-        local FX, name = UIAPI.VoiceFX, tostring(a[1] or ""):lower()
-        if name == "" then return openVoice("Effects") end
-        if name == "off" then FX.set(false); return end
-        if name ~= "normal" and not FX.voices[name] then note("Voice effects", "No voice called " .. name, RED); return end
-        FX.choose("voice", name)
-        if not FX.set(true) then note("Voice effects", "This game has no voice effects. They work in Mic Up.", RED) end
-    end)
-    command("vboost", "vboost [clean|loud|bass|none] - Louder mic in games with voice effects (Mic Up); no level opens its page", function(a)
-        local FX, name = UIAPI.VoiceFX, tostring(a[1] or ""):lower()
-        if name == "" then return openVoice("Effects") end
-        if name ~= "none" and not FX.boosts[name] then note("Voice effects", "Levels: none, clean, loud, bass", RED); return end
-        FX.choose("boost", name)
-        if name ~= "none" and not FX.set(true) then note("Voice effects", "This game has no voice effects. They work in Mic Up.", RED) end
-    end)
-    ALIASES.supermic, ALIASES.voicechanger = "voicefx", "voicefx"
-    command("mic", "mic [on|off] - Open or close your mic (self mute)", function(a)
-        local on = parseToggle(a[1], not MC.muted())
-        MC.mute(not on)
-        note("Mic", MC.muted() and "Muted" or "Live", LIGHT)
-    end)
-    -- Every voice member in Roblox's API dump (client 0.751, scripted ones), looked up on this PC. Reading a function's name
-    -- does not call it; only the questions in ASK are called. Ids, device names and other players' names stay out.
-    MC.API = {
-        VoiceChatInternal = "VoiceChatState GetAndClearCallFailureMessage GetAudioProcessingSettings GetChannelId GetGroupId GetMicDevices GetParticipants GetSessionId GetVoiceChatApiVersion GetVoiceChatAvailable GetVoiceExperienceId IsContextVoiceEnabled IsPublishPaused IsSubscribePaused JoinByGroupId JoinByGroupIdToken Leave LogPublisherWebRTCStats LogSubscriptionWebRTCStats PublishPause SetMicDevice SubscribeBlock SubscribePause SubscribePauseAll SubscribeRetry SubscribeUnblock IsVoiceEnabledForUserIdAsync LocalPlayerModerated ParticipantsStateChanged PlayerMicActivitySignalChange StateChanged TempSetMicMutedToggleMic",
-        VoiceChatService = "DefaultDistanceAttenuation EnableDefaultVoice EnableVoiceVolumeControls UseAudioApi UseNewAudioApi VoiceChatEnabledForPlaceOnRcc VoiceChatEnabledForUniverseOnRcc getInternalChannelId getInternalGroupId getInternalPublishPause getInternalSessionId getInternalSubscribePause getInternalSubscribePauseAll getInternalVoiceChatApiVersion isInternalPublishPaused joinVoice lastVoiceChatConnectivity lastVoiceChatRemoteOperations lastVoiceChatStats lastVoiceChatSubscriptions leaveVoice notifyServerACSCleanup rejoinVoice GetChatGroupsAsync IsVoiceEnabledForUserIdAsync VoiceChatStatsCollected",
-        AudioDeviceInput = "AccessType Active DictationEnabled EchoCancellation GainControl IsReady Muted MutedByLocalUser NoiseSuppression Player Streaming Volume GetConnectedWires GetInputPins GetOutputPins GetUserIdAccessList SetUserIdAccessList WiringChanged",
-    }
-    MC.ASK = { GetVoiceChatApiVersion = true, GetVoiceChatAvailable = true, IsPublishPaused = true, IsContextVoiceEnabled = true, isInternalPublishPaused = true,
-        GetParticipants = true, GetMicDevices = true, GetGroupId = true, GetSessionId = true, GetChannelId = true }
-    function MC.scan()
-        local out = { "--- voice functions on this PC ---" }
-        local ev = MC.remote()
-        out[#out + 1] = "SetUserActive remote: " .. (ev and "found" or "MISSING") .. ", voice says your mic had sound: "
-            .. (MC.voiceHeard and string.format("%.0f s ago", os.clock() - MC.voiceHeard) or "never")
-        for _, class in ipairs({ "VoiceChatInternal", "VoiceChatService", "AudioDeviceInput" }) do
-            local obj
-            if class == "AudioDeviceInput" then obj = MC.device(plr) else pcall(function() obj = game:GetService(class) end) end
-            if not obj then
-                out[#out + 1] = class .. ": not here"
-            else
-                local values, found, missing = {}, {}, {}
-                for name in MC.API[class]:gmatch("%S+") do
-                    local ok, v = pcall(function() return obj[name] end)
-                    if not ok then missing[#missing + 1] = name
-                    else
-                        local kind = typeof(v)
-                        if kind == "function" and MC.ASK[name] then
-                            local okC, res = pcall(function() return obj[name](obj) end)
-                            local text = not okC and "refused" or type(res) == "table" and (#res .. " entries")
-                                or type(res) == "string" and (res ~= "" and "yes" or "EMPTY") or tostring(res)
-                            values[#values + 1] = name .. "()=" .. text
-                        elseif kind == "function" or kind == "RBXScriptSignal" then found[#found + 1] = name
-                        elseif name ~= "Player" then values[#values + 1] = name .. "=" .. (kind == "EnumItem" and v.Name or tostring(v)) end
-                    end
-                end
-                out[#out + 1] = class .. ": " .. table.concat(values, ", ")
-                out[#out + 1] = "  can be used: " .. table.concat(found, ", ")
-                if #missing > 0 then out[#out + 1] = "  NOT readable: " .. table.concat(missing, ", ") end
-            end
-        end
-        local count, names, seen = 0, {}, {}
-        pcall(function() count = #getconnections(internal.StateChanged) end)
-        out[#out + 1] = "Roblox voice handlers now: " .. count
-        for _, root in ipairs({ "RobloxReplicatedStorage", "CoreGui" }) do
-            pcall(function()
-                for _, inst in ipairs(game:GetService(root):GetDescendants()) do
-                    local n = inst.Name:lower()
-                    if (n:find("voice", 1, true) or n:find("mic_", 1, true) or n:find("useractive", 1, true)) and not n:find("eclipse", 1, true)
-                        and not n:find("%d%d%d%d") and not seen[inst.Name] and #names < 25 then
-                        seen[inst.Name] = true
-                        names[#names + 1] = inst.ClassName .. " " .. inst.Name
-                    end
-                end
-            end)
-        end
-        out[#out + 1] = "Voice objects: " .. (#names > 0 and table.concat(names, ", ") or "none found")
-        if type(getgc) == "function" then -- Lua functions of voice scripts this executor can see (names only)
-            local list, had = {}, {}
-            pcall(function()
-                for _, fn in ipairs(getgc(false)) do
-                    if type(fn) == "function" and #list < 40 then
-                        local okI, src, name = pcall(debug.info, fn, "sn")
-                        if okI and type(src) == "string" and src:find("Voice", 1, true) and not src:find("Eclipse", 1, true) and name ~= "" then
-                            local text = (src:match("([^%.]+)$") or src) .. "." .. tostring(name)
-                            if not had[text] then had[text] = true; list[#list + 1] = text end
-                        end
-                    end
-                end
-            end)
-            out[#out + 1] = "Voice script functions in reach: " .. (#list > 0 and table.concat(list, ", ") or "none (Roblox keeps them in its own VM)")
-        end
-        return out
-    end
-    -- what voice looks like from here, to copy and send back: no names of other players, only counts and their numbers
-    function MC.report()
-        local out = { "Eclipse build " .. tostring(genv.EclipseBuild) .. ", place " .. tostring(game.PlaceId),
-            "Anti VC ban: " .. VCB.state .. (VCB.step ~= "" and (" - " .. VCB.step) or ""),
-            "Mic: mode " .. Cfg.micMode .. ", held by Eclipse " .. tostring(MC.managed()) .. ", muted " .. tostring(MC.muted())
-                .. ", voice switch paused " .. tostring(paused()) .. ", device muted by Eclipse " .. tostring(MC.devMuted ~= nil),
-            "Unmute way: " .. (MC.way and MC.WAYS[MC.way][1] or "none yet") .. (MC.unsure and " (NOT recording)" or "") .. (MC.opening and " (still trying)" or "")
-                .. (MC.handedOver and ", GIVEN BACK to Roblox's button" or "") .. ", server: " .. tostring(MC.told or "not told yet") .. ", set here: " .. tostring(MC.activeHow or "no"),
-            string.format("Your mic level: now %.5f, loudest %.5f, last sound %s", ownLevel(), MC.best or 0,
-                MC.heardAt and string.format("%.0f s ago", os.clock() - MC.heardAt) or "never") }
-        local d = MC.device(plr)
-        out[#out + 1] = d and ("Your mic device: in " .. d.Parent.ClassName .. ", muted " .. tostring(d.Muted) .. ", active " .. tostring(d.Active))
-            or "Your mic device: NONE (older Roblox voice, or not in voice: voice commands cannot listen here)"
-        for _, line in ipairs(MC.scan()) do out[#out + 1] = line end
-        out[#out + 1] = "Voice commands: " .. (UIAPI.voiceState and UIAPI.voiceState() or "?")
-        out[#out + 1] = "Icons above heads: switch " .. tostring(Cfg.micIcons ~= false) .. ", showing now " .. tostring(MC.iconsOn())
-            .. ", own pictures " .. (MC.artFailed and "FAILED to download" or MC.art.on == TALKING and "not loaded yet" or "loaded")
-        if MC.iconError then out[#out + 1] = "Icon error: " .. MC.iconError end
-        if MC.meterError then out[#out + 1] = "Meter error: " .. MC.meterError end
-        for i, p in ipairs(Players:GetPlayers()) do
-            if p ~= plr and i <= 20 then
-                local m, v = MC.meters[p.UserId], MC.device(p)
-                local line = "Player " .. i .. ": device " .. (v and ("in " .. v.Parent.ClassName .. " muted " .. tostring(v.Muted) .. " active " .. tostring(v.Active)) or "none")
-                if m then pcall(function() line = line .. string.format(", meter wired %s peak %.4f", tostring(m.wire.Connected), m.analyzer.PeakLevel) end) end
-                if MC.signals[p.UserId] then line = line .. ", voice says talking" end
-                out[#out + 1] = line
-            end
-        end
-        out[#out + 1] = "--- your mic, step by step (seconds) ---"
-        for _, line in ipairs(MC.events) do out[#out + 1] = line end
-        pcall(function() out[#out + 1] = "--- last anti VC ban run ---\n" .. readfile(VCB.LOG):sub(-2500) end)
-        return out
-    end
-
-    -- An active bypass outlives the script: Roblox's mic button stays dead, so the floating button stays and keeps
-    -- working (toggle or hold) until you leave the server or run Eclipse again.
-    table.insert(cleanups, function()
-        MC.clearIcons()
-        if MC.own then pcall(function() MC.own.an:Destroy() end); MC.own = nil end
-        if MC.deaf then MC.setDeaf(false) end
-        MC.listening, MC.held = false, false
-        if VCB.state ~= "active" then
-            if Cfg.micMode ~= "toggle" then MC.base = true; MC.apply() end -- closed, never left open
-            if MC.pill then MC.pill.gui:Destroy(); MC.pill = nil end
-        else
-            MC.apply()
-            if genv.EclipseMicButton and genv.EclipseMicButton ~= (MC.pill and MC.pill.gui) then pcall(function() genv.EclipseMicButton:Destroy() end) end
-            genv.EclipseMicButton = MC.pill and MC.pill.gui
-        end
-    end)
-    if genv.EclipseMicButton then pcall(function() genv.EclipseMicButton:Destroy() end); genv.EclipseMicButton = nil end
-end)()
--- END ECLIPSE MIC
-
 -- BEGIN ECLIPSE AUTO
 -- Your own commands and what runs when Eclipse starts (UIAPI.Auto = AU; build 322). A custom command is a name for a
 -- list of Eclipse commands split by ";", with $1 $2 ... or $* for what you type after it and "wait <seconds>" between
@@ -46947,7 +44751,7 @@ end)()
                 c = matchPrefix(c, Cfg.prefixes) or c
                 c = ALIASES[c] or c
                 if not H[c] or not table.find(cmds, c) then
-                    note("Eclipse", UIAPI.MOVED and UIAPI.MOVED[c] and (c .. " is no longer a command: it is in " .. UIAPI.MOVED[c]) or "Unknown command: " .. c, RED)
+                    note("Eclipse", "Unknown command: " .. c, RED)
                 else
                     local was = level
                     level = lv + 1
@@ -47382,7 +45186,7 @@ end)()
             feedback("Settings open")
         elseif a=="eco" or a=="normal" then
             local mode=a=="eco" and "on" or "off"
-            if Cfg.lowEnd~=mode then UIAPI.setLowEnd(mode) end
+            if Cfg.lowEnd~=mode then H.lowend({mode}) end
             feedback("Performance mode "..mode)
         elseif a=="hide" or a=="talk" or a=="show" then
             if a=="talk" then s.captions=true end
@@ -47533,15 +45337,14 @@ end)()
         s.mic=unavailable and "Unavailable" or "Off"
         s.caption=""
         if g then
-            if UIAPI.Mic then UIAPI.Mic.setListening(false) end
             routeOff(g)
             close(g)
             event("Listening stopped")
         end
         if alive() then feedback(reason or "Eclipse off. Game chat is unchanged.") end
     end
-    -- With the anti VC ban on, Roblox still says voice is off for the account and leaves / joins voice while it works, so
-    -- neither the account check nor a lost input ends listening then.
+    -- While the anti VC ban runs or is on, the input comes and goes and can read inactive: listening waits for it instead of
+    -- ending. Whether the account may use voice stays Roblox's answer.
     local function bypassed() return VCB~=nil and VCB.state~="idle" end
     local function inputForPlayer()
         -- Default voice places the input on LocalPlayer. Projects may supply it
@@ -47563,11 +45366,10 @@ end)()
             if bypassed() then return A.reattach(g) end
             return A.stop("Input disconnected. Reconnect when ready.",true)
         end
-        local deaf=UIAPI.Mic and UIAPI.Mic.mine and not UIAPI.Mic.hears() -- muted in Eclipse
-        local inactive=deaf or (not input.Active and not bypassed()) -- Active can stay false after the bypass joins voice again
+        local inactive=not input.Active and not bypassed() -- Active can stay false after the bypass joins voice again
         if input.Muted or inactive or s.play or s.hold then
             routeOff(g)
-            s.mic=(input.Muted or deaf) and "Muted" or inactive and "Inactive" or "Paused for playback"
+            s.mic=input.Muted and "Muted" or inactive and "Inactive" or "Paused for playback"
             V.update()
             return
         end
@@ -47612,7 +45414,7 @@ end)()
         watch(g.links,input.AncestryChanged,changed)
         changed()
     end
-    -- the bypass is leaving and joining voice: wait for the new mic input
+    -- wait up to a minute for the new mic input
     function A.reattach(g,tries)
         tries=tries or 0
         routeOff(g)
@@ -47632,7 +45434,6 @@ end)()
         if not alive() or s.capture then return end
         local g={links={}}
         s.capture=g
-        if UIAPI.Mic then UIAPI.Mic.setListening(true) end
         s.mic="Checking"
         feedback("Checking Roblox voice access…")
         g.timeout=task.delay(15,function()
@@ -47645,7 +45446,7 @@ end)()
             end)
             if not alive() or s.capture~=g then return end
             cancelJob(g,"timeout")
-            if (not ok or not allowed) and not bypassed() then
+            if not ok or not allowed then
                 return A.stop(ok and "Voice is unavailable for this account." or "Roblox could not verify voice access.",true)
             end
             local linked=pcall(function()
@@ -48689,9 +46490,9 @@ end)()
         local on=flag=="on"
         local verb=on and "show " or "hide "
         fixed("Dock",verb.."dock","dock",flag)
-        add("Interface","mobile mode "..flag,function()UIAPI.Mobile.set(flag)end)
+        fixed("Interface","mobile mode "..flag,"mobile",flag)
         fixed("Appearance","shaders "..flag,"shaders",flag)
-        add("Interface",verb.."tags",function()UIAPI.setTagsHidden(not on)end)
+        fixed("Interface",verb.."tags",on and "showtags" or "hidetags")
         for _,pair in ipairs({{"status bar","statusOn","statusbar"},{"profile panel","profileOn","profile"}}) do
             local text,key,handler=table.unpack(pair)
             add("Dock",verb..text,function()if (Cfg[key]~=false)~=on then invoke(H[handler],{}) end end)
@@ -48700,8 +46501,8 @@ end)()
             if (Cfg.dockAuto==true)~=on then invoke(H.dock,{"autohide"}) end
         end)
     end
-    add("Interface","automatic mobile mode",function()UIAPI.Mobile.set("auto")end)
-    add("Interface","automatic performance mode",function()UIAPI.setLowEnd("auto")end)
+    fixed("Interface","automatic mobile mode","mobile","auto")
+    fixed("Interface","automatic performance mode","lowend","auto")
     for _,style in ipairs(UIAPI.KHStyle and UIAPI.KHStyle.STYLES or {"Standard","Kingdom Hearts","Sword Art Online"}) do
         local name=style:lower():gsub("8%-bit","eight bit")
         fixed("Styles",name.." style","uistyle",style,"use "..name.." style")
@@ -48855,15 +46656,6 @@ end)()
             rs[fn]();feedback("Done")
         end)
     end
-    for _,pair in ipairs({{"mute my mic",true,"mute mic"},{"unmute my mic",false,"unmute mic"}}) do
-        local on=pair[2]
-        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.mute(on) end;feedback(on and (UIAPI.Mic and UIAPI.Mic.hears() and "Muted. Commands still work." or "Muted. Unmute to use voice commands.") or "Mic live") end,pair[3])
-    end
-    for _,pair in ipairs({{"push to talk","talk"},{"push to mute","mute"},{"push to talk off","toggle"}}) do
-        local mode=pair[2]
-        add("Mic",pair[1],function() if UIAPI.Mic then UIAPI.Mic.setMode(mode) end;feedback("Mic mode: "..mode) end)
-    end
-    add("Mic","activate anti vc ban",function()invoke(H.antivcban,{"run"})end,"turn on anti vc ban")
     -- shown on the Commands page: every command by name
     function C.scriptGuide()
         local g={name="All commands"}
@@ -48977,9 +46769,7 @@ end)()
         table.insert(cmds,id)
         cmdDocs[id]=id.." - "..description
     end
-    function UIAPI.voiceRefresh() if s.capture then connectMic(s.capture) end end
     function UIAPI.voiceListening() return s.capture~=nil end
-    function UIAPI.voiceState() return (s.capture and "on" or "off")..", mic "..tostring(s.mic)..", recognizer connected "..tostring(s.ready==true)..", "..tostring(s.status) end
     H.listen=function(a)
         local want=tostring(a and a[1] or ""):lower()
         local on=want=="on" or (want~="off" and s.capture==nil)
@@ -49063,13 +46853,7 @@ do
             { "Social", "social", "Private contacts, journal and plans for this session." },
             { "Eclipse Finder", "finder", "Browse this game's servers and join one." },
             { "Performance", "performance", "FPS unlock and cap, low graphics, effects." },
-            { "Voice chat", "antivcban", "Your mic, push to talk, volume per player, voice effects and voice commands." },
-            { "Photo Mode", "photomode", "Hide every interface and set the look for a screenshot." },
-            { "Server Log", "serverlog", "Who joined and left this server." },
-            { "Music", "music", "Search songs, play links and your own files." },
-            { "Minimap", "minimap", "A small map of what is around you." },
-            { "Notes", "notes", "A notepad that saves by itself." },
-            { "Translator", "translate", "Translate text to and from 16 languages." },
+            { "Anti VC ban", "antivcban", "Get voice chat back after a voice ban." },
             { "VC booster", "vcbooster", "Make the players you pick louder for you." },
         } },
         { "Community", "Auras, news and credits.", {
@@ -49366,20 +47150,20 @@ do
         "Tags", "Games", "Server", "Performance", "Owner", "Settings", "Other" }
     local EXPLICIT = {
         Movement = { "moveui", "airwalk", "unairwalk", "infbaseplate", "uninfbaseplate", "tp", "superfly", "clicktp", "bhop", "antifling" },
-        Character = { "hipheight", "antisit", "shiftlock", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout" },
+        Character = { "hipheight", "antisit", "shiftlock", "shiftlockbutton", "allowshiftlock", "emotes", "animbundle", "rewind", "unrewind", "evade", "unevade", "ifly", "unifly", "space", "tospace", "spaceout", "realsun", "unrealsun" },
         Camera = { "fov", "freecam", "freecamspeed", "fcgoto", "fixcam", "xray", "time", "day", "night", "untime", "ambient", "partesp",
             "clickdelete", "undelete", "shaders", "unshaders", "vfx", "sky" },
         Reanim = { "reanim", "anim", "limbs", "sync", "mimic" },
         Players = { "esp", "unesp", "hide", "unhide", "mute", "unmute", "inspect", "logs", "chatlogs", "animlog" },
         ["Tools & auras"] = { "tools", "aura", "unaura", "giveaura", "takeaura", "auras" },
         Alts = { "alts", "alt", "altcmds", "form", "unform" },
-        Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "toggletags" },
+        Tags = { "tagui", "taglist", "tagsync", "tagrefresh", "hidetags", "showtags", "toggletags" },
         Games = { "games", "gameboy", "gba", "doom" },
-        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "lastserver", "joinscript", "antivcban", "mic", "voicefx", "vboost", "listen" },
+        Server = { "voice", "accessibility", "speak", "social", "finder", "shmost", "shlowest", "pinghop", "serverhop", "rejoin", "lastserver", "joinscript", "antivcban", "listen", "antiafk", "unantiafk" },
         Performance = { "perf", "performance" },
         Owner = { "owner", "bring", "remote", "kick", "serverban", "serverunban", "auditlog", "ban", "unban", "bans", "blacklist" },
-        Settings = { "prefix", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "menu",
-            "menusounds", "volume" },
+        Settings = { "prefix", "uikey", "settings", "theme", "help", "commands", "kill", "stop", "cursor", "font", "uistyle", "selfhud", "menu",
+            "barkey", "togglebar", "menusounds", "volume", "mobile" },
     }
     local byName = {}
     for cat, names in pairs(EXPLICIT) do for _, n in ipairs(names) do byName[n] = cat end end
@@ -49412,7 +47196,7 @@ do
         tools = "tools", moveui = "move", infbaseplate = "floor", esp = "esp", superfly = true, reanim = true,
         tagui = true, taglist = true, owner = true, blacklist = true, performance = true,
         voice = true, accessibility = true, speak = true, social = true,
-        games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true, photomode = true, serverlog = "serverlog", music = "music", notes = "notes", translate = "translate", minimap = true,
+        games = true, gameboy = true, gba = true, doom = true, finder = true, antivcban = true,
         alts = true, altcmds = true, settings = true, theme = true, help = true, limbs = "limbs", menu = true,
         logs = "logs", chatlogs = "logs", inspect = true, emotes = "emotes",
         shaders = "shaders", vcbooster = "vcbooster", rewind = "rewind", animbundle = "animbundle", evade = "evade",
@@ -49420,8 +47204,8 @@ do
     }
     -- "off" commands are shown inside their "on" command's row: unX belongs to X, plus a
     -- few pairs whose names differ. Returns the on-command, or nil.
-    UIAPI.OFF_OF = { clip = "noclip", unform = "form", unsuperfly = "superfly",
-        unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
+    UIAPI.OFF_OF = { showtags = "hidetags", clip = "noclip", unform = "form", unsuperfly = "superfly",
+        unantiafk = "antiafk", unesp = "esp", unaura = "aura", uninfbaseplate = "infbaseplate" }
     function UIAPI.offOf(name, has)
         local base = UIAPI.OFF_OF[name]
         if base and has[base] then return base end
@@ -49968,7 +47752,7 @@ local function createUI()
     fieldLabel(gen, "Show/hide just the command bar: click, then press a key or mouse button", 124)
     local barKeyBtn = actionButton(gen, "", UDim2.new(0, 15, 0, 144), UDim2.new(1, -30, 0, 28))
     local refreshBar = UIAPI.keyCapture(barKeyBtn, function() return Cfg.barKey end, function(name)
-        UIAPI.setBarKey(name ~= "" and name or "off")
+        H.barkey({ name ~= "" and name or "off" })
     end, function(name)
         if name == "" then return "Command bar: no key   (click to set)" end
         return "Command bar: " .. name .. "   (click to change, Backspace clears)"
@@ -49994,12 +47778,9 @@ local function createUI()
     end
     afkText()
     UIAPI.antiAfkChanged = afkText
-    afkBtn.MouseButton1Click:Connect(function() 
-        UIAPI.antiAfk.set(not UIAPI.antiAfk.on)
-        note("Anti-AFK", UIAPI.antiAfk.on and "On - you will not be disconnected for being idle" or "Off", LIGHT)
-     end)
+    afkBtn.MouseButton1Click:Connect(function() H.antiafk({}) end)
 
-    -- nametags on your screen only (`toggletags` does the same)
+    -- nametags on your screen only (hidetags / showtags do the same)
     local tagVisBtn = actionButton(gen, "", UDim2.new(0, 15, 0, 220), UDim2.new(1, -30, 0, 28))
     tagVisBtn.TextSize = 12
     local function tagVisText()
@@ -50073,7 +47854,7 @@ local function createUI()
         local MODES = { "auto", "on", "off" }
         local LABELS = { "Shift lock button: auto (phones / tablets)", "Shift lock button: always", "Shift lock button: never" }
         UIAPI.bind(uiDropdown(gen, "", UDim2.new(1, -30, 0, 28), UDim2.new(0, 15, 0, 436), LABELS, table.find(MODES, Cfg.shiftlockButton) or 1, function(i)
-            UIAPI.Fx.slButtonSet(MODES[i])
+            H.shiftlockbutton({ MODES[i] })
         end), function() return table.find(MODES, Cfg.shiftlockButton) or 1 end)
     end
     -- the three volume sliders sit at the top of General (build 257): everything above moves down to make room
@@ -50294,7 +48075,7 @@ local function createUI()
         { "Tools", "tools" }, { "Movement", "move" }, { "Superfly", "superfly" }, { "Floor", "floor" },
         { "ESP", "esp" }, { "Reanim", "reanim" }, { "Limbs", "limbs" }, { "Alts", "alts" }, { "Alt commands", "altcmds" },
         { "Performance", "performance" }, { "Voice & access", "voice" }, { "Speak", "speak" }, { "Social", "social" },
-        { "Finder", "finder" }, { "Voice chat", "antivcban" },
+        { "Finder", "finder" }, { "Anti VC ban", "antivcban" },
         { "Tag editor", "tagui" }, { "Tags", "taglist" }, { "Mini games", "games" }, { "Game Boy", "gameboy" },
         { "GBA", "gba" }, { "Doom", "doom" }, { "Owner", "owner" }, { "Blacklist", "blacklist" },
         { "Logs", "logs" }, { "Inspect", "inspect" }, { "Emotes", "emotes" },
@@ -50381,22 +48162,44 @@ local function createUI()
 
     buildPanels(screenGui)
 
+    --// TYPEDSPACE-BEGIN
+    -- true only when the new text is the old text plus one space at the end
+    -- (deleting back to a trailing space, pasting or editing mid-text is not)
+    function UIAPI.typedSpace(prev, txt)
+        prev, txt = prev or "", txt or ""
+        return #txt == #prev + 1 and txt:sub(-1) == " " and txt:sub(1, -2) == prev
+    end
+    --// TYPEDSPACE-END
     local isUpdating = false
     local currentSuggestionCommand = ""
+    local lastText = ""
 
     cmdInput:GetPropertyChangedSignal("Text"):Connect(function()
         if isUpdating then return end
         local txt = cmdInput.Text
+        local prevText = lastText
+        lastText = txt
         if txt == "" then suggestionLabel.Text = ""; currentSuggestionCommand = ""; return end
 
-        -- the grey suggestion only; what you type is never changed (owner, build 328: "remove command autofill when
-        -- space is pressed")
-        local args = txt:split(" ")
+        -- auto-fill only on a space just typed at the end, never while deleting
+        local spaceHit = UIAPI.typedSpace(prevText, txt)
+        local evalTxt = spaceHit and txt:sub(1, -2) or txt
+        local args = evalTxt:split(" ")
 
         local tCmd = args[1]:lower()
         local match = getPartialMatch(tCmd)
 
         currentSuggestionCommand = ""
+
+        if spaceHit and #args == 1 and match then
+            isUpdating = true
+            cmdInput.Text = match .. " "
+            cmdInput.CursorPosition = #cmdInput.Text + 1
+            suggestionLabel.Text = match .. " "
+            lastText = cmdInput.Text
+            isUpdating = false
+            return
+        end
 
         if match then
             if #args == 1 then
@@ -50416,6 +48219,14 @@ local function createUI()
                     currentSuggestionCommand = before .. found
                     suggestionLabel.Text = before .. args[#args] .. found:sub(#sName + 1)
 
+                    if spaceHit then
+                        isUpdating = true
+                        cmdInput.Text = currentSuggestionCommand .. " "
+                        cmdInput.CursorPosition = #cmdInput.Text + 1
+                        suggestionLabel.Text = cmdInput.Text
+                        lastText = cmdInput.Text
+                        isUpdating = false
+                    end
                 else
                     suggestionLabel.Text = ""
                 end
@@ -51324,20 +49135,13 @@ function UIAPI.altsSetup()
         end
     end
 
-    -- Fire the game's ragdoll remote (owner: separate limbs with a ragdoll remote, not reanim).
+    -- Fire the game's ragdoll remote (owner: separate limbs with a ragdoll named "rod", not reanim).
     -- Finds a RemoteEvent whose name matches Cfg.altRagdollName (default "rod") and FireServer()s it.
     -- The exact name / arguments are the game's; this is unverified. Returns true if a remote was fired.
     Alts.RAGDOLL_CACHE = nil
     function Alts.findRagdoll()
-        local want = tostring(Cfg.altRagdollName or "Ball")
+        local want = tostring(Cfg.altRagdollName or "rod")
         if want == "" then return nil end
-        if want:lower() == "ball" then -- the game's own ragdoll remote, asked for ball joints
-            local rs = game:GetService("ReplicatedStorage")
-            for _, name in ipairs({ "event_rag", "Ragdoll" }) do
-                local r = rs:FindFirstChild(name)
-                if r and r:IsA("RemoteEvent") then Alts.RAGDOLL_CACHE = r; return r end
-            end
-        end
         if Alts.RAGDOLL_CACHE and Alts.RAGDOLL_CACHE.Parent and Alts.RAGDOLL_CACHE.Name == want then return Alts.RAGDOLL_CACHE end
         local found
         for _, where in ipairs({ game:GetService("ReplicatedStorage"), workspace }) do
@@ -51357,24 +49161,11 @@ function UIAPI.altsSetup()
     end
     function Alts.fireRagdoll()
         local r = Alts.findRagdoll()
-        if not r then return false, "no remote named '" .. tostring(Cfg.altRagdollName or "Ball") .. "'" end
+        if not r then return false, "no remote named '" .. tostring(Cfg.altRagdollName or "rod") .. "'" end
         local ok = pcall(function()
-            local kind = (r.Name == "event_rag" or r.Name == "Ragdoll") and "Ball" or nil
-            if r:IsA("RemoteFunction") then r:InvokeServer(kind) else r:FireServer(kind) end
+            if r:IsA("RemoteFunction") then r:InvokeServer() else r:FireServer() end
         end)
         return ok, ok and "fired" or "fire failed"
-    end
-    -- stand up again: event_rag is a switch (the same call ends it), Ragdoll has its own Unragdoll. Only for the body that
-    -- was ragdolled, alive and not reanimated: on any other body the switch would ragdoll it instead.
-    function Alts.unragdoll(char)
-        local r = Alts.findRagdoll()
-        local h = char and char:FindFirstChildOfClass("Humanoid")
-        if not (r and h) or h.Health <= 0 or plr.Character ~= char or Reanim.active then return end
-        if r.Name == "event_rag" then pcall(function() r:FireServer("Ball") end)
-        elseif r.Name == "Ragdoll" then
-            local u = r.Parent and r.Parent:FindFirstChild("Unragdoll")
-            if u then pcall(function() u:FireServer() end) end
-        end
     end
 
     -- drive the body's own loose parts directly (the game ragdolled it, or it died): no clone,
@@ -51387,8 +49178,6 @@ function UIAPI.altsSetup()
                 pcall(function() d.CanCollide = false end)
                 table.insert(ls.parts, d)
             elseif d:IsA("Motor6D") and d.Enabled then
-                ls.joints = ls.joints or {}
-                table.insert(ls.joints, d)
                 pcall(function() d.Enabled = false end) -- drop any joint the ragdoll left holding
             end
         end
@@ -51515,18 +49304,18 @@ function UIAPI.altsSetup()
         if ls.phase == "rod" then
             if jointsLoose(real) then
                 freeLooseParts(ls, real, "ragdoll")
-                Alts.limbNote("free", "separated by ragdoll '" .. tostring(Cfg.altRagdollName or "Ball") .. "': " .. #ls.parts .. " parts")
+                Alts.limbNote("free", "separated by ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "': " .. #ls.parts .. " parts")
                 return ls
             end
             if now - (ls.lastTry or 0) >= Alts.REANIM_RETRY then
                 ls.lastTry = now
                 local ok, why = Alts.fireRagdoll()
                 ls.tries = (ls.tries or 0) + 1
-                Alts.limbNote("rod", ok and ("fired ragdoll '" .. tostring(Cfg.altRagdollName or "Ball") .. "' (try " .. ls.tries .. ")") or ("ragdoll: " .. tostring(why)))
+                Alts.limbNote("rod", ok and ("fired ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "' (try " .. ls.tries .. ")") or ("ragdoll: " .. tostring(why)))
             end
             if now - ls.asked > Alts.ROD_WAIT then
                 -- the ragdoll did not loosen the body: fall back to the reanim path
-                Alts.limbNote("reanim", "ragdoll '" .. tostring(Cfg.altRagdollName or "Ball") .. "' did not separate; trying reanim")
+                Alts.limbNote("reanim", "ragdoll '" .. tostring(Cfg.altRagdollName or "rod") .. "' did not separate; trying reanim")
                 ls.phase, ls.asked, ls.tries = "reanim", now, 0
             else
                 return ls
@@ -51603,8 +49392,6 @@ function UIAPI.altsSetup()
         if not ls then return end
         Alts.limbNote("off", "limbs back together")
         for _, c in ipairs(ls.constraints or {}) do pcall(function() c.Enabled = true end) end
-        for _, m in ipairs(ls.joints or {}) do if m.Parent then pcall(function() m.Enabled = true end) end end
-        if ls.phase == "free" and ls.method == "ragdoll" and ls.parts and ls.parts[1] then Alts.unragdoll(ls.parts[1].Parent) end
         endReanim(ls)
     end
 
@@ -52432,6 +50219,17 @@ function UIAPI.altsSetup()
         end)
     end
 
+    function Alts.setLite(arg)
+        local on = Cfg.altLite ~= true
+        if arg == "on" then on = true elseif arg == "off" then on = false end
+        Cfg.altLite = on
+        cfgSave()
+        if not on then Alts.restoreFps() end
+        note("Alts", "Low-power alt mode " .. (on and "on (alts cap at " .. (Cfg.altLiteFps or 30) .. " FPS)" or "off"), LIGHT)
+        if Alts.active then Alts.send() end
+        if UIAPI.sync then UIAPI.sync() end
+    end
+
     Cfg.altWhitelist = type(Cfg.altWhitelist) == "table" and Cfg.altWhitelist or {}
     function Alts.whitelist(nameArg, on)
         local p = nameArg and resolveTargets(nameArg)[1]
@@ -52477,7 +50275,7 @@ function UIAPI.altsSetup()
         local vp = Alts.myPrefs().vcAuto
         if vp == false or (vp == nil and Cfg.altVcAuto == false) then return end
         if Alts.role() ~= "alt" then return end
-        if VCB.undone or VCB.state == "active" or VCB.state == "running" then return end
+        if VCB.state == "active" or VCB.state == "running" then return end
         if Alts.voiceUnavailable() then Alts.autoVcBan(true) end
     end
 
@@ -52567,6 +50365,7 @@ function UIAPI.altsSetup()
     end, doc = "ping - your network ping" }
     SPECS.whitelist = { main = function(a) Alts.whitelist(a and a[1], true) end, doc = "whitelist <player> - let a player drive your alts by chat" }
     SPECS.blacklist = { main = function(a) Alts.whitelist(a and a[1], false) end, doc = "blacklist <player> - stop a player driving your alts (alt control only)" }
+    SPECS.altlite = { main = function(a) Alts.setLite(a and a[1]) end, doc = "altlite [on|off] - low-power alt mode (caps alt FPS; for weak PCs like a 2014 Surface Book)" }
 
     ------------------------------------------------------------------
     -- Alt commands live under their own `alt <command>` word so they never clash
@@ -52612,11 +50411,13 @@ function UIAPI.altsSetup()
         Alts.run(base, rest, extra)
     end
 
-    for _, name in ipairs({ "alt", "formation" }) do
+    for _, name in ipairs({ "alt", "altlite", "formation" }) do
         if not table.find(cmds, name) then table.insert(cmds, name) end
     end
     cmdDocs.alt = "alt <command> [args] - control your alts (goto, circle, orbit1-10, spiral1-5, shield1-5, dance1-3, emote1-8, say, spam, w, fling, spin, carpet, firework, nuke, swarm, noclip, antivoid, speed, equip1-10, rest, quit, vcban, reanim, unreanim, sync, unsync, anim <name>, stopanim, animspeed, legs, wobble, spider, limbfly, headtrack, torso, stretch, pointing, tricksoff, stop, ...). Board: altcmds"
+    cmdDocs.altlite = "altlite [on|off] - low-power alt mode (caps each alt's FPS; for weak PCs like a 2014 Surface Book)"
     cmdDocs.formation = "formation [shape] - alias of form (your alts take a shape around you)"
+    H.altlite = function(a) Alts.setLite(a and a[1]) end
     H.formation = function(a) H.form(a) end
     ALIASES.a = "alt"; ALIASES.bot = "alt"; ALIASES.bots = "alt"
 
@@ -52833,7 +50634,7 @@ function UIAPI.altsSetup()
     function H.altragdoll(a)
         local w = a and a[1] and tostring(a[1])
         if not w then
-            note("Alts", Cfg.altLimbRagdoll ~= false and ("Alt limbs separate with ragdoll remote '" .. tostring(Cfg.altRagdollName or "Ball") .. "' (altragdoll <name|off> to change)")
+            note("Alts", Cfg.altLimbRagdoll ~= false and ("Alt limbs separate with ragdoll remote '" .. tostring(Cfg.altRagdollName or "rod") .. "' (altragdoll <name|off> to change)")
                 or "Alt limbs use full reanim (altragdoll <name> to use a ragdoll remote)", LIGHT)
             return
         end
@@ -52849,7 +50650,7 @@ function UIAPI.altsSetup()
         end
     end
     if not table.find(cmds, "altragdoll") then table.insert(cmds, "altragdoll") end
-    cmdDocs.altragdoll = "altragdoll <name|off> - how alts separate limbs: fire a ragdoll RemoteEvent of that name (default 'Ball' = the game's ball ragdoll), or off = full reanim"
+    cmdDocs.altragdoll = "altragdoll <name|off> - how alts separate limbs: fire a ragdoll RemoteEvent of that name (default 'rod'), or off = full reanim"
 
     -- every copy watches the command file while it is an alt (the roster can change while it runs)
     task.spawn(function()
@@ -53025,7 +50826,7 @@ function UIAPI.lowSampleStep(now)
     if Cfg.lowEnd == "auto" and not UIAPI.lowAuto and fps < UIAPI.LOW_FPS then
         UIAPI.lowAuto = true
         pcall(UIAPI.lowChanged)
-        note("Performance", string.format("Low-end mode is on: the game runs at %d FPS here. Eclipse now does less every frame (Performance window to turn it off).", math.floor(fps + 0.5)), LIGHT)
+        note("Performance", string.format("Low-end mode is on: the game runs at %d FPS here. Eclipse now does less every frame (lowend off to turn it off).", math.floor(fps + 0.5)), LIGHT)
     end
 end
 table.insert(conns, RunService.RenderStepped:Connect(function(dt)
